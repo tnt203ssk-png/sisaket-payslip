@@ -3605,3 +3605,496 @@ async function proceedAfterPreActionBackup() {
     await fn();
   }
 }
+
+// ============================================================================
+// ส่วนที่ 7: ส่งออกไฟล์คำของบประมาณ "ชีต คำนวณเงินเดือน(รพ.สต.)" (55 คอลัมน์ A-BC)
+// ดึงข้อมูลจริงจาก personnel_data70 เชื่อม tbmain พร้อมสูตร Excel และแถวรวมทั้งสิ้นด้านบน
+// ============================================================================
+function parseBudgetHnameParts(hname, fallbackHosp, fallbackTam, fallbackAmp) {
+  const raw = String(hname || '').replace(/\s+/g, ' ').trim();
+  let workplace = '';
+  let tambon = '';
+  let amphoe = '';
+
+  // รูปแบบมาตรฐาน เช่น "รพ.สต.บ้านกลาง ต.โพนค้อ อ.เมืองศรีสะเกษ"
+  const mFull = raw.match(/^(.*?)\s*ต\.([^\s]+)\s*อ\.(.+)$/);
+  if (mFull) {
+    workplace = mFull[1].trim();
+    tambon = mFull[2].trim();
+    amphoe = mFull[3].trim();
+  } else {
+    const mTam = raw.match(/ต\.([^\s]+)/);
+    const mAmp = raw.match(/อ\.([^\s]+)/);
+    tambon = mTam ? mTam[1].trim() : String(fallbackTam || '').replace(/^ต\./, '').trim();
+    amphoe = mAmp ? mAmp[1].trim() : String(fallbackAmp || '').replace(/^อ\./, '').trim();
+    workplace = raw
+      .replace(/\s*ต\.[^\s]+/, '')
+      .replace(/\s*อ\.[^\s]+/, '')
+      .trim() || String(fallbackHosp || '').trim();
+  }
+
+  return {
+    province: 'ศรีสะเกษ',
+    amphoe: amphoe || '',
+    tambon: tambon || '',
+    workplace: workplace || raw
+  };
+}
+
+function mapBudgetLevelLabel(rawLevel) {
+  const norm = String(rawLevel || '').replace(/ฎิ/g, 'ฏิ').replace(/\s+/g, '').trim();
+  if (!norm || norm === 'ไม่มี' || norm === '-' || norm === 'ลูกจ้างประจำ' || norm === 'ยังไม่ได้เลื่อนระดับ' || norm === 'ยังไม่ได้ปรับระดับ') {
+    return 'ลูกจ้างประจำ';
+  }
+  if (norm.includes('ชำนาญการพิเศษ')) return 'วิชาการ/ชำนาญการพิเศษ';
+  if (norm.includes('ชำนาญการ')) return 'วิชาการ/ชำนาญการ';
+  if (norm.includes('เชี่ยวชาญ')) return 'วิชาการ/เชี่ยวชาญ';
+  if (norm.includes('ทรงคุณวุฒิ')) return 'วิชาการ/ทรงคุณวุฒิ';
+  if (norm.includes('ปฏิบัติการ')) return 'วิชาการ/ปฏิบัติการ';
+  if (norm.includes('ชำนาญงาน')) return 'ทั่วไป/ชำนาญงาน';
+  if (norm.includes('ปฏิบัติงาน')) return 'ทั่วไป/ปฏิบัติงาน';
+  if (norm.includes('อาวุโส')) return 'ทั่วไป/อาวุโส';
+  if (norm.includes('ทักษะพิเศษ')) return 'ทั่วไป/ทักษะพิเศษ';
+  return norm;
+}
+
+function parseBudgetPositionAndLevel(currentPos, currentLevel, tbmainPos) {
+  let pos = String(currentPos || '').replace(/\s+/g, ' ').trim();
+  let lvl = String(currentLevel || '').replace(/\s+/g, ' ').trim();
+  const fallbackPos = String(tbmainPos || '').replace(/\s+/g, ' ').trim();
+
+  if (!pos && fallbackPos) pos = fallbackPos;
+
+  // หาก current_level ว่างหรือเป็นค่า default แต่ในชื่อตำแหน่งมีระดับติดมาด้วย (เช่น "พยาบาลวิชาชีพชำนาญการ") ให้แยกออกอัตโนมัติ
+  const levelTokens = [
+    'ชำนาญการพิเศษ',
+    'ทรงคุณวุฒิ',
+    'ทักษะพิเศษ',
+    'ชำนาญการ',
+    'เชี่ยวชาญ',
+    'ปฏิบัติการ',
+    'ปฎิบัติการ',
+    'ชำนาญงาน',
+    'ปฏิบัติงาน',
+    'ปฎิบัติงาน',
+    'อาวุโส'
+  ];
+
+  const isBlankLvl = !lvl || lvl === '-' || lvl === 'ยังไม่ได้เลื่อนระดับ' || lvl === 'ยังไม่ได้ปรับระดับ';
+  if (isBlankLvl) {
+    const searchTarget = pos || fallbackPos;
+    for (const tok of levelTokens) {
+      if (searchTarget.includes(tok)) {
+        lvl = tok;
+        pos = searchTarget.replace(tok, '').replace(/\s+/g, ' ').trim();
+        break;
+      }
+    }
+    if (!lvl && (pos.includes('ลูกจ้างประจำ') || fallbackPos.includes('ลูกจ้างประจำ'))) {
+      lvl = 'ไม่มี';
+    }
+  } else {
+    // ตัดระดับที่ซ้ำท้ายชื่อตำแหน่งออก (เช่น pos="นักสาธารณสุขชำนาญการ" และ lvl="ชำนาญการ")
+    for (const tok of levelTokens) {
+      if (pos.endsWith(tok)) {
+        pos = pos.slice(0, pos.length - tok.length).trim();
+        break;
+      }
+    }
+  }
+
+  return {
+    positionName: pos || '-',
+    levelFormLabel: mapBudgetLevelLabel(lvl)
+  };
+}
+
+function roundBudget2(num) {
+  return Math.round((Number(num || 0) + Number.EPSILON) * 100) / 100;
+}
+
+function buildBudgetSalaryWorkbook(rows, xlsxLib) {
+  const X = xlsxLib || (typeof XLSX !== 'undefined' ? XLSX : null);
+  if (!X) throw new Error('ไม่พบไลบรารี SheetJS (XLSX)');
+
+  const dataRows = Array.isArray(rows) ? rows : [];
+  const startDataRow = 13; // Excel row 13 (1-based) ตามแบบฟอร์ม 755VK_5_1_07
+  const endDataRow = Math.max(startDataRow, startDataRow + dataRows.length - 1);
+  const ws = {};
+
+  const setCell = (r1, c0, cellObj) => {
+    const ref = X.utils.encode_cell({ r: r1 - 1, c: c0 });
+    ws[ref] = cellObj;
+  };
+  const setText = (r1, c0, val, forceAtFormat = false) => {
+    const obj = { t: 's', v: String(val ?? '') };
+    if (forceAtFormat) obj.z = '@';
+    setCell(r1, c0, obj);
+  };
+  const setNum = (r1, c0, val, fmt = '#,##0.00') => {
+    const n = Number(val || 0);
+    setCell(r1, c0, { t: 'n', v: Number.isFinite(n) ? n : 0, z: fmt });
+  };
+  const setFormula = (r1, c0, formulaNoEq, cachedVal, fmt = '#,##0.00') => {
+    const n = Number(cachedVal || 0);
+    setCell(r1, c0, { t: 'n', f: formulaNoEq, v: Number.isFinite(n) ? n : 0, z: fmt });
+  };
+
+  // =========================================================================
+  // 1. ส่วนหัวแบบฟอร์ม (Rows 1–7) ตามแบบฟอร์มประกอบคำของบประมาณ 755VK_5_1_07
+  // =========================================================================
+  setText(1, 3, 'แบบฟอร์มประกอบคำของบประมาณรายจ่ายประจำปีงบประมาณ พ.ศ. 2571');
+  setText(2, 3, 'เงินอุดหนุนทั่วไป');
+  setText(3, 3, 'รายการ : เงินอุดหนุนสำหรับสนับสนุนการถ่ายโอนบุคลากรโรงพยาบาลส่งเสริมสุขภาพตำบล (รพ.สต.)');
+
+  setText(4, 25, 'ประมาณการคำของบประมาณ ถ่ายโอนบุคลากร (รพ.สต.) รวมทั้งสิ้น');
+  setText(4, 30, 'อัตรา');
+  setText(4, 32, 'บาท');
+  setText(4, 33, '*ใช้จำนวนเงินในบรรทัดนี้กรอกระบบ BBL รายการระดับที่ 2 เงินอุดหนุนสำหรับสนับสนุนการถ่ายโอนบุคลากรโรงพยาบาลส่งเสริมสุขภาพตำบล (รพ.สต.)');
+
+  setText(5, 25, 'ประมาณการคำของบประมาณ เงินเดือน และส่วนควบ');
+  setText(5, 30, 'อัตรา');
+  setText(5, 32, 'บาท');
+
+  setText(7, 0, 'หน่วยงาน (อปท.) : องค์การบริหารส่วนจังหวัดศรีสะเกษ');
+
+  // =========================================================================
+  // 2. หัวตาราง 3 ชั้น (Rows 9–11) ครบทั้ง 55 คอลัมน์ A (0) ถึง BC (54)
+  // =========================================================================
+  // Row 9: กลุ่มคอลัมน์หลัก
+  setText(9, 0, 'ข้อมูลส่วนตัว');
+  setText(9, 7, 'ข้าราชการ / ลูกจ้างประจำ');
+  setText(9, 27, 'รวมเงินเดือน ข้าราชการและลูกจ้างประจำ (AB)');
+  setText(9, 28, 'พนักงานจ้างตามภารกิจ / อื่น ๆ');
+  setText(9, 36, 'รวมเงินเดือน พนักงาน (AK) = ((AI+AJ)*12)');
+  setText(9, 37, 'รวมเงินเดือน ข้าราชการ , ลูกจ้างประจำ และพนักงาน (AL = AB + AK)');
+  setText(9, 38, 'เงินค่าตอบแทนพิเศษ ชายแดนใต้ (รายเดือน) เฉพาะ 3 จังหวัด ชายแดนใต้และ 4 อำเภอ จ.สงขลา (AM)');
+  setText(9, 39, 'สิทธิประโยชน์ ค่าเช่าบ้าน');
+  setText(9, 42, 'ค่าการศึกษาบุตรคนที่ 1 (รวมยอด)');
+  setText(9, 45, 'ค่าการศึกษาบุตรคนที่ 2 (รวมยอด)');
+  setText(9, 48, 'ค่าการศึกษาบุตรคนที่ 3 (รวมยอด)');
+  setText(9, 51, 'รวม ค่าการศึกษาบุตร (รวมยอด) (AZ = AS + AV + AY)');
+  setText(9, 52, 'รวม (เงินรายเดือนทั้งปี) (BA = AL + AP + AZ + (AM*12))');
+  setText(9, 53, 'รวม (รวมเงินตกเบิก) (BB = Z + AA)');
+  setText(9, 54, 'รวมทั้งสิ้น (หนึ่งปีงบประมาณ) (BC = BA + BB)');
+
+  // Row 10: หัวคอลัมน์ชั้นกลาง
+  setText(10, 0, 'จังหวัด (A)');
+  setText(10, 1, 'อำเภอ (B)');
+  setText(10, 2, 'ตำบล (C)');
+  setText(10, 3, 'สถานที่ทำงาน (รพ.สต./สอน.) (D)');
+  setText(10, 4, 'ชื่อ - นามสกุล (E)');
+  setText(10, 5, 'เลขที่ตำแหน่ง (F)');
+  setText(10, 6, 'อัตราคนครอง / อัตราว่าง (G)');
+  setText(10, 7, 'ตำแหน่ง');
+  setText(10, 10, 'วันเดือนปี ที่บรรจุ (K)');
+  setText(10, 11, 'เงินเดือนข้าราชการ ณ 1 ตุลาคม 2569 (รายเดือน) (L)');
+  setText(10, 12, 'เลื่อนขั้น ร้อยละ 3 (ปี 2569) (M)');
+  setText(10, 13, 'เลื่อนขั้น ร้อยละ 6 (ทั้งปี 2570) (N)');
+  setText(10, 14, 'รวมเงินเดือน + เลื่อนขั้น (รายเดือน) (O = L + M + N)');
+  setText(10, 15, 'เงิน กบข. (รายเดือน) (P)');
+  setText(10, 16, 'เงิน กสจ. (รายเดือน) เฉพาะลูกจ้างประจำ (Q)');
+  setText(10, 17, 'เงิน พสร. (รายเดือน) (R)');
+  setText(10, 18, 'เงิน พตส. (สอน./รพ.สต.) (รายเดือน) (S)');
+  setText(10, 19, 'เงิน ฉ.10 (สอน./รพ.สต.) (รายเดือน) (T)');
+  setText(10, 20, 'เงิน ฉ.11 (สอน./รพ.สต.) (รายเดือน) (U)');
+  setText(10, 21, 'ส่วนควบ (รายเดือน)');
+  setText(10, 23, 'ค่าตอบแทนอื่นของ บุคลากรถ่ายโอน (รพ.สต.) (รายเดือน) (X)');
+  setText(10, 24, 'ค่าตอบแทน คณะกรรมการ ประเมินผลงาน (รวมยอด) (Y)');
+  setText(10, 25, 'ตกเบิก (รวมยอด)');
+  setText(10, 28, 'ตำแหน่ง');
+  setText(10, 30, 'เงินเดือนพนักงาน ณ 1 ต.ค. 2568 (รายเดือน) (AE)');
+  setText(10, 31, 'เลื่อนขั้น ร้อยละ 4 (AF)');
+  setText(10, 32, 'รวมเงินเดือน + เลื่อนขั้น (รายเดือน) (AG)');
+  setText(10, 33, 'เงินเพิ่ม ค่าครองชีพ (รายเดือน) (AH)');
+  setText(10, 34, 'รวมเงินเดือน + เงินเพิ่ม ค่าครองชีพ (รายเดือน) (AI)');
+  setText(10, 35, 'เงินกองทุน ประกันสังคม ร้อยละ 5 (รายเดือน) (AJ)');
+  setText(10, 42, 'ประเภทสถานศึกษา 1 (AQ)');
+  setText(10, 43, 'ระดับชั้น 1 (AR)');
+  setText(10, 44, 'จำนวนเงิน 1 (AS)');
+  setText(10, 45, 'ประเภทสถานศึกษา 2 (AT)');
+  setText(10, 46, 'ระดับชั้น 2 (AU)');
+  setText(10, 47, 'จำนวนเงิน 2 (AV)');
+  setText(10, 48, 'ประเภทสถานศึกษา 3 (AW)');
+  setText(10, 49, 'ระดับชั้น 3 (AX)');
+  setText(10, 50, 'จำนวนเงิน 3 (AY)');
+
+  // Row 11: หัวคอลัมน์ย่อย
+  setText(11, 7, 'ชื่อตำแหน่ง (H)');
+  setText(11, 8, 'หากเลือกอื่นๆ โปรดระบุ ชื่อตำแหน่ง (I)');
+  setText(11, 9, 'ประเภท/ระดับ (J)');
+  setText(11, 21, 'ค่าวิทยฐานะ / เงินประจำตำแหน่ง (V)');
+  setText(11, 22, 'ค่าตอบแทนรายเดือน (W)');
+  setText(11, 25, 'ค่าวิทยฐานะตกเบิก (Z)');
+  setText(11, 26, 'ค่าตอบแทนตกเบิก (AA)');
+  setText(11, 28, 'ประเภท ตำแหน่ง (AC)');
+  setText(11, 29, 'ชื่อตำแหน่ง (โปรดระบุ) (AD)');
+  setText(11, 39, 'รายเดือน (AN)');
+  setText(11, 40, 'จำนวนเดือน ที่ขอ (AO)');
+  setText(11, 41, 'รวมค่าเช่าบ้าน (AP = AN * AO)');
+
+  // =========================================================================
+  // 3. ข้อมูลบุคลากรจริง (Rows 13..endDataRow) + เก็บผลรวมสำหรับ Row 12
+  // =========================================================================
+  const sumCols = [
+    11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25, 26, 27,
+    30, 31, 32, 33, 34, 35, 36, 37, 38, 39, 40, 41,
+    44, 47, 50, 51, 52, 53, 54
+  ];
+  const totalsByCol = {};
+  sumCols.forEach((c) => { totalsByCol[c] = 0; });
+
+  dataRows.forEach((rec, idx) => {
+    const r = startDataRow + idx;
+    const loc = parseBudgetHnameParts(rec.hname, rec.person_hosp1, rec.person_tam1, rec.person_amp1);
+    const fullname = String(rec.fullname || rec.tbmain_nname || '').replace(/\s+/g, ' ').trim();
+    const posNoClean = String(rec.position_no || '').replace(/-/g, '').replace(/\s+/g, '').trim();
+    const statusLabel = fullname ? 'อัตราคนครอง' : '';
+    const posInfo = parseBudgetPositionAndLevel(rec.current_position, rec.current_level, rec.tbmain_nposit);
+    const appointDate = formatThaiDateISO(rec.first_appoint_date || rec.transfer_date || '');
+
+    const salary = Number(rec.salary || 0) || 0;
+    const step3 = roundBudget2(salary * 0.03);
+    const step6 = roundBudget2((salary + step3) * 0.06);
+    const salTotal = roundBudget2(salary + step3 + step6);
+
+    const gpf = Number(rec.gpf_amount || 0) || 0;
+    const gsj = 0;
+    const psr = Number(rec.psr_allowance || 0) || 0;
+    const pts = Number(rec.pts_allowance || 0) || 0;
+    const ch10 = 0;
+    const ch11 = Number(rec.ch11_allowance || 0) || 0;
+    const posAllow = Number(rec.position_allowance || 0) || 0;
+    const monthlyAllow = Number(rec.allowance || 0) || 0;
+    const colX = 0, colY = 0, colZ = 0, colAA = 0;
+
+    const abVal = roundBudget2(((salTotal + gpf + gsj + psr + pts + ch10 + ch11 + posAllow + monthlyAllow + colX) * 12) + (colY + colZ + colAA));
+
+    const ae = 0, af = 0, ag = 0, ah = 0, ai = 0, aj = 0;
+    const akVal = roundBudget2((ai + aj) * 12);
+    const alVal = roundBudget2(abVal + akVal);
+
+    const amVal = 0;
+    const houseRent = Number(rec.house_rent || 0) || 0;
+    const rentMonths = houseRent > 0 ? 12 : 0;
+    const apVal = roundBudget2(houseRent * rentMonths);
+
+    const c1Type = String(rec.child1_school_type || '').trim() || 'โปรดเลือก';
+    const c1Grade = String(rec.child1_grade || '').trim() || 'โปรดเลือก';
+    const c1Amt = Number(rec.child1_tuition || 0) || 0;
+
+    const c2Type = String(rec.child2_school_type || '').trim() || 'โปรดเลือก';
+    const c2Grade = String(rec.child2_grade || '').trim() || 'โปรดเลือก';
+    const c2Amt = Number(rec.child2_tuition || 0) || 0;
+
+    const c3Type = String(rec.child3_school_type || '').trim() || 'โปรดเลือก';
+    const c3Grade = String(rec.child3_grade || '').trim() || 'โปรดเลือก';
+    const c3Amt = Number(rec.child3_tuition || 0) || 0;
+
+    const azVal = roundBudget2(c1Amt + c2Amt + c3Amt);
+    const baVal = roundBudget2(alVal + apVal + azVal + (amVal * 12));
+    const bbVal = roundBudget2(colZ + colAA);
+    const bcVal = roundBudget2(baVal + bbVal);
+
+    // A–G: ข้อมูลส่วนตัวและสังกัด
+    setText(r, 0, loc.province);
+    setText(r, 1, loc.amphoe);
+    setText(r, 2, loc.tambon);
+    setText(r, 3, loc.workplace);
+    setText(r, 4, fullname);
+    setText(r, 5, posNoClean, true);
+    setText(r, 6, statusLabel);
+
+    // H–AB: ข้าราชการ / ลูกจ้างประจำ
+    setText(r, 7, posInfo.positionName);
+    setText(r, 8, '');
+    setText(r, 9, posInfo.levelFormLabel);
+    setText(r, 10, appointDate, true);
+    setNum(r, 11, salary);
+    setFormula(r, 12, `ROUND(L${r}*0.03,2)`, step3);
+    setFormula(r, 13, `ROUND((L${r}+M${r})*0.06,2)`, step6);
+    setFormula(r, 14, `L${r}+M${r}+N${r}`, salTotal);
+    setNum(r, 15, gpf);
+    setNum(r, 16, gsj);
+    setNum(r, 17, psr);
+    setNum(r, 18, pts);
+    setNum(r, 19, ch10);
+    setNum(r, 20, ch11);
+    setNum(r, 21, posAllow);
+    setNum(r, 22, monthlyAllow);
+    setNum(r, 23, colX);
+    setNum(r, 24, colY);
+    setNum(r, 25, colZ);
+    setNum(r, 26, colAA);
+    setFormula(r, 27, `((O${r}+SUM(P${r}:X${r}))*12)+SUM(Y${r}:AA${r})`, abVal);
+
+    // AC–AL: พนักงานจ้าง/อื่นๆ และรวมเงินเดือน
+    setText(r, 28, 'โปรดเลือก');
+    setText(r, 29, '');
+    setNum(r, 30, ae);
+    setNum(r, 31, af);
+    setNum(r, 32, ag);
+    setNum(r, 33, ah);
+    setNum(r, 34, ai);
+    setNum(r, 35, aj);
+    setFormula(r, 36, `((AI${r}+AJ${r})*12)`, akVal);
+    setFormula(r, 37, `AB${r}+AK${r}`, alVal);
+
+    // AM–BC: สิทธิประโยชน์ ค่าเช่าบ้าน ค่าเล่าเรียนบุตร 1-3 และรวมทั้งปี
+    setNum(r, 38, amVal);
+    setNum(r, 39, houseRent);
+    setNum(r, 40, rentMonths, '#,##0');
+    setFormula(r, 41, `AN${r}*AO${r}`, apVal);
+    setText(r, 42, c1Type);
+    setText(r, 43, c1Grade);
+    setNum(r, 44, c1Amt);
+    setText(r, 45, c2Type);
+    setText(r, 46, c2Grade);
+    setNum(r, 47, c2Amt);
+    setText(r, 48, c3Type);
+    setText(r, 49, c3Grade);
+    setNum(r, 50, c3Amt);
+    setFormula(r, 51, `SUM(AS${r},AV${r},AY${r})`, azVal);
+    setFormula(r, 52, `AL${r}+AP${r}+AZ${r}+(AM${r}*12)`, baVal);
+    setFormula(r, 53, `Z${r}+AA${r}`, bbVal);
+    setFormula(r, 54, `BA${r}+BB${r}`, bcVal);
+
+    // สะสมยอดรวมสำหรับ Row 12
+    const rowNumMap = {
+      11: salary, 12: step3, 13: step6, 14: salTotal,
+      15: gpf, 16: gsj, 17: psr, 18: pts, 19: ch10, 20: ch11, 21: posAllow, 22: monthlyAllow,
+      23: colX, 24: colY, 25: colZ, 26: colAA, 27: abVal,
+      30: ae, 31: af, 32: ag, 33: ah, 34: ai, 35: aj, 36: akVal, 37: alVal,
+      38: amVal, 39: houseRent, 40: rentMonths, 41: apVal,
+      44: c1Amt, 47: c2Amt, 50: c3Amt, 51: azVal, 52: baVal, 53: bbVal, 54: bcVal
+    };
+    for (const c of sumCols) {
+      totalsByCol[c] = roundBudget2(totalsByCol[c] + (rowNumMap[c] || 0));
+    }
+  });
+
+  // =========================================================================
+  // 4. แถว "รวมทั้งสิ้น" ด้านบนตาราง (Row 12) + สรุปยอดบนหัวแบบฟอร์ม (Rows 4–5)
+  // =========================================================================
+  setText(12, 0, 'รวมทั้งสิ้น');
+  setFormula(12, 6, `COUNTA(E${startDataRow}:E${endDataRow})`, dataRows.length, '#,##0');
+  for (const c of sumCols) {
+    const colLetter = X.utils.encode_col(c);
+    const fmt = c === 40 ? '#,##0' : '#,##0.00';
+    setFormula(12, c, `SUM(${colLetter}${startDataRow}:${colLetter}${endDataRow})`, totalsByCol[c], fmt);
+  }
+
+  const grandTotalYear = totalsByCol[54] || 0;
+  const grandTotalRounded = Math.ceil(grandTotalYear / 100) * 100;
+  setFormula(5, 29, `COUNTA(E${startDataRow}:E${endDataRow})`, dataRows.length, '#,##0');
+  setFormula(5, 31, '$BC$12', grandTotalYear, '#,##0.00');
+  setFormula(4, 29, 'AD5', dataRows.length, '#,##0');
+  setFormula(4, 31, 'ROUNDUP(AF5,-2)', grandTotalRounded, '#,##0.00');
+
+  // กำหนดขอบเขตชีต A1:BC{endDataRow}
+  ws['!ref'] = X.utils.encode_range({ s: { r: 0, c: 0 }, e: { r: endDataRow - 1, c: 54 } });
+
+  // Merge Cells ตามแบบฟอร์มมาตรฐาน 755VK_5_1_07
+  ws['!merges'] = [
+    'D1:BC1', 'D2:BC2', 'D3:BC3',
+    'Z4:AC4', 'Z5:AC5', 'A7:F7',
+    'A9:G9', 'H9:AA9', 'AB9:AB11', 'AC9:AJ9', 'AK9:AK11', 'AL9:AL11',
+    'AM9:AM11', 'AN9:AP10', 'AQ9:AS9', 'AT9:AV9', 'AW9:AY9',
+    'AZ9:AZ11', 'BA9:BA11', 'BB9:BB11', 'BC9:BC11',
+    'A10:A11', 'B10:B11', 'C10:C11', 'D10:D11', 'E10:E11', 'F10:F11', 'G10:G11',
+    'H10:J10', 'K10:K11', 'L10:L11', 'M10:M11', 'N10:N11', 'O10:O11',
+    'P10:P11', 'Q10:Q11', 'R10:R11', 'S10:S11', 'T10:T11', 'U10:U11',
+    'V10:W10', 'X10:X11', 'Y10:Y11', 'Z10:AA10',
+    'AC10:AD10', 'AE10:AE11', 'AF10:AF11', 'AG10:AG11', 'AH10:AH11', 'AI10:AI11', 'AJ10:AJ11',
+    'AQ10:AQ11', 'AR10:AR11', 'AS10:AS11', 'AT10:AT11', 'AU10:AU11', 'AV10:AV11',
+    'AW10:AW11', 'AX10:AX11', 'AY10:AY11',
+    'A12:E12'
+  ].map((rng) => X.utils.decode_range(rng));
+
+  // ความกว้างคอลัมน์ 55 คอลัมน์ (A-BC)
+  ws['!cols'] = [
+    { wch: 12 }, { wch: 16 }, { wch: 15 }, { wch: 24 }, { wch: 26 }, { wch: 18 }, { wch: 14 }, // A-G
+    { wch: 24 }, { wch: 14 }, { wch: 22 }, { wch: 14 }, // H-K
+    { wch: 14 }, { wch: 13 }, { wch: 13 }, { wch: 15 }, // L-O
+    { wch: 12 }, { wch: 12 }, { wch: 12 }, { wch: 12 }, { wch: 12 }, { wch: 12 }, // P-U
+    { wch: 14 }, { wch: 14 }, { wch: 12 }, { wch: 12 }, { wch: 12 }, { wch: 12 }, // V-AA
+    { wch: 18 }, // AB
+    { wch: 14 }, { wch: 14 }, { wch: 12 }, { wch: 12 }, { wch: 12 }, { wch: 12 }, { wch: 12 }, { wch: 12 }, // AC-AJ
+    { wch: 16 }, { wch: 18 }, // AK-AL
+    { wch: 13 }, { wch: 13 }, { wch: 11 }, { wch: 15 }, // AM-AP
+    { wch: 18 }, { wch: 15 }, { wch: 13 }, // AQ-AS
+    { wch: 18 }, { wch: 15 }, { wch: 13 }, // AT-AV
+    { wch: 18 }, { wch: 15 }, { wch: 13 }, // AW-AY
+    { wch: 15 }, { wch: 18 }, { wch: 14 }, { wch: 20 } // AZ-BC
+  ];
+
+  const wb = X.utils.book_new();
+  X.utils.book_append_sheet(wb, ws, 'คำนวณเงินเดือน(รพ.สต.)');
+  return {
+    workbook: wb,
+    summary: {
+      rowCount: dataRows.length,
+      totalSalaryMonthly: totalsByCol[11],
+      totalCivilAnnual: totalsByCol[27],
+      totalHouseRentAnnual: totalsByCol[41],
+      totalChildTuition: totalsByCol[51],
+      grandTotalAnnual: totalsByCol[54],
+      grandTotalRounded
+    }
+  };
+}
+
+async function exportBudgetSalaryExcel() {
+  if (!hasData70AdminPermission()) {
+    alert('⛔ ไม่มีสิทธิ์เข้าถึงเมนูนี้ เฉพาะผู้ดูแลระบบเท่านั้น');
+    return;
+  }
+  if (typeof XLSX === 'undefined') {
+    alert('ไม่พบไลบรารี SheetJS (XLSX) กรุณารีเฟรชหน้าเว็บแล้วลองใหม่');
+    return;
+  }
+  const btn = document.getElementById('btnExportBudgetSalaryExcel');
+  if (btn) {
+    btn.disabled = true;
+    btn.textContent = '⏳ กำลังดึงข้อมูลจริงและสร้างไฟล์ 55 คอลัมน์...';
+  }
+  try {
+    const actorCid = getActiveActorCid();
+    const res = await apiPost({
+      action: 'export_budget_salary_data',
+      requester_cid: actorCid,
+      admin_cid: actorCid
+    });
+    if (!res || !res.success) {
+      alert((res && res.message) || 'ไม่สามารถดึงข้อมูลบุคลากรสำหรับสร้างไฟล์คำนวณเงินเดือนได้');
+      return;
+    }
+    const rows = res.rows || [];
+    if (rows.length === 0) {
+      alert('ไม่พบข้อมูลบุคลากรในตาราง personnel_data70');
+      return;
+    }
+
+    const { workbook, summary } = buildBudgetSalaryWorkbook(rows, XLSX);
+    const todayIso = new Date().toISOString().slice(0, 10);
+    const filename = res.filename || `คำนวณเงินเดือน_รพสต_ข้อมูลจริง_${todayIso}.xlsx`;
+    XLSX.writeFile(workbook, filename);
+
+    alert(
+      `✅ ส่งออกไฟล์ "${filename}" สำเร็จ!\n\n` +
+      `• ชีต: คำนวณเงินเดือน(รพ.สต.) (ครบ 55 คอลัมน์ A–BC พร้อมสูตร Excel)\n` +
+      `• จำนวนบุคลากรจริงจากฐานข้อมูล: ${summary.rowCount.toLocaleString('th-TH')} คน\n` +
+      `• รวมเงินเดือน ณ 1 ต.ค. 69 (คอลัมน์ L): ${summary.totalSalaryMonthly.toLocaleString('th-TH', { minimumFractionDigits: 2, maximumFractionDigits: 2 })} บาท\n` +
+      `• รวมค่าเช่าบ้านทั้งปี (คอลัมน์ AP): ${summary.totalHouseRentAnnual.toLocaleString('th-TH', { minimumFractionDigits: 2, maximumFractionDigits: 2 })} บาท\n` +
+      `• รวมค่าการศึกษาบุตร (คอลัมน์ AZ): ${summary.totalChildTuition.toLocaleString('th-TH', { minimumFractionDigits: 2, maximumFractionDigits: 2 })} บาท\n` +
+      `• รวมทั้งสิ้นหนึ่งปีงบประมาณ (คอลัมน์ BC): ${summary.grandTotalAnnual.toLocaleString('th-TH', { minimumFractionDigits: 2, maximumFractionDigits: 2 })} บาท`
+    );
+  } catch (err) {
+    alert('เกิดข้อผิดพลาดในการส่งออกไฟล์คำนวณเงินเดือน: ' + err.message);
+  } finally {
+    if (btn) {
+      btn.disabled = false;
+      btn.textContent = '📑 ส่งออกคำนวณเงินเดือน (รพ.สต.) - ข้อมูลจริง';
+    }
+  }
+}

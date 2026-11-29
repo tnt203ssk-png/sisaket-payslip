@@ -3785,6 +3785,87 @@ export async function onRequest(context) {
       }), { headers: corsHeaders });
     }
 
+    // ========================================================================
+    // 14. ระบบส่งออกไฟล์ "คำนวณเงินเดือน(รพ.สต.)" (55 คอลัมน์ A–BC ข้อมูลจริง)
+    //     ดึงจาก personnel_data70 เชื่อม tbmain เรียงตาม sml_seq และชื่อ-สกุล
+    //     อนุญาตเฉพาะ Super Admin (3330100466968) และ Admin เท่านั้น
+    // ========================================================================
+    if (action === 'export_budget_salary_data') {
+      await ensureAdminUsersTable(db);
+      await ensureData70Table(db);
+      await ensureAdminAuditLogTable(db);
+      const auth = await requireAdminAuth(db, body, url, corsHeaders);
+      if (!auth.ok) {
+        db.close();
+        return auth.response;
+      }
+
+      const qRows = await db.query(`
+        SELECT d.seq_no, d.sml_seq, d.sml_size, d.hname, d.cid, d.fullname,
+               d.position_no, d.current_position, d.current_level, d.work_group,
+               d.first_appoint_date, d.transfer_date,
+               d.salary, d.allowance, d.position_allowance, d.pts_allowance, d.psr_allowance,
+               d.house_rent, d.child_tuition, d.gpf_member, d.gpf_amount, d.ch11_allowance,
+               d.child1_school_type, d.child1_grade, d.child1_tuition,
+               d.child2_school_type, d.child2_grade, d.child2_tuition,
+               d.child3_school_type, d.child3_grade, d.child3_tuition,
+               COALESCE(m.nname, '') AS tbmain_nname,
+               COALESCE(m.nposit, '') AS tbmain_nposit,
+               COALESCE(p.hosp1, '') AS person_hosp1,
+               COALESCE(p.tam1, '') AS person_tam1,
+               COALESCE(p.amp1, '') AS person_amp1
+        FROM personnel_data70 d
+        LEFT JOIN tbmain m ON REPLACE(TRIM(d.cid), '-', '') COLLATE utf8_general_ci = REPLACE(TRIM(m.idno), '-', '') COLLATE utf8_general_ci
+        LEFT JOIN person p ON REPLACE(TRIM(d.cid), '-', '') COLLATE utf8_general_ci = REPLACE(TRIM(p.idno), '-', '') COLLATE utf8_general_ci
+        ORDER BY CASE WHEN d.sml_seq > 0 THEN d.sml_seq ELSE 999999 END ASC,
+                 TRIM(COALESCE(NULLIF(TRIM(d.fullname), ''), m.nname, '')) ASC,
+                 d.cid ASC;
+      `);
+
+      const rows = (qRows.rows || []).map((r) => ({
+        ...r,
+        cid: cleanCid13(r.cid),
+        sml_seq: Number(r.sml_seq || 0),
+        first_appoint_date: formatThaiDateISO(r.first_appoint_date || ''),
+        transfer_date: formatThaiDateISO(r.transfer_date || ''),
+        salary: Number(r.salary || 0),
+        allowance: Number(r.allowance || 0),
+        position_allowance: Number(r.position_allowance || 0),
+        pts_allowance: Number(r.pts_allowance || 0),
+        psr_allowance: Number(r.psr_allowance || 0),
+        house_rent: Number(r.house_rent || 0),
+        child_tuition: Number(r.child_tuition || 0),
+        gpf_amount: Number(r.gpf_amount || 0),
+        ch11_allowance: Number(r.ch11_allowance || 0),
+        child1_tuition: Number(r.child1_tuition || 0),
+        child2_tuition: Number(r.child2_tuition || 0),
+        child3_tuition: Number(r.child3_tuition || 0)
+      }));
+
+      const todayIso = new Date(Date.now() + (7 * 60 * 60 * 1000)).toISOString().slice(0, 10);
+      const filename = `คำนวณเงินเดือน_รพสต_ข้อมูลจริง_${todayIso}.xlsx`;
+
+      const actorDisplayName = auth.status?.fullname || await resolvePersonNameByCid(db, auth.adminCid, auth.adminCid);
+      await writeAuditLog(db, {
+        actorCid: auth.adminCid,
+        actorName: actorDisplayName,
+        actorRole: auth.status?.role || 'admin',
+        actionType: 'BACKUP_DATABASE',
+        targetCid: 'BATCH',
+        targetName: filename,
+        changedFields: `ส่งออกแบบฟอร์มคำของบประมาณ ชีต คำนวณเงินเดือน(รพ.สต.) 55 คอลัมน์ (A-BC) | ไฟล์: ${filename} | จำนวนบุคลากรทั้งหมด: ${rows.length} คน`,
+        ipAddress: clientIp
+      });
+
+      db.close();
+      return new Response(JSON.stringify({
+        success: true,
+        filename,
+        total_rows: rows.length,
+        rows
+      }), { headers: corsHeaders });
+    }
+
     db.close();
     return new Response(JSON.stringify({ success: false, message: 'Unknown action: ' + action }), { headers: corsHeaders });
   } catch (err) {
