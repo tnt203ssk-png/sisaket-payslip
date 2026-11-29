@@ -3843,7 +3843,7 @@ export async function onRequest(context) {
       }));
 
       const todayIso = new Date(Date.now() + (7 * 60 * 60 * 1000)).toISOString().slice(0, 10);
-      const filename = `คำนวณเงินเดือน_รพสต_ข้อมูลจริง_${todayIso}.xlsx`;
+      const filename = `755VKรพสต_ข้อมูล_${todayIso}.xlsx`;
 
       const actorDisplayName = auth.status?.fullname || await resolvePersonNameByCid(db, auth.adminCid, auth.adminCid);
       await writeAuditLog(db, {

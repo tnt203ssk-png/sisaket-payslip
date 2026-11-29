@@ -3713,6 +3713,18 @@ function roundBudget2(num) {
   return Math.round((Number(num || 0) + Number.EPSILON) * 100) / 100;
 }
 
+// แปลงวันที่ พ.ศ. YYYY-MM-DD เป็นรูปแบบ D/M/YYYY (พ.ศ.) เช่น "2565-10-02" -> "2/10/2565"
+function formatBudgetThaiDateSlash(rawVal) {
+  const iso = formatThaiDateISO(rawVal || '');
+  if (!iso) return '';
+  const m = iso.match(/^(\d{4})-(\d{2})-(\d{2})$/);
+  if (!m) return iso;
+  const yr = Number(m[1]);
+  const mo = Number(m[2]);
+  const dy = Number(m[3]);
+  return `${dy}/${mo}/${yr}`;
+}
+
 function buildBudgetSalaryWorkbook(rows, xlsxLib) {
   const X = xlsxLib || (typeof XLSX !== 'undefined' ? XLSX : null);
   if (!X) throw new Error('ไม่พบไลบรารี SheetJS (XLSX)');
@@ -3851,7 +3863,7 @@ function buildBudgetSalaryWorkbook(rows, xlsxLib) {
     const posNoClean = String(rec.position_no || '').replace(/-/g, '').replace(/\s+/g, '').trim();
     const statusLabel = fullname ? 'อัตราคนครอง' : '';
     const posInfo = parseBudgetPositionAndLevel(rec.current_position, rec.current_level, rec.tbmain_nposit);
-    const appointDate = formatThaiDateISO(rec.first_appoint_date || rec.transfer_date || '');
+    const appointDate = formatBudgetThaiDateSlash(rec.first_appoint_date || rec.transfer_date || '');
 
     const salary = Number(rec.salary || 0) || 0;
     const step3 = roundBudget2(salary * 0.03);
@@ -4076,8 +4088,8 @@ async function exportBudgetSalaryExcel() {
     }
 
     const { workbook, summary } = buildBudgetSalaryWorkbook(rows, XLSX);
-    const todayIso = new Date().toISOString().slice(0, 10);
-    const filename = res.filename || `คำนวณเงินเดือน_รพสต_ข้อมูลจริง_${todayIso}.xlsx`;
+    const todayIso = new Date(Date.now() + (7 * 60 * 60 * 1000)).toISOString().slice(0, 10);
+    const filename = res.filename || `755VKรพสต_ข้อมูล_${todayIso}.xlsx`;
     XLSX.writeFile(workbook, filename);
 
     alert(
