@@ -728,9 +728,96 @@ async function getAdminStatus(db, rawCid) {
   return { isAdmin: false, isSuperAdmin: false, role: 'user', cid };
 }
 
+// ============================================================================
+// Bearer Token (HMAC-SHA256 via Web Crypto) สำหรับยืนยันตัวตนผู้ใช้งานใน API
+// ============================================================================
+function getAuthTokenSecret(env) {
+  return String(env?.AUTH_SECRET || env?.DB_PASS || 'sisaket-payslip-pao-secret-2569');
+}
+
+function toBase64Url(str) {
+  const bytes = new TextEncoder().encode(str);
+  let bin = '';
+  for (let i = 0; i < bytes.length; i++) bin += String.fromCharCode(bytes[i]);
+  return btoa(bin).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/g, '');
+}
+
+function fromBase64Url(b64u) {
+  const padLen = (4 - (b64u.length % 4)) % 4;
+  const b64 = b64u.replace(/-/g, '+').replace(/_/g, '/') + '='.repeat(padLen);
+  const bin = atob(b64);
+  const bytes = new Uint8Array(bin.length);
+  for (let i = 0; i < bin.length; i++) bytes[i] = bin.charCodeAt(i);
+  return new TextDecoder().decode(bytes);
+}
+
+async function signHmacSha256(dataStr, secret) {
+  const enc = new TextEncoder();
+  const key = await crypto.subtle.importKey(
+    'raw',
+    enc.encode(secret),
+    { name: 'HMAC', hash: 'SHA-256' },
+    false,
+    ['sign']
+  );
+  const sigBuf = await crypto.subtle.sign('HMAC', key, enc.encode(dataStr));
+  const bytes = new Uint8Array(sigBuf);
+  let bin = '';
+  for (let i = 0; i < bytes.length; i++) bin += String.fromCharCode(bytes[i]);
+  return btoa(bin).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/g, '');
+}
+
+async function createAuthToken(cid, role, env) {
+  const clean = cleanCid13(cid);
+  const payload = {
+    cid: clean,
+    role: role || 'user',
+    iat: Math.floor(Date.now() / 1000),
+    exp: Math.floor(Date.now() / 1000) + (7 * 24 * 60 * 60) // อายุ 7 วัน
+  };
+  const bodyB64 = toBase64Url(JSON.stringify(payload));
+  const sig = await signHmacSha256(bodyB64, getAuthTokenSecret(env));
+  return `${bodyB64}.${sig}`;
+}
+
+async function verifyAuthToken(token, env) {
+  try {
+    const raw = String(token || '').trim();
+    const parts = raw.split('.');
+    if (parts.length !== 2) return null;
+    const [bodyB64, sig] = parts;
+    if (!bodyB64 || !sig) return null;
+    const expectedSig = await signHmacSha256(bodyB64, getAuthTokenSecret(env));
+    if (sig !== expectedSig) return null;
+    const payload = JSON.parse(fromBase64Url(bodyB64));
+    const nowSec = Math.floor(Date.now() / 1000);
+    if (payload.exp && nowSec > Number(payload.exp)) return null;
+    const cid = cleanCid13(payload.cid || '');
+    if (cid.length !== 13) return null;
+    return { cid, role: String(payload.role || 'user') };
+  } catch {
+    return null;
+  }
+}
+
+async function verifyBearerFromRequest(request, env) {
+  try {
+    const authHeader = request?.headers?.get('authorization') || request?.headers?.get('Authorization') || '';
+    const m = String(authHeader).match(/^Bearer\s+(.+)$/i);
+    if (!m || !m[1]) return null;
+    return await verifyAuthToken(m[1].trim(), env);
+  } catch {
+    return null;
+  }
+}
+
 function extractActorCid(body, url) {
+  const tokenCid = cleanCid13(body._token_cid || '');
   const reqCid = cleanCid13(body.requester_cid || url.searchParams.get('requester_cid') || '');
   const admCid = cleanCid13(body.admin_cid || url.searchParams.get('admin_cid') || '');
+  if (tokenCid) {
+    return tokenCid;
+  }
   if (reqCid && admCid && reqCid !== admCid) {
     return '';
   }
@@ -1439,7 +1526,7 @@ export async function onRequest(context) {
   const corsHeaders = {
     'Access-Control-Allow-Origin': '*',
     'Access-Control-Allow-Methods': 'GET, POST, PUT, DELETE, OPTIONS',
-    'Access-Control-Allow-Headers': 'Content-Type',
+    'Access-Control-Allow-Headers': 'Content-Type, Authorization',
     'Content-Type': 'application/json; charset=utf-8'
   };
 
@@ -1450,6 +1537,7 @@ export async function onRequest(context) {
 
   const url = new URL(context.request.url);
   const clientIp = extractClientIp(context.request);
+  const bearerAuth = await verifyBearerFromRequest(context.request, context.env);
   let body = {};
   if (reqMethod === 'POST' || reqMethod === 'PUT' || reqMethod === 'DELETE') {
     try {
@@ -1461,6 +1549,10 @@ export async function onRequest(context) {
         for (const [k, v] of fd.entries()) body[k] = v;
       }
     } catch {}
+  }
+  if (bearerAuth && bearerAuth.cid) {
+    body._token_cid = bearerAuth.cid;
+    body._token_role = bearerAuth.role;
   }
 
   const action = body.action || url.searchParams.get('action') || 'stats';
@@ -1562,9 +1654,13 @@ export async function onRequest(context) {
       delete member.person_phone;
       const adminStatus = await getAdminStatus(db, member.idno);
       member.cid = cleanCid13(member.idno);
+      member.idno = member.cid || String(member.idno || '').trim();
       member.is_super_admin = Boolean(member.cid === SUPER_ADMIN_CID);
       member.is_admin = Boolean(member.is_super_admin || adminStatus.isAdmin);
       member.admin_role = member.is_super_admin ? 'super_admin' : (member.is_admin ? 'admin' : 'user');
+      member.role = member.admin_role;
+      const authToken = await createAuthToken(member.cid, member.role, context.env);
+      member.token = authToken;
 
       // Fetch all salary months for this member from tbdetail
       const qMonths = await db.query(`
@@ -1579,6 +1675,8 @@ export async function onRequest(context) {
       db.close();
       return new Response(JSON.stringify({
         success: true,
+        token: authToken,
+        role: member.role,
         member,
         months: qMonths.rows
       }), { headers: corsHeaders });

@@ -4,19 +4,83 @@
 // ============================================================================
 
 const API_ENDPOINT = '/api/slip';
+const SUPER_ADMIN_CID = '3330100466968';
+const AUTH_STORAGE_KEY = 'SISAKET_SLIP_AUTH';
 let currentMember = null;
 let currentMonths = [];
 let dataTableInstance = null;
+let currentAuthToken = '';
 
-// Helper เรียก API พร้อมระบบลองใหม่อัตโนมัติ (Auto-Retry) กรณีเซิร์ฟเวอร์ 183.88.214.9 ตอบสนองช้าชั่วขณะ
+function saveAuthStateToStorage(memberObj, token) {
+  try {
+    if (!memberObj) return;
+    const cid = String(memberObj.cid || memberObj.idno || '').replace(/[^0-9]/g, '').trim();
+    const role = getUserRole(memberObj);
+    const payload = {
+      cid,
+      idno: cid || String(memberObj.idno || '').trim(),
+      role,
+      admin_role: role,
+      is_super_admin: role === 'super_admin',
+      is_admin: role === 'super_admin' || role === 'admin',
+      token: String(token || memberObj.token || currentAuthToken || '').trim(),
+      nname: memberObj.nname || ''
+    };
+    if (typeof localStorage !== 'undefined') {
+      localStorage.setItem(AUTH_STORAGE_KEY, JSON.stringify(payload));
+    }
+  } catch {}
+}
+
+function loadAuthStateFromStorage() {
+  try {
+    if (typeof localStorage === 'undefined') return null;
+    const raw = localStorage.getItem(AUTH_STORAGE_KEY);
+    if (!raw) return null;
+    const parsed = JSON.parse(raw);
+    return parsed && typeof parsed === 'object' ? parsed : null;
+  } catch {
+    return null;
+  }
+}
+
+function clearAuthStateStorage() {
+  currentAuthToken = '';
+  try {
+    if (typeof localStorage !== 'undefined') {
+      localStorage.removeItem(AUTH_STORAGE_KEY);
+    }
+  } catch {}
+}
+
+function getActiveAuthToken() {
+  if (currentAuthToken) return currentAuthToken;
+  if (currentMember && currentMember.token) return String(currentMember.token).trim();
+  if (window.currentUser && window.currentUser.token) return String(window.currentUser.token).trim();
+  const stored = loadAuthStateFromStorage();
+  return stored && stored.token ? String(stored.token).trim() : '';
+}
+
+// Helper เรียก API พร้อมแนบ Authorization Bearer Token + requester_cid และ Auto-Retry อัตโนมัติ
 async function apiPost(payload, maxRetries = 3) {
   let lastData = null;
+  const reqPayload = (payload && typeof payload === 'object') ? { ...payload } : {};
+  const activeCid = getCurrentUserCid();
+  if (activeCid && activeCid.length === 13 && reqPayload.action !== 'login' && reqPayload.action !== 'stats') {
+    if (!reqPayload.requester_cid) reqPayload.requester_cid = activeCid;
+  }
+  const token = getActiveAuthToken();
+  const headers = { 'Content-Type': 'application/json' };
+  if (token) {
+    headers['Authorization'] = `Bearer ${token}`;
+  }
+
   for (let i = 0; i < maxRetries; i++) {
     try {
       const res = await fetch(API_ENDPOINT, {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify(payload)
+        headers,
+        body: JSON.stringify(reqPayload)
       });
       const data = await res.json();
       if (!data.success && data.message && data.message.includes('ECONNREFUSED') && i < maxRetries - 1) {
@@ -87,11 +151,21 @@ async function handleLogin(e) {
     }
 
     currentMember = data.member;
+    currentAuthToken = String(data.token || (currentMember && currentMember.token) || '').trim();
     if (currentMember) {
-      currentMember.cid = String(currentMember.cid || currentMember.idno || '').replace(/[^0-9]/g, '').trim();
+      const cleanCid = String(currentMember.cid || currentMember.idno || '').replace(/[^0-9]/g, '').trim();
+      currentMember.cid = cleanCid;
+      currentMember.idno = cleanCid || String(currentMember.idno || '').trim();
+      const resolvedRole = getUserRole(currentMember);
+      currentMember.role = resolvedRole;
+      currentMember.admin_role = resolvedRole;
+      currentMember.is_super_admin = resolvedRole === 'super_admin';
+      currentMember.is_admin = resolvedRole === 'super_admin' || resolvedRole === 'admin';
+      currentMember.token = currentAuthToken;
     }
     window.currentUser = currentMember;
     currentMonths = data.months || [];
+    saveAuthStateToStorage(currentMember, currentAuthToken);
     sessionStorage.setItem('SISAKET_SLIP_USER', JSON.stringify({ idno, password }));
 
     populateMemberHeader();
@@ -106,27 +180,46 @@ async function handleLogin(e) {
   }
 }
 
-const SUPER_ADMIN_CID = '3330100466968';
+function getCurrentUserObject() {
+  return currentMember || window.currentUser || loadAuthStateFromStorage() || null;
+}
 
 function getCurrentUserCid() {
-  const user = currentMember || window.currentUser || null;
+  const user = getCurrentUserObject();
   if (!user) return '';
   return String(user.cid || user.idno || '').replace(/[^0-9]/g, '').trim();
 }
 
+// ฟังก์ชันกลางตรวจสอบระดับสิทธิ์ (Unified Role Helper)
+function getUserRole(user) {
+  const targetUser = user || getCurrentUserObject();
+  if (!targetUser) return 'user';
+  const cid = String(targetUser.cid || targetUser.idno || '').replace(/[^0-9]/g, '').trim();
+  if (cid === SUPER_ADMIN_CID) return 'super_admin';
+  const rawRole = String(targetUser.role || targetUser.admin_role || '').trim().toLowerCase();
+  if (rawRole === 'admin' || rawRole === 'super_admin' || targetUser.is_admin === true) {
+    return 'admin';
+  }
+  return 'user';
+}
+
+function checkAdminRole(user) {
+  const role = getUserRole(user);
+  return {
+    role,
+    cid: String((user || getCurrentUserObject() || {}).cid || (user || getCurrentUserObject() || {}).idno || '').replace(/[^0-9]/g, '').trim(),
+    isSuperAdmin: role === 'super_admin',
+    isAdmin: role === 'super_admin' || role === 'admin'
+  };
+}
+
 function isCurrentUserSuperAdmin() {
-  const user = currentMember || window.currentUser || null;
-  if (!user) return false;
-  const cid = getCurrentUserCid();
-  // นิยามระดับสิทธิ์: เฉพาะเลขประจำตัวประชาชน 3330100466968 เท่านั้นที่เป็น Super Admin
-  return cid === SUPER_ADMIN_CID;
+  return getUserRole() === 'super_admin';
 }
 
 function isCurrentUserAdmin() {
-  const user = currentMember || window.currentUser || null;
-  if (!user) return false;
-  const cid = getCurrentUserCid();
-  return Boolean(cid === SUPER_ADMIN_CID || user.is_admin === true || user.admin_role === 'admin' || user.admin_role === 'super_admin');
+  const role = getUserRole();
+  return role === 'super_admin' || role === 'admin';
 }
 
 function handleAdminMenuClick() {
@@ -620,6 +713,7 @@ function handleLogout() {
   currentMember = null;
   window.currentUser = null;
   currentMonths = [];
+  clearAuthStateStorage();
   sessionStorage.removeItem('SISAKET_SLIP_USER');
   document.getElementById('pswd').value = '';
   const admTop = document.getElementById('adminMenuTop');

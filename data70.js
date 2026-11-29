@@ -1282,37 +1282,53 @@ async function triggerD70DuplicateCheck(fieldType) {
   return d70CurrentDuplicateState;
 }
 
+let d70IsAdminEditMode = false;
+
 function getActiveActorCid() {
   if (typeof getCurrentUserCid === 'function') return getCurrentUserCid();
   if (typeof currentMember !== 'undefined' && currentMember) {
     return String(currentMember.cid || currentMember.idno || '').replace(/[^0-9]/g, '').trim();
   }
+  try {
+    const raw = typeof localStorage !== 'undefined' ? localStorage.getItem('SISAKET_SLIP_AUTH') : null;
+    if (raw) {
+      const parsed = JSON.parse(raw);
+      return String(parsed.cid || parsed.idno || '').replace(/[^0-9]/g, '').trim();
+    }
+  } catch {}
   return '';
+}
+
+function getActiveUserRole() {
+  if (typeof getUserRole === 'function') return getUserRole();
+  const cid = getActiveActorCid();
+  if (cid === '3330100466968') return 'super_admin';
+  if (typeof currentMember !== 'undefined' && currentMember && (currentMember.is_admin === true || currentMember.role === 'admin' || currentMember.admin_role === 'admin')) {
+    return 'admin';
+  }
+  return 'user';
 }
 
 function hasData70SuperAdminPermission() {
   if (typeof isCurrentUserSuperAdmin === 'function') return isCurrentUserSuperAdmin();
-  const cid = getActiveActorCid();
-  return cid === '3330100466968';
+  return getActiveUserRole() === 'super_admin';
 }
 
 function hasData70AdminPermission() {
   if (typeof isCurrentUserAdmin === 'function') return isCurrentUserAdmin();
-  const cid = getActiveActorCid();
-  return Boolean(
-    cid === '3330100466968' ||
-    (typeof currentMember !== 'undefined' && currentMember && (currentMember.is_admin === true || currentMember.admin_role === 'admin' || currentMember.admin_role === 'super_admin'))
-  );
+  const role = getActiveUserRole();
+  return role === 'super_admin' || role === 'admin';
 }
 
 // เปิดหน้าต่าง Modal บันทึกและแก้ไขข้อมูลส่วนบุคคล (data70)
-async function openData70Modal(targetCid, isNewFromAdmin) {
+async function openData70Modal(targetCid, isNewFromAdmin, forceAdminEditMode) {
   initData70UI();
   const modal = document.getElementById('data70Modal');
   if (!modal) return;
 
   const loggedInCid = getActiveActorCid();
-  const isAdmin = hasData70AdminPermission();
+  const actorRole = getActiveUserRole();
+  const isAdmin = actorRole === 'super_admin' || actorRole === 'admin';
   const requestedCid = String(targetCid || '').replace(/[^0-9]/g, '').trim();
 
   // หากเป็นผู้ใช้งานทั่วไป ห้ามเปิดแก้ไขข้อมูลของคนอื่น ให้เปิดได้เฉพาะเลข 13 หลักของตนเองและล็อกช่อง CID เสมอ
@@ -1322,9 +1338,12 @@ async function openData70Modal(targetCid, isNewFromAdmin) {
       return;
     }
     isNewFromAdmin = false;
+    forceAdminEditMode = false;
   }
 
   const cid = (isAdmin && requestedCid) ? requestedCid : loggedInCid;
+  const isAdminEdit = Boolean(isAdmin && (forceAdminEditMode === true || isNewFromAdmin === true || (requestedCid && requestedCid !== loggedInCid)));
+  d70IsAdminEditMode = isAdminEdit;
   d70OriginalCid = cid;
   d70IsNewRecord = Boolean(isAdmin && isNewFromAdmin && cid.length !== 13);
   const cidInput = document.getElementById('d70_cid');
@@ -1338,9 +1357,13 @@ async function openData70Modal(targetCid, isNewFromAdmin) {
     cidInput.style.background = isLocked ? '#e2e8f0' : '#ffffff';
     cidInput.style.color = isLocked ? '#475569' : '#0f172a';
     cidInput.style.cursor = isLocked ? 'not-allowed' : 'text';
-    cidInput.title = isLocked ? 'ล็อกเลขประจำตัวประชาชน 13 หลัก (ไม่สามารถแก้ไขเป็นของบุคคลอื่นได้)' : '';
+    cidInput.title = isLocked
+      ? (isAdminEdit ? 'โหมดผู้ดูแลระบบ: กำลังแก้ไขข้อมูลของเลขประจำตัวประชาชนนี้' : 'ล็อกเลขประจำตัวประชาชน 13 หลัก (ไม่สามารถแก้ไขเป็นของบุคคลอื่นได้)')
+      : '';
     if (lockHint) {
-      lockHint.textContent = isLocked ? '(🔒 ล็อกเฉพาะเลขของท่าน อ่านอย่างเดียว)' : '(กรอกเลข 13 หลัก - ห้ามซ้ำคนอื่น)';
+      lockHint.textContent = isLocked
+        ? (isAdminEdit ? '(🛡️ โหมดแอดมิน: แก้ไขข้อมูลบุคลากรนี้)' : '(🔒 ล็อกเฉพาะเลขของท่าน อ่านอย่างเดียว)')
+        : '(กรอกเลข 13 หลัก - ห้ามซ้ำคนอื่น)';
     }
   }
 
@@ -1348,12 +1371,14 @@ async function openData70Modal(targetCid, isNewFromAdmin) {
   if (searchHospInput) searchHospInput.value = '';
   renderHospitalSelectOptions('');
 
+  // บังคับ z-index ให้อยู่ชั้นบนสุดเหนือหน้าต่าง "จัดการฐานข้อมูลบุคลากร (adminData70Modal)" เสมอ
+  modal.style.zIndex = '10080';
   modal.style.display = 'flex';
   switchData70Tab(1);
 
   const badgeEl = document.getElementById('d70StatusBadge');
   if (badgeEl) {
-    badgeEl.textContent = '⏳ กำลังโหลดข้อมูล...';
+    badgeEl.textContent = isAdminEdit ? `⏳ [โหมดแอดมิน] กำลังโหลดข้อมูล ${cid}...` : '⏳ กำลังโหลดข้อมูล...';
     badgeEl.style.background = '#fef9c3';
     badgeEl.style.color = '#854d0e';
   }
@@ -1366,7 +1391,7 @@ async function openData70Modal(targetCid, isNewFromAdmin) {
     }
     resetData70FormFields('');
     if (badgeEl) {
-      badgeEl.textContent = '🆕 เพิ่มข้อมูลบุคลากรใหม่ (กรุณากรอกเลข 13 หลัก)';
+      badgeEl.textContent = '🆕 [โหมดแอดมิน] เพิ่มข้อมูลบุคลากรใหม่ (กรุณากรอกเลข 13 หลัก)';
       badgeEl.style.background = '#dbeafe';
       badgeEl.style.color = '#1e40af';
     }
@@ -1385,15 +1410,19 @@ async function openData70Modal(targetCid, isNewFromAdmin) {
       d70IsNewRecord = false;
       populateData70Form(res.record);
       if (badgeEl) {
-        badgeEl.textContent = `✅ โหลดข้อมูลจากตาราง personnel_data70 สำเร็จ (ลำดับที่ ${res.record.seq_no || '-'})`;
-        badgeEl.style.background = '#dcfce7';
-        badgeEl.style.color = '#166534';
+        badgeEl.textContent = isAdminEdit
+          ? `🛡️ โหมดแอดมินแก้ไข: ${res.record.fullname || cid} (ลำดับที่ ${res.record.seq_no || '-'})`
+          : `✅ โหลดข้อมูลจากตาราง personnel_data70 สำเร็จ (ลำดับที่ ${res.record.seq_no || '-'})`;
+        badgeEl.style.background = isAdminEdit ? '#dbeafe' : '#dcfce7';
+        badgeEl.style.color = isAdminEdit ? '#1e40af' : '#166534';
       }
     } else {
       d70OriginalCid = cid;
       d70IsNewRecord = true;
       // ยังไม่มีใน personnel_data70 -> ดึงจาก tbmain / person / tbdetail มาเติมให้อัตโนมัติ
-      const fbMem = (res && res.fallback_member) || (typeof currentMember !== 'undefined' ? currentMember : {}) || {};
+      // ห้าม fallback ไปใช้ข้อมูล currentMember ของแอดมินเอง หากกำลังเปิดเพิ่ม/แก้ไขข้อมูลของคนอื่น!
+      const isEditingSelf = cid === loggedInCid;
+      const fbMem = (res && res.fallback_member) || (isEditingSelf && typeof currentMember !== 'undefined' ? currentMember : {}) || {};
       const fbSlip = (res && res.fallback_slip) || {};
       const splitPos = splitPositionAndLevel(fbMem.nposit || '');
       const matchedHosp = findMatchingHospital(fbMem.hosp1, fbMem.tam1, fbMem.amp1);
@@ -1613,6 +1642,7 @@ function populateData70Form(r) {
 function closeData70Modal() {
   const modal = document.getElementById('data70Modal');
   if (modal) modal.style.display = 'none';
+  d70IsAdminEditMode = false;
 }
 
 function collectData70FormRecord() {
@@ -1623,9 +1653,10 @@ function collectData70FormRecord() {
   document.getElementById('d70_position_no').value = normPosNo;
 
   const isAdminUser = hasData70AdminPermission();
+  const allowOtherTarget = isAdminUser || d70IsAdminEditMode;
   const loggedInCid = getActiveActorCid();
   const rawFormCid = document.getElementById('d70_cid').value.replace(/[^0-9]/g, '').trim();
-  const safeCid = (!isAdminUser && loggedInCid.length === 13) ? loggedInCid : rawFormCid;
+  const safeCid = (!allowOtherTarget && loggedInCid.length === 13) ? loggedInCid : (rawFormCid || d70OriginalCid);
 
   const stdBirthDate = formatThaiDateISO(document.getElementById('d70_birth_date').value);
   const stdTransferDate = formatThaiDateISO(document.getElementById('d70_transfer_date').value);
@@ -1755,6 +1786,8 @@ async function saveData70Form(e) {
       action: 'save_data70',
       requester_cid: loggedInCid,
       admin_cid: loggedInCid,
+      target_cid: rec.cid,
+      is_admin_edit_mode: Boolean(isAdmin && d70IsAdminEditMode),
       record: rec
     });
     if (!res || !res.success) {
@@ -1890,17 +1923,18 @@ async function loadAdminData70List() {
 
     const isSuperAdmin = hasData70SuperAdminPermission();
     tbody.innerHTML = adminData70List.map((r, idx) => {
+      const cleanRowCid = String(r.cid || '').replace(/[^0-9]/g, '').trim();
       const incomeNum = Number(r.total_income || 0).toLocaleString('th-TH', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
       const salNum = Number(r.salary || 0).toLocaleString('th-TH', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
       const deleteBtnHtml = isSuperAdmin
-        ? `<button type="button" onclick="deleteAdminData70Row('${r.cid}', '${(r.fullname || '').replace(/'/g, '')}')" title="ลบข้อมูลบุคลากร (เฉพาะ Super Admin)" style="background:#fee2e2; color:#b91c1c; border:1px solid #fca5a5; padding:4px 7px; border-radius:4px; font-size:12px; cursor:pointer; font-weight:bold; margin-left:3px;">🗑️</button>`
+        ? `<button type="button" onclick="deleteAdminData70Row('${cleanRowCid}', '${(r.fullname || '').replace(/['"\\]/g, '')}')" title="ลบข้อมูลบุคลากร (เฉพาะ Super Admin)" style="background:#fee2e2; color:#b91c1c; border:1px solid #fca5a5; padding:4px 7px; border-radius:4px; font-size:12px; cursor:pointer; font-weight:bold; margin-left:3px;">🗑️</button>`
         : '';
       return `
         <tr style="border-bottom:1px solid #e2e8f0;">
           <td align="center">${r.seq_no || (idx + 1)}</td>
           <td align="center">${r.sml_seq || '-'} (${r.sml_size || '-'})</td>
           <td align="left">${r.hname || '-'}</td>
-          <td align="center" style="font-family:Consolas, monospace; font-weight:bold; color:#1e3a8a;">${r.cid}</td>
+          <td align="center" style="font-family:Consolas, monospace; font-weight:bold; color:#1e3a8a;">${cleanRowCid || r.cid}</td>
           <td align="left"><b>${r.fullname || '-'}</b></td>
           <td align="left">${r.current_position || '-'}${r.current_level && r.current_level !== 'ไม่มี' ? ' ' + r.current_level : ''}</td>
           <td align="center"><span style="background:#eff6ff; color:#1e40af; padding:2px 6px; border-radius:4px; font-weight:bold; font-size:11.5px;">${r.work_group || '-'}</span></td>
@@ -1908,7 +1942,7 @@ async function loadAdminData70List() {
           <td align="right">${salNum}</td>
           <td align="right" style="color:#15803d; font-weight:bold;">${incomeNum}</td>
           <td align="center" style="white-space:nowrap;">
-            <button type="button" onclick="openData70Modal('${r.cid}', false)" style="background:#2563eb; color:#fff; border:none; padding:4px 8px; border-radius:4px; font-size:12px; cursor:pointer; font-weight:bold;">✏️ แก้ไข</button>${deleteBtnHtml}
+            <button type="button" onclick="openData70Modal('${cleanRowCid}', false, true)" style="background:#2563eb; color:#fff; border:none; padding:4px 8px; border-radius:4px; font-size:12px; cursor:pointer; font-weight:bold;">✏️ แก้ไข</button>${deleteBtnHtml}
           </td>
         </tr>
       `;
@@ -1930,7 +1964,7 @@ function promptOpenData70ByCid() {
     alert('กรุณากรอกเลขประจำตัวประชาชนให้ครบ 13 หลัก');
     return;
   }
-  openData70Modal(cleanCid, true);
+  openData70Modal(cleanCid, true, true);
 }
 
 function syncAllData70ToTbmain() {
