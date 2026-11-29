@@ -1290,10 +1290,19 @@ function getActiveActorCid() {
   return '';
 }
 
+function hasData70SuperAdminPermission() {
+  if (typeof isCurrentUserSuperAdmin === 'function') return isCurrentUserSuperAdmin();
+  const cid = getActiveActorCid();
+  return cid === '3330100466968';
+}
+
 function hasData70AdminPermission() {
   if (typeof isCurrentUserAdmin === 'function') return isCurrentUserAdmin();
   const cid = getActiveActorCid();
-  return Boolean(cid === '3330100466968' || (typeof currentMember !== 'undefined' && currentMember && currentMember.is_admin === true));
+  return Boolean(
+    cid === '3330100466968' ||
+    (typeof currentMember !== 'undefined' && currentMember && (currentMember.is_admin === true || currentMember.admin_role === 'admin' || currentMember.admin_role === 'super_admin'))
+  );
 }
 
 // เปิดหน้าต่าง Modal บันทึกและแก้ไขข้อมูลส่วนบุคคล (data70)
@@ -1818,9 +1827,10 @@ async function openAdminData70Modal() {
   initData70UI();
   const modal = document.getElementById('adminData70Modal');
   if (!modal) return;
+  // ปุ่ม "🔐 จัดการสิทธิ์แอดมิน" แสดงเฉพาะ Super Admin (3330100466968) เท่านั้น
   const btnRoles = document.getElementById('btnOpenAdminRolesModal');
   if (btnRoles) {
-    btnRoles.style.display = hasData70AdminPermission() ? 'inline-block' : 'none';
+    btnRoles.style.display = hasData70SuperAdminPermission() ? 'inline-block' : 'none';
   }
   modal.style.display = 'flex';
   await loadAdminData70List();
@@ -1878,9 +1888,13 @@ async function loadAdminData70List() {
       return;
     }
 
+    const isSuperAdmin = hasData70SuperAdminPermission();
     tbody.innerHTML = adminData70List.map((r, idx) => {
       const incomeNum = Number(r.total_income || 0).toLocaleString('th-TH', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
       const salNum = Number(r.salary || 0).toLocaleString('th-TH', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+      const deleteBtnHtml = isSuperAdmin
+        ? `<button type="button" onclick="deleteAdminData70Row('${r.cid}', '${(r.fullname || '').replace(/'/g, '')}')" title="ลบข้อมูลบุคลากร (เฉพาะ Super Admin)" style="background:#fee2e2; color:#b91c1c; border:1px solid #fca5a5; padding:4px 7px; border-radius:4px; font-size:12px; cursor:pointer; font-weight:bold; margin-left:3px;">🗑️</button>`
+        : '';
       return `
         <tr style="border-bottom:1px solid #e2e8f0;">
           <td align="center">${r.seq_no || (idx + 1)}</td>
@@ -1894,8 +1908,7 @@ async function loadAdminData70List() {
           <td align="right">${salNum}</td>
           <td align="right" style="color:#15803d; font-weight:bold;">${incomeNum}</td>
           <td align="center" style="white-space:nowrap;">
-            <button type="button" onclick="openData70Modal('${r.cid}', false)" style="background:#2563eb; color:#fff; border:none; padding:4px 8px; border-radius:4px; font-size:12px; cursor:pointer; font-weight:bold;">✏️ แก้ไข</button>
-            <button type="button" onclick="deleteAdminData70Row('${r.cid}', '${(r.fullname || '').replace(/'/g, '')}')" style="background:#fee2e2; color:#b91c1c; border:1px solid #fca5a5; padding:4px 7px; border-radius:4px; font-size:12px; cursor:pointer; font-weight:bold; margin-left:3px;">🗑️</button>
+            <button type="button" onclick="openData70Modal('${r.cid}', false)" style="background:#2563eb; color:#fff; border:none; padding:4px 8px; border-radius:4px; font-size:12px; cursor:pointer; font-weight:bold;">✏️ แก้ไข</button>${deleteBtnHtml}
           </td>
         </tr>
       `;
@@ -1920,7 +1933,21 @@ function promptOpenData70ByCid() {
   openData70Modal(cleanCid, true);
 }
 
-async function syncAllData70ToTbmain() {
+function syncAllData70ToTbmain() {
+  if (!hasData70AdminPermission()) {
+    alert('⛔ ไม่มีสิทธิ์เข้าถึงเมนูนี้ เฉพาะผู้ดูแลระบบเท่านั้น');
+    return;
+  }
+  openPreActionBackupModal({
+    title: '⚠️ สำรองข้อมูลก่อนซิงก์ข้อมูลลงใบแจ้งเงินเดือน (tbmain)',
+    description: 'ระบบกำลังจะซิงก์ข้อมูลชื่อ-สกุล ตำแหน่ง เลขบัญชี เบอร์โทร และอีเมลจากตาราง <b>personnel_data70</b> ทับลงในตาราง <b>tbmain</b> และ <b>tbdetail</b> ทั้งระบบ แนะนำให้ดาวน์โหลดไฟล์สำรองข้อมูลเก็บไว้ก่อนดำเนินการ',
+    reasonLabel: 'สำรองข้อมูลก่อนซิงก์ข้อมูลลง tbmain',
+    proceedText: '🔄 ยืนยันซิงก์ข้อมูลลง tbmain',
+    onProceed: executeSyncAllData70ToTbmain
+  });
+}
+
+async function executeSyncAllData70ToTbmain() {
   if (!hasData70AdminPermission()) {
     alert('⛔ ไม่มีสิทธิ์เข้าถึงเมนูนี้ เฉพาะผู้ดูแลระบบเท่านั้น');
     return;
@@ -1949,8 +1976,8 @@ async function syncAllData70ToTbmain() {
 }
 
 async function deleteAdminData70Row(cid, fullname) {
-  if (!hasData70AdminPermission()) {
-    alert('⛔ ไม่มีสิทธิ์ลบข้อมูลบุคลากร เฉพาะผู้ดูแลระบบเท่านั้น');
+  if (!hasData70SuperAdminPermission()) {
+    alert('⛔ เฉพาะ Super Admin เท่านั้นที่มีสิทธิ์ลบข้อมูลบุคลากร');
     return;
   }
   if (!confirm(`ยืนยันการลบข้อมูล data70 ของ "${fullname || cid}" (เลข 13 หลัก: ${cid}) หรือไม่?`)) return;
@@ -2194,9 +2221,12 @@ function renderData70ImportPreviewTable(rows) {
   `;
 }
 
+let parsedImportFileName = '';
+
 function handleData70FileSelect(e) {
   const file = e.target.files && e.target.files[0];
   if (!file) return;
+  parsedImportFileName = file.name || '';
   if (typeof XLSX === 'undefined') {
     alert('ไม่พบไลบรารีอ่านไฟล์ Excel กรุณารีเฟรชหน้าเว็บ');
     return;
@@ -2443,7 +2473,26 @@ function handleData70FileSelect(e) {
   reader.readAsArrayBuffer(file);
 }
 
-async function confirmImportData70Batch() {
+function confirmImportData70Batch() {
+  if (!hasData70AdminPermission()) {
+    alert('⛔ ไม่มีสิทธิ์เข้าถึงเมนูนี้ เฉพาะผู้ดูแลระบบเท่านั้น');
+    return;
+  }
+  if (!parsedImportData70Rows || parsedImportData70Rows.length === 0) {
+    alert('กรุณาเลือกไฟล์ Excel หรือ CSV ตามรูปแบบ data70 ก่อน');
+    return;
+  }
+  const fileName = parsedImportFileName || 'Excel/CSV';
+  openPreActionBackupModal({
+    title: '⚠️ สำรองข้อมูลก่อนนำเข้าไฟล์ลงฐานข้อมูล (personnel_data70)',
+    description: `กำลังจะนำเข้า/อัปเดตข้อมูลบุคลากรจากไฟล์ <b>"${escAdminHtml(fileName)}"</b> จำนวน <b>${parsedImportData70Rows.length.toLocaleString('th-TH')}</b> รายการลงตาราง <b>personnel_data70</b> และซิงก์ลง <b>tbmain</b> แนะนำให้ดาวน์โหลดไฟล์สำรองข้อมูลก่อนเริ่มนำเข้า`,
+    reasonLabel: `สำรองข้อมูลก่อนนำเข้าไฟล์ ${fileName} (${parsedImportData70Rows.length} รายการ)`,
+    proceedText: `🚀 ยืนยันนำเข้า ${parsedImportData70Rows.length} รายการ`,
+    onProceed: executeImportData70Batch
+  });
+}
+
+async function executeImportData70Batch() {
   if (!hasData70AdminPermission()) {
     alert('⛔ ไม่มีสิทธิ์เข้าถึงเมนูนี้ เฉพาะผู้ดูแลระบบเท่านั้น');
     return;
@@ -2462,15 +2511,26 @@ async function confirmImportData70Batch() {
   try {
     let totalImported = 0;
     let totalSynced = 0;
+    let totalSkipped = 0;
     const chunkSize = 50;
+    const totalChunks = Math.max(1, Math.ceil(parsedImportData70Rows.length / chunkSize));
     const actorCid = getActiveActorCid();
+    const fileInput = document.getElementById('admD70ImportFile');
+    const fileName = parsedImportFileName || (fileInput && fileInput.files && fileInput.files[0] ? fileInput.files[0].name : 'Excel/CSV');
 
     for (let i = 0; i < parsedImportData70Rows.length; i += chunkSize) {
+      const chunkIndex = Math.floor(i / chunkSize) + 1;
       const chunk = parsedImportData70Rows.slice(i, i + chunkSize);
       const res = await apiPost({
         action: 'import_data70_batch',
         requester_cid: actorCid,
         admin_cid: actorCid,
+        file_name: fileName,
+        chunk_index: chunkIndex,
+        total_chunks: totalChunks,
+        total_imported_so_far: totalImported,
+        total_synced_so_far: totalSynced,
+        total_skipped_so_far: totalSkipped,
         items: chunk
       });
       if (!res || !res.success) {
@@ -2478,6 +2538,7 @@ async function confirmImportData70Batch() {
       }
       totalImported += Number(res.imported_count || 0);
       totalSynced += Number(res.synced_main_count || 0);
+      totalSkipped += Array.isArray(res.skipped_duplicates) ? res.skipped_duplicates.length : 0;
     }
 
     alert(`✅ นำเข้าข้อมูลบุคลากร (data70) ลงฐานข้อมูลสำเร็จ!\n\n• นำเข้า/อัปเดตข้อมูลบุคลากร: ${totalImported} คน\n• ซิงก์เบอร์โทรศัพท์และอีเมลลงตาราง tbmain: ${totalSynced} คน`);
@@ -2497,7 +2558,7 @@ async function confirmImportData70Batch() {
 
 // ============================================================================
 // ส่วนที่ 4: หน้าต่างจัดการสิทธิ์แอดมิน (🔐 จัดการสิทธิ์แอดมิน - admin_users)
-// เฉพาะ Super Admin (3330100466968) และผู้ที่ได้รับสิทธิ์ Admin
+// เฉพาะ Super Admin (3330100466968) เท่านั้น
 // ============================================================================
 let adminRoleLookupTimer = null;
 
@@ -2511,8 +2572,8 @@ function escAdminHtml(str) {
 }
 
 async function openAdminRolesModal() {
-  if (!hasData70AdminPermission()) {
-    alert('⛔ ไม่มีสิทธิ์เข้าถึงเมนูนี้ เฉพาะผู้ดูแลระบบเท่านั้น');
+  if (!hasData70SuperAdminPermission()) {
+    alert('⛔ เฉพาะ Super Admin (3330100466968) เท่านั้นที่มีสิทธิ์จัดการสิทธิ์ผู้ดูแลระบบ');
     return;
   }
   const modal = document.getElementById('adminRolesModal');
@@ -2557,8 +2618,8 @@ function onAdminRoleCidInput(e) {
 }
 
 async function lookupMemberForAdminRole() {
-  if (!hasData70AdminPermission()) {
-    alert('⛔ ไม่มีสิทธิ์เข้าถึงเมนูนี้ เฉพาะผู้ดูแลระบบเท่านั้น');
+  if (!hasData70SuperAdminPermission()) {
+    alert('⛔ เฉพาะ Super Admin (3330100466968) เท่านั้นที่มีสิทธิ์จัดการสิทธิ์ผู้ดูแลระบบ');
     return;
   }
   const cidInput = document.getElementById('adminRoleCidInput');
@@ -2580,9 +2641,11 @@ async function lookupMemberForAdminRole() {
   }
 
   try {
+    const actorCid = getActiveActorCid();
     const res = await apiPost({
       action: 'lookup_member_by_cid',
-      admin_cid: getActiveActorCid(),
+      requester_cid: actorCid,
+      admin_cid: actorCid,
       cid
     });
     if (!res || !res.success) {
@@ -2634,8 +2697,8 @@ async function lookupMemberForAdminRole() {
 }
 
 async function loadAdminRolesList() {
-  if (!hasData70AdminPermission()) {
-    alert('⛔ ไม่มีสิทธิ์เข้าถึงเมนูนี้ เฉพาะผู้ดูแลระบบเท่านั้น');
+  if (!hasData70SuperAdminPermission()) {
+    alert('⛔ เฉพาะ Super Admin (3330100466968) เท่านั้นที่มีสิทธิ์จัดการสิทธิ์ผู้ดูแลระบบ');
     closeAdminRolesModal();
     return;
   }
@@ -2646,9 +2709,11 @@ async function loadAdminRolesList() {
   }
 
   try {
+    const actorCid = getActiveActorCid();
     const res = await apiPost({
       action: 'list_admin_users',
-      admin_cid: getActiveActorCid()
+      requester_cid: actorCid,
+      admin_cid: actorCid
     });
     if (!res || !res.success) {
       if (tbody) {
@@ -2667,7 +2732,7 @@ async function loadAdminRolesList() {
     }
 
     tbody.innerHTML = rows.map((r, idx) => {
-      const isRoot = Boolean(r.is_root || r.cid === '3330100466968' || r.role === 'super_admin');
+      const isRoot = Boolean(r.cid === '3330100466968');
       const roleBadge = isRoot
         ? '<span style="background:#fef3c7; color:#92400e; border:1px solid #f59e0b; padding:3px 8px; border-radius:12px; font-weight:bold; font-size:11.5px; white-space:nowrap;">👑 Super Admin หลัก</span>'
         : '<span style="background:#dcfce7; color:#166534; border:1px solid #86efac; padding:3px 8px; border-radius:12px; font-weight:bold; font-size:11.5px; white-space:nowrap;">🛡️ Admin</span>';
@@ -2702,8 +2767,8 @@ async function loadAdminRolesList() {
 }
 
 async function addAdminRoleUser() {
-  if (!hasData70AdminPermission()) {
-    alert('⛔ ไม่มีสิทธิ์เข้าถึงเมนูนี้ เฉพาะผู้ดูแลระบบเท่านั้น');
+  if (!hasData70SuperAdminPermission()) {
+    alert('⛔ เฉพาะ Super Admin (3330100466968) เท่านั้นที่มีสิทธิ์เพิ่มสิทธิ์ผู้ดูแลระบบ');
     return;
   }
   const cidInput = document.getElementById('adminRoleCidInput');
@@ -2730,9 +2795,11 @@ async function addAdminRoleUser() {
   }
 
   try {
+    const actorCid = getActiveActorCid();
     const res = await apiPost({
       action: 'add_admin_user',
-      admin_cid: getActiveActorCid(),
+      requester_cid: actorCid,
+      admin_cid: actorCid,
       cid,
       fullname
     });
@@ -2760,8 +2827,8 @@ async function addAdminRoleUser() {
 }
 
 async function removeAdminRoleUser(cid, fullname) {
-  if (!hasData70AdminPermission()) {
-    alert('⛔ ไม่มีสิทธิ์เข้าถึงเมนูนี้ เฉพาะผู้ดูแลระบบเท่านั้น');
+  if (!hasData70SuperAdminPermission()) {
+    alert('⛔ เฉพาะ Super Admin (3330100466968) เท่านั้นที่มีสิทธิ์ถอดถอนสิทธิ์ผู้ดูแลระบบ');
     return;
   }
   const cleanCid = String(cid || '').replace(/[^0-9]/g, '').trim();
@@ -2774,9 +2841,11 @@ async function removeAdminRoleUser(cid, fullname) {
   }
 
   try {
+    const actorCid = getActiveActorCid();
     const res = await apiPost({
       action: 'remove_admin_user',
-      admin_cid: getActiveActorCid(),
+      requester_cid: actorCid,
+      admin_cid: actorCid,
       cid: cleanCid
     });
     if (!res || !res.success) {
@@ -2787,5 +2856,718 @@ async function removeAdminRoleUser(cid, fullname) {
     await loadAdminRolesList();
   } catch (err) {
     alert('เกิดข้อผิดพลาดในการลบสิทธิ์แอดมิน: ' + err.message);
+  }
+}
+
+// ============================================================================
+// ส่วนที่ 5: หน้าต่างดูประวัติการใช้งานแอดมิน (📜 Admin Audit Log - Append-Only)
+// อ่านได้อย่างเดียวสำหรับ Super Admin (3330100466968) และ Admin — ไม่มีปุ่มลบ/แก้ไข
+// ============================================================================
+let auditLogRowsCache = [];
+let auditLogCurrentPage = 1;
+let auditLogTotalPages = 1;
+let auditLogTotalRecords = 0;
+let auditLogSearchTimer = null;
+
+const AUDIT_ACTION_META = {
+  EDIT_PERSONNEL: { label: '✏️ แก้ไขข้อมูล', bg: '#dbeafe', color: '#1d4ed8', border: '#93c5fd' },
+  ADD_PERSONNEL: { label: '➕ เพิ่มบุคลากร', bg: '#dcfce7', color: '#15803d', border: '#86efac' },
+  DELETE_PERSONNEL: { label: '🗑️ ลบข้อมูล', bg: '#fee2e2', color: '#b91c1c', border: '#fca5a5' },
+  IMPORT_EXCEL: { label: '📥 นำเข้า Excel', bg: '#f3e8ff', color: '#7e22ce', border: '#d8b4fe' },
+  SYNC_TBMAIN: { label: '🔄 ซิงก์ tbmain', bg: '#e0e7ff', color: '#3730a3', border: '#a5b4fc' },
+  GRANT_ADMIN: { label: '🔐 มอบสิทธิ์แอดมิน', bg: '#fef3c7', color: '#92400e', border: '#fcd34d' },
+  REVOKE_ADMIN: { label: '🚫 ถอดถอนสิทธิ์แอดมิน', bg: '#ffe4e6', color: '#be123c', border: '#fda4af' },
+  BACKUP_DATABASE: { label: '💾 สำรองข้อมูล', bg: '#e0f2fe', color: '#0369a1', border: '#7dd3fc' }
+};
+
+function renderAuditActionBadge(actionType) {
+  const key = String(actionType || '').trim();
+  const meta = AUDIT_ACTION_META[key] || { label: key || '-', bg: '#f1f5f9', color: '#334155', border: '#cbd5e1' };
+  return `<span style="display:inline-block; background:${meta.bg}; color:${meta.color}; border:1px solid ${meta.border}; padding:3px 8px; border-radius:12px; font-weight:bold; font-size:11.5px; white-space:nowrap;">${escAdminHtml(meta.label)}</span>`;
+}
+
+function renderAuditRoleBadge(actorRole, actorCid) {
+  const isSuper = actorCid === '3330100466968' || actorRole === 'super_admin';
+  if (isSuper) {
+    return '<span style="display:inline-block; background:#fef3c7; color:#92400e; border:1px solid #f59e0b; padding:1px 6px; border-radius:10px; font-weight:bold; font-size:10.5px;">👑 Super Admin</span>';
+  }
+  if (actorRole === 'admin') {
+    return '<span style="display:inline-block; background:#dcfce7; color:#166534; border:1px solid #86efac; padding:1px 6px; border-radius:10px; font-weight:bold; font-size:10.5px;">🛡️ Admin</span>';
+  }
+  return '<span style="display:inline-block; background:#f1f5f9; color:#475569; border:1px solid #cbd5e1; padding:1px 6px; border-radius:10px; font-weight:bold; font-size:10.5px;">👤 บุคลากร</span>';
+}
+
+function formatAuditTimeFallbackBE(dtStr) {
+  const s = String(dtStr || '').trim();
+  const m = s.match(/^(\d{4})-(\d{2})-(\d{2})[ T](\d{2}:\d{2}:\d{2})/);
+  if (!m) return s || '-';
+  return `${m[3]}/${m[2]}/${Number(m[1]) + 543} ${m[4]}`;
+}
+
+function renderAuditChangedFieldsHtml(rawText) {
+  const text = String(rawText || '').trim();
+  if (!text) return '<span style="color:#94a3b8;">-</span>';
+  const parts = text.split(/\s*\|\s*/).filter(Boolean);
+  return parts.map((p) => {
+    const arrowIdx = p.indexOf('->');
+    const colonIdx = p.indexOf(':');
+    if (colonIdx > 0 && arrowIdx > colonIdx) {
+      const fieldName = p.slice(0, colonIdx).trim();
+      const oldVal = p.slice(colonIdx + 1, arrowIdx).trim();
+      const newVal = p.slice(arrowIdx + 2).trim();
+      return `<div style="margin-bottom:3px; line-height:1.45;">
+        <b style="color:#0f172a;">${escAdminHtml(fieldName)}:</b>
+        <span style="background:#fef2f2; color:#991b1b; padding:1px 5px; border-radius:3px;">${escAdminHtml(oldVal || '-')}</span>
+        <span style="color:#64748b; font-weight:bold; margin:0 3px;">→</span>
+        <span style="background:#f0fdf4; color:#166534; padding:1px 5px; border-radius:3px; font-weight:bold;">${escAdminHtml(newVal || '-')}</span>
+      </div>`;
+    }
+    return `<div style="margin-bottom:2px; line-height:1.45; color:#334155;">• ${escAdminHtml(p)}</div>`;
+  }).join('');
+}
+
+async function openAuditLogModal() {
+  if (!hasData70AdminPermission()) {
+    alert('⛔ ไม่มีสิทธิ์เข้าถึงเมนูนี้ เฉพาะผู้ดูแลระบบเท่านั้น');
+    return;
+  }
+  const modal = document.getElementById('adminAuditLogModal');
+  if (!modal) return;
+  const searchEl = document.getElementById('auditLogSearchInput');
+  const filterEl = document.getElementById('auditLogActionFilter');
+  if (searchEl) searchEl.value = '';
+  if (filterEl) filterEl.value = '';
+  auditLogCurrentPage = 1;
+  modal.style.display = 'flex';
+  await loadAuditLogs(1);
+}
+
+function closeAuditLogModal() {
+  const modal = document.getElementById('adminAuditLogModal');
+  if (modal) modal.style.display = 'none';
+}
+
+function onAuditLogSearchInput() {
+  if (auditLogSearchTimer) clearTimeout(auditLogSearchTimer);
+  auditLogSearchTimer = setTimeout(() => {
+    loadAuditLogs(1);
+  }, 220);
+}
+
+function changeAuditLogPage(delta) {
+  const next = auditLogCurrentPage + Number(delta || 0);
+  if (next < 1 || next > auditLogTotalPages) return;
+  loadAuditLogs(next);
+}
+
+async function loadAuditLogs(page = 1) {
+  if (!hasData70AdminPermission()) {
+    alert('⛔ ไม่มีสิทธิ์เข้าถึงเมนูนี้ เฉพาะผู้ดูแลระบบเท่านั้น');
+    closeAuditLogModal();
+    return;
+  }
+  const tbody = document.getElementById('auditLogTableBody');
+  const sumEl = document.getElementById('auditLogSummaryText');
+  const pageInfoEl = document.getElementById('auditLogPaginationInfo');
+  const pageIndEl = document.getElementById('auditLogPageIndicator');
+  const btnPrev = document.getElementById('btnAuditLogPrev');
+  const btnNext = document.getElementById('btnAuditLogNext');
+
+  const search = document.getElementById('auditLogSearchInput') ? document.getElementById('auditLogSearchInput').value.trim() : '';
+  const actionType = document.getElementById('auditLogActionFilter') ? document.getElementById('auditLogActionFilter').value : '';
+  const pageSize = Number(document.getElementById('auditLogPageSize') ? document.getElementById('auditLogPageSize').value : 100) || 100;
+
+  if (tbody) {
+    tbody.innerHTML = '<tr><td colspan="5" align="center" style="padding:18px; color:#64748b;">⏳ กำลังโหลดบันทึกประวัติการใช้งาน...</td></tr>';
+  }
+
+  try {
+    const actorCid = getActiveActorCid();
+    const res = await apiPost({
+      action: 'list_audit_logs',
+      requester_cid: actorCid,
+      admin_cid: actorCid,
+      search,
+      action_type: actionType,
+      page,
+      page_size: pageSize
+    });
+
+    if (!res || !res.success) {
+      if (res && res.code === 'FORBIDDEN') {
+        alert(res.message || '⛔ ไม่มีสิทธิ์เข้าถึงประวัติการใช้งาน');
+        closeAuditLogModal();
+        return;
+      }
+      if (tbody) {
+        tbody.innerHTML = `<tr><td colspan="5" align="center" style="padding:16px; color:#dc2626;">${escAdminHtml((res && res.message) || 'โหลดประวัติการใช้งานไม่สำเร็จ')}</td></tr>`;
+      }
+      return;
+    }
+
+    auditLogRowsCache = res.rows || [];
+    auditLogCurrentPage = Number(res.page || 1);
+    auditLogTotalPages = Number(res.total_pages || 1);
+    auditLogTotalRecords = Number(res.total || 0);
+
+    if (sumEl) {
+      sumEl.innerHTML = `🔒 ระบบบันทึกประวัติแบบอ่านอย่างเดียว (Append-Only — ห้ามลบหรือแก้ไข) | พบประวัติทั้งหมด <b style="color:#1e40af;">${auditLogTotalRecords.toLocaleString('th-TH')}</b> รายการ`;
+    }
+    if (pageInfoEl) {
+      const startNum = auditLogTotalRecords === 0 ? 0 : ((auditLogCurrentPage - 1) * pageSize) + 1;
+      const endNum = Math.min(auditLogCurrentPage * pageSize, auditLogTotalRecords);
+      pageInfoEl.textContent = `แสดงรายการที่ ${startNum.toLocaleString('th-TH')}–${endNum.toLocaleString('th-TH')} จากทั้งหมด ${auditLogTotalRecords.toLocaleString('th-TH')} รายการ`;
+    }
+    if (pageIndEl) {
+      pageIndEl.textContent = `หน้า ${auditLogCurrentPage} / ${auditLogTotalPages}`;
+    }
+    if (btnPrev) btnPrev.disabled = auditLogCurrentPage <= 1;
+    if (btnNext) btnNext.disabled = auditLogCurrentPage >= auditLogTotalPages;
+
+    if (!tbody) return;
+    if (auditLogRowsCache.length === 0) {
+      tbody.innerHTML = '<tr><td colspan="5" align="center" style="padding:18px; color:#64748b;">ยังไม่มีบันทึกประวัติการใช้งานตามเงื่อนไขที่ค้นหา</td></tr>';
+      return;
+    }
+
+    tbody.innerHTML = auditLogRowsCache.map((r) => {
+      const timeStr = r.action_time_be || formatAuditTimeFallbackBE(r.action_time);
+      const roleBadge = renderAuditRoleBadge(r.actor_role, r.actor_cid);
+      const actionBadge = renderAuditActionBadge(r.action_type);
+      const targetSub = r.target_cid === 'BATCH'
+        ? '<span style="background:#f3e8ff; color:#6b21a8; padding:1px 6px; border-radius:4px; font-size:11px; font-weight:bold;">BATCH</span>'
+        : `<div style="font-family:Consolas, monospace; font-size:11.5px; color:#1e3a8a;">${escAdminHtml(r.target_cid || '-')}</div>`;
+      return `
+        <tr style="border-bottom:1px solid #e2e8f0; vertical-align:top;">
+          <td align="center" style="white-space:nowrap; font-family:Consolas, monospace; font-size:12px; color:#334155;">
+            ${escAdminHtml(timeStr)}
+          </td>
+          <td align="left">
+            <div style="font-weight:bold; color:#0f172a;">${escAdminHtml(r.actor_name || '-')}</div>
+            <div style="font-family:Consolas, monospace; font-size:11.5px; color:#475569; margin:2px 0;">${escAdminHtml(r.actor_cid || '-')}</div>
+            <div style="display:flex; gap:4px; align-items:center; flex-wrap:wrap;">
+              ${roleBadge}
+              ${r.ip_address ? `<span style="font-size:10.5px; color:#94a3b8;">IP: ${escAdminHtml(r.ip_address)}</span>` : ''}
+            </div>
+          </td>
+          <td align="center" style="vertical-align:middle;">
+            ${actionBadge}
+          </td>
+          <td align="left">
+            <div style="font-weight:bold; color:#0f172a;">${escAdminHtml(r.target_name || '-')}</div>
+            ${targetSub}
+          </td>
+          <td align="left" style="font-size:12px; word-break:break-word;">
+            ${renderAuditChangedFieldsHtml(r.changed_fields)}
+          </td>
+        </tr>
+      `;
+    }).join('');
+  } catch (err) {
+    if (tbody) {
+      tbody.innerHTML = `<tr><td colspan="5" align="center" style="padding:16px; color:#dc2626;">เกิดข้อผิดพลาด: ${escAdminHtml(err.message)}</td></tr>`;
+    }
+  }
+}
+
+async function exportAuditLogsExcel() {
+  if (!hasData70AdminPermission()) {
+    alert('⛔ ไม่มีสิทธิ์เข้าถึงเมนูนี้ เฉพาะผู้ดูแลระบบเท่านั้น');
+    return;
+  }
+  if (typeof XLSX === 'undefined') {
+    alert('ไม่พบไลบรารี SheetJS (XLSX) กรุณารีเฟรชหน้าเว็บแล้วลองใหม่');
+    return;
+  }
+  const btn = document.getElementById('btnExportAuditLogExcel');
+  if (btn) {
+    btn.disabled = true;
+    btn.textContent = '⏳ กำลังเตรียมไฟล์ Excel...';
+  }
+  try {
+    const actorCid = getActiveActorCid();
+    const search = document.getElementById('auditLogSearchInput') ? document.getElementById('auditLogSearchInput').value.trim() : '';
+    const actionType = document.getElementById('auditLogActionFilter') ? document.getElementById('auditLogActionFilter').value : '';
+    const res = await apiPost({
+      action: 'list_audit_logs',
+      requester_cid: actorCid,
+      admin_cid: actorCid,
+      search,
+      action_type: actionType,
+      export_all: true
+    });
+    if (!res || !res.success) {
+      alert((res && res.message) || 'ไม่สามารถดึงข้อมูลประวัติสำหรับส่งออกได้');
+      return;
+    }
+    const rows = res.rows || [];
+    if (rows.length === 0) {
+      alert('ไม่พบประวัติการใช้งานตามเงื่อนไขที่เลือกสำหรับส่งออก');
+      return;
+    }
+
+    const headers = [
+      'รหัสบันทึก (ID)',
+      'วัน-เวลา (พ.ศ.)',
+      'เลข 13 หลักผู้ทำรายการ',
+      'ชื่อ-สกุลผู้ทำรายการ',
+      'ระดับสิทธิ์ผู้ทำรายการ',
+      'ประเภทการกระทำ (Code)',
+      'ประเภทการกระทำ',
+      'เลข 13 หลักเป้าหมาย / BATCH',
+      'ผู้ถูกแก้ไข / เป้าหมาย',
+      'รายละเอียดการเปลี่ยนแปลง (ค่าเดิม -> ค่าใหม่)',
+      'IP Address'
+    ];
+
+    const aoa = [headers];
+    for (const r of rows) {
+      const meta = AUDIT_ACTION_META[r.action_type];
+      const roleTxt = (r.actor_cid === '3330100466968' || r.actor_role === 'super_admin')
+        ? 'Super Admin'
+        : (r.actor_role === 'admin' ? 'Admin' : 'บุคลากรทั่วไป');
+      aoa.push([
+        r.id || '',
+        r.action_time_be || formatAuditTimeFallbackBE(r.action_time),
+        String(r.actor_cid || ''),
+        r.actor_name || '',
+        roleTxt,
+        r.action_type || '',
+        meta ? meta.label : (r.action_type || ''),
+        String(r.target_cid || ''),
+        r.target_name || '',
+        r.changed_fields || '',
+        r.ip_address || ''
+      ]);
+    }
+
+    const ws = XLSX.utils.aoa_to_sheet(aoa);
+    // บังคับคอลัมน์เลข 13 หลัก (คอลัมน์ C และ H) ให้เป็น Text เพื่อไม่ให้ Excel แปลงเป็น E+12
+    for (let rIdx = 1; rIdx < aoa.length; rIdx++) {
+      [2, 7].forEach((cIdx) => {
+        const cellRef = XLSX.utils.encode_cell({ r: rIdx, c: cIdx });
+        if (ws[cellRef]) {
+          ws[cellRef].t = 's';
+          ws[cellRef].z = '@';
+        }
+      });
+    }
+    ws['!cols'] = [
+      { wch: 12 }, { wch: 22 }, { wch: 16 }, { wch: 24 }, { wch: 15 },
+      { wch: 18 }, { wch: 20 }, { wch: 18 }, { wch: 28 }, { wch: 65 }, { wch: 18 }
+    ];
+
+    const wb = XLSX.utils.book_new();
+    XLSX.utils.book_append_sheet(wb, ws, 'AdminAuditLog');
+    const today = new Date().toISOString().slice(0, 10).replace(/-/g, '');
+    XLSX.writeFile(wb, `admin_audit_log_${today}.xlsx`);
+  } catch (err) {
+    alert('เกิดข้อผิดพลาดในการส่งออก Excel: ' + err.message);
+  } finally {
+    if (btn) {
+      btn.disabled = false;
+      btn.textContent = '📊 ส่งออกประวัติเป็น Excel (.xlsx)';
+    }
+  }
+}
+
+// ============================================================================
+// ส่วนที่ 6: ระบบสำรองข้อมูลฐานข้อมูลทั้งระบบ (💾 Database Backup - SQL & Excel)
+// และระบบแจ้งเตือน/สำรองข้อมูลอัตโนมัติก่อนทำรายการเสี่ยง (Pre-Action Auto-Backup)
+// ============================================================================
+let preActionBackupState = {
+  onProceed: null,
+  reasonLabel: '',
+  alreadyBackedUp: false
+};
+
+function setBackupStatusMessage(type, htmlText) {
+  const el = document.getElementById('backupActionStatus');
+  if (!el) return;
+  el.style.display = 'block';
+  if (type === 'error') {
+    el.style.background = '#fef2f2';
+    el.style.border = '1px solid #fca5a5';
+    el.style.color = '#b91c1c';
+  } else if (type === 'loading') {
+    el.style.background = '#fef9c3';
+    el.style.border = '1px solid #fde047';
+    el.style.color = '#854d0e';
+  } else {
+    el.style.background = '#f0fdf4';
+    el.style.border = '1px solid #86efac';
+    el.style.color = '#166534';
+  }
+  el.innerHTML = htmlText;
+}
+
+async function openBackupModal() {
+  if (!hasData70AdminPermission()) {
+    alert('⛔ ไม่มีสิทธิ์เข้าถึงเมนูนี้ เฉพาะผู้ดูแลระบบเท่านั้น');
+    return;
+  }
+  const modal = document.getElementById('adminBackupModal');
+  if (!modal) return;
+  const statusEl = document.getElementById('backupActionStatus');
+  if (statusEl) {
+    statusEl.style.display = 'none';
+    statusEl.innerHTML = '';
+  }
+  modal.style.display = 'flex';
+  await loadBackupStatus();
+}
+
+function closeBackupModal() {
+  const modal = document.getElementById('adminBackupModal');
+  if (modal) modal.style.display = 'none';
+}
+
+async function loadBackupStatus() {
+  if (!hasData70AdminPermission()) {
+    closeBackupModal();
+    return;
+  }
+  const elD70 = document.getElementById('backupCountData70');
+  const elMain = document.getElementById('backupCountTbmain');
+  const elAdm = document.getElementById('backupCountAdmins');
+  const elLast = document.getElementById('backupLastInfoBox');
+  if (elLast) elLast.textContent = '⏳ กำลังตรวจสอบสถานะฐานข้อมูลล่าสุด...';
+
+  try {
+    const actorCid = getActiveActorCid();
+    const res = await apiPost({
+      action: 'get_backup_status',
+      requester_cid: actorCid,
+      admin_cid: actorCid
+    });
+    if (!res || !res.success) {
+      if (res && res.code === 'FORBIDDEN') {
+        alert(res.message || '⛔ ไม่มีสิทธิ์เข้าถึงระบบสำรองข้อมูล');
+        closeBackupModal();
+        return;
+      }
+      if (elLast) elLast.textContent = '⚠️ ไม่สามารถโหลดสถานะฐานข้อมูลได้: ' + ((res && res.message) || '');
+      return;
+    }
+
+    const c = res.counts || {};
+    if (elD70) elD70.textContent = `${Number(c.personnel_data70 || 0).toLocaleString('th-TH')} คน`;
+    if (elMain) elMain.textContent = `${Number(c.tbmain || 0).toLocaleString('th-TH')} คน`;
+    if (elAdm) elAdm.textContent = `${Number(c.admin_users || 0).toLocaleString('th-TH')} คน`;
+
+    if (elLast) {
+      if (res.last_backup) {
+        const lb = res.last_backup;
+        elLast.innerHTML = `🕒 สำรองข้อมูลล่าสุดเมื่อ: <b>${escAdminHtml(lb.action_time_be || lb.action_time)}</b> โดย <b>${escAdminHtml(lb.actor_name || lb.actor_cid)}</b> (ไฟล์: <code>${escAdminHtml(lb.filename)}</code>)`;
+      } else {
+        elLast.innerHTML = 'ℹ️ ยังไม่เคยมีการดาวน์โหลดไฟล์สำรองข้อมูลจากระบบนี้มาก่อน แนะนำให้ดาวน์โหลดเก็บไว้อย่างสม่ำเสมอ';
+      }
+    }
+  } catch (err) {
+    if (elLast) elLast.textContent = '⚠️ เกิดข้อผิดพลาดในการโหลดสถานะ: ' + err.message;
+  }
+}
+
+function triggerTextFileDownload(content, filename, mimeType) {
+  const blob = new Blob([content], { type: mimeType || 'text/plain;charset=utf-8;' });
+  const url = URL.createObjectURL(blob);
+  const a = document.createElement('a');
+  a.href = url;
+  a.download = filename;
+  document.body.appendChild(a);
+  a.click();
+  document.body.removeChild(a);
+  setTimeout(() => URL.revokeObjectURL(url), 1000);
+}
+
+async function downloadDatabaseBackupSql(triggerReason = '') {
+  if (!hasData70AdminPermission()) {
+    alert('⛔ ไม่มีสิทธิ์สำรองข้อมูล เฉพาะผู้ดูแลระบบเท่านั้น');
+    return false;
+  }
+  const btn = document.getElementById('btnDownloadBackupSql');
+  if (btn) {
+    btn.disabled = true;
+    btn.textContent = '⏳ กำลังสร้างไฟล์ SQL Backup (.sql)...';
+  }
+  setBackupStatusMessage('loading', '⏳ กำลังดึงโครงสร้างตารางและข้อมูลทั้งหมด (personnel_data70, tbmain, admin_users) เพื่อสร้างไฟล์ .sql...');
+
+  try {
+    const actorCid = getActiveActorCid();
+    const res = await apiPost({
+      action: 'download_backup_sql',
+      requester_cid: actorCid,
+      admin_cid: actorCid,
+      trigger_reason: triggerReason
+    });
+    if (!res || !res.success || !res.sql_content) {
+      const msg = (res && res.message) || 'สร้างไฟล์ SQL Backup ไม่สำเร็จ';
+      setBackupStatusMessage('error', `❌ ${escAdminHtml(msg)}`);
+      alert(msg);
+      return false;
+    }
+
+    const filename = res.filename || 'sisaket_payslip_backup.sql';
+    triggerTextFileDownload(res.sql_content, filename, 'application/sql;charset=utf-8;');
+
+    const c = res.counts || {};
+    setBackupStatusMessage(
+      'success',
+      `✅ ดาวน์โหลดไฟล์ SQL Backup สำเร็จ: <code>${escAdminHtml(filename)}</code><br>` +
+      `• personnel_data70: <b>${Number(c.personnel_data70 || 0).toLocaleString('th-TH')}</b> แถว | ` +
+      `tbmain: <b>${Number(c.tbmain || 0).toLocaleString('th-TH')}</b> แถว | ` +
+      `admin_users: <b>${Number(c.admin_users || 0).toLocaleString('th-TH')}</b> แถว (บันทึกประวัติใน Audit Log แล้ว)`
+    );
+
+    const backupModal = document.getElementById('adminBackupModal');
+    if (backupModal && backupModal.style.display === 'flex') {
+      loadBackupStatus();
+    }
+    return { ok: true, filename, counts: c };
+  } catch (err) {
+    setBackupStatusMessage('error', `❌ เกิดข้อผิดพลาดในการสำรองข้อมูล SQL: ${escAdminHtml(err.message)}`);
+    alert('เกิดข้อผิดพลาดในการสร้างไฟล์ SQL Backup: ' + err.message);
+    return false;
+  } finally {
+    if (btn) {
+      btn.disabled = false;
+      btn.textContent = '🗄️ ดาวน์โหลดไฟล์ SQL Backup (.sql)';
+    }
+  }
+}
+
+function forceWorksheetTextColumns(ws, rowCount, textColIndices) {
+  for (let r = 1; r < rowCount; r++) {
+    for (const cIdx of textColIndices) {
+      const cellRef = XLSX.utils.encode_cell({ r, c: cIdx });
+      const existing = ws[cellRef];
+      const val = existing && existing.v !== undefined && existing.v !== null ? String(existing.v) : '';
+      ws[cellRef] = { t: 's', v: val, z: '@' };
+    }
+  }
+}
+
+async function downloadDatabaseBackupExcel(triggerReason = '') {
+  if (!hasData70AdminPermission()) {
+    alert('⛔ ไม่มีสิทธิ์สำรองข้อมูล เฉพาะผู้ดูแลระบบเท่านั้น');
+    return false;
+  }
+  if (typeof XLSX === 'undefined') {
+    alert('ไม่พบไลบรารี SheetJS (XLSX) กรุณารีเฟรชหน้าเว็บแล้วลองใหม่');
+    return false;
+  }
+  const btn = document.getElementById('btnDownloadBackupExcel');
+  if (btn) {
+    btn.disabled = true;
+    btn.textContent = '⏳ กำลังสร้างไฟล์ Excel Backup (.xlsx)...';
+  }
+  setBackupStatusMessage('loading', '⏳ กำลังดึงข้อมูลทั้ง 3 ตาราง (personnel_data70, tbmain, admin_users) เพื่อสร้างไฟล์ Excel (.xlsx)...');
+
+  try {
+    const actorCid = getActiveActorCid();
+    const res = await apiPost({
+      action: 'download_backup_excel_data',
+      requester_cid: actorCid,
+      admin_cid: actorCid,
+      trigger_reason: triggerReason
+    });
+    if (!res || !res.success || !res.tables) {
+      const msg = (res && res.message) || 'ดึงข้อมูลสำหรับสร้างไฟล์ Excel Backup ไม่สำเร็จ';
+      setBackupStatusMessage('error', `❌ ${escAdminHtml(msg)}`);
+      alert(msg);
+      return false;
+    }
+
+    const d70Rows = res.tables.personnel_data70 || [];
+    const mainRows = res.tables.tbmain || [];
+    const admRows = res.tables.admin_users || [];
+
+    // ชีต 1: personnel_data70 (ครบทั้ง 83 คอลัมน์ตาม DATA70_EXPORT_COLUMNS)
+    const d70Headers = DATA70_EXPORT_COLUMNS.map((col) => col.header);
+    const d70Aoa = [d70Headers];
+    d70Rows.forEach((row, idx) => {
+      const arr = DATA70_EXPORT_COLUMNS.map((col) => {
+        let val = row[col.key];
+        if (col.key === 'seq_no' && (!val || Number(val) === 0)) val = idx + 1;
+        if (col.isDate) return formatThaiDateISO(val);
+        if (col.isText) return String(val ?? '').trim();
+        if (col.isNum) {
+          const n = Number(String(val ?? 0).replace(/,/g, ''));
+          return Number.isFinite(n) ? n : 0;
+        }
+        return String(val ?? '').trim();
+      });
+      d70Aoa.push(arr);
+    });
+    const wsD70 = XLSX.utils.aoa_to_sheet(d70Aoa);
+    const d70TextCols = DATA70_EXPORT_COLUMNS
+      .map((col, idx) => ((col.isText || col.isDate) ? idx : -1))
+      .filter((idx) => idx >= 0);
+    forceWorksheetTextColumns(wsD70, d70Aoa.length, d70TextCols);
+
+    // ชีต 2: tbmain (ข้อมูลสมาชิกและสลิปเงินเดือน)
+    const mainHeaders = [
+      'noman', 'ชื่อ-สกุล (nname)', 'เลขที่บัญชี (nobank)', 'เลข 13 หลัก (idno)',
+      'ตำแหน่ง (nposit)', 'รหัสหน่วยงาน (noffice)', 'รหัสผ่าน (passc)', 'รหัสธนาคาร (cbank)',
+      'เบอร์โทรศัพท์ (mbphone)', 'อีเมล (email)', 'วันที่อัปเดต (dayup)', 'สถานะเปลี่ยนรหัส (chn)'
+    ];
+    const mainAoa = [mainHeaders];
+    mainRows.forEach((r) => {
+      mainAoa.push([
+        Number(r.noman || 0),
+        String(r.nname ?? '').trim(),
+        String(r.nobank ?? '').trim(),
+        String(r.idno ?? '').trim(),
+        String(r.nposit ?? '').trim(),
+        Number(r.noffice || 0),
+        String(r.passc ?? '').trim(),
+        String(r.cbank ?? '').trim(),
+        String(r.mbphone ?? '').trim(),
+        String(r.email ?? '').trim(),
+        String(r.dayup ?? '').trim(),
+        Number(r.chn || 0)
+      ]);
+    });
+    const wsMain = XLSX.utils.aoa_to_sheet(mainAoa);
+    // บังคับคอลัมน์เลขบัญชี (2), เลข 13 หลัก (3), รหัสผ่าน (6), รหัสธนาคาร (7), เบอร์โทร (8) เป็น Text (@)
+    forceWorksheetTextColumns(wsMain, mainAoa.length, [2, 3, 6, 7, 8]);
+    wsMain['!cols'] = [
+      { wch: 9 }, { wch: 28 }, { wch: 16 }, { wch: 16 },
+      { wch: 28 }, { wch: 12 }, { wch: 14 }, { wch: 10 },
+      { wch: 15 }, { wch: 28 }, { wch: 20 }, { wch: 10 }
+    ];
+
+    // ชีต 3: admin_users (รายชื่อผู้ดูแลระบบ)
+    const admHeaders = [
+      'เลข 13 หลัก (cid)', 'ชื่อ-สกุล (fullname)', 'ระดับสิทธิ์ (role)',
+      'มอบสิทธิ์โดย (granted_by)', 'วันที่มอบสิทธิ์ (created_at)'
+    ];
+    const admAoa = [admHeaders];
+    admRows.forEach((r) => {
+      admAoa.push([
+        String(r.cid ?? '').trim(),
+        String(r.fullname ?? '').trim(),
+        String(r.role ?? 'admin').trim(),
+        String(r.granted_by ?? '').trim(),
+        String(r.created_at ?? '').trim()
+      ]);
+    });
+    const wsAdm = XLSX.utils.aoa_to_sheet(admAoa);
+    // บังคับคอลัมน์เลข 13 หลัก (0) และ granted_by (3) เป็น Text (@)
+    forceWorksheetTextColumns(wsAdm, admAoa.length, [0, 3]);
+    wsAdm['!cols'] = [{ wch: 16 }, { wch: 28 }, { wch: 14 }, { wch: 16 }, { wch: 22 }];
+
+    const wb = XLSX.utils.book_new();
+    XLSX.utils.book_append_sheet(wb, wsD70, 'personnel_data70');
+    XLSX.utils.book_append_sheet(wb, wsMain, 'tbmain');
+    XLSX.utils.book_append_sheet(wb, wsAdm, 'admin_users');
+
+    const filename = res.filename || 'sisaket_payslip_full_backup.xlsx';
+    XLSX.writeFile(wb, filename);
+
+    const c = res.counts || {};
+    setBackupStatusMessage(
+      'success',
+      `✅ ดาวน์โหลดไฟล์ Excel Full Backup สำเร็จ: <code>${escAdminHtml(filename)}</code><br>` +
+      `• ชีต <b>personnel_data70</b>: ${Number(c.personnel_data70 || d70Rows.length).toLocaleString('th-TH')} แถว (ครบ 83 คอลัมน์) | ` +
+      `ชีต <b>tbmain</b>: ${Number(c.tbmain || mainRows.length).toLocaleString('th-TH')} แถว | ` +
+      `ชีต <b>admin_users</b>: ${Number(c.admin_users || admRows.length).toLocaleString('th-TH')} แถว (บันทึกประวัติใน Audit Log แล้ว)`
+    );
+
+    const backupModal = document.getElementById('adminBackupModal');
+    if (backupModal && backupModal.style.display === 'flex') {
+      loadBackupStatus();
+    }
+    return { ok: true, filename, counts: c };
+  } catch (err) {
+    setBackupStatusMessage('error', `❌ เกิดข้อผิดพลาดในการสร้างไฟล์ Excel Backup: ${escAdminHtml(err.message)}`);
+    alert('เกิดข้อผิดพลาดในการสร้างไฟล์ Excel Backup: ' + err.message);
+    return false;
+  } finally {
+    if (btn) {
+      btn.disabled = false;
+      btn.textContent = '📊 ดาวน์โหลดไฟล์ Excel Backup ทั้งระบบ (.xlsx)';
+    }
+  }
+}
+
+function openPreActionBackupModal({ title, description, reasonLabel, proceedText, onProceed }) {
+  const modal = document.getElementById('preActionBackupModal');
+  if (!modal) {
+    if (typeof onProceed === 'function') onProceed();
+    return;
+  }
+  preActionBackupState = {
+    onProceed: typeof onProceed === 'function' ? onProceed : null,
+    reasonLabel: reasonLabel || 'สำรองข้อมูลก่อนทำรายการอัปเดตฐานข้อมูล',
+    alreadyBackedUp: false
+  };
+  const titleEl = document.getElementById('preActionBackupTitle');
+  const descEl = document.getElementById('preActionBackupDesc');
+  const badgeEl = document.getElementById('preActionBackupDoneBadge');
+  const chkEl = document.getElementById('chkPreActionAutoBackup');
+  const proceedBtn = document.getElementById('btnPreActionProceed');
+
+  if (titleEl) titleEl.textContent = title || '⚠️ แนะนำให้สำรองข้อมูลฐานข้อมูลก่อนดำเนินการ';
+  if (descEl) descEl.innerHTML = description || 'รายการนี้จะแก้ไขข้อมูลจำนวนมากในฐานข้อมูล แนะนำให้สำรองข้อมูลเก็บไว้ก่อน';
+  if (badgeEl) {
+    badgeEl.style.display = 'none';
+    badgeEl.innerHTML = '';
+  }
+  if (chkEl) chkEl.checked = true;
+  if (proceedBtn) {
+    proceedBtn.disabled = false;
+    proceedBtn.textContent = proceedText || '🚀 ยืนยันดำเนินการต่อ';
+  }
+  modal.style.display = 'flex';
+}
+
+function cancelPreActionBackupModal() {
+  const modal = document.getElementById('preActionBackupModal');
+  if (modal) modal.style.display = 'none';
+  preActionBackupState = { onProceed: null, reasonLabel: '', alreadyBackedUp: false };
+}
+
+async function runPreActionManualBackup(format) {
+  const badgeEl = document.getElementById('preActionBackupDoneBadge');
+  const reason = preActionBackupState.reasonLabel || 'สำรองข้อมูลก่อนทำรายการเสี่ยง';
+  const result = format === 'xlsx'
+    ? await downloadDatabaseBackupExcel(reason)
+    : await downloadDatabaseBackupSql(reason);
+  if (result && result.ok) {
+    preActionBackupState.alreadyBackedUp = true;
+    if (badgeEl) {
+      badgeEl.style.display = 'block';
+      badgeEl.innerHTML = `✅ ดาวน์โหลดไฟล์สำรองเรียบร้อยแล้ว: <code>${escAdminHtml(result.filename)}</code> — พร้อมกดยืนยันดำเนินการต่อได้ทันที`;
+    }
+  }
+}
+
+async function proceedAfterPreActionBackup() {
+  const proceedBtn = document.getElementById('btnPreActionProceed');
+  const chkEl = document.getElementById('chkPreActionAutoBackup');
+  const shouldAutoBackup = Boolean(chkEl && chkEl.checked && !preActionBackupState.alreadyBackedUp);
+  const fn = preActionBackupState.onProceed;
+  const reason = preActionBackupState.reasonLabel || 'สำรองข้อมูลอัตโนมัติก่อนทำรายการเสี่ยง';
+
+  if (shouldAutoBackup) {
+    if (proceedBtn) {
+      proceedBtn.disabled = true;
+      proceedBtn.textContent = '⏳ กำลังสำรองข้อมูลอัตโนมัติ (.sql)...';
+    }
+    const backupRes = await downloadDatabaseBackupSql(`อัตโนมัติ: ${reason}`);
+    if (!backupRes || !backupRes.ok) {
+      if (proceedBtn) {
+        proceedBtn.disabled = false;
+        proceedBtn.textContent = '🚀 ยืนยันดำเนินการต่อ';
+      }
+      return;
+    }
+    preActionBackupState.alreadyBackedUp = true;
+  }
+
+  cancelPreActionBackupModal();
+  if (typeof fn === 'function') {
+    await fn();
   }
 }

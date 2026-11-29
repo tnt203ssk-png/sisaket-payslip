@@ -715,11 +715,12 @@ async function getAdminStatus(db, rawCid) {
   `);
   if (q.rows && q.rows.length > 0) {
     const r = q.rows[0];
-    const role = String(r.role || 'admin').trim().toLowerCase() || 'admin';
+    // นิยามระดับสิทธิ์: เฉพาะ SUPER_ADMIN_CID (3330100466968) เท่านั้นที่เป็น super_admin
+    // รายชื่ออื่นในตาราง admin_users จะเป็นสิทธิ์ admin เสมอ
     return {
       isAdmin: true,
-      isSuperAdmin: role === 'super_admin',
-      role,
+      isSuperAdmin: false,
+      role: 'admin',
       cid,
       fullname: r.fullname || ''
     };
@@ -727,14 +728,17 @@ async function getAdminStatus(db, rawCid) {
   return { isAdmin: false, isSuperAdmin: false, role: 'user', cid };
 }
 
+function extractActorCid(body, url) {
+  const reqCid = cleanCid13(body.requester_cid || url.searchParams.get('requester_cid') || '');
+  const admCid = cleanCid13(body.admin_cid || url.searchParams.get('admin_cid') || '');
+  if (reqCid && admCid && reqCid !== admCid) {
+    return '';
+  }
+  return reqCid || admCid;
+}
+
 async function requireAdminAuth(db, body, url, corsHeaders) {
-  const adminCid = cleanCid13(
-    body.admin_cid ||
-    body.requester_cid ||
-    url.searchParams.get('admin_cid') ||
-    url.searchParams.get('requester_cid') ||
-    ''
-  );
+  const adminCid = extractActorCid(body, url);
   const status = await getAdminStatus(db, adminCid);
   if (!status.isAdmin) {
     return {
@@ -749,6 +753,317 @@ async function requireAdminAuth(db, body, url, corsHeaders) {
     };
   }
   return { ok: true, adminCid, status };
+}
+
+async function requireSuperAdminAuth(db, body, url, corsHeaders, customMessage) {
+  const actorCid = extractActorCid(body, url);
+  const status = await getAdminStatus(db, actorCid);
+  if (actorCid !== SUPER_ADMIN_CID || !status.isSuperAdmin) {
+    return {
+      ok: false,
+      adminCid: actorCid,
+      status,
+      response: new Response(JSON.stringify({
+        success: false,
+        code: 'FORBIDDEN',
+        message: customMessage || '⛔ เฉพาะ Super Admin เท่านั้นที่มีสิทธิ์ดำเนินการนี้'
+      }), { status: 403, headers: corsHeaders })
+    };
+  }
+  return { ok: true, adminCid: actorCid, status };
+}
+
+// ============================================================================
+// ระบบบันทึกประวัติการใช้งานแอดมิน (Admin Audit Log - Append-Only)
+// ============================================================================
+async function ensureAdminAuditLogTable(db) {
+  await db.query(`
+    CREATE TABLE IF NOT EXISTS admin_audit_log (
+      id INT AUTO_INCREMENT PRIMARY KEY,
+      action_time TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+      actor_cid VARCHAR(13) DEFAULT '',
+      actor_name VARCHAR(255) DEFAULT '',
+      actor_role VARCHAR(30) DEFAULT 'user',
+      action_type VARCHAR(50) DEFAULT '',
+      target_cid VARCHAR(13) DEFAULT '',
+      target_name VARCHAR(255) DEFAULT '',
+      changed_fields TEXT,
+      ip_address VARCHAR(100) DEFAULT '',
+      INDEX idx_audit_time (action_time),
+      INDEX idx_audit_actor (actor_cid),
+      INDEX idx_audit_target (target_cid),
+      INDEX idx_audit_action (action_type)
+    ) ENGINE=InnoDB DEFAULT CHARSET=utf8 COLLATE=utf8_general_ci;
+  `);
+}
+
+function extractClientIp(request) {
+  try {
+    const h = request && request.headers;
+    if (!h) return '';
+    const cfIp = h.get('cf-connecting-ip');
+    const xff = h.get('x-forwarded-for');
+    const realIp = h.get('x-real-ip') || h.get('true-client-ip');
+    let ip = cfIp || (xff ? xff.split(',')[0] : '') || realIp || '';
+    ip = String(ip || '').trim().replace(/^::ffff:/, '');
+    return ip.slice(0, 100);
+  } catch {
+    return '';
+  }
+}
+
+async function resolvePersonNameByCid(db, rawCid, fallbackName = '') {
+  const cid = cleanCid13(rawCid);
+  const fb = normalizeSpaces(fallbackName || '');
+  if (cid.length !== 13) return fb;
+  try {
+    const q = await db.query(`
+      SELECT COALESCE(
+        (SELECT NULLIF(TRIM(fullname), '') FROM personnel_data70 WHERE TRIM(cid) COLLATE utf8_general_ci = ${sqlEsc(cid)} COLLATE utf8_general_ci LIMIT 1),
+        (SELECT NULLIF(TRIM(nname), '') FROM tbmain WHERE TRIM(idno) COLLATE utf8_general_ci = ${sqlEsc(cid)} COLLATE utf8_general_ci LIMIT 1),
+        (SELECT NULLIF(TRIM(fullname), '') FROM admin_users WHERE TRIM(cid) COLLATE utf8_general_ci = ${sqlEsc(cid)} COLLATE utf8_general_ci LIMIT 1),
+        ${sqlEsc(fb)}
+      ) AS fullname;
+    `);
+    const found = normalizeSpaces(q.rows && q.rows[0] ? q.rows[0].fullname : '');
+    return found || fb;
+  } catch {
+    return fb;
+  }
+}
+
+function formatAuditNum(val) {
+  const n = Number(String(val ?? 0).replace(/,/g, ''));
+  if (!Number.isFinite(n)) return '0';
+  const hasDec = Math.abs(n - Math.round(n)) > 0.0001;
+  return n.toLocaleString('en-US', {
+    minimumFractionDigits: hasDec ? 2 : 0,
+    maximumFractionDigits: 2
+  });
+}
+
+function formatAuditTimeBE(mysqlDt) {
+  const s = String(mysqlDt || '').trim();
+  const m = s.match(/^(\d{4})-(\d{2})-(\d{2})[ T](\d{2}:\d{2}:\d{2})/);
+  if (!m) return s || '-';
+  const beYear = Number(m[1]) + 543;
+  return `${m[3]}/${m[2]}/${beYear} ${m[4]}`;
+}
+
+const DATA70_AUDIT_FIELD_SPECS = (() => {
+  const specs = [
+    { key: 'seq_no', label: 'ลำดับ', type: 'int' },
+    { key: 'sml_seq', label: 'ลำดับ SML', type: 'int' },
+    { key: 'hname', label: 'ชื่อ รพ.สต.', type: 'text' },
+    { key: 'sml_size', label: 'ขนาด SML', type: 'text' },
+    { key: 'bank_account', label: 'เลขบัญชีธนาคาร', type: 'text' },
+    { key: 'fullname', label: 'ชื่อ-สกุล', type: 'text' },
+    { key: 'birth_date', label: 'วันเดือนปีเกิด', type: 'date' },
+    { key: 'transfer_date', label: 'วันรับโอน/ย้าย', type: 'date' },
+    { key: 'current_position', label: 'ตำแหน่งปัจจุบัน', type: 'text' },
+    { key: 'current_level', label: 'ระดับปัจจุบัน', type: 'text' },
+    { key: 'work_group', label: 'กลุ่มงาน', type: 'text' },
+    { key: 'position_no', label: 'เลขตำแหน่ง', type: 'text' },
+    { key: 'edu_degree', label: 'วุฒิการศึกษา', type: 'text' },
+    { key: 'edu_major', label: 'สาขาวิชาเอก', type: 'text' },
+    { key: 'salary', label: 'เงินเดือน', type: 'money' },
+    { key: 'allowance', label: 'ค่าตอบแทน/เงินประจำตำแหน่ง', type: 'money' },
+    { key: 'position_allowance', label: 'ค่าตอบแทนนอกเหนือเงินเดือน', type: 'money' },
+    { key: 'pts_allowance', label: 'เงิน พ.ต.ส.', type: 'money' },
+    { key: 'psr_allowance', label: 'เงิน พ.ส.ร.', type: 'money' },
+    { key: 'house_rent', label: 'ค่าเช่าบ้าน', type: 'money' },
+    { key: 'child_tuition', label: 'ค่าเล่าเรียนบุตรรวม', type: 'money' },
+    { key: 'gpf_member', label: 'สมาชิก กบข./กสจ.', type: 'text' },
+    { key: 'gpf_amount', label: 'เงินสะสม กบข./กสจ.', type: 'money' },
+    { key: 'ch11_allowance', label: 'เงิน ฉ.11', type: 'money' },
+    { key: 'total_income', label: 'รวมรายรับ', type: 'money' },
+    { key: 'coop_member', label: 'สมาชิกสหกรณ์', type: 'text' },
+    { key: 'first_appoint_date', label: 'วันบรรจุครั้งแรก', type: 'date' },
+    { key: 'first_position', label: 'ตำแหน่งแรกบรรจุ', type: 'text' },
+    { key: 'first_level', label: 'ระดับแรกบรรจุ', type: 'text' },
+    { key: 'phone', label: 'เบอร์โทรศัพท์', type: 'text' },
+    { key: 'email', label: 'อีเมล', type: 'text' },
+    { key: 'child1_school_type', label: 'บุตรคนที่ 1 ประเภทสถานศึกษา', type: 'text' },
+    { key: 'child1_grade', label: 'บุตรคนที่ 1 ระดับชั้น', type: 'text' },
+    { key: 'child1_tuition', label: 'บุตรคนที่ 1 ค่าเล่าเรียน', type: 'money' },
+    { key: 'child2_school_type', label: 'บุตรคนที่ 2 ประเภทสถานศึกษา', type: 'text' },
+    { key: 'child2_grade', label: 'บุตรคนที่ 2 ระดับชั้น', type: 'text' },
+    { key: 'child2_tuition', label: 'บุตรคนที่ 2 ค่าเล่าเรียน', type: 'money' },
+    { key: 'child3_school_type', label: 'บุตรคนที่ 3 ประเภทสถานศึกษา', type: 'text' },
+    { key: 'child3_grade', label: 'บุตรคนที่ 3 ระดับชั้น', type: 'text' },
+    { key: 'child3_tuition', label: 'บุตรคนที่ 3 ค่าเล่าเรียน', type: 'money' }
+  ];
+  for (let i = 1; i <= 14; i++) {
+    specs.push(
+      { key: `change_date_${i}`, label: `ปรับตำแหน่งครั้งที่ ${i} (วันที่)`, type: 'date' },
+      { key: `change_pos_${i}`, label: `ปรับตำแหน่งครั้งที่ ${i} (ตำแหน่ง)`, type: 'text' },
+      { key: `change_level_${i}`, label: `ปรับตำแหน่งครั้งที่ ${i} (ระดับ)`, type: 'text' }
+    );
+  }
+  return specs;
+})();
+
+function buildData70DiffSummary(oldRow, newRow) {
+  const diffs = [];
+  for (const spec of DATA70_AUDIT_FIELD_SPECS) {
+    const rawOld = oldRow ? oldRow[spec.key] : '';
+    const rawNew = newRow ? newRow[spec.key] : '';
+    if (spec.type === 'money' || spec.type === 'int') {
+      const nOld = Number(String(rawOld ?? 0).replace(/,/g, '')) || 0;
+      const nNew = Number(String(rawNew ?? 0).replace(/,/g, '')) || 0;
+      if (Math.abs(nOld - nNew) > 0.001) {
+        diffs.push(`${spec.label}: ${formatAuditNum(nOld)} -> ${formatAuditNum(nNew)}`);
+      }
+    } else if (spec.type === 'date') {
+      const dOld = formatThaiDateISO(rawOld || '');
+      const dNew = formatThaiDateISO(rawNew || '');
+      if (dOld !== dNew) {
+        diffs.push(`${spec.label}: ${dOld || '-'} -> ${dNew || '-'}`);
+      }
+    } else {
+      const sOld = normalizeSpaces(String(rawOld ?? ''));
+      const sNew = normalizeSpaces(String(rawNew ?? ''));
+      if (sOld !== sNew) {
+        diffs.push(`${spec.label}: ${sOld || '-'} -> ${sNew || '-'}`);
+      }
+    }
+  }
+  return diffs.length > 0 ? diffs.join(' | ') : 'บันทึกข้อมูลซ้ำ (ไม่มีฟิลด์ที่เปลี่ยนแปลงค่า)';
+}
+
+function buildData70AddSummary(newRow) {
+  const parts = ['เพิ่มข้อมูลบุคลากรใหม่'];
+  if (newRow.hname) parts.push(`สังกัด: ${newRow.hname}`);
+  const fullPos = buildFullPosition(newRow.current_position, newRow.current_level);
+  if (fullPos) parts.push(`ตำแหน่ง: ${fullPos}`);
+  if (newRow.work_group) parts.push(`กลุ่มงาน: ${newRow.work_group}`);
+  if (newRow.position_no) parts.push(`เลขตำแหน่ง: ${newRow.position_no}`);
+  parts.push(`เงินเดือน: ${formatAuditNum(newRow.salary)}`);
+  parts.push(`รวมรายรับ: ${formatAuditNum(newRow.total_income)}`);
+  return parts.join(' | ');
+}
+
+async function writeAuditLog(db, {
+  actorCid = '',
+  actorName = '',
+  actorRole = 'user',
+  actionType = '',
+  targetCid = '',
+  targetName = '',
+  changedFields = '',
+  ipAddress = ''
+}) {
+  try {
+    await ensureAdminAuditLogTable(db);
+    const cleanActorCid = cleanCid13(actorCid);
+    const resolvedActorName = normalizeSpaces(actorName) || await resolvePersonNameByCid(db, cleanActorCid, cleanActorCid || '-');
+    const safeRole = ['super_admin', 'admin', 'user'].includes(actorRole) ? actorRole : 'user';
+    const safeTargetCid = String(targetCid || '').trim().slice(0, 13);
+    const safeTargetName = normalizeSpaces(targetName || '').slice(0, 255);
+    const safeAction = String(actionType || '').trim().slice(0, 50);
+    const safeChanged = String(changedFields || '').trim().slice(0, 60000);
+    const safeIp = String(ipAddress || '').trim().slice(0, 100);
+
+    await db.query(`
+      INSERT INTO admin_audit_log (
+        actor_cid, actor_name, actor_role, action_type,
+        target_cid, target_name, changed_fields, ip_address
+      ) VALUES (
+        ${sqlEsc(cleanActorCid)},
+        ${sqlEsc(resolvedActorName.slice(0, 255))},
+        ${sqlEsc(safeRole)},
+        ${sqlEsc(safeAction)},
+        ${sqlEsc(safeTargetCid)},
+        ${sqlEsc(safeTargetName)},
+        ${sqlEsc(safeChanged)},
+        ${sqlEsc(safeIp)}
+      );
+    `);
+  } catch (err) {
+    // ไม่ให้ error ของการเขียน log ไปขัดจังหวะการทำงานหลัก
+    console.error('[AuditLog Error]', err?.message || err);
+  }
+}
+
+// ============================================================================
+// ระบบสำรองข้อมูลฐานข้อมูล (Database Backup: SQL Dump & Full Excel Data)
+// ============================================================================
+function formatBackupTimestampBE(dateObj = new Date()) {
+  // คำนวณเวลาประเทศไทย (UTC+7) พร้อมปี พ.ศ. -> เช่น 2569-11-29_1720
+  const thMs = dateObj.getTime() + (7 * 60 * 60 * 1000);
+  const d = new Date(thMs);
+  const beYear = d.getUTCFullYear() + 543;
+  const mm = String(d.getUTCMonth() + 1).padStart(2, '0');
+  const dd = String(d.getUTCDate()).padStart(2, '0');
+  const hh = String(d.getUTCHours()).padStart(2, '0');
+  const mi = String(d.getUTCMinutes()).padStart(2, '0');
+  return `${beYear}-${mm}-${dd}_${hh}${mi}`;
+}
+
+function sqlDumpValue(val, colType) {
+  if (val === null || val === undefined) return 'NULL';
+  const t = String(colType || '').toLowerCase();
+  const isNumericType = /^(tinyint|smallint|mediumint|int|integer|bigint|decimal|numeric|float|double|real)/.test(t);
+  const strVal = String(val);
+  if (isNumericType && /^-?\d+(\.\d+)?$/.test(strVal.trim())) {
+    return strVal.trim();
+  }
+  return "'" + strVal
+    .replace(/\\/g, '\\\\')
+    .replace(/'/g, "\\'")
+    .replace(/\r/g, '\\r')
+    .replace(/\n/g, '\\n')
+    .replace(/\0/g, '\\0') + "'";
+}
+
+async function buildTableSqlDump(db, tableName) {
+  const safeTable = String(tableName || '').replace(/[^a-zA-Z0-9_]/g, '');
+  const qCreate = await db.query(`SHOW CREATE TABLE \`${safeTable}\`;`);
+  const createRow = qCreate.rows && qCreate.rows[0] ? qCreate.rows[0] : {};
+  const rawCreateSql = createRow['Create Table'] || Object.values(createRow)[1] || '';
+  const createIfNotExistsSql = rawCreateSql.replace(/^CREATE TABLE\s+/i, 'CREATE TABLE IF NOT EXISTS ');
+
+  const qCols = await db.query(`SHOW COLUMNS FROM \`${safeTable}\`;`);
+  const colMeta = (qCols.rows || []).map((c) => ({
+    name: c.Field,
+    type: c.Type || ''
+  }));
+
+  const qData = await db.query(`SELECT * FROM \`${safeTable}\`;`);
+  const rows = qData.rows || [];
+
+  const lines = [];
+  lines.push(`-- ============================================================================`);
+  lines.push(`-- ตาราง: \`${safeTable}\` (จำนวนทั้งหมด ${rows.length} แถว)`);
+  lines.push(`-- ============================================================================`);
+  if (createIfNotExistsSql) {
+    lines.push(`${createIfNotExistsSql};`);
+    lines.push('');
+  }
+
+  if (rows.length > 0 && colMeta.length > 0) {
+    const colListSql = colMeta.map((c) => `\`${c.name}\``).join(', ');
+    const batchSize = 50;
+    for (let i = 0; i < rows.length; i += batchSize) {
+      const slice = rows.slice(i, i + batchSize);
+      const tuples = slice.map((row) => {
+        const vals = colMeta.map((c) => sqlDumpValue(row[c.name], c.type));
+        return `  (${vals.join(', ')})`;
+      });
+      lines.push(`INSERT INTO \`${safeTable}\` (${colListSql}) VALUES`);
+      lines.push(tuples.join(',\n') + ';');
+      lines.push('');
+    }
+  } else {
+    lines.push(`-- (ไม่มีข้อมูลในตาราง \`${safeTable}\`)`);
+    lines.push('');
+  }
+
+  return {
+    table: safeTable,
+    rowCount: rows.length,
+    sql: lines.join('\n')
+  };
 }
 
 async function ensureData70Table(db) {
@@ -1123,18 +1438,20 @@ async function syncData70ToLegacyTables(db, rec, normP) {
 export async function onRequest(context) {
   const corsHeaders = {
     'Access-Control-Allow-Origin': '*',
-    'Access-Control-Allow-Methods': 'GET, POST, OPTIONS',
+    'Access-Control-Allow-Methods': 'GET, POST, PUT, DELETE, OPTIONS',
     'Access-Control-Allow-Headers': 'Content-Type',
     'Content-Type': 'application/json; charset=utf-8'
   };
 
-  if (context.request.method === 'OPTIONS') {
+  const reqMethod = (context.request.method || 'GET').toUpperCase();
+  if (reqMethod === 'OPTIONS') {
     return new Response(null, { status: 200, headers: corsHeaders });
   }
 
   const url = new URL(context.request.url);
+  const clientIp = extractClientIp(context.request);
   let body = {};
-  if (context.request.method === 'POST') {
+  if (reqMethod === 'POST' || reqMethod === 'PUT' || reqMethod === 'DELETE') {
     try {
       const ct = context.request.headers.get('content-type') || '';
       if (ct.includes('application/json')) {
@@ -1245,9 +1562,9 @@ export async function onRequest(context) {
       delete member.person_phone;
       const adminStatus = await getAdminStatus(db, member.idno);
       member.cid = cleanCid13(member.idno);
-      member.is_super_admin = Boolean(isAdminLogin || adminStatus.isSuperAdmin || member.cid === SUPER_ADMIN_CID);
-      member.is_admin = Boolean(isAdminLogin || adminStatus.isAdmin || member.is_super_admin);
-      member.admin_role = member.is_super_admin ? 'super_admin' : (member.is_admin ? (adminStatus.role || 'admin') : 'user');
+      member.is_super_admin = Boolean(member.cid === SUPER_ADMIN_CID);
+      member.is_admin = Boolean(member.is_super_admin || adminStatus.isAdmin);
+      member.admin_role = member.is_super_admin ? 'super_admin' : (member.is_admin ? 'admin' : 'user');
 
       // Fetch all salary months for this member from tbdetail
       const qMonths = await db.query(`
@@ -1893,13 +2210,7 @@ export async function onRequest(context) {
       await ensureData70Table(db);
       await ensureAdminUsersTable(db);
       const requestedCid = cleanCid13(body.cid || url.searchParams.get('cid') || '');
-      const requesterCid = cleanCid13(
-        body.requester_cid ||
-        body.admin_cid ||
-        url.searchParams.get('requester_cid') ||
-        url.searchParams.get('admin_cid') ||
-        ''
-      );
+      const requesterCid = extractActorCid(body, url);
 
       if (requesterCid.length !== 13) {
         db.close();
@@ -1976,13 +2287,7 @@ export async function onRequest(context) {
     if (action === 'check_data70_duplicate') {
       await ensureData70Table(db);
       await ensureAdminUsersTable(db);
-      const requesterCid = cleanCid13(
-        body.requester_cid ||
-        body.admin_cid ||
-        url.searchParams.get('requester_cid') ||
-        url.searchParams.get('admin_cid') ||
-        ''
-      );
+      const requesterCid = extractActorCid(body, url);
       const cid = cleanCid13(body.cid || '');
       const originalCid = cleanCid13(body.original_cid || '');
       const checkCidConflict = Boolean(body.check_cid_conflict);
@@ -2025,13 +2330,7 @@ export async function onRequest(context) {
       const rec = body.record || body || {};
       const targetCid = cleanCid13(rec.cid || '');
       const rawOriginalCid = cleanCid13(rec.original_cid || targetCid);
-      const requesterCid = cleanCid13(
-        body.requester_cid ||
-        body.admin_cid ||
-        url.searchParams.get('requester_cid') ||
-        url.searchParams.get('admin_cid') ||
-        ''
-      );
+      const requesterCid = extractActorCid(body, url);
 
       if (requesterCid.length !== 13) {
         db.close();
@@ -2106,11 +2405,14 @@ export async function onRequest(context) {
         }), { headers: corsHeaders });
       }
 
+      // ดึงข้อมูลเดิมก่อนบันทึก (เพื่อตรวจสอบว่าเป็น ADD หรือ EDIT และสร้าง diff เปรียบเทียบค่าเดิม -> ค่าใหม่)
+      const qPrevData70 = await db.query(`SELECT * FROM personnel_data70 WHERE cid = ${sqlEsc(cid)} LIMIT 1;`);
+      const prevData70Row = qPrevData70.rows && qPrevData70.rows.length > 0 ? qPrevData70.rows[0] : null;
+
       let seqNo = Number(rec.seq_no || 0);
       if (!seqNo || seqNo <= 0) {
-        const qExist = await db.query(`SELECT seq_no FROM personnel_data70 WHERE cid = ${sqlEsc(cid)} LIMIT 1;`);
-        if (qExist.rows.length > 0 && Number(qExist.rows[0].seq_no) > 0) {
-          seqNo = Number(qExist.rows[0].seq_no);
+        if (prevData70Row && Number(prevData70Row.seq_no) > 0) {
+          seqNo = Number(prevData70Row.seq_no);
         } else {
           const qMax = await db.query("SELECT COALESCE(MAX(seq_no), 0) + 1 AS next_seq FROM personnel_data70;");
           seqNo = Number(qMax.rows[0]?.next_seq || 1);
@@ -2277,6 +2579,70 @@ export async function onRequest(context) {
         position_no: normPositionNo
       }, normP);
 
+      // บันทึกประวัติการเปลี่ยนแปลงลงตาราง admin_audit_log อัตโนมัติ (ทั้งกรณี Admin แก้ให้ผู้อื่น และผู้ใช้แก้ข้อมูลตนเอง)
+      const newRowSnapshot = {
+        seq_no: seqNo,
+        sml_seq: smlSeq,
+        hname: String(rec.hname || '').trim(),
+        sml_size: String(rec.sml_size || '').trim().toUpperCase(),
+        cid,
+        bank_account: String(rec.bank_account || '').trim(),
+        fullname: normFullname,
+        birth_date: stdBirthDate,
+        transfer_date: stdTransferDate,
+        current_position: String(rec.current_position || '').trim(),
+        current_level: String(rec.current_level || '').trim(),
+        work_group: String(rec.work_group || '').trim(),
+        position_no: normPositionNo,
+        edu_degree: String(rec.edu_degree || '').trim(),
+        edu_major: String(rec.edu_major || '').trim(),
+        salary,
+        allowance,
+        position_allowance: posAllowance,
+        pts_allowance: ptsAllowance,
+        psr_allowance: psrAllowance,
+        house_rent: houseRent,
+        child_tuition: childTuition,
+        gpf_member: String(rec.gpf_member || 'ไม่มี').trim(),
+        gpf_amount: gpfAmount,
+        ch11_allowance: ch11Allowance,
+        total_income: totalIncome,
+        coop_member: String(rec.coop_member || 'ไม่ได้เป็นสมาชิกสหกรณ์').trim(),
+        first_appoint_date: stdFirstAppointDate,
+        first_position: String(rec.first_position || '').trim(),
+        first_level: String(rec.first_level || '').trim(),
+        phone: rawPhone,
+        email: rawEmail,
+        child1_school_type: child1SchoolType,
+        child1_grade: child1Grade,
+        child1_tuition: child1Tuition,
+        child2_school_type: child2SchoolType,
+        child2_grade: child2Grade,
+        child2_tuition: child2Tuition,
+        child3_school_type: child3SchoolType,
+        child3_grade: child3Grade,
+        child3_tuition: child3Tuition
+      };
+      for (let i = 1; i <= 14; i++) {
+        newRowSnapshot[`change_date_${i}`] = formatThaiDateISO(rec[`change_date_${i}`] || '');
+        newRowSnapshot[`change_pos_${i}`] = String(rec[`change_pos_${i}`] || 'ยังไม่ได้ปรับเปลี่ยนตำแหน่ง').trim() || 'ยังไม่ได้ปรับเปลี่ยนตำแหน่ง';
+        newRowSnapshot[`change_level_${i}`] = String(rec[`change_level_${i}`] || 'ยังไม่ได้ปรับระดับ').trim() || 'ยังไม่ได้ปรับระดับ';
+      }
+      const auditActionType = prevData70Row ? 'EDIT_PERSONNEL' : 'ADD_PERSONNEL';
+      const auditDiffText = prevData70Row
+        ? buildData70DiffSummary(prevData70Row, newRowSnapshot)
+        : buildData70AddSummary(newRowSnapshot);
+      await writeAuditLog(db, {
+        actorCid: requesterCid,
+        actorName: actorStatus.fullname || '',
+        actorRole: actorStatus.role || 'user',
+        actionType: auditActionType,
+        targetCid: cid,
+        targetName: normFullname || (prevData70Row ? prevData70Row.fullname : '') || cid,
+        changedFields: auditDiffText,
+        ipAddress: clientIp
+      });
+
       const syncedFullPos = buildFullPosition(rec.current_position, rec.current_level);
 
       db.close();
@@ -2359,30 +2725,53 @@ export async function onRequest(context) {
 
     if (action === 'delete_data70') {
       await ensureAdminUsersTable(db);
-      const requesterCid = cleanCid13(
-        body.requester_cid ||
-        body.admin_cid ||
-        url.searchParams.get('requester_cid') ||
-        url.searchParams.get('admin_cid') ||
-        ''
+      // ตรวจสอบสิทธิ์อย่างเข้มงวด: อนุญาตเฉพาะ Super Admin (3330100466968) เท่านั้นในการลบข้อมูลบุคลากร
+      const auth = await requireSuperAdminAuth(
+        db,
+        body,
+        url,
+        corsHeaders,
+        '⛔ เฉพาะ Super Admin เท่านั้นที่มีสิทธิ์ลบข้อมูลบุคลากร'
       );
-      const actorStatus = await getAdminStatus(db, requesterCid);
-      // ห้ามผู้ใช้ทั่วไปลบข้อมูลโดยเด็ดขาด (แม้จะเป็นเลข 13 หลักของตนเองก็ตาม) อนุญาตเฉพาะ Admin/Super Admin เท่านั้น
-      if (!actorStatus.isAdmin) {
+      if (!auth.ok) {
         db.close();
-        return new Response(JSON.stringify({
-          success: false,
-          code: 'FORBIDDEN',
-          message: '⛔ ไม่มีสิทธิ์ลบข้อมูลบุคลากร (ห้ามผู้ใช้งานทั่วไปลบข้อมูลแม้เป็นข้อมูลของตนเอง) เฉพาะผู้ดูแลระบบเท่านั้น'
-        }), { status: 403, headers: corsHeaders });
+        return auth.response;
       }
       await ensureData70Table(db);
-      const cid = String(body.cid || '').replace(/[^0-9]/g, '').trim();
+      const cid = cleanCid13(body.cid || url.searchParams.get('cid') || '');
       if (cid.length !== 13) {
         db.close();
         return new Response(JSON.stringify({ success: false, message: 'เลข 13 หลักไม่ถูกต้อง' }), { headers: corsHeaders });
       }
+      // ดึงข้อมูลเดิมก่อนลบ เพื่อเก็บชื่อ-สกุลและสังกัดเดิมไว้เป็นหลักฐานใน admin_audit_log
+      const qBeforeDel = await db.query(`
+        SELECT fullname, hname, current_position, current_level, work_group, position_no, salary, total_income
+        FROM personnel_data70
+        WHERE cid = ${sqlEsc(cid)}
+        LIMIT 1;
+      `);
+      const delRow = qBeforeDel.rows && qBeforeDel.rows.length > 0 ? qBeforeDel.rows[0] : null;
+      const delFullname = normalizeSpaces(delRow?.fullname || '') || await resolvePersonNameByCid(db, cid, cid);
+      const delHname = normalizeSpaces(delRow?.hname || '') || '-';
+      const delPos = buildFullPosition(delRow?.current_position, delRow?.current_level) || '-';
+      const delWorkGroup = normalizeSpaces(delRow?.work_group || '') || '-';
+      const delPosNo = normalizeSpaces(delRow?.position_no || '') || '-';
+
       await db.query(`DELETE FROM personnel_data70 WHERE cid = ${sqlEsc(cid)};`);
+
+      await writeAuditLog(db, {
+        actorCid: auth.adminCid,
+        actorName: auth.status?.fullname || '',
+        actorRole: auth.status?.role || 'super_admin',
+        actionType: 'DELETE_PERSONNEL',
+        targetCid: cid,
+        targetName: delFullname,
+        changedFields: delRow
+          ? `ลบข้อมูลบุคลากร | ชื่อ-สกุลเดิม: ${delFullname} | สังกัดเดิม: ${delHname} | ตำแหน่งเดิม: ${delPos} | กลุ่มงาน: ${delWorkGroup} | เลขตำแหน่ง: ${delPosNo} | เงินเดือนเดิม: ${formatAuditNum(delRow.salary)} | รวมรายรับเดิม: ${formatAuditNum(delRow.total_income)}`
+          : `สั่งลบข้อมูลบุคลากรเลข 13 หลัก ${cid} (ไม่พบข้อมูลเดิมในตาราง personnel_data70)`,
+        ipAddress: clientIp
+      });
+
       db.close();
       return new Response(JSON.stringify({
         success: true,
@@ -2647,6 +3036,28 @@ export async function onRequest(context) {
         if (didSync) syncedMainCount++;
       }
 
+      // บันทึก Audit Log สำหรับการนำเข้าไฟล์ Excel/CSV (หากแบ่งส่งหลาย chunk ให้สรุปบันทึกครั้งเดียวที่ chunk สุดท้าย)
+      const totalChunks = Number(body.total_chunks || 1);
+      const chunkIndex = Number(body.chunk_index || 1);
+      const shouldLogImport = totalChunks <= 1 || chunkIndex >= totalChunks;
+      if (shouldLogImport) {
+        const importFileName = normalizeSpaces(body.file_name || '') || 'ไฟล์ Excel/CSV (data70)';
+        const loggedImported = Number(body.total_imported_so_far || 0) + importedCount;
+        const loggedSynced = Number(body.total_synced_so_far || 0) + syncedMainCount;
+        const loggedSkipped = Number(body.total_skipped_so_far || 0) + skippedDuplicates.length;
+        await writeAuditLog(db, {
+          actorCid: auth.adminCid,
+          actorName: auth.status?.fullname || '',
+          actorRole: auth.status?.role || 'admin',
+          actionType: 'IMPORT_EXCEL',
+          targetCid: 'BATCH',
+          targetName: `นำเข้า ${loggedImported} รายการ (${importFileName})`,
+          changedFields: `ไฟล์: ${importFileName} | นำเข้า/อัปเดตสำเร็จ: ${loggedImported} คน | ซิงก์ลง tbmain/tbdetail: ${loggedSynced} คน` +
+            (loggedSkipped > 0 ? ` | ข้ามรายการซ้ำ: ${loggedSkipped} คน` : ''),
+          ipAddress: clientIp
+        });
+      }
+
       db.close();
       return new Response(JSON.stringify({
         success: true,
@@ -2702,6 +3113,17 @@ export async function onRequest(context) {
       `);
       const matchedCount = Number(qMatched.rows[0]?.cnt || 0);
 
+      await writeAuditLog(db, {
+        actorCid: auth.adminCid,
+        actorName: auth.status?.fullname || '',
+        actorRole: auth.status?.role || 'admin',
+        actionType: 'SYNC_TBMAIN',
+        targetCid: 'BATCH',
+        targetName: `ซิงก์ข้อมูลลงใบแจ้งเงินเดือน (${matchedCount} คน)`,
+        changedFields: `ซิงก์ข้อมูลจาก personnel_data70 ลงตาราง tbmain และ tbdetail (ชื่อ-สกุล, ตำแหน่ง, เลขบัญชี, เบอร์โทร, อีเมล) สำเร็จจำนวน ${matchedCount} คน`,
+        ipAddress: clientIp
+      });
+
       db.close();
       return new Response(JSON.stringify({
         success: true,
@@ -2730,7 +3152,13 @@ export async function onRequest(context) {
     if (action === 'list_admin_users') {
       await ensureData70Table(db);
       await ensureAdminUsersTable(db);
-      const auth = await requireAdminAuth(db, body, url, corsHeaders);
+      const auth = await requireSuperAdminAuth(
+        db,
+        body,
+        url,
+        corsHeaders,
+        '⛔ เฉพาะ Super Admin เท่านั้นที่มีสิทธิ์ดูและจัดการรายชื่อผู้ดูแลระบบ'
+      );
       if (!auth.ok) {
         db.close();
         return auth.response;
@@ -2763,7 +3191,7 @@ export async function onRequest(context) {
         return {
           ...r,
           cid: cleanR,
-          role: isRoot ? 'super_admin' : (r.role || 'admin'),
+          role: isRoot ? 'super_admin' : 'admin',
           is_root: isRoot
         };
       });
@@ -2779,7 +3207,13 @@ export async function onRequest(context) {
     if (action === 'lookup_member_by_cid') {
       await ensureData70Table(db);
       await ensureAdminUsersTable(db);
-      const auth = await requireAdminAuth(db, body, url, corsHeaders);
+      const auth = await requireSuperAdminAuth(
+        db,
+        body,
+        url,
+        corsHeaders,
+        '⛔ เฉพาะ Super Admin เท่านั้นที่มีสิทธิ์จัดการสิทธิ์ผู้ดูแลระบบ'
+      );
       if (!auth.ok) {
         db.close();
         return auth.response;
@@ -2836,7 +3270,13 @@ export async function onRequest(context) {
     if (action === 'add_admin_user') {
       await ensureData70Table(db);
       await ensureAdminUsersTable(db);
-      const auth = await requireAdminAuth(db, body, url, corsHeaders);
+      const auth = await requireSuperAdminAuth(
+        db,
+        body,
+        url,
+        corsHeaders,
+        '⛔ เฉพาะ Super Admin เท่านั้นที่มีสิทธิ์เพิ่มสิทธิ์ผู้ดูแลระบบ'
+      );
       if (!auth.ok) {
         db.close();
         return auth.response;
@@ -2883,6 +3323,17 @@ export async function onRequest(context) {
           granted_by = VALUES(granted_by);
       `);
 
+      await writeAuditLog(db, {
+        actorCid: auth.adminCid,
+        actorName: auth.status?.fullname || '',
+        actorRole: auth.status?.role || 'super_admin',
+        actionType: 'GRANT_ADMIN',
+        targetCid,
+        targetName: fullname,
+        changedFields: `มอบสิทธิ์ผู้ดูแลระบบ (Admin) ให้ ${fullname} (${targetCid}) | ระดับสิทธิ์: user -> admin`,
+        ipAddress: clientIp
+      });
+
       db.close();
       return new Response(JSON.stringify({
         success: true,
@@ -2896,7 +3347,13 @@ export async function onRequest(context) {
 
     if (action === 'remove_admin_user') {
       await ensureAdminUsersTable(db);
-      const auth = await requireAdminAuth(db, body, url, corsHeaders);
+      const auth = await requireSuperAdminAuth(
+        db,
+        body,
+        url,
+        corsHeaders,
+        '⛔ เฉพาะ Super Admin เท่านั้นที่มีสิทธิ์ถอดถอนสิทธิ์ผู้ดูแลระบบ'
+      );
       if (!auth.ok) {
         db.close();
         return auth.response;
@@ -2916,17 +3373,317 @@ export async function onRequest(context) {
         }), { status: 403, headers: corsHeaders });
       }
 
+      // เก็บชื่อเดิมก่อนลบสิทธิ์เพื่อบันทึกลง Audit Log
+      const revokedName = await resolvePersonNameByCid(db, targetCid, targetCid);
+
       await db.query(`
         DELETE FROM admin_users
         WHERE TRIM(cid) COLLATE utf8_general_ci = ${sqlEsc(targetCid)} COLLATE utf8_general_ci
           AND TRIM(cid) COLLATE utf8_general_ci <> ${sqlEsc(SUPER_ADMIN_CID)} COLLATE utf8_general_ci;
       `);
 
+      await writeAuditLog(db, {
+        actorCid: auth.adminCid,
+        actorName: auth.status?.fullname || '',
+        actorRole: auth.status?.role || 'super_admin',
+        actionType: 'REVOKE_ADMIN',
+        targetCid,
+        targetName: revokedName,
+        changedFields: `ถอดถอนสิทธิ์ผู้ดูแลระบบ (Admin) ของ ${revokedName} (${targetCid}) | ระดับสิทธิ์: admin -> user`,
+        ipAddress: clientIp
+      });
+
       db.close();
       return new Response(JSON.stringify({
         success: true,
         cid: targetCid,
         message: `ลบสิทธิ์ผู้ดูแลระบบของเลขประชาชน ${targetCid} เรียบร้อยแล้ว`
+      }), { headers: corsHeaders });
+    }
+
+    // ========================================================================
+    // 12. ระบบดูบันทึกประวัติการใช้งานแอดมิน (admin_audit_log - Append-Only)
+    //     อ่านได้อย่างเดียว (เฉพาะ Super Admin และ Admin) ไม่มี API ลบ/แก้ไข
+    // ========================================================================
+    if (action === 'list_audit_logs') {
+      await ensureAdminUsersTable(db);
+      await ensureAdminAuditLogTable(db);
+      const auth = await requireAdminAuth(db, body, url, corsHeaders);
+      if (!auth.ok) {
+        db.close();
+        return auth.response;
+      }
+
+      const search = String(body.search || url.searchParams.get('search') || '').trim();
+      const actionType = String(body.action_type || url.searchParams.get('action_type') || '').trim();
+      const exportAll = Boolean(body.export_all || url.searchParams.get('export_all') === '1');
+      const rawPage = Number(body.page || url.searchParams.get('page') || 1);
+      const rawPageSize = Number(body.page_size || url.searchParams.get('page_size') || 100);
+      const page = Number.isFinite(rawPage) && rawPage >= 1 ? Math.floor(rawPage) : 1;
+      const pageSize = exportAll
+        ? 5000
+        : Math.min(Math.max(Number.isFinite(rawPageSize) ? Math.floor(rawPageSize) : 100, 10), 200);
+      const offset = exportAll ? 0 : (page - 1) * pageSize;
+
+      const conds = [];
+      if (actionType) {
+        conds.push(`action_type = ${sqlEsc(actionType)}`);
+      }
+      if (search) {
+        const sLike = sqlEsc(`%${search}%`);
+        conds.push(`(actor_cid LIKE ${sLike} OR actor_name LIKE ${sLike} OR target_cid LIKE ${sLike} OR target_name LIKE ${sLike} OR changed_fields LIKE ${sLike} OR ip_address LIKE ${sLike})`);
+      }
+      const whereSql = conds.length > 0 ? `WHERE ${conds.join(' AND ')}` : '';
+
+      const qTotal = await db.query(`SELECT COUNT(*) AS cnt FROM admin_audit_log ${whereSql};`);
+      const total = Number(qTotal.rows[0]?.cnt || 0);
+      const totalPages = Math.max(1, Math.ceil(total / pageSize));
+
+      const qLogs = await db.query(`
+        SELECT id,
+               DATE_FORMAT(action_time, '%Y-%m-%d %H:%i:%s') AS action_time,
+               actor_cid,
+               actor_name,
+               actor_role,
+               action_type,
+               target_cid,
+               target_name,
+               changed_fields,
+               ip_address
+        FROM admin_audit_log
+        ${whereSql}
+        ORDER BY id DESC
+        LIMIT ${pageSize} OFFSET ${offset};
+      `);
+
+      const rows = (qLogs.rows || []).map((r) => ({
+        ...r,
+        id: Number(r.id || 0),
+        action_time_be: formatAuditTimeBE(r.action_time)
+      }));
+
+      db.close();
+      return new Response(JSON.stringify({
+        success: true,
+        total,
+        page: exportAll ? 1 : page,
+        page_size: pageSize,
+        total_pages: totalPages,
+        rows
+      }), { headers: corsHeaders });
+    }
+
+    // ========================================================================
+    // 13. ระบบสำรองข้อมูลฐานข้อมูล (Database Backup - SQL & Full Excel)
+    //     อนุญาตเฉพาะ Super Admin (3330100466968) และ Admin เท่านั้น
+    // ========================================================================
+    if (action === 'get_backup_status') {
+      await ensureAdminUsersTable(db);
+      await ensureData70Table(db);
+      await ensureAdminAuditLogTable(db);
+      const auth = await requireAdminAuth(db, body, url, corsHeaders);
+      if (!auth.ok) {
+        db.close();
+        return auth.response;
+      }
+
+      const qD70 = await db.query('SELECT COUNT(*) AS cnt FROM personnel_data70;');
+      const qMain = await db.query('SELECT COUNT(*) AS cnt FROM tbmain;');
+      const qAdm = await db.query('SELECT COUNT(*) AS cnt FROM admin_users;');
+      const qLast = await db.query(`
+        SELECT DATE_FORMAT(action_time, '%Y-%m-%d %H:%i:%s') AS action_time,
+               actor_name, actor_cid, target_name
+        FROM admin_audit_log
+        WHERE action_type = 'BACKUP_DATABASE'
+        ORDER BY id DESC
+        LIMIT 1;
+      `);
+      const lastRow = qLast.rows && qLast.rows[0] ? qLast.rows[0] : null;
+
+      db.close();
+      return new Response(JSON.stringify({
+        success: true,
+        counts: {
+          personnel_data70: Number(qD70.rows[0]?.cnt || 0),
+          tbmain: Number(qMain.rows[0]?.cnt || 0),
+          admin_users: Number(qAdm.rows[0]?.cnt || 0)
+        },
+        last_backup: lastRow ? {
+          action_time: lastRow.action_time,
+          action_time_be: formatAuditTimeBE(lastRow.action_time),
+          actor_name: lastRow.actor_name || '',
+          actor_cid: lastRow.actor_cid || '',
+          filename: lastRow.target_name || ''
+        } : null
+      }), { headers: corsHeaders });
+    }
+
+    if (action === 'download_backup_sql') {
+      await ensureAdminUsersTable(db);
+      await ensureData70Table(db);
+      await ensureAdminAuditLogTable(db);
+      const auth = await requireAdminAuth(db, body, url, corsHeaders);
+      if (!auth.ok) {
+        db.close();
+        return auth.response;
+      }
+
+      const tsBe = formatBackupTimestampBE();
+      const filename = `sisaket_payslip_backup_${tsBe}.sql`;
+      const triggerNote = normalizeSpaces(body.trigger_reason || url.searchParams.get('trigger_reason') || '');
+      const actorDisplayName = auth.status?.fullname || await resolvePersonNameByCid(db, auth.adminCid, auth.adminCid);
+
+      const dumpD70 = await buildTableSqlDump(db, 'personnel_data70');
+      const dumpMain = await buildTableSqlDump(db, 'tbmain');
+      const dumpAdm = await buildTableSqlDump(db, 'admin_users');
+
+      const sqlHeader = [
+        '-- ============================================================================',
+        '-- ระบบแจ้งเงินเดือนออนไลน์ องค์การบริหารส่วนจังหวัดศรีสะเกษ (Database Backup)',
+        `-- ไฟล์สำรองข้อมูล: ${filename}`,
+        `-- วันที่สำรองข้อมูล (พ.ศ.): ${tsBe.replace('_', ' ')} น. (UTC+7)`,
+        `-- ผู้สำรองข้อมูล: ${actorDisplayName} (${auth.adminCid}) [${auth.status?.role || 'admin'}]`,
+        `-- สรุปจำนวนข้อมูล: personnel_data70=${dumpD70.rowCount} แถว | tbmain=${dumpMain.rowCount} แถว | admin_users=${dumpAdm.rowCount} แถว`,
+        '-- หมายเหตุ: สามารถ Import กู้คืนใน phpMyAdmin หรือ MySQL Workbench ได้ทันที',
+        '-- ============================================================================',
+        '',
+        'SET NAMES utf8;',
+        "SET SQL_MODE = 'NO_AUTO_VALUE_ON_ZERO';",
+        'SET FOREIGN_KEY_CHECKS = 0;',
+        '',
+      ].join('\n');
+
+      const sqlContent = [
+        sqlHeader,
+        dumpD70.sql,
+        dumpMain.sql,
+        dumpAdm.sql,
+        'SET FOREIGN_KEY_CHECKS = 1;',
+        '-- End of Backup',
+        ''
+      ].join('\n');
+
+      await writeAuditLog(db, {
+        actorCid: auth.adminCid,
+        actorName: actorDisplayName,
+        actorRole: auth.status?.role || 'admin',
+        actionType: 'BACKUP_DATABASE',
+        targetCid: 'BATCH',
+        targetName: filename,
+        changedFields: `รูปแบบ: SQL Backup (.sql) | ไฟล์: ${filename} | personnel_data70: ${dumpD70.rowCount} แถว | tbmain: ${dumpMain.rowCount} แถว | admin_users: ${dumpAdm.rowCount} แถว` +
+          (triggerNote ? ` | เหตุผล: ${triggerNote}` : ''),
+        ipAddress: clientIp
+      });
+
+      db.close();
+      const rawDownload = Boolean(body.raw || url.searchParams.get('raw') === '1');
+      if (rawDownload) {
+        return new Response(sqlContent, {
+          status: 200,
+          headers: {
+            'Access-Control-Allow-Origin': '*',
+            'Content-Type': 'application/sql; charset=utf-8',
+            'Content-Disposition': `attachment; filename="${filename}"`
+          }
+        });
+      }
+
+      return new Response(JSON.stringify({
+        success: true,
+        format: 'sql',
+        filename,
+        counts: {
+          personnel_data70: dumpD70.rowCount,
+          tbmain: dumpMain.rowCount,
+          admin_users: dumpAdm.rowCount
+        },
+        sql_content: sqlContent
+      }), { headers: corsHeaders });
+    }
+
+    if (action === 'download_backup_excel_data') {
+      await ensureAdminUsersTable(db);
+      await ensureData70Table(db);
+      await ensureAdminAuditLogTable(db);
+      const auth = await requireAdminAuth(db, body, url, corsHeaders);
+      if (!auth.ok) {
+        db.close();
+        return auth.response;
+      }
+
+      const tsBe = formatBackupTimestampBE();
+      const filename = `sisaket_payslip_full_backup_${tsBe}.xlsx`;
+      const triggerNote = normalizeSpaces(body.trigger_reason || url.searchParams.get('trigger_reason') || '');
+      const actorDisplayName = auth.status?.fullname || await resolvePersonNameByCid(db, auth.adminCid, auth.adminCid);
+
+      const qD70 = await db.query(`
+        SELECT d.*,
+               m.mbphone AS _tbmain_phone,
+               p.mbphone AS _person_phone
+        FROM personnel_data70 d
+        LEFT JOIN tbmain m ON REPLACE(TRIM(d.cid), '-', '') COLLATE utf8_general_ci = REPLACE(TRIM(m.idno), '-', '') COLLATE utf8_general_ci
+        LEFT JOIN person p ON REPLACE(TRIM(d.cid), '-', '') COLLATE utf8_general_ci = REPLACE(TRIM(p.idno), '-', '') COLLATE utf8_general_ci
+        ORDER BY CASE WHEN d.seq_no > 0 THEN d.seq_no ELSE 999999 END ASC, d.sml_seq ASC, d.cid ASC;
+      `);
+      const d70Rows = (qD70.rows || []).map((r) => {
+        const cleanRow = standardizeData70RecordDates(r);
+        const resolvedPhone = resolveContactPhone(cleanRow.phone, r._tbmain_phone, r._person_phone);
+        cleanRow.phone = resolvedPhone.formatted;
+        delete cleanRow._tbmain_phone;
+        delete cleanRow._person_phone;
+        return cleanRow;
+      });
+
+      const qMain = await db.query(`
+        SELECT noman, nname, nobank, idno, nposit, noffice, passc, cbank,
+               COALESCE(mbphone, '') AS mbphone,
+               COALESCE(email, '') AS email,
+               DATE_FORMAT(dayup, '%Y-%m-%d %H:%i:%s') AS dayup,
+               chn
+        FROM tbmain
+        ORDER BY noman ASC;
+      `);
+      const mainRows = qMain.rows || [];
+
+      const qAdm = await db.query(`
+        SELECT cid, fullname, role, granted_by,
+               DATE_FORMAT(created_at, '%Y-%m-%d %H:%i:%s') AS created_at
+        FROM admin_users
+        ORDER BY CASE WHEN TRIM(cid) = ${sqlEsc(SUPER_ADMIN_CID)} THEN 0 ELSE 1 END ASC, created_at ASC;
+      `);
+      const admRows = (qAdm.rows || []).map((r) => ({
+        ...r,
+        cid: cleanCid13(r.cid),
+        role: cleanCid13(r.cid) === SUPER_ADMIN_CID ? 'super_admin' : 'admin'
+      }));
+
+      await writeAuditLog(db, {
+        actorCid: auth.adminCid,
+        actorName: actorDisplayName,
+        actorRole: auth.status?.role || 'admin',
+        actionType: 'BACKUP_DATABASE',
+        targetCid: 'BATCH',
+        targetName: filename,
+        changedFields: `รูปแบบ: Excel Full Backup (.xlsx) | ไฟล์: ${filename} | ชีต personnel_data70: ${d70Rows.length} แถว | ชีต tbmain: ${mainRows.length} แถว | ชีต admin_users: ${admRows.length} แถว` +
+          (triggerNote ? ` | เหตุผล: ${triggerNote}` : ''),
+        ipAddress: clientIp
+      });
+
+      db.close();
+      return new Response(JSON.stringify({
+        success: true,
+        format: 'xlsx',
+        filename,
+        counts: {
+          personnel_data70: d70Rows.length,
+          tbmain: mainRows.length,
+          admin_users: admRows.length
+        },
+        tables: {
+          personnel_data70: d70Rows,
+          tbmain: mainRows,
+          admin_users: admRows
+        }
       }), { headers: corsHeaders });
     }
 

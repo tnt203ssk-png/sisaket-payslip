@@ -57,6 +57,50 @@
       background: #1e40af;
       color: #ffffff;
     }
+    .first-time-forgot-btn {
+      display: inline-block;
+      width: 100%;
+      box-sizing: border-box;
+      background-color: #FEF2F2;
+      color: #DC2626;
+      border: 1px solid #FECACA;
+      padding: 9px 16px;
+      border-radius: 8px;
+      text-decoration: underline;
+      text-underline-offset: 3px;
+      font-size: 16px;
+      font-weight: bold;
+      line-height: 1.45;
+      margin-top: 8px;
+      margin-bottom: 6px;
+      cursor: pointer;
+      transition: background-color 0.15s ease, color 0.15s ease, border-color 0.15s ease;
+    }
+    .first-time-forgot-btn:hover,
+    .first-time-forgot-btn:focus {
+      background-color: #FEE2E2;
+      color: #991B1B;
+      border-color: #FCA5A5;
+    }
+    @media (max-width: 680px) {
+      body {
+        margin: 4px;
+      }
+      tr.login-layout-row > td {
+        display: block;
+        width: 100% !important;
+        box-sizing: border-box;
+        padding: 4px 10px;
+      }
+      .login-box {
+        width: 100% !important;
+        max-width: 100%;
+      }
+      .first-time-forgot-btn {
+        font-size: 16px;
+        padding: 10px 14px;
+      }
+    }
     .top-print-bar {
       background: linear-gradient(to bottom, #99ff66, #66cc33);
       padding: 10px;
@@ -142,7 +186,7 @@
       <tr>
         <td colspan="3"><img src="images/banner2.png?v=2" class="banner-img" border="0" alt="ระบบแจ้งเงินเดือนออนไลน์ องค์การบริหารส่วนจังหวัดศรีสะเกษ"></td>
       </tr>
-      <tr>
+      <tr class="login-layout-row">
         <!-- Left Column: วัตถุประสงค์ -->
         <td width="214" align="center" valign="top"><br>
           <table width="90%" border="0" cellpadding="0" cellspacing="0">
@@ -195,10 +239,12 @@
                       </td>
                     </tr>
                     <tr>
-                      <td colspan="3" align="center">
+                      <td colspan="3" align="center" style="padding:6px 8px 10px 8px;">
                         <div id="loginErrorMsg" style="color:#cc0000; font-size:13px; font-weight:bold; display:none; padding:4px;"></div>
-                        <font color="#666666" size="-1">** ลืมรหัสผ่าน / แก้ไขรหัสผ่านด้วยตนเอง **</font><br>
-                        <div style="display:flex; gap:6px; justify-content:center; margin-top:5px; flex-wrap:wrap;">
+                        <a href="javascript:void(0)" id="btnFirstTimeForgotPwd" onclick="openOtpModal('phone')" class="first-time-forgot-btn" role="button">
+                          เข้าใช้งานครั้งแรกหรือลืมรหัสผ่าน คลิกที่นี่เพื่อตั้งรหัสผ่านใหม่
+                        </a>
+                        <div style="display:flex; gap:6px; justify-content:center; margin-top:4px; flex-wrap:wrap;">
                           <a onclick="openOtpModal('phone')" class="forgot-link-btn" style="flex:1; min-width:135px; margin-top:0;">📲 ยืนยันด้วยเบอร์โทรศัพท์</a>
                           <a onclick="openOtpModal('email')" class="forgot-link-btn" style="flex:1; min-width:135px; margin-top:0; background:#f0fdfa; border-color:#5eead4; color:#0f766e;">📧 ยืนยันด้วยอีเมล (Email)</a>
                         </div>
@@ -1285,8 +1331,14 @@
           <div id="admD70SummaryText" style="font-size:12.5px; color:#334155; margin-top:2px;">กำลังโหลดข้อมูล...</div>
         </div>
         <div style="display:flex; gap:6px; flex-wrap:wrap;">
-          <button type="button" id="btnOpenAdminRolesModal" onclick="openAdminRolesModal()" style="background:#b45309; color:#fff; border:none; padding:6px 12px; border-radius:5px; font-weight:bold; font-size:12.5px; cursor:pointer;">
+          <button type="button" id="btnOpenAdminRolesModal" onclick="openAdminRolesModal()" style="display:none; background:#b45309; color:#fff; border:none; padding:6px 12px; border-radius:5px; font-weight:bold; font-size:12.5px; cursor:pointer;">
             🔐 จัดการสิทธิ์แอดมิน
+          </button>
+          <button type="button" id="btnOpenAuditLogModal" onclick="openAuditLogModal()" style="background:#334155; color:#fff; border:none; padding:6px 12px; border-radius:5px; font-weight:bold; font-size:12.5px; cursor:pointer;">
+            📜 ประวัติการแก้ไข (Audit Log)
+          </button>
+          <button type="button" id="btnOpenBackupModal" onclick="openBackupModal()" style="background:#0369a1; color:#fff; border:none; padding:6px 12px; border-radius:5px; font-weight:bold; font-size:12.5px; cursor:pointer;">
+            💾 สำรองข้อมูล (Backup)
           </button>
           <button type="button" id="btnSyncAllD70ToMain" onclick="syncAllData70ToTbmain()" style="background:#7c3aed; color:#fff; border:none; padding:6px 12px; border-radius:5px; font-weight:bold; font-size:12.5px; cursor:pointer;">
             🔄 ซิงก์ข้อมูลทั้งหมดลงใบแจ้งเงินเดือน (tbmain)
@@ -1370,7 +1422,7 @@
   </div>
 
   <!-- ==================================================================== -->
-  <!-- MODAL: 🔐 จัดการสิทธิ์แอดมิน (Admin Roles - เฉพาะ Super Admin / Admin) -->
+  <!-- MODAL: 🔐 จัดการสิทธิ์แอดมิน (Admin Roles - เฉพาะ Super Admin 3330100466968 เท่านั้น) -->
   <!-- ==================================================================== -->
   <div id="adminRolesModal" class="modal-overlay" style="z-index:10050; overflow-y:auto; align-items:flex-start; padding-top:28px; padding-bottom:28px;">
     <div class="modal-card" style="width:760px; max-width:96%; max-height:90vh; overflow-y:auto; padding:18px;">
@@ -1435,6 +1487,200 @@
     </div>
   </div>
 
+  <!-- ==================================================================== -->
+  <!-- MODAL: 📜 บันทึกประวัติการใช้งานแอดมิน (Admin Audit Log - อ่านอย่างเดียว) -->
+  <!-- ==================================================================== -->
+  <div id="adminAuditLogModal" class="modal-overlay" style="z-index:10055; overflow-y:auto; align-items:flex-start; padding-top:20px; padding-bottom:20px;">
+    <div class="modal-card" style="width:1120px; max-width:98%; max-height:92vh; overflow-y:auto; padding:18px;">
+      <div style="display:flex; justify-content:space-between; align-items:center; border-bottom:2px solid #334155; padding-bottom:10px; margin-bottom:12px; flex-wrap:wrap; gap:8px;">
+        <div>
+          <strong style="color:#0f172a; font-size:16px;">📜 บันทึกประวัติการใช้งานแอดมิน (Admin Audit Log)</strong>
+          <div id="auditLogSummaryText" style="font-size:12px; color:#475569; margin-top:2px;">
+            🔒 ระบบบันทึกประวัติแบบอ่านอย่างเดียว (Append-Only — ไม่สามารถลบหรือแก้ไขหลักฐานได้)
+          </div>
+        </div>
+        <div style="display:flex; gap:6px; flex-wrap:wrap;">
+          <button type="button" id="btnExportAuditLogExcel" onclick="exportAuditLogsExcel()" style="background:#16a34a; color:#fff; border:none; padding:6px 12px; border-radius:5px; font-weight:bold; font-size:12.5px; cursor:pointer;">
+            📊 ส่งออกประวัติเป็น Excel (.xlsx)
+          </button>
+          <button type="button" onclick="loadAuditLogs(auditLogCurrentPage || 1)" style="background:#f1f5f9; color:#334155; border:1px solid #cbd5e1; padding:6px 10px; border-radius:5px; font-weight:bold; font-size:12.5px; cursor:pointer;">
+            🔄 รีเฟรช
+          </button>
+          <button type="button" onclick="closeAuditLogModal()" style="border:none; background:#f1f5f9; padding:6px 12px; border-radius:4px; cursor:pointer; font-weight:bold;">✕</button>
+        </div>
+      </div>
+
+      <!-- แถบค้นหาและตัวกรองประวัติ -->
+      <div style="display:grid; grid-template-columns:2fr 1.2fr 0.7fr auto; gap:8px; margin-bottom:10px; align-items:end;">
+        <div>
+          <label for="auditLogSearchInput" style="font-size:12px; font-weight:bold; display:block; margin-bottom:2px; color:#334155;">🔍 ค้นหาประวัติ (ชื่อผู้ทำรายการ / ชื่อผู้ถูกแก้ไข / เลข 13 หลัก / รายละเอียด):</label>
+          <input type="text" id="auditLogSearchInput" oninput="onAuditLogSearchInput()" placeholder="พิมพ์ชื่อ-สกุล, เลข 13 หลัก, หรือคำค้นในรายละเอียด..." style="width:100%; box-sizing:border-box; padding:7px 9px; font-size:13px; border:1px solid #94a3b8; border-radius:4px;">
+        </div>
+        <div>
+          <label for="auditLogActionFilter" style="font-size:12px; font-weight:bold; display:block; margin-bottom:2px; color:#334155;">🏷️ กรองประเภทการกระทำ:</label>
+          <select id="auditLogActionFilter" onchange="loadAuditLogs(1)" style="width:100%; padding:7px; font-size:13px; border:1px solid #94a3b8; border-radius:4px;">
+            <option value="">-- ทุกประเภทการกระทำ --</option>
+            <option value="EDIT_PERSONNEL">✏️ แก้ไขข้อมูลบุคลากร (EDIT_PERSONNEL)</option>
+            <option value="ADD_PERSONNEL">➕ เพิ่มข้อมูลบุคลากร (ADD_PERSONNEL)</option>
+            <option value="DELETE_PERSONNEL">🗑️ ลบข้อมูลบุคลากร (DELETE_PERSONNEL)</option>
+            <option value="IMPORT_EXCEL">📥 นำเข้าไฟล์ Excel/CSV (IMPORT_EXCEL)</option>
+            <option value="SYNC_TBMAIN">🔄 ซิงก์ลง tbmain (SYNC_TBMAIN)</option>
+            <option value="GRANT_ADMIN">🔐 มอบสิทธิ์แอดมิน (GRANT_ADMIN)</option>
+            <option value="REVOKE_ADMIN">🚫 ถอดถอนสิทธิ์แอดมิน (REVOKE_ADMIN)</option>
+            <option value="BACKUP_DATABASE">💾 สำรองข้อมูลฐานข้อมูล (BACKUP_DATABASE)</option>
+          </select>
+        </div>
+        <div>
+          <label for="auditLogPageSize" style="font-size:12px; font-weight:bold; display:block; margin-bottom:2px; color:#334155;">แสดงต่อหน้า:</label>
+          <select id="auditLogPageSize" onchange="loadAuditLogs(1)" style="width:100%; padding:7px; font-size:13px; border:1px solid #94a3b8; border-radius:4px;">
+            <option value="50">50 รายการ</option>
+            <option value="100" selected>100 รายการ</option>
+          </select>
+        </div>
+        <div>
+          <button type="button" onclick="loadAuditLogs(1)" style="background:#1e40af; color:#fff; border:none; padding:7px 14px; border-radius:4px; font-weight:bold; font-size:12.5px; cursor:pointer; white-space:nowrap;">ค้นหา</button>
+        </div>
+      </div>
+
+      <!-- ตารางประวัติการใช้งาน (Append-Only ไม่มีปุ่มลบ/แก้ไข) -->
+      <div style="max-height:460px; overflow-y:auto; border:1px solid #cbd5e1; border-radius:6px;">
+        <table width="100%" border="1" cellpadding="6" cellspacing="0" style="border-collapse:collapse; font-size:12.5px;">
+          <thead style="background:#f1f5f9; position:sticky; top:0; z-index:2;">
+            <tr>
+              <th width="132">วัน-เวลา (พ.ศ.)</th>
+              <th width="190">ผู้ทำรายการ</th>
+              <th width="135">ประเภทการกระทำ</th>
+              <th width="175">ผู้ถูกแก้ไข / เป้าหมาย</th>
+              <th>รายละเอียดการเปลี่ยนแปลง (ค่าเดิม → ค่าใหม่)</th>
+            </tr>
+          </thead>
+          <tbody id="auditLogTableBody">
+            <tr><td colspan="5" align="center" style="padding:16px; color:#64748b;">กำลังโหลดประวัติการใช้งาน...</td></tr>
+          </tbody>
+        </table>
+      </div>
+
+      <!-- แถบแบ่งหน้า Pagination -->
+      <div style="display:flex; justify-content:space-between; align-items:center; margin-top:10px; flex-wrap:wrap; gap:8px; font-size:12.5px; color:#334155;">
+        <div id="auditLogPaginationInfo">แสดง 0 รายการ</div>
+        <div style="display:flex; align-items:center; gap:6px;">
+          <button type="button" id="btnAuditLogPrev" onclick="changeAuditLogPage(-1)" style="background:#f1f5f9; color:#334155; border:1px solid #cbd5e1; padding:5px 12px; border-radius:4px; cursor:pointer; font-weight:bold;">◀ ก่อนหน้า</button>
+          <span id="auditLogPageIndicator" style="font-weight:bold; padding:0 6px;">หน้า 1 / 1</span>
+          <button type="button" id="btnAuditLogNext" onclick="changeAuditLogPage(1)" style="background:#f1f5f9; color:#334155; border:1px solid #cbd5e1; padding:5px 12px; border-radius:4px; cursor:pointer; font-weight:bold;">ถัดไป ▶</button>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- ==================================================================== -->
+  <!-- MODAL: 💾 ระบบสำรองข้อมูลฐานข้อมูล (Database Backup - SQL & Full Excel) -->
+  <!-- ==================================================================== -->
+  <div id="adminBackupModal" class="modal-overlay" style="z-index:10060; overflow-y:auto; align-items:flex-start; padding-top:26px; padding-bottom:26px;">
+    <div class="modal-card" style="width:760px; max-width:96%; max-height:92vh; overflow-y:auto; padding:18px;">
+      <div style="display:flex; justify-content:space-between; align-items:center; border-bottom:2px solid #0369a1; padding-bottom:10px; margin-bottom:14px; gap:8px;">
+        <div>
+          <strong style="color:#0369a1; font-size:16px;">💾 ระบบสำรองข้อมูลฐานข้อมูล (personnel_data70 &amp; tbmain)</strong>
+          <div style="font-size:12px; color:#475569; margin-top:2px;">
+            สำรองข้อมูลฐานข้อมูลทั้งระบบแบบ 1 คลิก สำหรับ <b>Super Admin</b> และ <b>Admin</b> (บันทึกประวัติการดาวน์โหลดอัตโนมัติใน Audit Log)
+          </div>
+        </div>
+        <button type="button" onclick="closeBackupModal()" style="border:none; background:#f1f5f9; padding:6px 12px; border-radius:4px; cursor:pointer; font-weight:bold;">✕</button>
+      </div>
+
+      <!-- สถานะจำนวนข้อมูลล่าสุดในแต่ละตาราง -->
+      <div style="display:grid; grid-template-columns:repeat(auto-fit, minmax(195px, 1fr)); gap:10px; margin-bottom:12px;">
+        <div style="background:#f0f9ff; border:1px solid #bae6fd; border-radius:6px; padding:10px 12px;">
+          <div style="font-size:12px; color:#0369a1; font-weight:bold;">🗂️ ตาราง personnel_data70</div>
+          <div id="backupCountData70" style="font-size:22px; font-weight:bold; color:#0c4a6e; margin-top:2px;">-</div>
+          <div style="font-size:11.5px; color:#64748b;">โครงสร้างชีต data70 ครบ 83 คอลัมน์</div>
+        </div>
+        <div style="background:#f0fdf4; border:1px solid #bbf7d0; border-radius:6px; padding:10px 12px;">
+          <div style="font-size:12px; color:#15803d; font-weight:bold;">📄 ตาราง tbmain</div>
+          <div id="backupCountTbmain" style="font-size:22px; font-weight:bold; color:#14532d; margin-top:2px;">-</div>
+          <div style="font-size:11.5px; color:#64748b;">ข้อมูลสมาชิกและสลิปเงินเดือน</div>
+        </div>
+        <div style="background:#fffbeb; border:1px solid #fde68a; border-radius:6px; padding:10px 12px;">
+          <div style="font-size:12px; color:#b45309; font-weight:bold;">🔐 ตาราง admin_users</div>
+          <div id="backupCountAdmins" style="font-size:22px; font-weight:bold; color:#78350f; margin-top:2px;">-</div>
+          <div style="font-size:11.5px; color:#64748b;">รายชื่อผู้ดูแลระบบและระดับสิทธิ์</div>
+        </div>
+      </div>
+
+      <div id="backupLastInfoBox" style="background:#f8fafc; border:1px solid #cbd5e1; border-radius:5px; padding:7px 11px; font-size:12px; color:#475569; margin-bottom:14px;">
+        ⏳ กำลังตรวจสอบสถานะฐานข้อมูลล่าสุด...
+      </div>
+
+      <!-- 2 ปุ่มดาวน์โหลดหลัก -->
+      <div style="display:grid; grid-template-columns:repeat(auto-fit, minmax(290px, 1fr)); gap:12px; margin-bottom:12px;">
+        <div style="border:1px solid #93c5fd; background:#eff6ff; border-radius:8px; padding:14px; display:flex; flex-direction:column; justify-content:space-between; gap:10px;">
+          <div>
+            <div style="font-weight:bold; color:#1e40af; font-size:14px; margin-bottom:4px;">🗄️ 1) ไฟล์ SQL Backup (.sql)</div>
+            <div style="font-size:12px; color:#334155; line-height:1.5;">
+              ประกอบด้วยคำสั่ง <code>CREATE TABLE IF NOT EXISTS</code> และ <code>INSERT INTO</code> ครบทุกแถวของตาราง <b>personnel_data70</b>, <b>tbmain</b> และ <b>admin_users</b> พร้อม Escape อักขระพิเศษและค่า <code>NULL</code> สามารถ Import กู้คืนใน phpMyAdmin หรือ MySQL Workbench ได้ทันที
+            </div>
+          </div>
+          <button type="button" id="btnDownloadBackupSql" onclick="downloadDatabaseBackupSql('กดดาวน์โหลดจากหน้าต่างสำรองข้อมูล')" style="width:100%; background:#1d4ed8; color:#fff; border:none; padding:10px 14px; border-radius:6px; font-weight:bold; font-size:13.5px; cursor:pointer;">
+            🗄️ ดาวน์โหลดไฟล์ SQL Backup (.sql)
+          </button>
+        </div>
+
+        <div style="border:1px solid #86efac; background:#f0fdf4; border-radius:8px; padding:14px; display:flex; flex-direction:column; justify-content:space-between; gap:10px;">
+          <div>
+            <div style="font-weight:bold; color:#166534; font-size:14px; margin-bottom:4px;">📊 2) ไฟล์ Excel Backup ทั้งระบบ (.xlsx)</div>
+            <div style="font-size:12px; color:#334155; line-height:1.5;">
+              แยกเป็น <b>3 ชีตในไฟล์เดียว</b>: <code>personnel_data70</code> (ครบ 83 คอลัมน์), <code>tbmain</code> และ <code>admin_users</code> จัดรูปแบบเลข 13 หลัก เลขบัญชี และเบอร์โทรเป็น Text (<code>@</code>) ป้องกันเลข 0 นำหน้าหายและไม่แปลงเป็น E+12
+            </div>
+          </div>
+          <button type="button" id="btnDownloadBackupExcel" onclick="downloadDatabaseBackupExcel('กดดาวน์โหลดจากหน้าต่างสำรองข้อมูล')" style="width:100%; background:#15803d; color:#fff; border:none; padding:10px 14px; border-radius:6px; font-weight:bold; font-size:13.5px; cursor:pointer;">
+            📊 ดาวน์โหลดไฟล์ Excel Backup ทั้งระบบ (.xlsx)
+          </button>
+        </div>
+      </div>
+
+      <div id="backupActionStatus" style="display:none; padding:9px 12px; border-radius:5px; font-size:12.5px; line-height:1.5;"></div>
+    </div>
+  </div>
+
+  <!-- ==================================================================== -->
+  <!-- MODAL: ⚠️ แจ้งเตือนสำรองข้อมูลอัตโนมัติก่อนทำรายการเสี่ยง (Pre-Action Backup) -->
+  <!-- ==================================================================== -->
+  <div id="preActionBackupModal" class="modal-overlay" style="z-index:10070; overflow-y:auto; align-items:center;">
+    <div class="modal-card" style="width:580px; max-width:95%; padding:18px; border-top:4px solid #d97706;">
+      <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:10px;">
+        <strong id="preActionBackupTitle" style="color:#92400e; font-size:15.5px;">⚠️ แนะนำให้สำรองข้อมูลฐานข้อมูลก่อนดำเนินการ</strong>
+        <button type="button" onclick="cancelPreActionBackupModal()" style="border:none; background:#f1f5f9; padding:5px 10px; border-radius:4px; cursor:pointer; font-weight:bold;">✕</button>
+      </div>
+      <div id="preActionBackupDesc" style="background:#fffbeb; border:1px solid #fcd34d; border-radius:6px; padding:10px 12px; font-size:13px; color:#78350f; line-height:1.55; margin-bottom:12px;">
+        รายการนี้จะแก้ไขข้อมูลจำนวนมากในฐานข้อมูล แนะนำให้ดาวน์โหลดไฟล์สำรองข้อมูลเก็บไว้ก่อนเพื่อป้องกันข้อมูลทับซ้อนผิดพลาด
+      </div>
+
+      <div style="display:flex; gap:8px; flex-wrap:wrap; margin-bottom:12px;">
+        <button type="button" id="btnPreBackupDownloadSql" onclick="runPreActionManualBackup('sql')" style="flex:1; min-width:210px; background:#0369a1; color:#fff; border:none; padding:8px 12px; border-radius:5px; font-weight:bold; font-size:12.5px; cursor:pointer;">
+          💾 ดาวน์โหลดไฟล์สำรองข้อมูลก่อนดำเนินการ (.sql)
+        </button>
+        <button type="button" id="btnPreBackupDownloadExcel" onclick="runPreActionManualBackup('xlsx')" style="flex:1; min-width:210px; background:#16a34a; color:#fff; border:none; padding:8px 12px; border-radius:5px; font-weight:bold; font-size:12.5px; cursor:pointer;">
+          📊 ดาวน์โหลด Excel สำรองก่อน (.xlsx)
+        </button>
+      </div>
+
+      <div id="preActionBackupDoneBadge" style="display:none; background:#f0fdf4; border:1px solid #86efac; color:#166534; padding:7px 10px; border-radius:5px; font-size:12.5px; font-weight:bold; margin-bottom:10px;"></div>
+
+      <label style="display:flex; align-items:center; gap:8px; font-size:12.5px; color:#1e293b; background:#f8fafc; border:1px solid #cbd5e1; border-radius:5px; padding:8px 10px; margin-bottom:14px; cursor:pointer;">
+        <input type="checkbox" id="chkPreActionAutoBackup" checked style="width:16px; height:16px; cursor:pointer;">
+        <span><b>สำรองข้อมูลอัตโนมัติ 1 ชุด (.sql)</b> ทันทีก่อนเริ่มอัปเดตฐานข้อมูล (หากยังไม่ได้กดดาวน์โหลดด้านบน)</span>
+      </label>
+
+      <div style="display:flex; justify-content:flex-end; gap:8px; flex-wrap:wrap;">
+        <button type="button" onclick="cancelPreActionBackupModal()" style="background:#f1f5f9; color:#334155; border:1px solid #cbd5e1; padding:8px 14px; border-radius:5px; font-weight:bold; font-size:13px; cursor:pointer;">
+          ยกเลิก
+        </button>
+        <button type="button" id="btnPreActionProceed" onclick="proceedAfterPreActionBackup()" style="background:#15803d; color:#fff; border:none; padding:8px 16px; border-radius:5px; font-weight:bold; font-size:13px; cursor:pointer;">
+          🚀 ยืนยันดำเนินการต่อ
+        </button>
+      </div>
+    </div>
+  </div>
+
   <!-- แถบจำลองข้อความ SMS แจ้งเตือนเข้าหมายเลขโทรศัพท์ -->
   <div id="smsPushBanner" style="display:none; position:fixed; top:14px; right:14px; z-index:99999; max-width:390px; background:#0f172a; color:#f8fafc; border-left:5px solid #22c55e; border-radius:8px; padding:12px 14px; box-shadow:0 10px 25px rgba(0,0,0,0.4); font-family:Tahoma, sans-serif; font-size:13px; line-height:1.5;">
     <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:4px;">
@@ -1449,7 +1695,7 @@
     </div>
   </div>
 
-  <script src="app.js?v=20261128d"></script>
-  <script src="data70.js?v=20261129a"></script>
+  <script src="app.js?v=20261129c"></script>
+  <script src="data70.js?v=20261129c"></script>
 </BODY>
 </HTML>

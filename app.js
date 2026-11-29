@@ -118,14 +118,15 @@ function isCurrentUserSuperAdmin() {
   const user = currentMember || window.currentUser || null;
   if (!user) return false;
   const cid = getCurrentUserCid();
-  return Boolean(cid === SUPER_ADMIN_CID || user.is_super_admin === true || user.admin_role === 'super_admin');
+  // นิยามระดับสิทธิ์: เฉพาะเลขประจำตัวประชาชน 3330100466968 เท่านั้นที่เป็น Super Admin
+  return cid === SUPER_ADMIN_CID;
 }
 
 function isCurrentUserAdmin() {
   const user = currentMember || window.currentUser || null;
   if (!user) return false;
   const cid = getCurrentUserCid();
-  return Boolean(cid === SUPER_ADMIN_CID || user.is_super_admin === true || user.is_admin === true);
+  return Boolean(cid === SUPER_ADMIN_CID || user.is_admin === true || user.admin_role === 'admin' || user.admin_role === 'super_admin');
 }
 
 function handleAdminMenuClick() {
@@ -165,19 +166,27 @@ function populateMemberHeader() {
     btnMainAdminD70.style.display = isAdmin ? 'inline-block' : 'none';
   }
 
-  // ปุ่ม "🔐 จัดการสิทธิ์แอดมิน" ภายในหน้าต่าง data70: แสดงเฉพาะเมื่อมีสิทธิ์ Admin/Super Admin
+  // ปุ่ม "🔐 จัดการสิทธิ์แอดมิน" ภายในหน้าต่าง data70: แสดงเฉพาะ Super Admin (3330100466968) เท่านั้น
   const btnOpenRoles = document.getElementById('btnOpenAdminRolesModal');
   if (btnOpenRoles) {
-    btnOpenRoles.style.display = isAdmin ? 'inline-block' : 'none';
+    btnOpenRoles.style.display = isSuper ? 'inline-block' : 'none';
+  }
+
+  // หากไม่ใช่ Super Admin ให้ล้างและปิดหน้าต่างจัดการสิทธิ์แอดมินเสมอ
+  if (!isSuper) {
+    const admRolesBody = document.getElementById('adminRolesTableBody');
+    if (admRolesBody) admRolesBody.innerHTML = '';
+    const rolesModal = document.getElementById('adminRolesModal');
+    if (rolesModal) rolesModal.style.display = 'none';
   }
 
   // หากไม่ใช่ผู้ดูแลระบบ ให้ล้างตารางข้อมูลและปิดหน้าต่าง Admin ทั้งหมดเพื่อไม่ให้เหลือปุ่มลบ/จัดการใน DOM
   if (!isAdmin) {
     const admD70Body = document.getElementById('admD70TableBody');
     if (admD70Body) admD70Body.innerHTML = '';
-    const admRolesBody = document.getElementById('adminRolesTableBody');
-    if (admRolesBody) admRolesBody.innerHTML = '';
-    ['adminData70Modal', 'adminRolesModal', 'updateContactsModal', 'emailConfigModal'].forEach((id) => {
+    const auditBody = document.getElementById('auditLogTableBody');
+    if (auditBody) auditBody.innerHTML = '';
+    ['adminData70Modal', 'adminRolesModal', 'adminAuditLogModal', 'adminBackupModal', 'preActionBackupModal', 'updateContactsModal', 'emailConfigModal'].forEach((id) => {
       const el = document.getElementById(id);
       if (el) el.style.display = 'none';
     });
@@ -622,7 +631,7 @@ function handleLogout() {
   if (btnMainAdminD70) btnMainAdminD70.style.display = 'none';
   const btnOpenRoles = document.getElementById('btnOpenAdminRolesModal');
   if (btnOpenRoles) btnOpenRoles.style.display = 'none';
-  ['data70Modal', 'adminData70Modal', 'adminRolesModal', 'updateContactsModal', 'emailConfigModal'].forEach((id) => {
+  ['data70Modal', 'adminData70Modal', 'adminRolesModal', 'adminAuditLogModal', 'adminBackupModal', 'preActionBackupModal', 'updateContactsModal', 'emailConfigModal'].forEach((id) => {
     const el = document.getElementById(id);
     if (el) el.style.display = 'none';
   });
@@ -630,6 +639,8 @@ function handleLogout() {
   if (admD70Body) admD70Body.innerHTML = '';
   const admRolesBody = document.getElementById('adminRolesTableBody');
   if (admRolesBody) admRolesBody.innerHTML = '';
+  const auditBody = document.getElementById('auditLogTableBody');
+  if (auditBody) auditBody.innerHTML = '';
   if (typeof adminData70List !== 'undefined') adminData70List = [];
   if (typeof parsedImportData70Rows !== 'undefined') parsedImportData70Rows = [];
   showView('view-login');
