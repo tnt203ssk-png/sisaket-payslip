@@ -1032,13 +1032,95 @@ function fmtNumInput(val) {
 // ระบบตรวจสอบ "เลข 13 หลัก", "ชื่อ-สกุล" และ "เลขตำแหน่งปัจจุบัน" ไม่ให้ซ้ำกับคนอื่น
 // พร้อมแสดงข้อมูลคู่กรณีและเบอร์โทรติดต่อหน้างาน เพื่อประสานงานแก้ไขไปด้วยกัน
 // ============================================================================
+function parseValidThaiPhone(primaryRaw, fallbackRaw) {
+  const candidates = [primaryRaw, fallbackRaw];
+  const normalizeDigits = (val) => {
+    let d = String(val || '').replace(/[^0-9]/g, '');
+    if (!d || /^0+$/.test(d)) return '';
+    if (d.length === 11 && d.startsWith('66')) d = '0' + d.slice(2);
+    else if (d.length === 10 && d.startsWith('66')) d = '0' + d.slice(2);
+    else if (d.length === 9 && !d.startsWith('0')) d = '0' + d;
+    if (d.length >= 9 && d.length <= 10 && !/^0+$/.test(d)) return d;
+    return '';
+  };
+
+  for (const raw of candidates) {
+    if (raw === null || raw === undefined) continue;
+    const text = String(raw).trim();
+    if (!text) continue;
+    const lower = text.toLowerCase();
+    if (lower === '0' || lower === '-' || lower === '--' || lower === 'ไม่มี' || lower === 'ไม่ระบุ' || lower === 'null' || lower === 'undefined') {
+      continue;
+    }
+    const parts = text.split(/[/,;|]+/);
+    let digits = '';
+    for (const part of parts) {
+      const clean = normalizeDigits(part);
+      if (clean) {
+        digits = clean;
+        break;
+      }
+    }
+    if (!digits) digits = normalizeDigits(text);
+    if (digits) {
+      const formatted = `${digits.slice(0, 3)}-${digits.slice(3, 6)}-${digits.slice(6)}`;
+      return { valid: true, digits, formatted };
+    }
+  }
+  return { valid: false, digits: '', formatted: '' };
+}
+
+function copyConflictPhone(phoneText, btnEl) {
+  const textToCopy = String(phoneText || '').trim();
+  if (!textToCopy) return;
+  const showCopied = () => {
+    if (!btnEl) return;
+    const origText = btnEl.dataset.origText || btnEl.textContent;
+    btnEl.dataset.origText = origText;
+    btnEl.textContent = '✅ คัดลอกแล้ว';
+    btnEl.style.background = '#dcfce7';
+    btnEl.style.color = '#15803d';
+    btnEl.style.borderColor = '#86efac';
+    setTimeout(() => {
+      btnEl.textContent = origText;
+      btnEl.style.background = '#eff6ff';
+      btnEl.style.color = '#1d4ed8';
+      btnEl.style.borderColor = '#93c5fd';
+    }, 1800);
+  };
+  if (navigator.clipboard && navigator.clipboard.writeText) {
+    navigator.clipboard.writeText(textToCopy).then(showCopied).catch(() => {
+      const ta = document.createElement('textarea');
+      ta.value = textToCopy;
+      ta.style.position = 'fixed';
+      ta.style.opacity = '0';
+      document.body.appendChild(ta);
+      ta.select();
+      try { document.execCommand('copy'); } catch {}
+      document.body.removeChild(ta);
+      showCopied();
+    });
+  } else {
+    const ta = document.createElement('textarea');
+    ta.value = textToCopy;
+    ta.style.position = 'fixed';
+    ta.style.opacity = '0';
+    document.body.appendChild(ta);
+    ta.select();
+    try { document.execCommand('copy'); } catch {}
+    document.body.removeChild(ta);
+    showCopied();
+  }
+}
+
 function formatConflictContactHtml(dup, conflictLabel) {
   if (!dup) return '';
-  const phoneStr = String(dup.phone || '').trim();
-  const cleanTel = phoneStr.replace(/[^0-9]/g, '');
-  const telBtn = cleanTel.length >= 9
-    ? `<a href="tel:${cleanTel}" style="display:inline-block; background:#16a34a; color:#fff; padding:2px 8px; border-radius:4px; text-decoration:none; font-size:11.5px; font-weight:bold; margin-left:6px;">📲 โทรติดต่อทันที (${phoneStr})</a>`
-    : `<span style="color:#991b1b;">(ไม่พบเบอร์โทรในระบบ)</span>`;
+  const phoneInfo = parseValidThaiPhone(dup.phone, dup.tbmain_phone || dup.mbphone || '');
+  const phoneHtml = phoneInfo.valid
+    ? `<a href="tel:${phoneInfo.digits}" style="color:#15803d; font-weight:bold; text-decoration:underline;">${phoneInfo.formatted}</a>` +
+      `<a href="tel:${phoneInfo.digits}" style="display:inline-block; background:#16a34a; color:#fff; padding:2px 8px; border-radius:4px; text-decoration:none; font-size:11.5px; font-weight:bold; margin-left:6px;">📲 โทรติดต่อทันที</a>` +
+      `<button type="button" onclick="copyConflictPhone('${phoneInfo.formatted}', this)" style="display:inline-block; background:#eff6ff; color:#1d4ed8; border:1px solid #93c5fd; padding:2px 8px; border-radius:4px; font-size:11.5px; font-weight:bold; margin-left:4px; cursor:pointer;">📋 คัดลอกเบอร์โทร</button>`
+    : `<span style="color:#991b1b; font-weight:bold;">ไม่พบเบอร์โทรในระบบ</span>`;
   const posText = [dup.current_position, dup.current_level].filter(Boolean).join(' ') || '-';
 
   return `
@@ -1046,7 +1128,7 @@ function formatConflictContactHtml(dup, conflictLabel) {
     <div style="margin-top:2px; color:#7f1d1d; font-weight:normal;">
       • <b>เลข 13 หลัก:</b> <code>${dup.cid || '-'}</code> | <b>สังกัด:</b> ${dup.hname || '-'}<br>
       • <b>ตำแหน่ง:</b> ${posText} (${dup.work_group || '-'}) | <b>เลขตำแหน่ง:</b> <code>${dup.position_no || '-'}</code><br>
-      • <b>📞 เบอร์โทรติดต่อ:</b> <b>${phoneStr || 'ไม่ได้ระบุ'}</b> ${telBtn}
+      • <b>📞 เบอร์โทรติดต่อ:</b> ${phoneHtml}
       ${dup.email ? ` | <b>อีเมล:</b> ${dup.email}` : ''}
     </div>
     <div style="margin-top:3px; color:#b91c1c; font-size:11px;">
@@ -1057,6 +1139,7 @@ function formatConflictContactHtml(dup, conflictLabel) {
 
 function formatConflictPlainText(dup, conflictTitle) {
   if (!dup) return '';
+  const phoneInfo = parseValidThaiPhone(dup.phone, dup.tbmain_phone || dup.mbphone || '');
   const posText = [dup.current_position, dup.current_level].filter(Boolean).join(' ') || '-';
   return (
     `⚠️ ${conflictTitle}\n` +
@@ -1064,7 +1147,7 @@ function formatConflictPlainText(dup, conflictTitle) {
     `   • เลข 13 หลัก: ${dup.cid || '-'}\n` +
     `   • สังกัด รพ.สต.: ${dup.hname || '-'}\n` +
     `   • ตำแหน่ง: ${posText} (เลขตำแหน่ง: ${dup.position_no || '-'})\n` +
-    `   • 📞 เบอร์โทรติดต่อ: ${dup.phone || 'ไม่ได้ระบุ'}\n` +
+    `   • 📞 เบอร์โทรติดต่อ: ${phoneInfo.valid ? phoneInfo.formatted : 'ไม่พบเบอร์โทรในระบบ'}\n` +
     `   • 📧 อีเมล: ${dup.email || '-'}`
   );
 }
@@ -1336,7 +1419,7 @@ async function openData70Modal(targetCid, isNewFromAdmin) {
         first_appoint_date: '',
         first_position: splitPos.pos || '',
         first_level: '',
-        phone: (fbMem.mbphone && fbMem.mbphone !== '0') ? fbMem.mbphone : '',
+        phone: parseValidThaiPhone(fbMem.mbphone, '').formatted,
         email: fbMem.email || '',
         child1_school_type: '',
         child1_grade: '',

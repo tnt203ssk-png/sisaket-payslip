@@ -877,6 +877,92 @@ async function ensureData70Table(db) {
   await db.query("UPDATE personnel_data70 SET work_group = 'ผอ.รพ.สต.' WHERE cid = '3330100466968' AND (work_group IS NULL OR work_group = '');");
 }
 
+// Helper กรองและจัดรูปแบบเบอร์โทรศัพท์ที่ใช้งานได้จริง (ปฏิเสธค่าว่าง, NULL, '0', '-', หรือตัวเลขน้อยกว่า 9 หลัก)
+function sanitizePhoneCandidate(raw) {
+  if (raw === null || raw === undefined) return '';
+  const text = String(raw).trim();
+  if (!text) return '';
+  const lower = text.toLowerCase();
+  if (lower === '0' || lower === '-' || lower === '--' || lower === 'ไม่มี' || lower === 'ไม่ระบุ' || lower === 'null' || lower === 'undefined') {
+    return '';
+  }
+
+  const normalizeDigits = (val) => {
+    let d = String(val || '').replace(/[^0-9]/g, '');
+    if (!d || /^0+$/.test(d)) return '';
+    if (d.length === 11 && d.startsWith('66')) d = '0' + d.slice(2);
+    else if (d.length === 10 && d.startsWith('66')) d = '0' + d.slice(2);
+    else if (d.length === 9 && !d.startsWith('0')) d = '0' + d;
+    if (d.length >= 9 && d.length <= 10 && !/^0+$/.test(d)) return d;
+    return '';
+  };
+
+  // รองรับกรณีกรอกหลายเบอร์คั่นด้วย / , ; | เช่น "086-461-3387 / 081-234-5678"
+  const parts = text.split(/[/,;|]+/);
+  for (const part of parts) {
+    const clean = normalizeDigits(part);
+    if (clean) return clean;
+  }
+
+  return normalizeDigits(text);
+}
+
+function formatThaiPhoneDisplay(digits) {
+  const clean = sanitizePhoneCandidate(digits);
+  if (!clean) return '';
+  if (clean.length === 10) {
+    return `${clean.slice(0, 3)}-${clean.slice(3, 6)}-${clean.slice(6)}`;
+  }
+  if (clean.length === 9) {
+    return `${clean.slice(0, 3)}-${clean.slice(3, 6)}-${clean.slice(6)}`;
+  }
+  return clean;
+}
+
+// เลือกเบอร์โทรศัพท์ติดต่อที่ใช้งานได้จริงตามลำดับความสำคัญ:
+// 1) personnel_data70.phone -> 2) tbmain.mbphone -> 3) person.mbphone
+function resolveContactPhone(d70Phone, tbmainPhone, personPhone) {
+  const sources = [
+    { val: d70Phone, source: 'personnel_data70' },
+    { val: tbmainPhone, source: 'tbmain' },
+    { val: personPhone, source: 'person' }
+  ];
+  for (const item of sources) {
+    const digits = sanitizePhoneCandidate(item.val);
+    if (digits) {
+      return {
+        valid: true,
+        digits,
+        formatted: formatThaiPhoneDisplay(digits),
+        source: item.source
+      };
+    }
+  }
+  return { valid: false, digits: '', formatted: '', source: '' };
+}
+
+function enrichDuplicateRecord(row) {
+  if (!row) return null;
+  const phoneInfo = resolveContactPhone(row.d70_phone ?? row.phone, row.tbmain_phone ?? row.mbphone, row.person_phone);
+  const tbmainClean = sanitizePhoneCandidate(row.tbmain_phone ?? row.mbphone);
+  const rawEmail = String(row.email || '').trim();
+  const cleanEmail = (rawEmail && rawEmail !== '-' && rawEmail !== '0') ? rawEmail : '';
+  return {
+    cid: row.cid || '',
+    fullname: row.fullname || '',
+    hname: row.hname || '',
+    current_position: row.current_position || '',
+    current_level: row.current_level || '',
+    work_group: row.work_group || '',
+    position_no: row.position_no || '',
+    phone: phoneInfo.formatted,
+    phone_raw: phoneInfo.digits,
+    phone_source: phoneInfo.source,
+    tbmain_phone: tbmainClean ? formatThaiPhoneDisplay(tbmainClean) : '',
+    email: cleanEmail
+  };
+}
+
 async function checkData70Duplicates(db, cid, fullname, positionNo, originalCid, checkCidConflict) {
   const cleanCid = String(cid || '').replace(/[^0-9]/g, '').trim();
   const cleanOrigCid = String(originalCid || '').replace(/[^0-9]/g, '').trim();
@@ -889,21 +975,27 @@ async function checkData70Duplicates(db, cid, fullname, positionNo, originalCid,
 
   const selectCols = `
     d.cid, d.fullname, d.hname, d.current_position, d.current_level, d.work_group, d.position_no,
-    COALESCE(NULLIF(TRIM(d.phone), ''), COALESCE(m.mbphone, '')) AS phone,
-    COALESCE(NULLIF(TRIM(d.email), ''), COALESCE(m.email, '')) AS email
+    d.phone AS d70_phone,
+    m.mbphone AS tbmain_phone,
+    p.mbphone AS person_phone,
+    COALESCE(NULLIF(NULLIF(TRIM(d.email), ''), '-'), NULLIF(NULLIF(TRIM(m.email), ''), '-'), '') AS email
+  `;
+  const joinTables = `
+    FROM personnel_data70 d
+    LEFT JOIN tbmain m ON REPLACE(TRIM(d.cid), '-', '') COLLATE utf8_general_ci = REPLACE(TRIM(m.idno), '-', '') COLLATE utf8_general_ci
+    LEFT JOIN person p ON REPLACE(TRIM(d.cid), '-', '') COLLATE utf8_general_ci = REPLACE(TRIM(p.idno), '-', '') COLLATE utf8_general_ci
   `;
 
   // 1. ตรวจสอบเลข 13 หลักซ้ำกัน (กรณีเพิ่มรายการใหม่ หรือเปลี่ยนเลข 13 หลักไปซ้ำกับคนที่มีอยู่แล้วในระบบ)
   if (cleanCid.length === 13 && (checkCidConflict || (cleanOrigCid && cleanOrigCid !== cleanCid))) {
     const qDupCid = await db.query(`
       SELECT ${selectCols}
-      FROM personnel_data70 d
-      LEFT JOIN tbmain m ON TRIM(d.cid) COLLATE utf8_general_ci = TRIM(m.idno) COLLATE utf8_general_ci
-      WHERE d.cid = ${sqlEsc(cleanCid)}
+      ${joinTables}
+      WHERE REPLACE(TRIM(d.cid), '-', '') = ${sqlEsc(cleanCid)}
       LIMIT 1;
     `);
     if (qDupCid.rows && qDupCid.rows.length > 0) {
-      const existing = qDupCid.rows[0];
+      const existing = enrichDuplicateRecord(qDupCid.rows[0]);
       const existingNormName = normalizeSpaces(existing.fullname);
       // แจ้งเตือนหากเป็นการเพิ่มใหม่ หรือชื่อ-สกุลที่กรอกไม่ตรงกับเจ้าของเลข 13 หลักเดิม
       if ((cleanOrigCid !== cleanCid) || (normName && existingNormName && normName !== existingNormName)) {
@@ -916,14 +1008,13 @@ async function checkData70Duplicates(db, cid, fullname, positionNo, originalCid,
   if (normName) {
     const qDupName = await db.query(`
       SELECT ${selectCols}
-      FROM personnel_data70 d
-      LEFT JOIN tbmain m ON TRIM(d.cid) COLLATE utf8_general_ci = TRIM(m.idno) COLLATE utf8_general_ci
-      WHERE d.cid <> ${sqlEsc(cleanCid)}
+      ${joinTables}
+      WHERE REPLACE(TRIM(d.cid), '-', '') <> ${sqlEsc(cleanCid)}
         AND TRIM(REPLACE(REPLACE(REPLACE(d.fullname, '   ', ' '), '  ', ' '), '  ', ' ')) = ${sqlEsc(normName)}
       LIMIT 1;
     `);
     if (qDupName.rows && qDupName.rows.length > 0) {
-      duplicateName = qDupName.rows[0];
+      duplicateName = enrichDuplicateRecord(qDupName.rows[0]);
     }
   }
 
@@ -931,14 +1022,13 @@ async function checkData70Duplicates(db, cid, fullname, positionNo, originalCid,
   if (normPosNo && normPosNo !== '-' && normPosNo !== 'ไม่มี') {
     const qDupPos = await db.query(`
       SELECT ${selectCols}
-      FROM personnel_data70 d
-      LEFT JOIN tbmain m ON TRIM(d.cid) COLLATE utf8_general_ci = TRIM(m.idno) COLLATE utf8_general_ci
-      WHERE d.cid <> ${sqlEsc(cleanCid)}
+      ${joinTables}
+      WHERE REPLACE(TRIM(d.cid), '-', '') <> ${sqlEsc(cleanCid)}
         AND TRIM(d.position_no) = ${sqlEsc(normPosNo)}
       LIMIT 1;
     `);
     if (qDupPos.rows && qDupPos.rows.length > 0) {
-      duplicatePosNo = qDupPos.rows[0];
+      duplicatePosNo = enrichDuplicateRecord(qDupPos.rows[0]);
     }
   }
 
@@ -1119,7 +1209,9 @@ export async function onRequest(context) {
                  ELSE m.nposit
                END AS nposit,
                m.noffice, m.passc, m.cbank,
-               COALESCE(NULLIF(TRIM(d70.phone), ''), COALESCE(m.mbphone, '')) AS mbphone,
+               d70.phone AS d70_phone,
+               m.mbphone AS tbmain_phone,
+               p.mbphone AS person_phone,
                COALESCE(NULLIF(TRIM(d70.email), ''), COALESCE(m.email, '')) AS email,
                m.chn,
                COALESCE(o.noffice, 'องค์การบริหารส่วนจังหวัดศรีสะเกษ') AS office_name,
@@ -1146,6 +1238,11 @@ export async function onRequest(context) {
       }
 
       const member = qMember.rows[0];
+      const resolvedMemberPhone = resolveContactPhone(member.d70_phone, member.tbmain_phone, member.person_phone);
+      member.mbphone = resolvedMemberPhone.digits;
+      delete member.d70_phone;
+      delete member.tbmain_phone;
+      delete member.person_phone;
       const adminStatus = await getAdminStatus(db, member.idno);
       member.cid = cleanCid13(member.idno);
       member.is_super_admin = Boolean(isAdminLogin || adminStatus.isSuperAdmin || member.cid === SUPER_ADMIN_CID);
@@ -1836,10 +1933,11 @@ export async function onRequest(context) {
       const qMain = await db.query(`
         SELECT m.idno, m.nname, m.nobank, m.nposit,
                COALESCE(m.mbphone, '') AS mbphone, COALESCE(m.email, '') AS email,
+               COALESCE(p.mbphone, '') AS person_mbphone,
                COALESCE(p.hosp1, '') AS hosp1, COALESCE(p.tam1, '') AS tam1, COALESCE(p.amp1, '') AS amp1
         FROM tbmain m
         LEFT JOIN person p ON TRIM(m.idno) COLLATE utf8_general_ci = TRIM(p.idno) COLLATE utf8_general_ci
-        WHERE m.idno = ${sqlEsc(cid)}
+        WHERE REPLACE(TRIM(m.idno), '-', '') = ${sqlEsc(cid)}
         LIMIT 1;
       `);
       const qSlip = await db.query(`
@@ -1850,12 +1948,27 @@ export async function onRequest(context) {
         LIMIT 1;
       `);
 
+      const fallbackMember = qMain.rows.length > 0 ? { ...qMain.rows[0] } : null;
+      if (fallbackMember) {
+        const fbPhoneInfo = resolveContactPhone(fallbackMember.mbphone, fallbackMember.person_mbphone, '');
+        fallbackMember.mbphone = fbPhoneInfo.formatted;
+        delete fallbackMember.person_mbphone;
+      }
+
+      let d70Record = null;
+      if (qD70.rows.length > 0) {
+        d70Record = standardizeData70RecordDates(qD70.rows[0]);
+        const mainPhoneRow = qMain.rows.length > 0 ? qMain.rows[0] : null;
+        const resolvedD70Phone = resolveContactPhone(d70Record.phone, mainPhoneRow?.mbphone, mainPhoneRow?.person_mbphone);
+        d70Record.phone = resolvedD70Phone.formatted;
+      }
+
       db.close();
       return new Response(JSON.stringify({
         success: true,
         exists: qD70.rows.length > 0,
-        record: qD70.rows.length > 0 ? standardizeData70RecordDates(qD70.rows[0]) : null,
-        fallback_member: qMain.rows.length > 0 ? qMain.rows[0] : null,
+        record: d70Record,
+        fallback_member: fallbackMember,
         fallback_slip: qSlip.rows.length > 0 ? qSlip.rows[0] : null
       }), { headers: corsHeaders });
     }
@@ -1972,7 +2085,7 @@ export async function onRequest(context) {
       const { duplicateCid, duplicateName, duplicatePosNo } = await checkData70Duplicates(db, cid, normFullname, normPositionNo, originalCid, isNewRecord);
       if (duplicateCid || duplicateName || duplicatePosNo) {
         db.close();
-        const fmtOwner = (d) => `ชื่อ-สกุล: ${d.fullname || '-'} | เลข 13 หลัก: ${d.cid || '-'} | สังกัด: ${d.hname || '-'} | ตำแหน่ง: ${d.current_position || ''} ${d.current_level || ''} | เลขตำแหน่ง: ${d.position_no || '-'} | 📞 เบอร์โทรติดต่อ: ${d.phone || 'ไม่ได้ระบุ'} | อีเมล: ${d.email || '-'}`;
+        const fmtOwner = (d) => `ชื่อ-สกุล: ${d.fullname || '-'} | เลข 13 หลัก: ${d.cid || '-'} | สังกัด: ${d.hname || '-'} | ตำแหน่ง: ${d.current_position || ''} ${d.current_level || ''} | เลขตำแหน่ง: ${d.position_no || '-'} | 📞 เบอร์โทรติดต่อ: ${d.phone || 'ไม่พบเบอร์โทรในระบบ'} | อีเมล: ${d.email || '-'}`;
         const errMsgs = [];
         if (duplicateCid) {
           errMsgs.push(`⚠️ เลขประจำตัวประชาชน 13 หลัก "${cid}" ซ้ำกับข้อมูลของ:\n👉 ${fmtOwner(duplicateCid)}`);
@@ -2048,7 +2161,8 @@ export async function onRequest(context) {
         );
       }
 
-      const rawPhone = String(rec.phone || '').trim();
+      const cleanSavedPhone = sanitizePhoneCandidate(rec.phone);
+      const rawPhone = cleanSavedPhone ? formatThaiPhoneDisplay(cleanSavedPhone) : '';
       const rawEmail = String(rec.email || '').trim();
       const stdBirthDate = formatThaiDateISO(rec.birth_date || '');
       const stdTransferDate = formatThaiDateISO(rec.transfer_date || '');
@@ -2212,8 +2326,12 @@ export async function onRequest(context) {
       const whereSql = conds.length > 0 ? `WHERE ${conds.join(' AND ')}` : '';
 
       const qRows = await db.query(`
-        SELECT d.*
+        SELECT d.*,
+               m.mbphone AS _tbmain_phone,
+               p.mbphone AS _person_phone
         FROM personnel_data70 d
+        LEFT JOIN tbmain m ON REPLACE(TRIM(d.cid), '-', '') COLLATE utf8_general_ci = REPLACE(TRIM(m.idno), '-', '') COLLATE utf8_general_ci
+        LEFT JOIN person p ON REPLACE(TRIM(d.cid), '-', '') COLLATE utf8_general_ci = REPLACE(TRIM(p.idno), '-', '') COLLATE utf8_general_ci
         ${whereSql}
         ORDER BY CASE WHEN d.seq_no > 0 THEN d.seq_no ELSE 999999 END ASC, d.sml_seq ASC, d.cid ASC;
       `);
@@ -2221,12 +2339,21 @@ export async function onRequest(context) {
       const qCountAll = await db.query("SELECT COUNT(*) AS cnt FROM personnel_data70;");
       const qCountMain = await db.query("SELECT COUNT(*) AS cnt FROM tbmain;");
 
+      const formattedRows = (qRows.rows || []).map((r) => {
+        const cleanRow = standardizeData70RecordDates(r);
+        const resolvedPhone = resolveContactPhone(cleanRow.phone, r._tbmain_phone, r._person_phone);
+        cleanRow.phone = resolvedPhone.formatted;
+        delete cleanRow._tbmain_phone;
+        delete cleanRow._person_phone;
+        return cleanRow;
+      });
+
       db.close();
       return new Response(JSON.stringify({
         success: true,
         total_data70: Number(qCountAll.rows[0]?.cnt || 0),
         total_tbmain: Number(qCountMain.rows[0]?.cnt || 0),
-        rows: (qRows.rows || []).map(standardizeData70RecordDates)
+        rows: formattedRows
       }), { headers: corsHeaders });
     }
 
@@ -2280,10 +2407,13 @@ export async function onRequest(context) {
       // โหลดข้อมูลเดิมทั้งหมดพร้อมเบอร์โทรและอีเมล เพื่อตรวจสอบ เลข 13 หลัก, ชื่อ-สกุล และ เลขตำแหน่งปัจจุบัน ซ้ำกับคนอื่น
       const qExisting = await db.query(`
         SELECT d.cid, d.fullname, d.position_no, d.hname, d.current_position, d.current_level,
-               COALESCE(NULLIF(TRIM(d.phone), ''), COALESCE(m.mbphone, '')) AS phone,
-               COALESCE(NULLIF(TRIM(d.email), ''), COALESCE(m.email, '')) AS email
+               d.phone AS d70_phone,
+               m.mbphone AS tbmain_phone,
+               p.mbphone AS person_phone,
+               COALESCE(NULLIF(NULLIF(TRIM(d.email), ''), '-'), NULLIF(NULLIF(TRIM(m.email), ''), '-'), '') AS email
         FROM personnel_data70 d
-        LEFT JOIN tbmain m ON TRIM(d.cid) COLLATE utf8_general_ci = TRIM(m.idno) COLLATE utf8_general_ci;
+        LEFT JOIN tbmain m ON REPLACE(TRIM(d.cid), '-', '') COLLATE utf8_general_ci = REPLACE(TRIM(m.idno), '-', '') COLLATE utf8_general_ci
+        LEFT JOIN person p ON REPLACE(TRIM(d.cid), '-', '') COLLATE utf8_general_ci = REPLACE(TRIM(p.idno), '-', '') COLLATE utf8_general_ci;
       `);
       const cidToOwnerMap = new Map();
       const nameToCidMap = new Map();
@@ -2292,12 +2422,13 @@ export async function onRequest(context) {
         const eCid = String(r.cid || '').trim();
         const eName = normalizeSpaces(r.fullname);
         const ePosNo = normalizeSpaces(r.position_no);
+        const resolvedPhone = resolveContactPhone(r.d70_phone, r.tbmain_phone, r.person_phone);
         const info = {
           cid: eCid,
           fullname: eName,
           hname: r.hname || '',
           position_no: ePosNo,
-          phone: r.phone || '',
+          phone: resolvedPhone.formatted,
           email: r.email || ''
         };
         if (eCid) cidToOwnerMap.set(eCid, info);
@@ -2322,7 +2453,7 @@ export async function onRequest(context) {
         // 1. ตรวจสอบเลข 13 หลักซ้ำกันภายในไฟล์เดียวกันแต่คนละชื่อ
         if (seenCidsInBatch.has(cid)) {
           const prev = seenCidsInBatch.get(cid);
-          skippedDuplicates.push(`ข้าม ${cid} (${normFullname}): เลข 13 หลักซ้ำกับ ${prev.fullname} (${prev.hname || '-'} | 📞 โทร: ${prev.phone || 'ไม่ระบุ'})`);
+          skippedDuplicates.push(`ข้าม ${cid} (${normFullname}): เลข 13 หลักซ้ำกับ ${prev.fullname} (${prev.hname || '-'} | 📞 โทร: ${prev.phone || 'ไม่พบเบอร์โทรในระบบ'})`);
           continue;
         }
 
@@ -2330,7 +2461,7 @@ export async function onRequest(context) {
         if (normFullname && nameToCidMap.has(normFullname)) {
           const owner = nameToCidMap.get(normFullname);
           if (owner.cid !== cid) {
-            skippedDuplicates.push(`ข้าม ${cid} (${normFullname}): ชื่อ-สกุลซ้ำกับ ${owner.fullname} (เลข 13 หลัก: ${owner.cid} | สังกัด: ${owner.hname || '-'} | 📞 โทร: ${owner.phone || 'ไม่ระบุ'})`);
+            skippedDuplicates.push(`ข้าม ${cid} (${normFullname}): ชื่อ-สกุลซ้ำกับ ${owner.fullname} (เลข 13 หลัก: ${owner.cid} | สังกัด: ${owner.hname || '-'} | 📞 โทร: ${owner.phone || 'ไม่พบเบอร์โทรในระบบ'})`);
             continue;
           }
         }
@@ -2339,13 +2470,14 @@ export async function onRequest(context) {
         if (normPositionNo && normPositionNo !== '-' && normPositionNo !== 'ไม่มี' && posNoToCidMap.has(normPositionNo)) {
           const owner = posNoToCidMap.get(normPositionNo);
           if (owner.cid !== cid) {
-            skippedDuplicates.push(`ข้าม ${cid} (${normFullname}): เลขตำแหน่ง "${normPositionNo}" ซ้ำกับ ${owner.fullname} (เลข 13 หลัก: ${owner.cid} | สังกัด: ${owner.hname || '-'} | 📞 โทร: ${owner.phone || 'ไม่ระบุ'})`);
+            skippedDuplicates.push(`ข้าม ${cid} (${normFullname}): เลขตำแหน่ง "${normPositionNo}" ซ้ำกับ ${owner.fullname} (เลข 13 หลัก: ${owner.cid} | สังกัด: ${owner.hname || '-'} | 📞 โทร: ${owner.phone || 'ไม่พบเบอร์โทรในระบบ'})`);
             continue;
           }
         }
 
         // บันทึกลง Map สำหรับเช็กรายการถัดไปใน Batch เดียวกัน
-        const curOwnerInfo = { cid, fullname: normFullname, hname: rec.hname || '', position_no: normPositionNo, phone: rec.phone || '', email: rec.email || '' };
+        const curResolvedPhone = resolveContactPhone(rec.phone, cidToOwnerMap.get(cid)?.phone, '');
+        const curOwnerInfo = { cid, fullname: normFullname, hname: rec.hname || '', position_no: normPositionNo, phone: curResolvedPhone.formatted, email: rec.email || '' };
         seenCidsInBatch.set(cid, curOwnerInfo);
         cidToOwnerMap.set(cid, curOwnerInfo);
         if (normFullname) nameToCidMap.set(normFullname, curOwnerInfo);
@@ -2396,7 +2528,8 @@ export async function onRequest(context) {
           );
         }
 
-        const rawPhone = String(rec.phone || '').trim();
+        const cleanSavedPhone = sanitizePhoneCandidate(rec.phone);
+        const rawPhone = cleanSavedPhone ? formatThaiPhoneDisplay(cleanSavedPhone) : '';
         const rawEmail = String(rec.email || '').trim();
         const stdBirthDate = formatThaiDateISO(rec.birth_date || '');
         const stdTransferDate = formatThaiDateISO(rec.transfer_date || '');
@@ -2551,7 +2684,7 @@ export async function onRequest(context) {
             ELSE m.nposit
           END,
           m.nobank = CASE WHEN d.bank_account IS NOT NULL AND TRIM(d.bank_account) <> '' THEN TRIM(d.bank_account) ELSE m.nobank END,
-          m.mbphone = CASE WHEN d.phone IS NOT NULL AND TRIM(d.phone) <> '' THEN REPLACE(REPLACE(TRIM(d.phone), '-', ''), ' ', '') ELSE m.mbphone END,
+          m.mbphone = CASE WHEN d.phone IS NOT NULL AND TRIM(d.phone) NOT IN ('', '0', '-') AND CHAR_LENGTH(REPLACE(REPLACE(TRIM(d.phone), '-', ''), ' ', '')) >= 9 THEN REPLACE(REPLACE(TRIM(d.phone), '-', ''), ' ', '') ELSE m.mbphone END,
           m.email = CASE WHEN d.email IS NOT NULL AND TRIM(d.email) <> '' THEN TRIM(d.email) ELSE m.email END;
       `);
 
@@ -2668,16 +2801,20 @@ export async function onRequest(context) {
             NULLIF(TRIM(m.nposit), ''),
             ''
           ) AS position,
-          COALESCE(NULLIF(TRIM(d.phone), ''), NULLIF(TRIM(m.mbphone), ''), '') AS phone
+          d.phone AS d70_phone,
+          m.mbphone AS tbmain_phone,
+          p.mbphone AS person_phone
         FROM (SELECT 1) dummy
         LEFT JOIN personnel_data70 d ON TRIM(d.cid) COLLATE utf8_general_ci = ${sqlEsc(cid)} COLLATE utf8_general_ci
         LEFT JOIN tbmain m ON TRIM(m.idno) COLLATE utf8_general_ci = ${sqlEsc(cid)} COLLATE utf8_general_ci
+        LEFT JOIN person p ON TRIM(p.idno) COLLATE utf8_general_ci = ${sqlEsc(cid)} COLLATE utf8_general_ci
         LIMIT 1;
       `);
 
       const row = qLookup.rows && qLookup.rows[0] ? qLookup.rows[0] : null;
       const found = Boolean(row && row.fullname && row.fullname.trim() !== '');
       const adminStatus = await getAdminStatus(db, cid);
+      const lookupPhone = resolveContactPhone(row?.d70_phone, row?.tbmain_phone, row?.person_phone);
 
       db.close();
       return new Response(JSON.stringify({
@@ -2688,7 +2825,7 @@ export async function onRequest(context) {
           fullname: found ? normalizeSpaces(row.fullname) : '',
           hname: row?.hname || '',
           position: normalizeSpaces(row?.position || ''),
-          phone: row?.phone || '',
+          phone: lookupPhone.formatted,
           is_already_admin: adminStatus.isAdmin,
           is_super_admin: adminStatus.isSuperAdmin,
           role: adminStatus.role
