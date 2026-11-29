@@ -3863,7 +3863,8 @@ function buildBudgetSalaryWorkbook(rows, xlsxLib) {
     const posNoClean = String(rec.position_no || '').replace(/-/g, '').replace(/\s+/g, '').trim();
     const statusLabel = fullname ? 'อัตราคนครอง' : '';
     const posInfo = parseBudgetPositionAndLevel(rec.current_position, rec.current_level, rec.tbmain_nposit);
-    const appointDate = formatBudgetThaiDateSlash(rec.first_appoint_date || rec.transfer_date || '');
+    // คอลัมน์ K ใช้ข้อมูลจากช่อง "วันที่ย้ายมาสังกัด/บรรจุที่ อบจ.ศรีสะเกษ" (transfer_date) เป็นหลัก
+    const appointDate = formatBudgetThaiDateSlash(rec.transfer_date || rec.first_appoint_date || '');
 
     const salary = Number(rec.salary || 0) || 0;
     const step3 = roundBudget2(salary * 0.03);
