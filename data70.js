@@ -2039,6 +2039,10 @@ async function deleteAdminData70Row(cid, fullname) {
 // ส่งออกไฟล์ Excel (.xlsx) และ CSV (.csv) ตามโครงสร้างชีต data70 (72/73 คอลัมน์)
 // รักษาเลข 13 หลัก (cid) และเลขบัญชี (bank_account) เป็น Text ไม่ให้เพี้ยนเป็น E+12
 // ============================================================================
+function formatPositionNoForExcel(rawVal) {
+  return String(rawVal ?? '').replace(/-/g, '').replace(/\s+/g, '').trim();
+}
+
 function exportData70Excel() {
   if (!hasData70AdminPermission()) {
     alert('⛔ ไม่มีสิทธิ์เข้าถึงเมนูนี้ เฉพาะผู้ดูแลระบบเท่านั้น');
@@ -2061,6 +2065,7 @@ function exportData70Excel() {
       let val = row[col.key];
       if (col.key === 'seq_no' && (!val || Number(val) === 0)) val = idx + 1;
       if (col.key === 'gpf_member') return normalizeGpfMemberValue(val);
+      if (col.key === 'position_no') return formatPositionNoForExcel(val);
       if (col.isDate) {
         return formatThaiDateISO(val);
       }
@@ -2126,6 +2131,7 @@ function exportData70Csv() {
       let val = row[col.key];
       if (col.key === 'seq_no' && (!val || Number(val) === 0)) val = idx + 1;
       if (col.key === 'gpf_member') val = normalizeGpfMemberValue(val);
+      if (col.key === 'position_no') val = formatPositionNoForExcel(val);
       if (col.isDate) {
         return escCsv(formatThaiDateISO(val), false);
       }
@@ -3434,6 +3440,7 @@ async function downloadDatabaseBackupExcel(triggerReason = '') {
         let val = row[col.key];
         if (col.key === 'seq_no' && (!val || Number(val) === 0)) val = idx + 1;
         if (col.key === 'gpf_member') return normalizeGpfMemberValue(val);
+        if (col.key === 'position_no') return formatPositionNoForExcel(val);
         if (col.isDate) return formatThaiDateISO(val);
         if (col.isText) return String(val ?? '').trim();
         if (col.isNum) {
@@ -5171,10 +5178,10 @@ async function exportManpowerFrameworkExcel(scope = 'current') {
             isOccupied ? (r.person_fullname || r.assigned_cid) : 'ว่าง',
             isOccupied ? String(r.assigned_cid) : '',
             isOccupied ? (r.person_edu_degree || '') : '',
-            String(r.old_position_no || ''),
+            formatPositionNoForExcel(r.old_position_no),
             isOccupied ? (r.person_position || r.framework_position || '') : (r.framework_position || ''),
             isOccupied ? (r.person_level || r.framework_level || '') : (r.framework_level || ''),
-            String(r.new_position_no || r.old_position_no || ''),
+            formatPositionNoForExcel(r.new_position_no || r.old_position_no),
             newPosDesc,
             String(r.framework_level || ''),
             salaryYr,
@@ -6097,7 +6104,7 @@ function exportPersonnelReportExcel() {
   allSlots.forEach((s, idx) => {
     aoa4.push([
       idx + 1, s.sml_seq, s.hname, s.amp, s.size, s.group, s.order,
-      s.pos, s.sub_pos || '', s.level || '', s.pos_no || '',
+      s.pos, s.sub_pos || '', s.level || '', formatPositionNoForExcel(s.pos_no),
       s.filled ? (s.acting ? 'มีผู้ครอง (รักษาการ)' : 'มีผู้ครองตำแหน่ง') : 'ว่าง',
       s.filled ? s.name : 'ว่าง',
       s.acting_note || ''
@@ -6877,7 +6884,7 @@ function exportData1Excel(rType) {
       r.fullname, // 'อัตราว่าง' เมื่อว่าง
       r.birth_date, r.age_text, r.transfer_date,
       r.current_position, // 'อัตราว่าง' เมื่อว่าง
-      r.current_level, r.work_group, String(r.position_no || ''),
+      r.current_level, r.work_group, formatPositionNoForExcel(r.position_no),
       r.edu_degree, r.edu_major,
       r.salary, r.allowance, r.position_allowance,
       r.pts_allowance, r.psr_allowance, r.house_rent,
@@ -6965,7 +6972,7 @@ function exportVacantOnlyExcel() {
   vacRows.forEach((r, idx) => {
     aoa.push([
       idx + 1, r.sml_seq, r.hname, r.sml, r.zone, r.slot_no, r.work_group,
-      'อัตราว่าง', r.current_position || r.plan_pos_hint || '', r.current_level || r.plan_level_hint || '', String(r.position_no || '')
+      'อัตราว่าง', r.current_position || r.plan_pos_hint || '', r.current_level || r.plan_level_hint || '', formatPositionNoForExcel(r.position_no)
     ]);
   });
   const ws = XLSX.utils.aoa_to_sheet(aoa);
