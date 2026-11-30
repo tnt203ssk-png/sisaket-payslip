@@ -1340,6 +1340,9 @@
           <button type="button" id="btnOpenBackupModal" onclick="openBackupModal()" style="background:#0369a1; color:#fff; border:none; padding:6px 12px; border-radius:5px; font-weight:bold; font-size:12.5px; cursor:pointer;">
             💾 สำรองข้อมูล (Backup)
           </button>
+          <button type="button" id="btnOpenManpowerModal" onclick="openManpowerFrameworkModal()" style="background:#1e3a8a; color:#fff; border:none; padding:6px 12px; border-radius:5px; font-weight:bold; font-size:12.5px; cursor:pointer;">
+            🏛️ กรอบอัตรากำลัง (133 รพ.สต.)
+          </button>
           <button type="button" id="btnSyncAllD70ToMain" onclick="syncAllData70ToTbmain()" style="background:#7c3aed; color:#fff; border:none; padding:6px 12px; border-radius:5px; font-weight:bold; font-size:12.5px; cursor:pointer;">
             🔄 ซิงก์ข้อมูลทั้งหมดลงใบแจ้งเงินเดือน (tbmain)
           </button>
@@ -1389,6 +1392,7 @@
             <option value="กลุ่มบริหารสาธารณสุข">กลุ่มบริหารสาธารณสุข</option>
             <option value="กลุ่มส่งเสริมป้องกันควบคุมโรค">กลุ่มส่งเสริมป้องกันควบคุมโรค</option>
             <option value="กลุ่มเวชปฏิบัติ">กลุ่มเวชปฏิบัติ</option>
+            <option value="กลุ่มเวชปฏิบัติครอบครัว">กลุ่มเวชปฏิบัติครอบครัว</option>
           </select>
         </div>
         <div>
@@ -1531,6 +1535,7 @@
             <option value="GRANT_ADMIN">🔐 มอบสิทธิ์แอดมิน (GRANT_ADMIN)</option>
             <option value="REVOKE_ADMIN">🚫 ถอดถอนสิทธิ์แอดมิน (REVOKE_ADMIN)</option>
             <option value="BACKUP_DATABASE">💾 สำรองข้อมูลฐานข้อมูล (BACKUP_DATABASE)</option>
+            <option value="UPDATE_FRAMEWORK">🏛️ ปรับปรุงกรอบอัตรากำลัง (UPDATE_FRAMEWORK)</option>
           </select>
         </div>
         <div>
@@ -1684,6 +1689,107 @@
     </div>
   </div>
 
+  <!-- ==================================================================== -->
+  <!-- MODAL: 🏛️ วางแผนเปลี่ยนกรอบอัตรากำลัง (จัดคนลงสู่ตำแหน่ง - 133 รพ.สต.) -->
+  <!-- ==================================================================== -->
+  <div id="manpowerFrameworkModal" class="modal-overlay" style="z-index:10065; overflow-y:auto; align-items:flex-start; padding-top:14px; padding-bottom:14px;">
+    <div class="modal-card" style="width:1240px; max-width:99%; max-height:94vh; overflow-y:auto; padding:16px 18px; border-color:#1e3a8a;">
+      <!-- ส่วนหัว -->
+      <div style="display:flex; justify-content:space-between; align-items:center; border-bottom:2px solid #1e3a8a; padding-bottom:10px; margin-bottom:12px; flex-wrap:wrap; gap:8px;">
+        <div>
+          <strong style="color:#1e3a8a; font-size:16.5px;">🏛️ วางแผนเปลี่ยนกรอบอัตรากำลังและจัดคนลงสู่ตำแหน่ง (Manpower Framework - 133 รพ.สต.)</strong>
+          <div id="mfHeaderSubtitle" style="font-size:12px; color:#475569; margin-top:2px;">
+            เชื่อมโยงข้อมูลบุคลากรจริงจากตาราง <code>personnel_data70</code> และ <code>tbmain</code> (ป้องกันผูกคนเดียวซ้ำ 2 ตำแหน่งทั่วทั้งจังหวัด)
+          </div>
+        </div>
+        <button type="button" onclick="closeManpowerFrameworkModal()" style="border:none; background:#f1f5f9; padding:6px 12px; border-radius:4px; cursor:pointer; font-weight:bold; font-size:14px;">✕</button>
+      </div>
+
+      <!-- แถบเลือก รพ.สต. (1-133) + ปุ่มนำเข้า/ส่งออก -->
+      <div style="background:#eff6ff; border:1px solid #bfdbfe; border-radius:8px; padding:10px 12px; margin-bottom:12px;">
+        <div style="display:flex; align-items:center; gap:8px; flex-wrap:wrap; margin-bottom:8px;">
+          <button type="button" id="btnMfPrevHosp" onclick="navigateManpowerHospital(-1)" style="background:#fff; color:#1e3a8a; border:1px solid #93c5fd; padding:7px 11px; border-radius:5px; font-weight:bold; font-size:12.5px; cursor:pointer; white-space:nowrap;">
+            ◀ รพ.สต. ก่อนหน้า
+          </button>
+          <select id="mfHospitalSelect" onchange="onManpowerHospitalSelectChange()" style="flex:1; min-width:260px; padding:7px 10px; font-size:13.5px; font-weight:bold; color:#1e3a8a; border:1px solid #2563eb; border-radius:5px; background:#fff;"></select>
+          <button type="button" id="btnMfNextHosp" onclick="navigateManpowerHospital(1)" style="background:#fff; color:#1e3a8a; border:1px solid #93c5fd; padding:7px 11px; border-radius:5px; font-weight:bold; font-size:12.5px; cursor:pointer; white-space:nowrap;">
+            รพ.สต. ถัดไป ▶
+          </button>
+          <span id="mfSaveStatusBadge" style="font-size:11.5px; font-weight:bold; padding:4px 9px; border-radius:12px; background:#e2e8f0; color:#334155;">กำลังโหลด...</span>
+        </div>
+
+        <div style="display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:6px;">
+          <div style="display:flex; gap:6px; flex-wrap:wrap;">
+            <button type="button" id="btnMfViewTable" onclick="switchManpowerView('table')" style="background:#1e40af; color:#fff; border:none; padding:6px 12px; border-radius:5px; font-weight:bold; font-size:12px; cursor:pointer;">
+              📋 ตารางจัดคนลงตำแหน่ง (แก้ไข)
+            </button>
+            <button type="button" id="btnMfViewOrg" onclick="switchManpowerView('org')" style="background:#fff; color:#1e40af; border:1px solid #93c5fd; padding:6px 12px; border-radius:5px; font-weight:bold; font-size:12px; cursor:pointer;">
+              🏛️ ผังโครงสร้างองค์กร (Org Chart)
+            </button>
+            <button type="button" onclick="resetManpowerToStandardDraft()" style="background:#fff; color:#7c3aed; border:1px solid #c4b5fd; padding:6px 10px; border-radius:5px; font-weight:bold; font-size:12px; cursor:pointer;">
+              ✨ โหลดกรอบมาตรฐาน S/M/L + คนจริง
+            </button>
+          </div>
+          <div style="display:flex; gap:6px; flex-wrap:wrap; align-items:center;">
+            <input type="file" id="mfImportExcelInput" accept=".xlsx,.xls,.csv" onchange="handleManpowerExcelImport(event)" style="display:none;">
+            <button type="button" onclick="document.getElementById('mfImportExcelInput').click()" style="background:#0f766e; color:#fff; border:none; padding:6px 11px; border-radius:5px; font-weight:bold; font-size:12px; cursor:pointer;">
+              📥 นำเข้ากรอบอัตรากำลังจาก Excel
+            </button>
+            <button type="button" id="btnMfExportExcel" onclick="exportManpowerFrameworkExcel('current')" style="background:#16a34a; color:#fff; border:none; padding:6px 11px; border-radius:5px; font-weight:bold; font-size:12px; cursor:pointer;">
+              📊 ส่งออกบัญชีจัดคนลงสู่ตำแหน่ง (.xlsx)
+            </button>
+            <button type="button" id="btnMfExportAllExcel" onclick="exportManpowerFrameworkExcel('all')" style="background:#15803d; color:#fff; border:none; padding:6px 11px; border-radius:5px; font-weight:bold; font-size:12px; cursor:pointer;" title="ส่งออกทุก รพ.สต. ที่บันทึกกรอบไว้แล้วรวมในไฟล์เดียว">
+              📚 ส่งออกทุก รพ.สต. (.xlsx)
+            </button>
+          </div>
+        </div>
+      </div>
+
+      <!-- การ์ดสรุปสถานะกรอบอัตรากำลัง 4 การ์ด -->
+      <div style="display:grid; grid-template-columns:repeat(auto-fit, minmax(180px, 1fr)); gap:8px; margin-bottom:12px;">
+        <div style="background:#f8fafc; border:1px solid #cbd5e1; border-left:4px solid #1e40af; border-radius:6px; padding:8px 12px;">
+          <div style="font-size:11.5px; color:#475569; font-weight:bold;">🏛️ กรอบทั้งหมด</div>
+          <div id="mfStatTotal" style="font-size:21px; font-weight:bold; color:#1e3a8a;">0 อัตรา</div>
+        </div>
+        <div style="background:#f0fdf4; border:1px solid #bbf7d0; border-left:4px solid #16a34a; border-radius:6px; padding:8px 12px;">
+          <div style="font-size:11.5px; color:#166534; font-weight:bold;">✅ มีคนครองตำแหน่ง</div>
+          <div id="mfStatOccupied" style="font-size:21px; font-weight:bold; color:#15803d;">0 คน</div>
+        </div>
+        <div style="background:#fef2f2; border:1px solid #fecaca; border-left:4px solid #dc2626; border-radius:6px; padding:8px 12px;">
+          <div style="font-size:11.5px; color:#991b1b; font-weight:bold;">⭕ อัตราว่าง</div>
+          <div id="mfStatVacant" style="font-size:21px; font-weight:bold; color:#dc2626;">0 อัตรา</div>
+        </div>
+        <div style="background:#fffbeb; border:1px solid #fde68a; border-left:4px solid #d97706; border-radius:6px; padding:8px 12px;">
+          <div style="font-size:11.5px; color:#92400e; font-weight:bold;">⭐ รักษาการในตำแหน่ง</div>
+          <div id="mfStatActing" style="font-size:21px; font-weight:bold; color:#b45309;">0 คน</div>
+        </div>
+      </div>
+
+      <!-- พื้นที่ตารางจัดคนลงตำแหน่ง แบ่งตาม 4 กลุ่มงาน -->
+      <div id="mfTableContainer" style="display:block;"></div>
+
+      <!-- พื้นที่ผังโครงสร้างองค์กร (Org Chart แบบเดียวกับแบบฟอร์ม อบจ.) -->
+      <div id="mfOrgChartContainer" style="display:none; background:#fff; border:1px solid #cbd5e1; border-radius:8px; padding:16px;"></div>
+
+      <!-- แถบปุ่มบันทึกและซิงก์ลงฐานข้อมูลจริง (ด้านล่าง) -->
+      <div style="margin-top:14px; padding-top:12px; border-top:2px solid #cbd5e1; display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:10px; background:#f8fafc; padding:12px; border-radius:6px;">
+        <div style="display:flex; align-items:center; gap:8px; flex-wrap:wrap; font-size:12.5px; color:#334155;">
+          <label for="mfChangeDateInput" style="font-weight:bold;">📅 วันที่เปลี่ยนกรอบ (พ.ศ. YYYY-MM-DD):</label>
+          <input type="text" id="mfChangeDateInput" maxlength="10" placeholder="2569-11-30" style="width:120px; padding:6px 8px; font-size:13px; font-family:Consolas, monospace; border:1px solid #94a3b8; border-radius:4px; background:#fff;">
+          <span style="font-size:11.5px; color:#64748b;">(จะถูกบันทึกลงคอลัมน์ประวัติ <code>change_date_X</code> อัตโนมัติเมื่อซิงก์)</span>
+        </div>
+        <div style="display:flex; gap:8px; flex-wrap:wrap;">
+          <button type="button" id="btnMfSaveDraft" onclick="saveManpowerFramework(false)" style="background:#2563eb; color:#fff; border:none; padding:9px 14px; border-radius:6px; font-weight:bold; font-size:13px; cursor:pointer;">
+            💾 บันทึกแผนกรอบอัตรากำลัง
+          </button>
+          <button type="button" id="btnMfSaveAndSync" onclick="saveManpowerFramework(true)" style="background:#15803d; color:#fff; border:none; padding:9px 16px; border-radius:6px; font-weight:bold; font-size:13px; cursor:pointer; box-shadow:0 2px 6px rgba(21,128,61,0.3);">
+            🔄 บันทึกกรอบและอัปเดตข้อมูลบุคลากรที่ครองตำแหน่งลง data70 &amp; tbmain
+          </button>
+        </div>
+      </div>
+    </div>
+  </div>
+
   <!-- แถบจำลองข้อความ SMS แจ้งเตือนเข้าหมายเลขโทรศัพท์ -->
   <div id="smsPushBanner" style="display:none; position:fixed; top:14px; right:14px; z-index:99999; max-width:390px; background:#0f172a; color:#f8fafc; border-left:5px solid #22c55e; border-radius:8px; padding:12px 14px; box-shadow:0 10px 25px rgba(0,0,0,0.4); font-family:Tahoma, sans-serif; font-size:13px; line-height:1.5;">
     <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:4px;">
@@ -1698,7 +1804,7 @@
     </div>
   </div>
 
-  <script src="app.js?v=20261130b"></script>
-  <script src="data70.js?v=20261130b"></script>
+  <script src="app.js?v=20261130c"></script>
+  <script src="data70.js?v=20261130c"></script>
 </BODY>
 </HTML>

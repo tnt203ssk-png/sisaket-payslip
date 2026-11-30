@@ -2911,7 +2911,8 @@ const AUDIT_ACTION_META = {
   SYNC_TBMAIN: { label: '🔄 ซิงก์ tbmain', bg: '#e0e7ff', color: '#3730a3', border: '#a5b4fc' },
   GRANT_ADMIN: { label: '🔐 มอบสิทธิ์แอดมิน', bg: '#fef3c7', color: '#92400e', border: '#fcd34d' },
   REVOKE_ADMIN: { label: '🚫 ถอดถอนสิทธิ์แอดมิน', bg: '#ffe4e6', color: '#be123c', border: '#fda4af' },
-  BACKUP_DATABASE: { label: '💾 สำรองข้อมูล', bg: '#e0f2fe', color: '#0369a1', border: '#7dd3fc' }
+  BACKUP_DATABASE: { label: '💾 สำรองข้อมูล', bg: '#e0f2fe', color: '#0369a1', border: '#7dd3fc' },
+  UPDATE_FRAMEWORK: { label: '🏛️ ปรับกรอบอัตรากำลัง', bg: '#ede9fe', color: '#5b21b6', border: '#c4b5fd' }
 };
 
 function renderAuditActionBadge(actionType) {
@@ -4109,5 +4110,1106 @@ async function exportBudgetSalaryExcel() {
       btn.disabled = false;
       btn.textContent = '📑 ส่งออกคำนวณเงินเดือน (รพ.สต.) - ข้อมูลจริง';
     }
+  }
+}
+
+// ============================================================================
+// ส่วนที่ 8: ระบบวางแผนกรอบอัตรากำลังและจัดคนลงสู่ตำแหน่ง (🏛️ Manpower Framework)
+// รองรับ 133 รพ.สต. แยก 4 กลุ่มงาน + ผังโครงสร้างองค์กร + ผูกบุคลากรจริง + ซิงก์ data70/tbmain
+// ============================================================================
+const MF_WORK_GROUPS = [
+  { key: 'ผอ.รพ.สต.', title: 'ผู้อำนวยการโรงพยาบาลส่งเสริมสุขภาพตำบล', icon: '👑', color: '#92400e', bg: '#fffbeb', border: '#fcd34d' },
+  { key: 'กลุ่มบริหารสาธารณสุข', title: 'กลุ่มบริหารสาธารณสุข', icon: '📁', color: '#1e40af', bg: '#eff6ff', border: '#93c5fd' },
+  { key: 'กลุ่มส่งเสริมป้องกันควบคุมโรค', title: 'กลุ่มส่งเสริมป้องกันควบคุมโรค', icon: '🩺', color: '#0f766e', bg: '#f0fdfa', border: '#5eead4' },
+  { key: 'กลุ่มเวชปฏิบัติครอบครัว', title: 'กลุ่มเวชปฏิบัติครอบครัว', icon: '👨‍👩‍👧‍👦', color: '#6b21a8', bg: '#faf5ff', border: '#d8b4fe' }
+];
+
+const MF_LEVEL_OPTIONS = [
+  'ปก./ชก.',
+  'ปง./ชง.',
+  'ปฏิบัติการ',
+  'ชำนาญการ',
+  'ชำนาญการพิเศษ',
+  'เชี่ยวชาญ',
+  'ปฏิบัติงาน',
+  'ชำนาญงาน',
+  'อาวุโส',
+  'ทักษะพิเศษ',
+  'ไม่มี'
+];
+
+// แม่แบบกรอบอัตรากำลังมาตรฐานตามขนาด S (7 อัตรา), M (12 อัตรา), L (14 อัตรา) ของ อบจ.ศรีสะเกษ
+const MF_SIZE_TEMPLATES = {
+  S: [
+    { work_group: 'ผอ.รพ.สต.', framework_position: 'ผู้อำนวยการโรงพยาบาลส่งเสริมสุขภาพตำบล', framework_level: 'ชำนาญการ' },
+    { work_group: 'กลุ่มบริหารสาธารณสุข', framework_position: 'นักวิชาการสาธารณสุข', framework_level: 'ปก./ชก.' },
+    { work_group: 'กลุ่มบริหารสาธารณสุข', framework_position: 'เจ้าพนักงานการเงินและบัญชี', framework_level: 'ปง./ชง.' },
+    { work_group: 'กลุ่มส่งเสริมป้องกันควบคุมโรค', framework_position: 'พยาบาลวิชาชีพ', framework_level: 'ปก./ชก.' },
+    { work_group: 'กลุ่มส่งเสริมป้องกันควบคุมโรค', framework_position: 'นักสาธารณสุข', framework_level: 'ปก./ชก.' },
+    { work_group: 'กลุ่มเวชปฏิบัติครอบครัว', framework_position: 'พยาบาลวิชาชีพ', framework_level: 'ชำนาญการพิเศษ' },
+    { work_group: 'กลุ่มเวชปฏิบัติครอบครัว', framework_position: 'นักสาธารณสุข', framework_level: 'ปก./ชก.' }
+  ],
+  M: [
+    { work_group: 'ผอ.รพ.สต.', framework_position: 'ผู้อำนวยการโรงพยาบาลส่งเสริมสุขภาพตำบล', framework_level: 'ชำนาญการพิเศษ' },
+    { work_group: 'กลุ่มบริหารสาธารณสุข', framework_position: 'นักสาธารณสุข', framework_level: 'ปก./ชก.' },
+    { work_group: 'กลุ่มบริหารสาธารณสุข', framework_position: 'เจ้าพนักงานการเงินและบัญชี', framework_level: 'ปง./ชง.' },
+    { work_group: 'กลุ่มบริหารสาธารณสุข', framework_position: 'เจ้าพนักงานธุรการ', framework_level: 'ปง./ชง.' },
+    { work_group: 'กลุ่มส่งเสริมป้องกันควบคุมโรค', framework_position: 'พยาบาลวิชาชีพ', framework_level: 'ปก./ชก.' },
+    { work_group: 'กลุ่มส่งเสริมป้องกันควบคุมโรค', framework_position: 'นักวิชาการสาธารณสุข', framework_level: 'ปก./ชก.' },
+    { work_group: 'กลุ่มส่งเสริมป้องกันควบคุมโรค', framework_position: 'นักสาธารณสุข', framework_level: 'ปก./ชก.' },
+    { work_group: 'กลุ่มเวชปฏิบัติครอบครัว', framework_position: 'พยาบาลวิชาชีพ', framework_level: 'ชำนาญการ' },
+    { work_group: 'กลุ่มเวชปฏิบัติครอบครัว', framework_position: 'พยาบาลวิชาชีพ', framework_level: 'ปก./ชก.' },
+    { work_group: 'กลุ่มเวชปฏิบัติครอบครัว', framework_position: 'นักสาธารณสุข', framework_level: 'ปก./ชก.' },
+    { work_group: 'กลุ่มเวชปฏิบัติครอบครัว', framework_position: 'แพทย์แผนไทย', framework_level: 'ปก./ชก.' },
+    { work_group: 'กลุ่มเวชปฏิบัติครอบครัว', framework_position: 'เจ้าพนักงานทันตสาธารณสุข', framework_level: 'ปง./ชง.' }
+  ],
+  L: [
+    { work_group: 'ผอ.รพ.สต.', framework_position: 'ผู้อำนวยการโรงพยาบาลส่งเสริมสุขภาพตำบล', framework_level: 'ชำนาญการพิเศษ' },
+    { work_group: 'กลุ่มบริหารสาธารณสุข', framework_position: 'นักสาธารณสุข', framework_level: 'ปก./ชก.' },
+    { work_group: 'กลุ่มบริหารสาธารณสุข', framework_position: 'เจ้าพนักงานการเงินและบัญชี', framework_level: 'ปง./ชง.' },
+    { work_group: 'กลุ่มบริหารสาธารณสุข', framework_position: 'เจ้าพนักงานธุรการ', framework_level: 'ปง./ชง.' },
+    { work_group: 'กลุ่มส่งเสริมป้องกันควบคุมโรค', framework_position: 'พยาบาลวิชาชีพ', framework_level: 'ปก./ชก.' },
+    { work_group: 'กลุ่มส่งเสริมป้องกันควบคุมโรค', framework_position: 'นักวิชาการสาธารณสุข', framework_level: 'ปก./ชก.' },
+    { work_group: 'กลุ่มส่งเสริมป้องกันควบคุมโรค', framework_position: 'นักสาธารณสุข', framework_level: 'ปก./ชก.' },
+    { work_group: 'กลุ่มส่งเสริมป้องกันควบคุมโรค', framework_position: 'เจ้าพนักงานทันตสาธารณสุข', framework_level: 'ปง./ชง.' },
+    { work_group: 'กลุ่มเวชปฏิบัติครอบครัว', framework_position: 'พยาบาลวิชาชีพ', framework_level: 'ชำนาญการพิเศษ' },
+    { work_group: 'กลุ่มเวชปฏิบัติครอบครัว', framework_position: 'พยาบาลวิชาชีพ', framework_level: 'ชำนาญการพิเศษ' },
+    { work_group: 'กลุ่มเวชปฏิบัติครอบครัว', framework_position: 'นักวิชาการสาธารณสุข', framework_level: 'ปก./ชก.' },
+    { work_group: 'กลุ่มเวชปฏิบัติครอบครัว', framework_position: 'นักสาธารณสุข', framework_level: 'ปก./ชก.' },
+    { work_group: 'กลุ่มเวชปฏิบัติครอบครัว', framework_position: 'แพทย์แผนไทย', framework_level: 'ปก./ชก.' },
+    { work_group: 'กลุ่มเวชปฏิบัติครอบครัว', framework_position: 'เจ้าพนักงานเภสัชกรรม', framework_level: 'ปง./ชง.' }
+  ]
+};
+
+let mfState = {
+  currentSmlSeq: 1,
+  viewMode: 'table', // 'table' | 'org'
+  isSavedInDb: false,
+  slots: [],
+  localStaff: [],
+  allPersonnel: [],
+  personnelMap: new Map(),
+  allAssignedMap: new Map() // cid -> { sml_seq, hname, work_group, slot_order, new_position_no, framework_position }
+};
+
+function getMfHospitalBySmlSeq(smlSeq) {
+  const n = Number(smlSeq || 1);
+  return DATA70_HOSPITALS.find((h) => h.sml_seq === n) || DATA70_HOSPITALS[0];
+}
+
+function normalizeMfWorkGroupClient(raw) {
+  const s = String(raw || '').replace(/\s+/g, ' ').trim();
+  if (!s) return 'กลุ่มเวชปฏิบัติครอบครัว';
+  if (s.includes('ผอ') || s.includes('ผู้อำนวยการ')) return 'ผอ.รพ.สต.';
+  if (s.includes('บริหาร')) return 'กลุ่มบริหารสาธารณสุข';
+  if (s.includes('ส่งเสริม') || s.includes('ป้องกัน') || s.includes('ควบคุมโรค')) return 'กลุ่มส่งเสริมป้องกันควบคุมโรค';
+  if (s.includes('เวชปฏิบัติ')) return 'กลุ่มเวชปฏิบัติครอบครัว';
+  return 'กลุ่มเวชปฏิบัติครอบครัว';
+}
+
+function getTodayThaiDateISO() {
+  const th = new Date(Date.now() + (7 * 60 * 60 * 1000));
+  const beYr = th.getUTCFullYear() + 543;
+  const mo = String(th.getUTCMonth() + 1).padStart(2, '0');
+  const dy = String(th.getUTCDate()).padStart(2, '0');
+  return `${beYr}-${mo}-${dy}`;
+}
+
+function initManpowerHospitalDropdown() {
+  const sel = document.getElementById('mfHospitalSelect');
+  if (!sel || sel.options.length >= DATA70_HOSPITALS.length) return;
+  sel.innerHTML = DATA70_HOSPITALS.map((h) =>
+    `<option value="${h.sml_seq}">${h.sml_seq}. ${escAdminHtml(h.hname)} [ขนาด ${h.sml_size}]</option>`
+  ).join('');
+}
+
+async function openManpowerFrameworkModal(initialSmlSeq) {
+  if (!hasData70AdminPermission()) {
+    alert('⛔ ไม่มีสิทธิ์เข้าถึงเมนูนี้ เฉพาะผู้ดูแลระบบเท่านั้น');
+    return;
+  }
+  initManpowerHospitalDropdown();
+  const modal = document.getElementById('manpowerFrameworkModal');
+  if (!modal) return;
+
+  const dateInput = document.getElementById('mfChangeDateInput');
+  if (dateInput && !dateInput.value) {
+    dateInput.value = getTodayThaiDateISO();
+  }
+
+  let targetSeq = Number(initialSmlSeq || mfState.currentSmlSeq || 1);
+  // หากแอดมินกรอง รพ.สต. ไว้ในหน้าตาราง data70 ให้เปิดตรงกับ รพ.สต. นั้นอัตโนมัติ
+  const filterHospEl = document.getElementById('admD70FilterHosp');
+  if (!initialSmlSeq && filterHospEl && filterHospEl.value) {
+    const matched = DATA70_HOSPITALS.find((h) => h.hname === filterHospEl.value);
+    if (matched) targetSeq = matched.sml_seq;
+  }
+  if (targetSeq < 1 || targetSeq > 133) targetSeq = 1;
+
+  modal.style.display = 'flex';
+  switchManpowerView('table');
+  await loadManpowerFramework(targetSeq, mfState.allPersonnel.length === 0);
+}
+
+function closeManpowerFrameworkModal() {
+  const modal = document.getElementById('manpowerFrameworkModal');
+  if (modal) modal.style.display = 'none';
+}
+
+function onManpowerHospitalSelectChange() {
+  const sel = document.getElementById('mfHospitalSelect');
+  if (!sel) return;
+  const seq = Number(sel.value || 1);
+  loadManpowerFramework(seq, false);
+}
+
+function navigateManpowerHospital(delta) {
+  const next = mfState.currentSmlSeq + Number(delta || 0);
+  if (next < 1 || next > DATA70_HOSPITALS.length) return;
+  loadManpowerFramework(next, false);
+}
+
+function buildStandardDraftSlotsForHospital(hosp, localStaff) {
+  const sizeKey = MF_SIZE_TEMPLATES[hosp.sml_size] ? hosp.sml_size : 'M';
+  const baseTpl = MF_SIZE_TEMPLATES[sizeKey].map((t, i) => ({
+    sml_seq: hosp.sml_seq,
+    hname: hosp.hname,
+    work_group: t.work_group,
+    slot_order: i + 1,
+    old_position_no: '',
+    new_position_no: '',
+    framework_position: t.framework_position,
+    framework_level: t.framework_level,
+    assigned_cid: '',
+    acting_note: '',
+    remark: ''
+  }));
+
+  // จับคู่บุคลากรจริงใน รพ.สต. นี้ลงตำแหน่งตามกลุ่มงานอัตโนมัติ (ไม่ซ้ำกับ รพ.สต. อื่น)
+  const usedCids = new Set();
+  const remainingStaff = [];
+  for (const p of (localStaff || [])) {
+    const cid = String(p.cid || '').replace(/[^0-9]/g, '').trim();
+    if (cid.length !== 13) continue;
+    const otherAssign = mfState.allAssignedMap.get(cid);
+    if (otherAssign && otherAssign.sml_seq !== hosp.sml_seq) continue;
+
+    const wg = normalizeMfWorkGroupClient(p.work_group);
+    const emptySlot = baseTpl.find((sl) => sl.work_group === wg && !sl.assigned_cid);
+    if (emptySlot) {
+      emptySlot.assigned_cid = cid;
+      emptySlot.old_position_no = String(p.position_no || '').trim();
+      emptySlot.new_position_no = String(p.position_no || '').trim();
+      if (p.current_position) {
+        const parsedPos = parseBudgetPositionAndLevel(p.current_position, p.current_level, '');
+        if (wg === 'ผอ.รพ.สต.') {
+          emptySlot.framework_position = `ผู้อำนวยการโรงพยาบาลส่งเสริมสุขภาพตำบล (${parsedPos.positionName})`;
+        } else {
+          emptySlot.framework_position = parsedPos.positionName;
+        }
+        if (p.current_level && p.current_level !== 'ไม่มี') {
+          emptySlot.framework_level = p.current_level;
+        }
+      }
+      usedCids.add(cid);
+    } else {
+      remainingStaff.push(p);
+    }
+  }
+
+  // หากมีบุคลากรจริงเกินจำนวนช่องในกลุ่มงาน ให้เติมลงช่องว่างกลุ่มอื่นหรือเพิ่มช่องให้อัตโนมัติ
+  for (const p of remainingStaff) {
+    const cid = String(p.cid || '').replace(/[^0-9]/g, '').trim();
+    if (!cid || usedCids.has(cid)) continue;
+    const wg = normalizeMfWorkGroupClient(p.work_group);
+    const parsedPos = parseBudgetPositionAndLevel(p.current_position, p.current_level, '');
+    baseTpl.push({
+      sml_seq: hosp.sml_seq,
+      hname: hosp.hname,
+      work_group: wg,
+      slot_order: baseTpl.length + 1,
+      old_position_no: String(p.position_no || '').trim(),
+      new_position_no: String(p.position_no || '').trim(),
+      framework_position: parsedPos.positionName || p.current_position || '',
+      framework_level: p.current_level || 'ปก./ชก.',
+      assigned_cid: cid,
+      acting_note: '',
+      remark: ''
+    });
+    usedCids.add(cid);
+  }
+
+  resequenceMfSlots(baseTpl);
+  return baseTpl;
+}
+
+function resequenceMfSlots(slots) {
+  const orderMap = new Map(MF_WORK_GROUPS.map((g, idx) => [g.key, idx]));
+  slots.sort((a, b) => {
+    const ga = orderMap.has(a.work_group) ? orderMap.get(a.work_group) : 99;
+    const gb = orderMap.has(b.work_group) ? orderMap.get(b.work_group) : 99;
+    if (ga !== gb) return ga - gb;
+    return Number(a.slot_order || 0) - Number(b.slot_order || 0);
+  });
+  slots.forEach((s, i) => { s.slot_order = i + 1; });
+}
+
+async function loadManpowerFramework(smlSeq, includePersonnel = false) {
+  if (!hasData70AdminPermission()) {
+    alert('⛔ ไม่มีสิทธิ์เข้าถึงเมนูนี้ เฉพาะผู้ดูแลระบบเท่านั้น');
+    closeManpowerFrameworkModal();
+    return;
+  }
+
+  const hosp = getMfHospitalBySmlSeq(smlSeq);
+  mfState.currentSmlSeq = hosp.sml_seq;
+
+  const sel = document.getElementById('mfHospitalSelect');
+  if (sel) sel.value = String(hosp.sml_seq);
+  const btnPrev = document.getElementById('btnMfPrevHosp');
+  const btnNext = document.getElementById('btnMfNextHosp');
+  if (btnPrev) btnPrev.disabled = hosp.sml_seq <= 1;
+  if (btnNext) btnNext.disabled = hosp.sml_seq >= DATA70_HOSPITALS.length;
+
+  const badge = document.getElementById('mfSaveStatusBadge');
+  if (badge) {
+    badge.textContent = '⏳ กำลังโหลดข้อมูล...';
+    badge.style.background = '#fef9c3';
+    badge.style.color = '#854d0e';
+  }
+  const container = document.getElementById('mfTableContainer');
+  if (container) {
+    container.innerHTML = '<div style="text-align:center; padding:24px; color:#64748b;">⏳ กำลังโหลดกรอบอัตรากำลังและเชื่อมโยงฐานข้อมูลบุคลากรจริง...</div>';
+  }
+
+  try {
+    const actorCid = getActiveActorCid();
+    const res = await apiPost({
+      action: 'get_manpower_framework',
+      requester_cid: actorCid,
+      admin_cid: actorCid,
+      sml_seq: hosp.sml_seq,
+      hname: hosp.hname,
+      include_personnel: Boolean(includePersonnel || mfState.allPersonnel.length === 0)
+    });
+
+    if (!res || !res.success) {
+      if (container) {
+        container.innerHTML = `<div style="text-align:center; padding:20px; color:#dc2626;">❌ ${escAdminHtml((res && res.message) || 'โหลดกรอบอัตรากำลังไม่สำเร็จ')}</div>`;
+      }
+      return;
+    }
+
+    if (Array.isArray(res.all_personnel)) {
+      mfState.allPersonnel = res.all_personnel;
+      mfState.personnelMap = new Map();
+      for (const p of res.all_personnel) {
+        if (p.cid) mfState.personnelMap.set(p.cid, p);
+      }
+    }
+    mfState.localStaff = res.local_staff || [];
+    mfState.allAssignedMap = new Map();
+    for (const a of (res.all_assigned || [])) {
+      if (a.cid) mfState.allAssignedMap.set(a.cid, a);
+    }
+
+    mfState.isSavedInDb = Boolean(res.is_saved && Array.isArray(res.slots) && res.slots.length > 0);
+    if (mfState.isSavedInDb) {
+      mfState.slots = res.slots.map((s) => ({
+        sml_seq: hosp.sml_seq,
+        hname: hosp.hname,
+        work_group: normalizeMfWorkGroupClient(s.work_group),
+        slot_order: Number(s.slot_order || 0),
+        old_position_no: s.old_position_no || '',
+        new_position_no: s.new_position_no || '',
+        framework_position: s.framework_position || '',
+        framework_level: s.framework_level || '',
+        assigned_cid: s.assigned_cid || '',
+        acting_note: s.acting_note || '',
+        remark: s.remark || ''
+      }));
+      resequenceMfSlots(mfState.slots);
+    } else {
+      mfState.slots = buildStandardDraftSlotsForHospital(hosp, mfState.localStaff);
+    }
+
+    if (badge) {
+      if (mfState.isSavedInDb) {
+        badge.textContent = `✅ บันทึกในฐานข้อมูลแล้ว (ขนาด ${hosp.sml_size})`;
+        badge.style.background = '#dcfce7';
+        badge.style.color = '#166534';
+      } else {
+        badge.textContent = `📝 ร่างอัตโนมัติขนาด ${hosp.sml_size} (ยังไม่บันทึก)`;
+        badge.style.background = '#fef3c7';
+        badge.style.color = '#92400e';
+      }
+    }
+
+    renderManpowerSummaryCards();
+    renderManpowerEditor();
+    if (mfState.viewMode === 'org') {
+      renderManpowerOrgChart();
+    }
+  } catch (err) {
+    if (container) {
+      container.innerHTML = `<div style="text-align:center; padding:20px; color:#dc2626;">เกิดข้อผิดพลาด: ${escAdminHtml(err.message)}</div>`;
+    }
+  }
+}
+
+function resetManpowerToStandardDraft() {
+  const hosp = getMfHospitalBySmlSeq(mfState.currentSmlSeq);
+  if (!confirm(`ต้องการสร้างกรอบอัตรากำลังมาตรฐานขนาด ${hosp.sml_size} ของ "${hosp.hname}" ใหม่ โดยจับคู่บุคลากรจริงจาก data70 หรือไม่?`)) {
+    return;
+  }
+  mfState.slots = buildStandardDraftSlotsForHospital(hosp, mfState.localStaff);
+  renderManpowerSummaryCards();
+  renderManpowerEditor();
+  if (mfState.viewMode === 'org') renderManpowerOrgChart();
+}
+
+function renderManpowerSummaryCards() {
+  const total = mfState.slots.length;
+  const occupied = mfState.slots.filter((s) => s.assigned_cid && s.assigned_cid.length === 13).length;
+  const vacant = total - occupied;
+  const acting = mfState.slots.filter((s) => String(s.acting_note || '').trim() !== '').length;
+
+  const elT = document.getElementById('mfStatTotal');
+  const elO = document.getElementById('mfStatOccupied');
+  const elV = document.getElementById('mfStatVacant');
+  const elA = document.getElementById('mfStatActing');
+  if (elT) elT.textContent = `${total} อัตรา`;
+  if (elO) elO.textContent = `${occupied} คน`;
+  if (elV) elV.textContent = `${vacant} อัตรา`;
+  if (elA) elA.textContent = `${acting} คน`;
+}
+
+function switchManpowerView(mode) {
+  mfState.viewMode = mode === 'org' ? 'org' : 'table';
+  const tblEl = document.getElementById('mfTableContainer');
+  const orgEl = document.getElementById('mfOrgChartContainer');
+  const btnT = document.getElementById('btnMfViewTable');
+  const btnO = document.getElementById('btnMfViewOrg');
+  if (tblEl) tblEl.style.display = mfState.viewMode === 'table' ? 'block' : 'none';
+  if (orgEl) orgEl.style.display = mfState.viewMode === 'org' ? 'block' : 'none';
+  if (btnT) {
+    btnT.style.background = mfState.viewMode === 'table' ? '#1e40af' : '#fff';
+    btnT.style.color = mfState.viewMode === 'table' ? '#fff' : '#1e40af';
+  }
+  if (btnO) {
+    btnO.style.background = mfState.viewMode === 'org' ? '#1e40af' : '#fff';
+    btnO.style.color = mfState.viewMode === 'org' ? '#fff' : '#1e40af';
+  }
+  if (mfState.viewMode === 'org') {
+    renderManpowerOrgChart();
+  }
+}
+
+function renderManpowerEditor() {
+  const container = document.getElementById('mfTableContainer');
+  if (!container) return;
+
+  const htmlBlocks = MF_WORK_GROUPS.map((grp) => {
+    const groupSlots = mfState.slots
+      .map((s, idx) => ({ slot: s, idx }))
+      .filter((item) => item.slot.work_group === grp.key);
+    const grpOcc = groupSlots.filter((it) => it.slot.assigned_cid && it.slot.assigned_cid.length === 13).length;
+    const grpVac = groupSlots.length - grpOcc;
+
+    const rowsHtml = groupSlots.length === 0
+      ? `<tr><td colspan="6" align="center" style="padding:12px; color:#64748b;">ยังไม่มีตำแหน่งในกลุ่มงานนี้ (กดปุ่ม "+ เพิ่มตำแหน่ง" ด้านขวาบนเพื่อเพิ่ม)</td></tr>`
+      : groupSlots.map(({ slot, idx }) => {
+          const person = slot.assigned_cid ? mfState.personnelMap.get(slot.assigned_cid) : null;
+          const levelOptionsHtml = MF_LEVEL_OPTIONS.map((lv) =>
+            `<option value="${escAdminHtml(lv)}"${slot.framework_level === lv ? ' selected' : ''}>${escAdminHtml(lv)}</option>`
+          ).join('') + (slot.framework_level && !MF_LEVEL_OPTIONS.includes(slot.framework_level)
+            ? `<option value="${escAdminHtml(slot.framework_level)}" selected>${escAdminHtml(slot.framework_level)}</option>`
+            : '');
+
+          let assignCellHtml = '';
+          if (slot.assigned_cid && slot.assigned_cid.length === 13) {
+            const pName = person ? person.fullname : slot.assigned_cid;
+            const pPos = person ? `${person.current_position || ''}${person.current_level && person.current_level !== 'ไม่มี' ? ' ' + person.current_level : ''}`.trim() : '-';
+            const pSal = person ? Number(person.salary || 0).toLocaleString('th-TH', { minimumFractionDigits: 2, maximumFractionDigits: 2 }) : '0.00';
+            const movedTag = person && person.sml_seq && person.sml_seq !== mfState.currentSmlSeq
+              ? `<div style="font-size:10.5px; color:#b45309; margin-top:2px;">⚠️ ย้ายมาจากลำดับ ${person.sml_seq} (${escAdminHtml(person.hname || '')})</div>`
+              : '';
+            assignCellHtml = `
+              <div style="background:#f0fdf4; border:1px solid #86efac; border-radius:5px; padding:6px 8px;">
+                <div style="display:flex; justify-content:space-between; align-items:start; gap:4px;">
+                  <div>
+                    <div style="font-weight:bold; color:#14532d; font-size:12.5px;">👤 ${escAdminHtml(pName)}</div>
+                    <div style="font-family:Consolas, monospace; font-size:11px; color:#1e3a8a;">${escAdminHtml(slot.assigned_cid)}</div>
+                  </div>
+                  <button type="button" onclick="unassignMfSlot(${idx})" title="ปลดผู้ครองตำแหน่งออกเพื่อเป็นอัตราว่าง" style="background:#fee2e2; color:#b91c1c; border:1px solid #fca5a5; border-radius:4px; padding:2px 6px; font-size:11px; cursor:pointer; font-weight:bold;">✕ ปลดออก</button>
+                </div>
+                <div style="font-size:11px; color:#334155; margin-top:3px;">
+                  ตำแหน่งจริง: <b>${escAdminHtml(pPos || '-')}</b> | เงินเดือน: <b style="color:#15803d;">${pSal}</b> บ.
+                </div>
+                ${movedTag}
+              </div>
+            `;
+          } else {
+            assignCellHtml = `
+              <div style="position:relative;">
+                <div style="display:flex; align-items:center; gap:5px; margin-bottom:4px;">
+                  <span style="display:inline-block; background:#fef2f2; color:#dc2626; border:1px solid #fca5a5; padding:2px 7px; border-radius:4px; font-weight:bold; font-size:11.5px;">[ อัตราว่าง ]</span>
+                  <span style="font-size:11px; color:#64748b;">ค้นหาเพื่อผูกบุคลากรจริง:</span>
+                </div>
+                <input type="text" id="mfSearchPerson_${idx}" oninput="onMfPersonSearchInput(${idx}, this.value)" onfocus="onMfPersonSearchInput(${idx}, this.value)" onblur="setTimeout(function(){ var b=document.getElementById('mfSearchResults_${idx}'); if(b) b.style.display='none'; }, 180)" placeholder="พิมพ์ชื่อ-สกุล หรือเลข 13 หลัก..." autocomplete="off" style="width:100%; box-sizing:border-box; padding:5px 7px; font-size:12px; border:1px solid #94a3b8; border-radius:4px; background:#fff;">
+                <div id="mfSearchResults_${idx}" style="display:none; position:absolute; left:0; right:0; top:100%; z-index:40; max-height:185px; overflow-y:auto; background:#fff; border:1px solid #2563eb; border-radius:5px; box-shadow:0 6px 16px rgba(15,23,42,0.18); margin-top:2px;"></div>
+              </div>
+            `;
+          }
+
+          return `
+            <tr style="border-bottom:1px solid #e2e8f0; vertical-align:top;">
+              <td align="center" style="font-weight:bold; color:#1e3a8a; padding-top:10px;">${slot.slot_order}</td>
+              <td>
+                <div style="font-size:10.5px; color:#64748b; margin-bottom:2px;">เดิม:</div>
+                <input type="text" value="${escAdminHtml(slot.old_position_no)}" onchange="updateMfSlotField(${idx}, 'old_position_no', this.value)" placeholder="55-1-06-xxxx-xxx (ถ)" style="width:100%; box-sizing:border-box; padding:4px 6px; font-size:11.5px; font-family:Consolas, monospace; border:1px solid #cbd5e1; border-radius:4px; margin-bottom:4px;">
+                <div style="font-size:10.5px; color:#1d4ed8; font-weight:bold; margin-bottom:2px;">ใหม่ →:</div>
+                <input type="text" value="${escAdminHtml(slot.new_position_no)}" onchange="updateMfSlotField(${idx}, 'new_position_no', this.value)" placeholder="55-1-06-xxxx-xxx (ถ)" style="width:100%; box-sizing:border-box; padding:4px 6px; font-size:11.5px; font-family:Consolas, monospace; border:1px solid #2563eb; border-radius:4px; background:#eff6ff; font-weight:bold;">
+              </td>
+              <td>
+                <input type="text" value="${escAdminHtml(slot.framework_position)}" onchange="updateMfSlotField(${idx}, 'framework_position', this.value)" placeholder="ชื่อตำแหน่งตามกรอบใหม่..." style="width:100%; box-sizing:border-box; padding:5px 6px; font-size:12px; border:1px solid #94a3b8; border-radius:4px; margin-bottom:5px; font-weight:bold;">
+                <select onchange="updateMfSlotField(${idx}, 'framework_level', this.value)" style="width:100%; padding:4px 6px; font-size:12px; border:1px solid #94a3b8; border-radius:4px; background:#f8fafc;">
+                  ${levelOptionsHtml}
+                </select>
+              </td>
+              <td>${assignCellHtml}</td>
+              <td>
+                <input type="text" value="${escAdminHtml(slot.acting_note)}" onchange="updateMfSlotField(${idx}, 'acting_note', this.value)" placeholder="รักษาการในตำแหน่ง (ถ้ามี)..." style="width:100%; box-sizing:border-box; padding:4px 6px; font-size:11.5px; border:1px solid #fcd34d; background:#fffbeb; border-radius:4px; margin-bottom:4px;">
+                <input type="text" value="${escAdminHtml(slot.remark)}" onchange="updateMfSlotField(${idx}, 'remark', this.value)" placeholder="หมายเหตุ เช่น ปรับปรุงตำแหน่ง..." style="width:100%; box-sizing:border-box; padding:4px 6px; font-size:11.5px; border:1px solid #cbd5e1; border-radius:4px;">
+              </td>
+              <td align="center" style="padding-top:8px;">
+                <button type="button" onclick="removeMfSlot(${idx})" title="ลบตำแหน่งนี้ออกจากกรอบ" style="background:#fee2e2; color:#b91c1c; border:1px solid #fca5a5; padding:4px 7px; border-radius:4px; font-size:12px; cursor:pointer;">🗑️</button>
+              </td>
+            </tr>
+          `;
+        }).join('');
+
+    return `
+      <div style="border:1px solid ${grp.border}; border-radius:8px; margin-bottom:12px; overflow:visible;">
+        <div style="background:${grp.bg}; padding:8px 12px; border-bottom:1px solid ${grp.border}; border-radius:7px 7px 0 0; display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:6px;">
+          <div style="font-weight:bold; color:${grp.color}; font-size:13.5px;">
+            ${grp.icon} ${escAdminHtml(grp.title)}
+            <span style="font-size:12px; font-weight:normal; color:#334155; margin-left:6px;">
+              (กรอบ <b>${groupSlots.length}</b> | ครอง <b style="color:#15803d;">${grpOcc}</b> | ว่าง <b style="color:#dc2626;">${grpVac}</b>)
+            </span>
+          </div>
+          <button type="button" onclick="addMfSlot('${escAdminHtml(grp.key)}')" style="background:#fff; color:${grp.color}; border:1px solid ${grp.border}; padding:4px 10px; border-radius:4px; font-size:11.5px; font-weight:bold; cursor:pointer;">
+            ➕ เพิ่มตำแหน่งในกลุ่มนี้
+          </button>
+        </div>
+        <div style="overflow:visible;">
+          <table width="100%" border="1" cellpadding="6" cellspacing="0" style="border-collapse:collapse; font-size:12px; background:#fff;">
+            <thead style="background:#f8fafc;">
+              <tr>
+                <th width="36">ที่</th>
+                <th width="185">เลขที่ตำแหน่ง (เดิม → ใหม่)</th>
+                <th width="210">ตำแหน่ง / ระดับตามกรอบใหม่</th>
+                <th width="300">ผู้ครองตำแหน่ง (เชื่อมฐานข้อมูล data70)</th>
+                <th>รักษาการในตำแหน่ง / หมายเหตุ</th>
+                <th width="42">ลบ</th>
+              </tr>
+            </thead>
+            <tbody>${rowsHtml}</tbody>
+          </table>
+        </div>
+      </div>
+    `;
+  }).join('');
+
+  container.innerHTML = htmlBlocks;
+}
+
+function renderManpowerOrgChart() {
+  const orgEl = document.getElementById('mfOrgChartContainer');
+  if (!orgEl) return;
+  const hosp = getMfHospitalBySmlSeq(mfState.currentSmlSeq);
+  const totalSlots = mfState.slots.length;
+
+  const directorSlots = mfState.slots.filter((s) => s.work_group === 'ผอ.รพ.สต.');
+  const dir = directorSlots[0] || null;
+  const dirPerson = dir && dir.assigned_cid ? mfState.personnelMap.get(dir.assigned_cid) : null;
+  const dirName = dir && dir.assigned_cid ? (dirPerson ? dirPerson.fullname : dir.assigned_cid) : 'ว่าง';
+  const dirPosNo = dir ? (dir.new_position_no || dir.old_position_no || '-') : '-';
+  const dirPosTitle = dir ? `${dir.framework_position || 'ผู้อำนวยการโรงพยาบาลส่งเสริมสุขภาพตำบล'}${dir.framework_level ? ' (' + dir.framework_level + ')' : ''}` : 'ผู้อำนวยการโรงพยาบาลส่งเสริมสุขภาพตำบล';
+
+  const subGroups = MF_WORK_GROUPS.slice(1);
+  let runningNum = 0;
+
+  const colsHtml = subGroups.map((grp) => {
+    const items = mfState.slots.filter((s) => s.work_group === grp.key);
+    const itemsHtml = items.map((s) => {
+      runningNum++;
+      const p = s.assigned_cid ? mfState.personnelMap.get(s.assigned_cid) : null;
+      const pName = s.assigned_cid ? (p ? p.fullname : s.assigned_cid) : '';
+      const posNo = s.new_position_no || s.old_position_no || '-';
+      return `
+        <div style="margin-bottom:10px; padding:7px 9px; border-radius:6px; border:1px solid ${pName ? '#bbf7d0' : '#fecaca'}; background:${pName ? '#f0fdf4' : '#fef2f2'}; font-size:12px; line-height:1.45;">
+          <div style="font-weight:bold; color:#0f172a;">${runningNum}. ${escAdminHtml(s.framework_position || '-')} ${escAdminHtml(s.framework_level || '')}</div>
+          <div style="color:${pName ? '#166534' : '#dc2626'}; font-weight:bold; margin-top:2px;">
+            ${pName ? escAdminHtml(pName) : '[ อัตราว่าง ]'}
+          </div>
+          ${s.acting_note ? `<div style="color:#b45309; font-size:11px;">⭐ ${escAdminHtml(s.acting_note)}</div>` : ''}
+          <div style="font-size:11px; color:#475569; font-family:Consolas, monospace;">เลขที่ตำแหน่ง ${escAdminHtml(posNo)}</div>
+        </div>
+      `;
+    }).join('') || '<div style="color:#94a3b8; font-size:12px; text-align:center; padding:12px;">- ไม่มีตำแหน่ง -</div>';
+
+    return `
+      <div style="border:1px solid #94a3b8; border-radius:6px; overflow:hidden; background:#fff;">
+        <div style="display:flex; border-bottom:1px solid #94a3b8; background:${grp.bg};">
+          <div style="flex:1; padding:8px 10px; font-weight:bold; color:${grp.color}; text-align:center; font-size:13px;">${escAdminHtml(grp.title)}</div>
+          <div style="width:42px; padding:8px 6px; font-weight:bold; color:${grp.color}; text-align:center; border-left:1px solid #94a3b8; font-size:14px;">${items.length}</div>
+        </div>
+        <div style="padding:10px;">${itemsHtml}</div>
+      </div>
+    `;
+  }).join('');
+
+  orgEl.innerHTML = `
+    <div style="text-align:center; font-weight:bold; font-size:15px; color:#0f172a; margin-bottom:10px;">
+      ${hosp.sml_seq}. ${escAdminHtml(hosp.hname)} (ขนาด ${hosp.sml_size} — รวมกรอบทั้งหมด ${totalSlots} อัตรา)
+    </div>
+    <div style="max-width:560px; margin:0 auto 14px auto; border:2px solid #1e3a8a; border-radius:6px; display:flex; background:#fffbeb;">
+      <div style="flex:1; padding:12px 14px; text-align:center; line-height:1.55;">
+        <div style="font-weight:bold; font-size:14px; color:#0f172a;">${escAdminHtml(dirPosTitle)}</div>
+        <div style="font-weight:bold; font-size:14px; color:${dirName === 'ว่าง' ? '#dc2626' : '#166534'};">${dirName === 'ว่าง' ? '[ อัตราว่าง ]' : escAdminHtml(dirName)}</div>
+        ${dir && dir.acting_note ? `<div style="font-size:11.5px; color:#b45309;">⭐ ${escAdminHtml(dir.acting_note)}</div>` : ''}
+        <div style="font-size:12px; color:#334155; font-family:Consolas, monospace;">เลขที่ตำแหน่ง ${escAdminHtml(dirPosNo)}</div>
+      </div>
+      <div style="width:64px; border-left:2px solid #1e3a8a; display:flex; align-items:center; justify-content:center; font-size:18px; font-weight:bold; color:#1e3a8a; background:#eff6ff;">
+        ${totalSlots}
+      </div>
+    </div>
+    <div style="width:2px; height:16px; background:#64748b; margin:-14px auto 0 auto;"></div>
+    <div style="height:2px; background:#64748b; width:72%; margin:0 auto 14px auto;"></div>
+    <div style="display:grid; grid-template-columns:repeat(auto-fit, minmax(280px, 1fr)); gap:12px;">
+      ${colsHtml}
+    </div>
+  `;
+}
+
+function updateMfSlotField(idx, field, val) {
+  if (!mfState.slots[idx]) return;
+  mfState.slots[idx][field] = String(val || '').trim();
+  if (field === 'acting_note') {
+    renderManpowerSummaryCards();
+  }
+}
+
+function addMfSlot(workGroupKey) {
+  const hosp = getMfHospitalBySmlSeq(mfState.currentSmlSeq);
+  mfState.slots.push({
+    sml_seq: hosp.sml_seq,
+    hname: hosp.hname,
+    work_group: workGroupKey,
+    slot_order: mfState.slots.length + 1,
+    old_position_no: '',
+    new_position_no: '',
+    framework_position: workGroupKey === 'ผอ.รพ.สต.' ? 'ผู้อำนวยการโรงพยาบาลส่งเสริมสุขภาพตำบล' : 'นักสาธารณสุข',
+    framework_level: 'ปก./ชก.',
+    assigned_cid: '',
+    acting_note: '',
+    remark: ''
+  });
+  resequenceMfSlots(mfState.slots);
+  renderManpowerSummaryCards();
+  renderManpowerEditor();
+}
+
+function removeMfSlot(idx) {
+  if (!mfState.slots[idx]) return;
+  mfState.slots.splice(idx, 1);
+  resequenceMfSlots(mfState.slots);
+  renderManpowerSummaryCards();
+  renderManpowerEditor();
+}
+
+function getAssignedCidOwnerInCurrentOrOther(cid, excludeSlotIdx) {
+  for (let i = 0; i < mfState.slots.length; i++) {
+    if (i === excludeSlotIdx) continue;
+    if (mfState.slots[i].assigned_cid === cid) {
+      return { local: true, slot_order: mfState.slots[i].slot_order, work_group: mfState.slots[i].work_group };
+    }
+  }
+  const other = mfState.allAssignedMap.get(cid);
+  if (other && other.sml_seq !== mfState.currentSmlSeq) {
+    return { local: false, sml_seq: other.sml_seq, hname: other.hname, work_group: other.work_group };
+  }
+  return null;
+}
+
+function onMfPersonSearchInput(slotIdx, rawQuery) {
+  const box = document.getElementById(`mfSearchResults_${slotIdx}`);
+  if (!box) return;
+  const q = String(rawQuery || '').trim().toLowerCase();
+
+  // หากยังไม่ได้พิมพ์ ให้แสดงบุคลากรของ รพ.สต. นี้ก่อนเป็นอันดับแรกเพื่อให้เลือกได้ทันที
+  let candidates = [];
+  if (!q) {
+    candidates = mfState.allPersonnel.filter((p) => p.sml_seq === mfState.currentSmlSeq);
+  } else {
+    candidates = mfState.allPersonnel.filter((p) =>
+      String(p.cid || '').includes(q) ||
+      String(p.fullname || '').toLowerCase().includes(q) ||
+      String(p.hname || '').toLowerCase().includes(q) ||
+      String(p.position_no || '').toLowerCase().includes(q)
+    );
+  }
+
+  // เรียงคนใน รพ.สต. ปัจจุบันขึ้นก่อน
+  candidates.sort((a, b) => {
+    const aLocal = a.sml_seq === mfState.currentSmlSeq ? 0 : 1;
+    const bLocal = b.sml_seq === mfState.currentSmlSeq ? 0 : 1;
+    if (aLocal !== bLocal) return aLocal - bLocal;
+    return String(a.fullname || '').localeCompare(String(b.fullname || ''), 'th');
+  });
+
+  const top = candidates.slice(0, 15);
+  if (top.length === 0) {
+    box.style.display = 'block';
+    box.innerHTML = '<div style="padding:8px 10px; font-size:11.5px; color:#64748b;">ไม่พบบุคลากรที่ตรงกับคำค้นหา</div>';
+    return;
+  }
+
+  box.style.display = 'block';
+  box.innerHTML = top.map((p) => {
+    const owner = getAssignedCidOwnerInCurrentOrOther(p.cid, slotIdx);
+    const salTxt = Number(p.salary || 0).toLocaleString('th-TH', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+    const conflictHtml = owner
+      ? (owner.local
+          ? `<div style="font-size:10.5px; color:#dc2626; font-weight:bold;">⛔ ถูกผูกในลำดับที่ ${owner.slot_order} แล้ว (ห้ามซ้ำ)</div>`
+          : `<div style="font-size:10.5px; color:#dc2626; font-weight:bold;">⛔ ครองตำแหน่งอยู่ลำดับ ${owner.sml_seq} ${escAdminHtml(owner.hname)}</div>`)
+      : '';
+    return `
+      <div onmousedown="selectMfPersonForSlot(${slotIdx}, '${escAdminHtml(p.cid)}')" style="padding:6px 9px; border-bottom:1px solid #e2e8f0; cursor:${owner ? 'not-allowed' : 'pointer'}; background:${owner ? '#fef2f2' : '#fff'};">
+        <div style="font-weight:bold; font-size:12px; color:#0f172a;">
+          ${escAdminHtml(p.fullname)} <span style="font-family:Consolas, monospace; color:#1e3a8a; font-weight:normal;">(${escAdminHtml(p.cid)})</span>
+        </div>
+        <div style="font-size:11px; color:#475569;">
+          ${escAdminHtml(p.current_position || '-')} | เงินเดือน ${salTxt} บ. | ${escAdminHtml(p.hname || '-')}
+        </div>
+        ${conflictHtml}
+      </div>
+    `;
+  }).join('');
+}
+
+function selectMfPersonForSlot(slotIdx, cid) {
+  const cleanCid = String(cid || '').replace(/[^0-9]/g, '').trim();
+  if (!mfState.slots[slotIdx] || cleanCid.length !== 13) return;
+
+  const owner = getAssignedCidOwnerInCurrentOrOther(cleanCid, slotIdx);
+  if (owner) {
+    const p = mfState.personnelMap.get(cleanCid);
+    const pName = p ? p.fullname : cleanCid;
+    if (owner.local) {
+      alert(`⛔ ไม่สามารถผูกบุคลากรซ้ำ 2 ตำแหน่งได้\n"${pName}" (${cleanCid}) ถูกผูกไว้แล้วในลำดับที่ ${owner.slot_order} (${owner.work_group})`);
+    } else {
+      alert(`⛔ ไม่สามารถผูกบุคลากรซ้ำได้\n"${pName}" (${cleanCid}) ครองตำแหน่งอยู่ที่ลำดับ ${owner.sml_seq} ${owner.hname}\nกรุณาปลดออกจาก รพ.สต. เดิมก่อนครับ`);
+    }
+    return;
+  }
+
+  const slot = mfState.slots[slotIdx];
+  const person = mfState.personnelMap.get(cleanCid);
+  slot.assigned_cid = cleanCid;
+  if (person) {
+    if (!slot.old_position_no && person.position_no) slot.old_position_no = person.position_no;
+    if (!slot.new_position_no && person.position_no) slot.new_position_no = person.position_no;
+  }
+
+  renderManpowerSummaryCards();
+  renderManpowerEditor();
+}
+
+function unassignMfSlot(slotIdx) {
+  if (!mfState.slots[slotIdx]) return;
+  mfState.slots[slotIdx].assigned_cid = '';
+  renderManpowerSummaryCards();
+  renderManpowerEditor();
+}
+
+async function saveManpowerFramework(syncToData70) {
+  if (!hasData70AdminPermission()) {
+    alert('⛔ ไม่มีสิทธิ์เข้าถึงเมนูนี้ เฉพาะผู้ดูแลระบบเท่านั้น');
+    return;
+  }
+  const hosp = getMfHospitalBySmlSeq(mfState.currentSmlSeq);
+  const occupiedCount = mfState.slots.filter((s) => s.assigned_cid && s.assigned_cid.length === 13).length;
+  const dateEl = document.getElementById('mfChangeDateInput');
+  const changeDate = formatThaiDateISO(dateEl ? dateEl.value : '') || getTodayThaiDateISO();
+  if (dateEl) dateEl.value = changeDate;
+
+  if (syncToData70) {
+    const ok = confirm(
+      `ยืนยันการบันทึกกรอบอัตรากำลังของ "${hosp.hname}" (${mfState.slots.length} อัตรา)\n` +
+      `และอัปเดตข้อมูลบุคลากรที่ครองตำแหน่งทั้ง ${occupiedCount} คน ลงฐานข้อมูลจริง (personnel_data70 + tbmain) หรือไม่?\n\n` +
+      `• อัปเดตเลขที่ตำแหน่งใหม่ (position_no), กลุ่มงานใหม่ (work_group), สังกัด รพ.สต.\n` +
+      `• บันทึกประวัติการเปลี่ยนตำแหน่ง (change_date_X / change_pos_X / change_level_X) วันที่ ${changeDate}\n` +
+      `• บันทึกประวัติใน Admin Audit Log (UPDATE_FRAMEWORK)`
+    );
+    if (!ok) return;
+  }
+
+  const btnDraft = document.getElementById('btnMfSaveDraft');
+  const btnSync = document.getElementById('btnMfSaveAndSync');
+  if (btnDraft) btnDraft.disabled = true;
+  if (btnSync) {
+    btnSync.disabled = true;
+    btnSync.textContent = syncToData70 ? '⏳ กำลังบันทึกและซิงก์ลง data70 & tbmain...' : '⏳ กำลังบันทึกแผนกรอบ...';
+  }
+
+  try {
+    const actorCid = getActiveActorCid();
+    const res = await apiPost({
+      action: 'save_manpower_framework',
+      requester_cid: actorCid,
+      admin_cid: actorCid,
+      sml_seq: hosp.sml_seq,
+      hname: hosp.hname,
+      sml_size: hosp.sml_size,
+      sync_to_data70: Boolean(syncToData70),
+      change_date: changeDate,
+      slots: mfState.slots
+    });
+
+    if (!res || !res.success) {
+      alert((res && res.message) || 'บันทึกกรอบอัตรากำลังไม่สำเร็จ');
+      return;
+    }
+
+    alert('✅ ' + res.message);
+    await loadManpowerFramework(hosp.sml_seq, Boolean(syncToData70));
+    if (syncToData70) {
+      const admModal = document.getElementById('adminData70Modal');
+      if (admModal && admModal.style.display === 'flex') {
+        loadAdminData70List();
+      }
+    }
+  } catch (err) {
+    alert('เกิดข้อผิดพลาดในการบันทึกกรอบอัตรากำลัง: ' + err.message);
+  } finally {
+    if (btnDraft) btnDraft.disabled = false;
+    if (btnSync) {
+      btnSync.disabled = false;
+      btnSync.textContent = '🔄 บันทึกกรอบและอัปเดตข้อมูลบุคลากรที่ครองตำแหน่งลง data70 & tbmain';
+    }
+  }
+}
+
+async function handleManpowerExcelImport(e) {
+  const file = e && e.target && e.target.files ? e.target.files[0] : null;
+  if (!file) return;
+  if (typeof XLSX === 'undefined') {
+    alert('ไม่พบไลบรารี SheetJS (XLSX) กรุณารีเฟรชหน้าเว็บ');
+    return;
+  }
+
+  const reader = new FileReader();
+  reader.onload = async (ev) => {
+    try {
+      const data = new Uint8Array(ev.target.result);
+      const wb = XLSX.read(data, { type: 'array' });
+      const ws = wb.Sheets[wb.SheetNames[0]];
+      const rows = XLSX.utils.sheet_to_json(ws, { header: 1, defval: '' });
+
+      const currentHosp = getMfHospitalBySmlSeq(mfState.currentSmlSeq);
+      const parsedItems = [];
+      let activeSmlSeq = currentHosp.sml_seq;
+      let activeHname = currentHosp.hname;
+      let activeGroup = 'ผอ.รพ.สต.';
+
+      // ค้นหาแถวหัวตารางอัตโนมัติ (รองรับทั้งรูปแบบบัญชีจัดคนลงสู่ตำแหน่ง และตารางนำเข้ามาตรฐาน)
+      let headerIdx = -1;
+      for (let i = 0; i < Math.min(rows.length, 15); i++) {
+        const joined = rows[i].map((c) => String(c || '').trim()).join(' ');
+        if (joined.includes('เลขที่ตำแหน่ง') || joined.includes('ชื่อ-สกุล') || joined.includes('ชื่อ - สกุล') || joined.includes('work_group')) {
+          headerIdx = i;
+          break;
+        }
+      }
+
+      const startRow = headerIdx >= 0 ? headerIdx + 1 : 1;
+      const hdrRow = headerIdx >= 0 ? rows[headerIdx].map((c) => String(c || '').trim().toLowerCase()) : [];
+      const subHdrRow = (headerIdx >= 0 && rows[headerIdx + 1]) ? rows[headerIdx + 1].map((c) => String(c || '').trim().toLowerCase()) : [];
+      const isOfficial11Format = hdrRow.some((h) => h.includes('กรอบอัตรา')) || subHdrRow.some((h) => h.includes('เลขที่ตำแหน่ง'));
+
+      for (let r = startRow; r < rows.length; r++) {
+        const row = rows[r].map((c) => String(c ?? '').trim());
+        const nonEmpty = row.filter(Boolean);
+        if (nonEmpty.length === 0) continue;
+        const lineText = nonEmpty.join(' ');
+        if (lineText.includes('เลขที่ตำแหน่ง') && lineText.includes('ระดับ')) continue;
+
+        // ตรวจจับแถวหัว รพ.สต. เช่น "26. โรงพยาบาลส่งเสริมสุขภาพตำบลบ้านก้านเหลือง..."
+        const mHosp = lineText.match(/^(\d{1,3})\.\s*(รพ\.สต\.|โรงพยาบาลส่งเสริมสุขภาพตำบล|สอ\.)/);
+        if (mHosp) {
+          const seqNum = Number(mHosp[1]);
+          const matchedH = DATA70_HOSPITALS.find((h) => h.sml_seq === seqNum);
+          if (matchedH) {
+            activeSmlSeq = matchedH.sml_seq;
+            activeHname = matchedH.hname;
+            activeGroup = 'ผอ.รพ.สต.';
+            continue;
+          }
+        }
+
+        // ตรวจจับแถวหัวกลุ่มงาน
+        if (nonEmpty.length <= 2 && (lineText.includes('กลุ่มบริหาร') || lineText.includes('กลุ่มส่งเสริม') || lineText.includes('กลุ่มเวชปฏิบัติ') || lineText.includes('ผู้อำนวยการ'))) {
+          activeGroup = normalizeMfWorkGroupClient(lineText);
+          continue;
+        }
+
+        if (isOfficial11Format) {
+          // รูปแบบ "๑๑. บัญชีแสดงจัดคนลงสู่ตำแหน่ง" (คอลัมน์ A..M):
+          // 0:ที่, 1:ชื่อ-สกุล, 2:วุฒิ, 3:เลขตำแหน่งเดิม, 4:ตำแหน่งเดิม, 5:ระดับเดิม, 6:เลขตำแหน่งใหม่, 7:ตำแหน่งใหม่, 8:ระดับใหม่, 9-11:เงินเดือน/เพิ่ม, 12:หมายเหตุ
+          const fullname = row[1] || '';
+          const oldPosNo = row[3] || '';
+          const newPosNo = row[6] || oldPosNo;
+          const fwPos = row[7] || row[4] || '';
+          const fwLvl = row[8] || row[5] || '';
+          const remark = row[12] || '';
+          if (!oldPosNo && !newPosNo && !fwPos) continue;
+          const actingMatch = fwPos.match(/(รักษาการในตำแหน่ง.*)$/);
+          parsedItems.push({
+            sml_seq: activeSmlSeq,
+            hname: activeHname,
+            work_group: fwPos.includes('ผู้อำนวยการ') ? 'ผอ.รพ.สต.' : activeGroup,
+            slot_order: Number(row[0]) || (parsedItems.length + 1),
+            old_position_no: oldPosNo,
+            new_position_no: newPosNo,
+            framework_position: fwPos,
+            framework_level: fwLvl,
+            fullname,
+            assigned_cid: '',
+            acting_note: actingMatch ? actingMatch[1].trim() : '',
+            remark
+          });
+        } else {
+          // รูปแบบมาตรฐาน: [sml_seq, hname, work_group, slot_order, old_position_no, new_position_no, framework_position, framework_level, assigned_cid, fullname, acting_note, remark]
+          const seqVal = Number(row[0]) || activeSmlSeq;
+          const matchedH = DATA70_HOSPITALS.find((h) => h.sml_seq === seqVal) || currentHosp;
+          const wgVal = normalizeMfWorkGroupClient(row[2] || activeGroup);
+          const oldP = row[4] || '';
+          const newP = row[5] || oldP;
+          const fPos = row[6] || '';
+          if (!oldP && !newP && !fPos) continue;
+          parsedItems.push({
+            sml_seq: matchedH.sml_seq,
+            hname: row[1] || matchedH.hname,
+            work_group: wgVal,
+            slot_order: Number(row[3]) || (parsedItems.length + 1),
+            old_position_no: oldP,
+            new_position_no: newP,
+            framework_position: fPos,
+            framework_level: row[7] || 'ปก./ชก.',
+            assigned_cid: String(row[8] || '').replace(/[^0-9]/g, ''),
+            fullname: row[9] || '',
+            acting_note: row[10] || '',
+            remark: row[11] || ''
+          });
+        }
+      }
+
+      if (parsedItems.length === 0) {
+        alert('ไม่พบแถวข้อมูลกรอบอัตรากำลังในไฟล์ Excel/CSV ที่เลือก กรุณาตรวจสอบรูปแบบหัวคอลัมน์');
+        return;
+      }
+
+      if (!confirm(`พบข้อมูลกรอบอัตรากำลังในไฟล์ "${file.name}" จำนวน ${parsedItems.length} ตำแหน่ง\nยืนยันนำเข้าลงตาราง manpower_framework หรือไม่?`)) {
+        return;
+      }
+
+      const actorCid = getActiveActorCid();
+      const res = await apiPost({
+        action: 'import_manpower_framework_batch',
+        requester_cid: actorCid,
+        admin_cid: actorCid,
+        file_name: file.name,
+        items: parsedItems
+      });
+
+      if (!res || !res.success) {
+        alert((res && res.message) || 'นำเข้ากรอบอัตรากำลังไม่สำเร็จ');
+        return;
+      }
+
+      alert('✅ ' + res.message);
+      await loadManpowerFramework(mfState.currentSmlSeq, false);
+    } catch (err) {
+      alert('ไม่สามารถอ่านไฟล์ Excel กรอบอัตรากำลังได้: ' + err.message);
+    } finally {
+      if (e && e.target) e.target.value = '';
+    }
+  };
+  reader.readAsArrayBuffer(file);
+}
+
+async function exportManpowerFrameworkExcel(scope = 'current') {
+  if (!hasData70AdminPermission()) {
+    alert('⛔ ไม่มีสิทธิ์เข้าถึงเมนูนี้ เฉพาะผู้ดูแลระบบเท่านั้น');
+    return;
+  }
+  if (typeof XLSX === 'undefined') {
+    alert('ไม่พบไลบรารี SheetJS (XLSX) กรุณารีเฟรชหน้าเว็บแล้วลองใหม่');
+    return;
+  }
+
+  try {
+    let exportGroups = []; // [{ sml_seq, hname, rows: [...] }]
+    if (scope === 'all') {
+      const actorCid = getActiveActorCid();
+      const res = await apiPost({
+        action: 'export_manpower_framework_all',
+        requester_cid: actorCid,
+        admin_cid: actorCid,
+        sml_seq: 0
+      });
+      if (!res || !res.success) {
+        alert((res && res.message) || 'ไม่สามารถดึงข้อมูลกรอบอัตรากำลังทั้งหมดได้');
+        return;
+      }
+      const allRows = res.rows || [];
+      if (allRows.length === 0) {
+        alert('ยังไม่มี รพ.สต. ที่บันทึกกรอบอัตรากำลังไว้ในฐานข้อมูล กรุณากดบันทึกอย่างน้อย 1 แห่งก่อน หรือกด "ส่งออกบัญชีจัดคนลงสู่ตำแหน่ง" เฉพาะ รพ.สต. ปัจจุบัน');
+        return;
+      }
+      const bySeq = new Map();
+      for (const r of allRows) {
+        if (!bySeq.has(r.sml_seq)) bySeq.set(r.sml_seq, { sml_seq: r.sml_seq, hname: r.hname, rows: [] });
+        bySeq.get(r.sml_seq).rows.push(r);
+      }
+      exportGroups = Array.from(bySeq.values());
+    } else {
+      const hosp = getMfHospitalBySmlSeq(mfState.currentSmlSeq);
+      exportGroups = [{
+        sml_seq: hosp.sml_seq,
+        hname: hosp.hname,
+        rows: mfState.slots.map((s) => {
+          const p = s.assigned_cid ? mfState.personnelMap.get(s.assigned_cid) : null;
+          return {
+            ...s,
+            person_fullname: p ? p.fullname : '',
+            person_edu_degree: p ? (p.edu_degree || '') : '',
+            person_position: p ? (p.current_position || '') : '',
+            person_level: p ? (p.current_level || '') : '',
+            person_salary: p ? Number(p.salary || 0) : 0,
+            person_position_allowance: p ? Number(p.position_allowance || 0) : 0,
+            person_allowance: p ? Number(p.allowance || 0) : 0,
+            person_pts_allowance: p ? Number(p.pts_allowance || 0) : 0,
+            person_psr_allowance: p ? Number(p.psr_allowance || 0) : 0,
+            person_ch11_allowance: p ? Number(p.ch11_allowance || 0) : 0
+          };
+        })
+      }];
+    }
+
+    // สร้างรูปแบบ "๑๑. บัญชีแสดงจัดคนลงสู่ตำแหน่งและการกำหนดเลขที่ตำแหน่งในส่วนราชการ"
+    const aoa = [
+      ['๑๑. บัญชีแสดงจัดคนลงสู่ตำแหน่งและการกำหนดเลขที่ตำแหน่งในส่วนราชการ (องค์การบริหารส่วนจังหวัดศรีสะเกษ)'],
+      ['ที่', 'ชื่อ - สกุล', 'เลข 13 หลัก', 'คุณวุฒิการศึกษา', 'กรอบอัตรา (เดิม)', '', '', 'กรอบอัตรา (ใหม่)', '', '', 'เงินเดือน (บาท/ปี)', 'เงินประจำตำแหน่ง (บาท/ปี)', 'เงินค่าตอบแทน/เงินเพิ่มอื่นๆ (บาท/ปี)', 'หมายเหตุ'],
+      ['', '', '', '', 'เลขที่ตำแหน่ง', 'ตำแหน่ง', 'ระดับ', 'เลขที่ตำแหน่ง', 'ตำแหน่ง', 'ระดับ', '', '', '', '']
+    ];
+    const merges = [
+      { s: { r: 0, c: 0 }, e: { r: 0, c: 13 } },
+      { s: { r: 1, c: 0 }, e: { r: 2, c: 0 } },
+      { s: { r: 1, c: 1 }, e: { r: 2, c: 1 } },
+      { s: { r: 1, c: 2 }, e: { r: 2, c: 2 } },
+      { s: { r: 1, c: 3 }, e: { r: 2, c: 3 } },
+      { s: { r: 1, c: 4 }, e: { r: 1, c: 6 } },
+      { s: { r: 1, c: 7 }, e: { r: 1, c: 9 } },
+      { s: { r: 1, c: 10 }, e: { r: 2, c: 10 } },
+      { s: { r: 1, c: 11 }, e: { r: 2, c: 11 } },
+      { s: { r: 1, c: 12 }, e: { r: 2, c: 12 } },
+      { s: { r: 1, c: 13 }, e: { r: 2, c: 13 } }
+    ];
+
+    let runningSeq = 0;
+    for (const grpHosp of exportGroups) {
+      const hospRowIdx = aoa.length;
+      aoa.push(['', `${grpHosp.sml_seq}. ${grpHosp.hname}`, '', '', '', '', '', '', '', '', '', '', '', '']);
+      merges.push({ s: { r: hospRowIdx, c: 1 }, e: { r: hospRowIdx, c: 13 } });
+
+      for (const wg of MF_WORK_GROUPS) {
+        const wgRows = grpHosp.rows.filter((r) => normalizeMfWorkGroupClient(r.work_group) === wg.key);
+        if (wgRows.length === 0) continue;
+        if (wg.key !== 'ผอ.รพ.สต.') {
+          const wgRowIdx = aoa.length;
+          aoa.push(['', wg.title, '', '', '', '', '', '', '', '', '', '', '', '']);
+          merges.push({ s: { r: wgRowIdx, c: 1 }, e: { r: wgRowIdx, c: 13 } });
+        }
+
+        for (const r of wgRows) {
+          runningSeq++;
+          const isOccupied = Boolean(r.assigned_cid && r.assigned_cid.length === 13);
+          const salaryYr = isOccupied ? Number(r.person_salary || 0) * 12 : 0;
+          const posAllowYr = isOccupied ? Number(r.person_position_allowance || 0) * 12 : 0;
+          const otherAllowYr = isOccupied
+            ? (Number(r.person_allowance || 0) + Number(r.person_pts_allowance || 0) + Number(r.person_psr_allowance || 0) + Number(r.person_ch11_allowance || 0)) * 12
+            : 0;
+          const newPosDesc = r.acting_note
+            ? `${r.framework_position || ''} ${r.acting_note}`.trim()
+            : (r.framework_position || '');
+
+          aoa.push([
+            runningSeq,
+            isOccupied ? (r.person_fullname || r.assigned_cid) : 'ว่าง',
+            isOccupied ? String(r.assigned_cid) : '',
+            isOccupied ? (r.person_edu_degree || '') : '',
+            String(r.old_position_no || ''),
+            isOccupied ? (r.person_position || r.framework_position || '') : (r.framework_position || ''),
+            isOccupied ? (r.person_level || r.framework_level || '') : (r.framework_level || ''),
+            String(r.new_position_no || r.old_position_no || ''),
+            newPosDesc,
+            String(r.framework_level || ''),
+            salaryYr,
+            posAllowYr,
+            otherAllowYr,
+            String(r.remark || '')
+          ]);
+        }
+      }
+    }
+
+    const ws = XLSX.utils.aoa_to_sheet(aoa);
+    ws['!merges'] = merges;
+    ws['!cols'] = [
+      { wch: 7 }, { wch: 26 }, { wch: 16 }, { wch: 18 },
+      { wch: 22 }, { wch: 28 }, { wch: 12 },
+      { wch: 22 }, { wch: 36 }, { wch: 12 },
+      { wch: 15 }, { wch: 15 }, { wch: 18 }, { wch: 28 }
+    ];
+
+    // บังคับคอลัมน์เลข 13 หลัก (2) และเลขที่ตำแหน่ง (4, 7) เป็น Text (@) และคอลัมน์เงิน (10, 11, 12) เป็น #,##0.00
+    for (let r = 3; r < aoa.length; r++) {
+      [2, 4, 7].forEach((c) => {
+        const ref = XLSX.utils.encode_cell({ r, c });
+        if (ws[ref] && ws[ref].v !== '') {
+          ws[ref].t = 's';
+          ws[ref].z = '@';
+        }
+      });
+      [10, 11, 12].forEach((c) => {
+        const ref = XLSX.utils.encode_cell({ r, c });
+        if (ws[ref] && typeof ws[ref].v === 'number') {
+          ws[ref].z = '#,##0.00';
+        }
+      });
+    }
+
+    const wb = XLSX.utils.book_new();
+    XLSX.utils.book_append_sheet(wb, ws, 'บัญชีจัดคนลงสู่ตำแหน่ง');
+    const todayIso = new Date(Date.now() + (7 * 60 * 60 * 1000)).toISOString().slice(0, 10);
+    const fname = scope === 'all'
+      ? `บัญชีจัดคนลงสู่ตำแหน่ง_ทุก_รพสต_${todayIso}.xlsx`
+      : `บัญชีจัดคนลงสู่ตำแหน่ง_รพสต_${mfState.currentSmlSeq}_${todayIso}.xlsx`;
+    XLSX.writeFile(wb, fname);
+  } catch (err) {
+    alert('เกิดข้อผิดพลาดในการส่งออก Excel: ' + err.message);
   }
 }

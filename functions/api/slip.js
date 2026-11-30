@@ -1153,6 +1153,39 @@ async function buildTableSqlDump(db, tableName) {
   };
 }
 
+async function ensureManpowerFrameworkTable(db) {
+  await db.query(`
+    CREATE TABLE IF NOT EXISTS manpower_framework (
+      id INT AUTO_INCREMENT PRIMARY KEY,
+      sml_seq INT NOT NULL DEFAULT 0,
+      hname VARCHAR(255) NOT NULL DEFAULT '',
+      work_group VARCHAR(100) NOT NULL DEFAULT '',
+      slot_order INT NOT NULL DEFAULT 0,
+      old_position_no VARCHAR(100) DEFAULT '',
+      new_position_no VARCHAR(100) DEFAULT '',
+      framework_position VARCHAR(255) DEFAULT '',
+      framework_level VARCHAR(100) DEFAULT '',
+      assigned_cid VARCHAR(13) DEFAULT '',
+      acting_note VARCHAR(255) DEFAULT '',
+      remark VARCHAR(255) DEFAULT '',
+      updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
+      INDEX idx_mf_sml (sml_seq),
+      INDEX idx_mf_hname (hname),
+      INDEX idx_mf_cid (assigned_cid)
+    ) ENGINE=InnoDB DEFAULT CHARSET=utf8 COLLATE=utf8_general_ci;
+  `);
+}
+
+function normalizeFrameworkWorkGroup(rawGroup) {
+  const s = normalizeSpaces(rawGroup || '');
+  if (!s) return 'กลุ่มเวชปฏิบัติครอบครัว';
+  if (s.includes('ผอ') || s.includes('ผู้อำนวยการ')) return 'ผอ.รพ.สต.';
+  if (s.includes('บริหาร')) return 'กลุ่มบริหารสาธารณสุข';
+  if (s.includes('ส่งเสริม') || s.includes('ป้องกัน') || s.includes('ควบคุมโรค')) return 'กลุ่มส่งเสริมป้องกันควบคุมโรค';
+  if (s.includes('เวชปฏิบัติ')) return 'กลุ่มเวชปฏิบัติครอบครัว';
+  return s;
+}
+
 async function ensureData70Table(db) {
   await db.query(`
     CREATE TABLE IF NOT EXISTS personnel_data70 (
@@ -3863,6 +3896,523 @@ export async function onRequest(context) {
         filename,
         total_rows: rows.length,
         rows
+      }), { headers: corsHeaders });
+    }
+
+    // ========================================================================
+    // 15. ระบบวางแผนกรอบอัตรากำลังและจัดคนลงสู่ตำแหน่ง (manpower_framework)
+    //     รองรับ 133 รพ.สต. เชื่อมโยง personnel_data70 & tbmain + Audit Log
+    // ========================================================================
+    if (action === 'get_manpower_framework') {
+      await ensureAdminUsersTable(db);
+      await ensureData70Table(db);
+      await ensureManpowerFrameworkTable(db);
+      const auth = await requireAdminAuth(db, body, url, corsHeaders);
+      if (!auth.ok) {
+        db.close();
+        return auth.response;
+      }
+
+      const smlSeq = Number(body.sml_seq || url.searchParams.get('sml_seq') || 1) || 1;
+      const hnameParam = normalizeSpaces(body.hname || url.searchParams.get('hname') || '');
+      const includePersonnel = Boolean(body.include_personnel);
+
+      const qSlots = await db.query(`
+        SELECT f.id, f.sml_seq, f.hname, f.work_group, f.slot_order,
+               f.old_position_no, f.new_position_no, f.framework_position, f.framework_level,
+               f.assigned_cid, f.acting_note, f.remark,
+               DATE_FORMAT(f.updated_at, '%Y-%m-%d %H:%i:%s') AS updated_at,
+               COALESCE(d.fullname, '') AS person_fullname,
+               COALESCE(d.current_position, '') AS person_position,
+               COALESCE(d.current_level, '') AS person_level,
+               COALESCE(d.edu_degree, '') AS person_edu_degree,
+               COALESCE(d.salary, 0) AS person_salary,
+               COALESCE(d.position_allowance, 0) AS person_position_allowance,
+               COALESCE(d.allowance, 0) AS person_allowance,
+               COALESCE(d.pts_allowance, 0) AS person_pts_allowance,
+               COALESCE(d.psr_allowance, 0) AS person_psr_allowance,
+               COALESCE(d.ch11_allowance, 0) AS person_ch11_allowance,
+               COALESCE(d.total_income, 0) AS person_total_income,
+               COALESCE(d.hname, '') AS person_hname,
+               COALESCE(d.work_group, '') AS person_work_group,
+               COALESCE(d.position_no, '') AS person_position_no
+        FROM manpower_framework f
+        LEFT JOIN personnel_data70 d
+          ON TRIM(f.assigned_cid) COLLATE utf8_general_ci = TRIM(d.cid) COLLATE utf8_general_ci
+          AND TRIM(f.assigned_cid) <> ''
+        WHERE f.sml_seq = ${smlSeq}
+        ORDER BY FIELD(f.work_group, 'ผอ.รพ.สต.', 'กลุ่มบริหารสาธารณสุข', 'กลุ่มส่งเสริมป้องกันควบคุมโรค', 'กลุ่มเวชปฏิบัติครอบครัว'),
+                 f.slot_order ASC, f.id ASC;
+      `);
+
+      // ดึงรายการที่ถูกผูกไว้แล้วทั่วทั้ง 133 รพ.สต. เพื่อป้องกันผูกคนซ้ำ 2 ตำแหน่ง
+      const qAllAssigned = await db.query(`
+        SELECT f.assigned_cid AS cid, f.sml_seq, f.hname, f.work_group, f.slot_order,
+               f.new_position_no, f.old_position_no, f.framework_position,
+               COALESCE(d.fullname, '') AS fullname
+        FROM manpower_framework f
+        LEFT JOIN personnel_data70 d
+          ON TRIM(f.assigned_cid) COLLATE utf8_general_ci = TRIM(d.cid) COLLATE utf8_general_ci
+        WHERE f.assigned_cid IS NOT NULL AND TRIM(f.assigned_cid) <> '';
+      `);
+
+      // ดึงบุคลากรจริงของ รพ.สต. นี้จาก personnel_data70 (ใช้แสดงและสร้างกรอบตั้งต้นหากยังไม่เคยบันทึก)
+      const hospCond = hnameParam
+        ? `(sml_seq = ${smlSeq} OR TRIM(hname) COLLATE utf8_general_ci = ${sqlEsc(hnameParam)} COLLATE utf8_general_ci)`
+        : `sml_seq = ${smlSeq}`;
+      const qLocalStaff = await db.query(`
+        SELECT cid, sml_seq, sml_size, hname, fullname, current_position, current_level,
+               work_group, position_no, edu_degree, salary, position_allowance, allowance,
+               pts_allowance, psr_allowance, ch11_allowance, total_income
+        FROM personnel_data70
+        WHERE ${hospCond}
+        ORDER BY CASE WHEN work_group LIKE '%ผอ%' THEN 0 ELSE 1 END ASC, seq_no ASC, fullname ASC;
+      `);
+
+      let allPersonnel = undefined;
+      if (includePersonnel) {
+        const qAllP = await db.query(`
+          SELECT cid, sml_seq, sml_size, hname, fullname, current_position, current_level,
+                 work_group, position_no, edu_degree, salary, position_allowance, allowance,
+                 pts_allowance, psr_allowance, ch11_allowance, total_income
+          FROM personnel_data70
+          ORDER BY CASE WHEN sml_seq > 0 THEN sml_seq ELSE 999999 END ASC, fullname ASC;
+        `);
+        allPersonnel = (qAllP.rows || []).map((p) => ({
+          ...p,
+          cid: cleanCid13(p.cid),
+          sml_seq: Number(p.sml_seq || 0),
+          salary: Number(p.salary || 0),
+          position_allowance: Number(p.position_allowance || 0),
+          allowance: Number(p.allowance || 0),
+          pts_allowance: Number(p.pts_allowance || 0),
+          psr_allowance: Number(p.psr_allowance || 0),
+          ch11_allowance: Number(p.ch11_allowance || 0),
+          total_income: Number(p.total_income || 0)
+        }));
+      }
+
+      const slots = (qSlots.rows || []).map((r) => ({
+        ...r,
+        id: Number(r.id || 0),
+        sml_seq: Number(r.sml_seq || smlSeq),
+        slot_order: Number(r.slot_order || 0),
+        assigned_cid: cleanCid13(r.assigned_cid || ''),
+        person_salary: Number(r.person_salary || 0),
+        person_position_allowance: Number(r.person_position_allowance || 0),
+        person_allowance: Number(r.person_allowance || 0),
+        person_pts_allowance: Number(r.person_pts_allowance || 0),
+        person_psr_allowance: Number(r.person_psr_allowance || 0),
+        person_ch11_allowance: Number(r.person_ch11_allowance || 0),
+        person_total_income: Number(r.person_total_income || 0)
+      }));
+
+      db.close();
+      return new Response(JSON.stringify({
+        success: true,
+        sml_seq: smlSeq,
+        is_saved: slots.length > 0,
+        slots,
+        local_staff: (qLocalStaff.rows || []).map((p) => ({
+          ...p,
+          cid: cleanCid13(p.cid),
+          sml_seq: Number(p.sml_seq || 0),
+          salary: Number(p.salary || 0),
+          total_income: Number(p.total_income || 0)
+        })),
+        all_assigned: (qAllAssigned.rows || []).map((a) => ({
+          ...a,
+          cid: cleanCid13(a.cid),
+          sml_seq: Number(a.sml_seq || 0),
+          slot_order: Number(a.slot_order || 0)
+        })),
+        all_personnel: allPersonnel
+      }), { headers: corsHeaders });
+    }
+
+    if (action === 'save_manpower_framework') {
+      await ensureAdminUsersTable(db);
+      await ensureData70Table(db);
+      await ensureManpowerFrameworkTable(db);
+      await ensureAdminAuditLogTable(db);
+      const auth = await requireAdminAuth(db, body, url, corsHeaders);
+      if (!auth.ok) {
+        db.close();
+        return auth.response;
+      }
+
+      const smlSeq = Number(body.sml_seq || 0);
+      const hname = normalizeSpaces(body.hname || '');
+      const smlSize = String(body.sml_size || '').trim().toUpperCase();
+      const rawSlots = Array.isArray(body.slots) ? body.slots : [];
+      const syncToData70 = Boolean(body.sync_to_data70);
+      const nowTh = new Date(Date.now() + (7 * 60 * 60 * 1000));
+      const defaultBeDate = `${nowTh.getUTCFullYear() + 543}-${String(nowTh.getUTCMonth() + 1).padStart(2, '0')}-${String(nowTh.getUTCDate()).padStart(2, '0')}`;
+      const changeDateBe = formatThaiDateISO(body.change_date || '') || defaultBeDate;
+
+      if (!smlSeq || smlSeq < 1 || smlSeq > 133 || !hname) {
+        db.close();
+        return new Response(JSON.stringify({ success: false, message: 'กรุณาระบุ รพ.สต. (sml_seq 1–133) และชื่อ รพ.สต. ให้ถูกต้อง' }), { headers: corsHeaders });
+      }
+
+      // ตรวจสอบห้ามผูกคนเดียวซ้ำ 2 ตำแหน่ง (ทั้งภายใน รพ.สต. เดียวกัน และข้าม รพ.สต. อื่น)
+      const normalizedSlots = [];
+      const seenCidInReq = new Map();
+      for (let i = 0; i < rawSlots.length; i++) {
+        const s = rawSlots[i] || {};
+        const cid = cleanCid13(s.assigned_cid || '');
+        const wg = normalizeFrameworkWorkGroup(s.work_group || '');
+        const slotOrder = Number(s.slot_order || (i + 1)) || (i + 1);
+        const oldPosNo = normalizeSpaces(s.old_position_no || '');
+        const newPosNo = normalizeSpaces(s.new_position_no || '');
+        const fwPos = normalizeSpaces(s.framework_position || '');
+        const fwLvl = normalizeSpaces(s.framework_level || '');
+        const actingNote = normalizeSpaces(s.acting_note || '');
+        const remark = normalizeSpaces(s.remark || '');
+
+        if (cid.length === 13) {
+          if (seenCidInReq.has(cid)) {
+            const prev = seenCidInReq.get(cid);
+            const dupName = await resolvePersonNameByCid(db, cid, cid);
+            db.close();
+            return new Response(JSON.stringify({
+              success: false,
+              message: `⚠️ ไม่สามารถผูกบุคลากรซ้ำ 2 ตำแหน่งได้: "${dupName}" (${cid}) ถูกผูกไว้แล้วในลำดับที่ ${prev.slot_order} (${prev.framework_position || prev.work_group})`
+            }), { headers: corsHeaders });
+          }
+          seenCidInReq.set(cid, { slot_order: slotOrder, work_group: wg, framework_position: fwPos });
+        }
+
+        normalizedSlots.push({
+          sml_seq: smlSeq,
+          hname,
+          work_group: wg,
+          slot_order: slotOrder,
+          old_position_no: oldPosNo,
+          new_position_no: newPosNo,
+          framework_position: fwPos,
+          framework_level: fwLvl,
+          assigned_cid: cid.length === 13 ? cid : '',
+          acting_note: actingNote,
+          remark
+        });
+      }
+
+      // ตรวจสอบว่ามีเลข 13 หลักใดถูกผูกอยู่ใน รพ.สต. อื่นแล้วหรือไม่
+      const cidsToCheck = Array.from(seenCidInReq.keys());
+      if (cidsToCheck.length > 0) {
+        const inList = cidsToCheck.map((c) => sqlEsc(c)).join(', ');
+        const qCross = await db.query(`
+          SELECT f.assigned_cid, f.sml_seq, f.hname, f.work_group, f.new_position_no, f.framework_position,
+                 COALESCE(d.fullname, '') AS fullname
+          FROM manpower_framework f
+          LEFT JOIN personnel_data70 d
+            ON TRIM(f.assigned_cid) COLLATE utf8_general_ci = TRIM(d.cid) COLLATE utf8_general_ci
+          WHERE f.sml_seq <> ${smlSeq}
+            AND TRIM(f.assigned_cid) COLLATE utf8_general_ci IN (${inList})
+          LIMIT 5;
+        `);
+        if (qCross.rows && qCross.rows.length > 0) {
+          const conflictLines = qCross.rows.map((c) =>
+            `• ${c.fullname || c.assigned_cid} (${c.assigned_cid}) ครองตำแหน่งอยู่ที่ลำดับ ${c.sml_seq} ${c.hname} (${c.framework_position || c.work_group} เลขตำแหน่ง ${c.new_position_no || '-'})`
+          );
+          db.close();
+          return new Response(JSON.stringify({
+            success: false,
+            message: `⚠️ พบการผูกบุคลากรซ้ำกับ รพ.สต. อื่น กรุณาปลดออกจาก รพ.สต. เดิมก่อน:\n${conflictLines.join('\n')}`
+          }), { headers: corsHeaders });
+        }
+      }
+
+      // บันทึกกรอบอัตรากำลังของ รพ.สต. นี้ลงตาราง manpower_framework
+      await db.query(`DELETE FROM manpower_framework WHERE sml_seq = ${smlSeq};`);
+      for (const sl of normalizedSlots) {
+        await db.query(`
+          INSERT INTO manpower_framework (
+            sml_seq, hname, work_group, slot_order,
+            old_position_no, new_position_no, framework_position, framework_level,
+            assigned_cid, acting_note, remark
+          ) VALUES (
+            ${sl.sml_seq},
+            ${sqlEsc(sl.hname)},
+            ${sqlEsc(sl.work_group)},
+            ${sl.slot_order},
+            ${sqlEsc(sl.old_position_no)},
+            ${sqlEsc(sl.new_position_no)},
+            ${sqlEsc(sl.framework_position)},
+            ${sqlEsc(sl.framework_level)},
+            ${sqlEsc(sl.assigned_cid)},
+            ${sqlEsc(sl.acting_note)},
+            ${sqlEsc(sl.remark)}
+          );
+        `);
+      }
+
+      // กรณีสั่งซิงก์ลงฐานข้อมูลจริง (personnel_data70 และ tbmain)
+      let syncedCount = 0;
+      const syncedDetails = [];
+      if (syncToData70) {
+        for (const sl of normalizedSlots) {
+          if (!sl.assigned_cid || sl.assigned_cid.length !== 13) continue;
+          const qP = await db.query(`SELECT * FROM personnel_data70 WHERE TRIM(cid) COLLATE utf8_general_ci = ${sqlEsc(sl.assigned_cid)} COLLATE utf8_general_ci LIMIT 1;`);
+          if (!qP.rows || qP.rows.length === 0) continue;
+          const pRow = qP.rows[0];
+          const targetPosNo = sl.new_position_no || sl.old_position_no || pRow.position_no || '';
+          const targetWorkGroup = sl.work_group || pRow.work_group || '';
+          const targetSmlSize = smlSize || pRow.sml_size || '';
+
+          // หาคอลัมน์ประวัติการเปลี่ยนตำแหน่ง/ระดับครั้งถัดไปที่ยังว่างอยู่ (change_date_1..14)
+          let nextHistSlot = 0;
+          for (let hIdx = 1; hIdx <= 14; hIdx++) {
+            const hd = String(pRow[`change_date_${hIdx}`] || '').trim();
+            const hp = String(pRow[`change_pos_${hIdx}`] || '').trim();
+            if (!hd && (!hp || hp === 'ยังไม่ได้ปรับเปลี่ยนตำแหน่ง')) {
+              nextHistSlot = hIdx;
+              break;
+            }
+          }
+
+          const histPosLabel = sl.acting_note
+            ? `${sl.framework_position || pRow.current_position || ''} (${sl.acting_note})`.trim()
+            : (sl.framework_position || pRow.current_position || 'ยังไม่ได้ปรับเปลี่ยนตำแหน่ง');
+          const histLvlLabel = sl.framework_level || pRow.current_level || 'ยังไม่ได้ปรับระดับ';
+
+          const setParts = [
+            `position_no = ${sqlEsc(targetPosNo)}`,
+            `work_group = ${sqlEsc(targetWorkGroup)}`,
+            `hname = ${sqlEsc(hname)}`,
+            `sml_seq = ${smlSeq}`,
+            `sml_size = ${sqlEsc(targetSmlSize)}`
+          ];
+          if (nextHistSlot >= 1 && nextHistSlot <= 14) {
+            setParts.push(
+              `change_date_${nextHistSlot} = ${sqlEsc(changeDateBe)}`,
+              `change_pos_${nextHistSlot} = ${sqlEsc(histPosLabel.slice(0, 150))}`,
+              `change_level_${nextHistSlot} = ${sqlEsc(histLvlLabel.slice(0, 100))}`
+            );
+          }
+
+          await db.query(`
+            UPDATE personnel_data70
+            SET ${setParts.join(', ')}
+            WHERE TRIM(cid) COLLATE utf8_general_ci = ${sqlEsc(sl.assigned_cid)} COLLATE utf8_general_ci;
+          `);
+
+          // ซิงก์สังกัดและตำแหน่งไปยัง tbmain / person
+          await syncData70ToLegacyTables(db, {
+            cid: sl.assigned_cid,
+            fullname: pRow.fullname || '',
+            current_position: pRow.current_position || sl.framework_position || '',
+            current_level: pRow.current_level || sl.framework_level || '',
+            hname,
+            bank_account: pRow.bank_account || '',
+            email: pRow.email || ''
+          }, normPhone(pRow.phone || ''));
+
+          syncedCount++;
+          const oldP = normalizeSpaces(pRow.position_no || '') || '-';
+          const histTag = nextHistSlot > 0 ? ` [ประวัติครั้งที่ ${nextHistSlot}: ${changeDateBe}]` : '';
+          syncedDetails.push(`${pRow.fullname || sl.assigned_cid} (${sl.assigned_cid}): เลขตำแหน่ง ${oldP} -> ${targetPosNo} | กลุ่มงาน: ${targetWorkGroup}${histTag}`);
+        }
+      }
+
+      const occupiedCount = normalizedSlots.filter((s) => s.assigned_cid.length === 13).length;
+      const vacantCount = normalizedSlots.length - occupiedCount;
+      const actingCount = normalizedSlots.filter((s) => s.acting_note).length;
+      const actorDisplayName = auth.status?.fullname || await resolvePersonNameByCid(db, auth.adminCid, auth.adminCid);
+
+      await writeAuditLog(db, {
+        actorCid: auth.adminCid,
+        actorName: actorDisplayName,
+        actorRole: auth.status?.role || 'admin',
+        actionType: 'UPDATE_FRAMEWORK',
+        targetCid: 'BATCH',
+        targetName: `รพ.สต.ลำดับ ${smlSeq}: ${hname}`,
+        changedFields: (syncToData70
+          ? `บันทึกกรอบและซิงก์ลง data70 & tbmain (${syncedCount} คน) | กรอบทั้งหมด: ${normalizedSlots.length} อัตรา (ครอง ${occupiedCount} / ว่าง ${vacantCount} / รักษาการ ${actingCount})`
+          : `บันทึกแผนกรอบอัตรากำลัง (Draft) | กรอบทั้งหมด: ${normalizedSlots.length} อัตรา (ครอง ${occupiedCount} / ว่าง ${vacantCount} / รักษาการ ${actingCount})`) +
+          (syncedDetails.length > 0 ? ` | รายละเอียด: ${syncedDetails.join(' ; ')}` : ''),
+        ipAddress: clientIp
+      });
+
+      db.close();
+      return new Response(JSON.stringify({
+        success: true,
+        sml_seq: smlSeq,
+        total_slots: normalizedSlots.length,
+        occupied_count: occupiedCount,
+        vacant_count: vacantCount,
+        acting_count: actingCount,
+        synced_count: syncedCount,
+        message: syncToData70
+          ? `บันทึกกรอบอัตรากำลัง รพ.สต.ลำดับ ${smlSeq} (${normalizedSlots.length} อัตรา) และอัปเดตข้อมูลบุคลากรลง personnel_data70 + tbmain เรียบร้อยแล้ว จำนวน ${syncedCount} คน!`
+          : `บันทึกแผนกรอบอัตรากำลัง รพ.สต.ลำดับ ${smlSeq} (${normalizedSlots.length} อัตรา) เรียบร้อยแล้ว!`
+      }), { headers: corsHeaders });
+    }
+
+    if (action === 'import_manpower_framework_batch') {
+      await ensureAdminUsersTable(db);
+      await ensureData70Table(db);
+      await ensureManpowerFrameworkTable(db);
+      await ensureAdminAuditLogTable(db);
+      const auth = await requireAdminAuth(db, body, url, corsHeaders);
+      if (!auth.ok) {
+        db.close();
+        return auth.response;
+      }
+
+      const items = Array.isArray(body.items) ? body.items : [];
+      const fileName = normalizeSpaces(body.file_name || '') || 'framework_import.xlsx';
+      if (items.length === 0) {
+        db.close();
+        return new Response(JSON.stringify({ success: false, message: 'ไม่พบรายการกรอบอัตรากำลังสำหรับนำเข้า' }), { headers: corsHeaders });
+      }
+
+      // โหลดแผนที่ชื่อ-สกุล -> cid เพื่อจับคู่กรณีไฟล์นำเข้าใส่ชื่อ-สกุลโดยไม่ได้ใส่เลข 13 หลัก
+      const qAllP = await db.query('SELECT cid, fullname FROM personnel_data70;');
+      const nameToCid = new Map();
+      for (const p of (qAllP.rows || [])) {
+        const nm = normalizeSpaces(p.fullname || '');
+        if (nm) nameToCid.set(nm, cleanCid13(p.cid));
+      }
+
+      // จัดกลุ่มตาม sml_seq
+      const bySml = new Map();
+      const seenCidGlobal = new Set();
+      let duplicateCidsSkipped = 0;
+
+      for (const raw of items) {
+        const smlSeq = Number(raw.sml_seq || 0);
+        const hname = normalizeSpaces(raw.hname || '');
+        if (!smlSeq || smlSeq < 1 || smlSeq > 133 || !hname) continue;
+
+        let cid = cleanCid13(raw.assigned_cid || '');
+        if (cid.length !== 13 && raw.fullname) {
+          const cleanNm = normalizeSpaces(raw.fullname);
+          if (cleanNm && cleanNm !== 'ว่าง' && !cleanNm.includes('อัตราว่าง')) {
+            cid = nameToCid.get(cleanNm) || '';
+          }
+        }
+        if (cid.length === 13) {
+          if (seenCidGlobal.has(cid)) {
+            cid = '';
+            duplicateCidsSkipped++;
+          } else {
+            seenCidGlobal.add(cid);
+          }
+        }
+
+        if (!bySml.has(smlSeq)) bySml.set(smlSeq, []);
+        const list = bySml.get(smlSeq);
+        list.push({
+          sml_seq: smlSeq,
+          hname,
+          work_group: normalizeFrameworkWorkGroup(raw.work_group || ''),
+          slot_order: Number(raw.slot_order || (list.length + 1)) || (list.length + 1),
+          old_position_no: normalizeSpaces(raw.old_position_no || ''),
+          new_position_no: normalizeSpaces(raw.new_position_no || raw.old_position_no || ''),
+          framework_position: normalizeSpaces(raw.framework_position || ''),
+          framework_level: normalizeSpaces(raw.framework_level || ''),
+          assigned_cid: cid,
+          acting_note: normalizeSpaces(raw.acting_note || ''),
+          remark: normalizeSpaces(raw.remark || '')
+        });
+      }
+
+      let importedSlots = 0;
+      for (const [smlSeq, list] of bySml.entries()) {
+        await db.query(`DELETE FROM manpower_framework WHERE sml_seq = ${smlSeq};`);
+        for (const sl of list) {
+          await db.query(`
+            INSERT INTO manpower_framework (
+              sml_seq, hname, work_group, slot_order,
+              old_position_no, new_position_no, framework_position, framework_level,
+              assigned_cid, acting_note, remark
+            ) VALUES (
+              ${sl.sml_seq}, ${sqlEsc(sl.hname)}, ${sqlEsc(sl.work_group)}, ${sl.slot_order},
+              ${sqlEsc(sl.old_position_no)}, ${sqlEsc(sl.new_position_no)}, ${sqlEsc(sl.framework_position)}, ${sqlEsc(sl.framework_level)},
+              ${sqlEsc(sl.assigned_cid)}, ${sqlEsc(sl.acting_note)}, ${sqlEsc(sl.remark)}
+            );
+          `);
+          importedSlots++;
+        }
+      }
+
+      const actorDisplayName = auth.status?.fullname || await resolvePersonNameByCid(db, auth.adminCid, auth.adminCid);
+      await writeAuditLog(db, {
+        actorCid: auth.adminCid,
+        actorName: actorDisplayName,
+        actorRole: auth.status?.role || 'admin',
+        actionType: 'UPDATE_FRAMEWORK',
+        targetCid: 'BATCH',
+        targetName: `นำเข้ากรอบอัตรากำลัง ${bySml.size} รพ.สต. (${importedSlots} อัตรา)`,
+        changedFields: `นำเข้ากรอบอัตรากำลังจากไฟล์: ${fileName} | จำนวน รพ.สต.: ${bySml.size} แห่ง | ตำแหน่งทั้งหมด: ${importedSlots} อัตรา` +
+          (duplicateCidsSkipped > 0 ? ` | ตัดผู้ครองตำแหน่งซ้ำออก: ${duplicateCidsSkipped} รายการ` : ''),
+        ipAddress: clientIp
+      });
+
+      db.close();
+      return new Response(JSON.stringify({
+        success: true,
+        hospitals_count: bySml.size,
+        imported_slots: importedSlots,
+        duplicate_cids_skipped: duplicateCidsSkipped,
+        message: `นำเข้ากรอบอัตรากำลังสำเร็จ ${bySml.size} รพ.สต. (รวม ${importedSlots} อัตรา)` +
+          (duplicateCidsSkipped > 0 ? ` | ข้ามเลข 13 หลักซ้ำ ${duplicateCidsSkipped} รายการ` : '')
+      }), { headers: corsHeaders });
+    }
+
+    if (action === 'export_manpower_framework_all') {
+      await ensureAdminUsersTable(db);
+      await ensureData70Table(db);
+      await ensureManpowerFrameworkTable(db);
+      const auth = await requireAdminAuth(db, body, url, corsHeaders);
+      if (!auth.ok) {
+        db.close();
+        return auth.response;
+      }
+
+      const smlSeq = Number(body.sml_seq || url.searchParams.get('sml_seq') || 0) || 0;
+      const whereSql = smlSeq > 0 ? `WHERE f.sml_seq = ${smlSeq}` : '';
+      const qExp = await db.query(`
+        SELECT f.id, f.sml_seq, f.hname, f.work_group, f.slot_order,
+               f.old_position_no, f.new_position_no, f.framework_position, f.framework_level,
+               f.assigned_cid, f.acting_note, f.remark,
+               COALESCE(d.fullname, '') AS person_fullname,
+               COALESCE(d.edu_degree, '') AS person_edu_degree,
+               COALESCE(d.current_position, '') AS person_position,
+               COALESCE(d.current_level, '') AS person_level,
+               COALESCE(d.salary, 0) AS person_salary,
+               COALESCE(d.position_allowance, 0) AS person_position_allowance,
+               COALESCE(d.allowance, 0) AS person_allowance,
+               COALESCE(d.pts_allowance, 0) AS person_pts_allowance,
+               COALESCE(d.psr_allowance, 0) AS person_psr_allowance,
+               COALESCE(d.ch11_allowance, 0) AS person_ch11_allowance
+        FROM manpower_framework f
+        LEFT JOIN personnel_data70 d
+          ON TRIM(f.assigned_cid) COLLATE utf8_general_ci = TRIM(d.cid) COLLATE utf8_general_ci
+          AND TRIM(f.assigned_cid) <> ''
+        ${whereSql}
+        ORDER BY f.sml_seq ASC,
+                 FIELD(f.work_group, 'ผอ.รพ.สต.', 'กลุ่มบริหารสาธารณสุข', 'กลุ่มส่งเสริมป้องกันควบคุมโรค', 'กลุ่มเวชปฏิบัติครอบครัว'),
+                 f.slot_order ASC, f.id ASC;
+      `);
+
+      db.close();
+      return new Response(JSON.stringify({
+        success: true,
+        rows: (qExp.rows || []).map((r) => ({
+          ...r,
+          sml_seq: Number(r.sml_seq || 0),
+          slot_order: Number(r.slot_order || 0),
+          assigned_cid: cleanCid13(r.assigned_cid || ''),
+          person_salary: Number(r.person_salary || 0),
+          person_position_allowance: Number(r.person_position_allowance || 0),
+          person_allowance: Number(r.person_allowance || 0),
+          person_pts_allowance: Number(r.person_pts_allowance || 0),
+          person_psr_allowance: Number(r.person_psr_allowance || 0),
+          person_ch11_allowance: Number(r.person_ch11_allowance || 0)
+        }))
       }), { headers: corsHeaders });
     }
 
