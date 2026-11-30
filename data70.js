@@ -6297,8 +6297,12 @@ function buildData1ReportRows() {
     const unitStaff = [...(staffBySeq.get(seq) || [])];
     const usedStaff = new Set();
 
-    // เตรียมโครงสล็อต 1..maxSlots พร้อมอ้างอิงเลขที่ตำแหน่งและชื่อตำแหน่งกรอบจากแผนฯ 2570
+    // เตรียมโครงสล็อต 1..maxSlots พร้อมอ้างอิงเลขที่ตำแหน่ง ชื่อตำแหน่ง และระดับในกรอบจากแผนฯ 2570
     const planSlots = planHosp ? (planHosp.slots || []) : [];
+    const cleanPosNoKey = (v) => String(v || '').replace(/\(ถ\)/g, '').replace(/[^0-9]/g, '').trim();
+    const cleanPersonNameKey = (v) => String(v || '').trim().replace(/^(ว่าที่\s*ร\.ต\.\s*|ว่าที่ร้อยตรีหญิง\s*|ว่าที่ร้อยตรี\s*|สิบเอกหญิง\s*|นางสาว|นาง|นาย)\s*/, '').replace(/\s+/g, '');
+    const cleanBasePos = (v) => String(v || '').trim().replace(/\s*(ปก\.\/ชก\.|ปง\.\/ชง\.|ปฏิบัติการ|ปฎิบัติการ|ชำนาญการพิเศษ|ชำนาญการ|ปฏิบัติงาน|ปฎิบัติงาน|ชำนาญงาน|อาวุโส|เชี่ยวชาญ).*$/i, '').replace(/\s+/g, '');
+
     const slotHolders = [];
     for (let slot = 1; slot <= maxSlots; slot++) {
       const defGroup = getDefaultWorkGroupForData1(size, slot);
@@ -6309,6 +6313,7 @@ function buildData1ReportRows() {
         planPos: pSlot ? pSlot.pos : '',
         planLevel: pSlot ? pSlot.level : '',
         planPosNo: pSlot ? pSlot.pos_no : '',
+        planName: pSlot ? (pSlot.name || '') : '',
         staff: null
       });
     }
@@ -6318,10 +6323,10 @@ function buildData1ReportRows() {
     if (directorIdx < 0) {
       directorIdx = unitStaff.findIndex((s) => String(s.current_position || '').includes('ผู้อำนวยการ'));
     }
-    if (directorIdx < 0 && planSlots[0] && planSlots[0].name) {
-      const pDirKey = String(planSlots[0].name).replace(/^(ว่าที่\s*ร\.ต\.\s*|นางสาว|นาง|นาย)\s*/, '').replace(/\s+/g, '');
+    if (directorIdx < 0 && slotHolders[0] && slotHolders[0].planName) {
+      const pDirKey = cleanPersonNameKey(slotHolders[0].planName);
       directorIdx = unitStaff.findIndex((s) => {
-        const sKey = String(s.fullname || '').replace(/^(ว่าที่\s*ร\.ต\.\s*|นางสาว|นาง|นาย)\s*/, '').replace(/\s+/g, '');
+        const sKey = cleanPersonNameKey(s.fullname);
         return pDirKey && sKey && sKey === pDirKey;
       });
     }
@@ -6330,7 +6335,45 @@ function buildData1ReportRows() {
       usedStaff.add(directorIdx);
     }
 
-    // 2. จัด จนท. ลำดับ 2..maxSlots โดยจับคู่ตามกลุ่มงานให้ตรงก่อน (บริหาร -> ส่งเสริม -> เวชปฏิบัติ)
+    // 2. จับคู่บุคลากรจริงเข้ากับกรอบเดิมตามเลขที่ตำแหน่ง หรือ ชื่อ-สกุล ในแผนฯ 2570 ก่อน เพื่อให้ตำแหน่งที่เหลือเป็นอัตราว่างที่ตรงตำแหน่งจริง 100%
+    for (let idx = 0; idx < unitStaff.length; idx++) {
+      if (usedStaff.has(idx)) continue;
+      const st = unitStaff[idx];
+      const stPosNo = cleanPosNoKey(st.position_no);
+      const stNameKey = cleanPersonNameKey(st.fullname);
+      let matchSlot = null;
+      if (stPosNo) {
+        matchSlot = slotHolders.find((sh) => sh.slotNo >= 2 && !sh.staff && cleanPosNoKey(sh.planPosNo) === stPosNo);
+      }
+      if (!matchSlot && stNameKey) {
+        matchSlot = slotHolders.find((sh) => sh.slotNo >= 2 && !sh.staff && sh.planName && cleanPersonNameKey(sh.planName) === stNameKey);
+      }
+      if (matchSlot) {
+        matchSlot.staff = st;
+        usedStaff.add(idx);
+      }
+    }
+
+    // 3. จับคู่บุคลากรที่เหลือตามกลุ่มงาน + ชื่อสายงานตำแหน่งเดียวกัน
+    for (let idx = 0; idx < unitStaff.length; idx++) {
+      if (usedStaff.has(idx)) continue;
+      const st = unitStaff[idx];
+      const stWg = normalizeData1WorkGroup(st.work_group);
+      const stBasePos = cleanBasePos(st.current_position);
+      if (stBasePos) {
+        const matchSlot = slotHolders.find((sh) =>
+          sh.slotNo >= 2 && !sh.staff &&
+          (!stWg || stWg === 'ผอ.รพ.สต.' || sh.defaultGroup === stWg) &&
+          cleanBasePos(sh.planPos) === stBasePos
+        );
+        if (matchSlot) {
+          matchSlot.staff = st;
+          usedStaff.add(idx);
+        }
+      }
+    }
+
+    // 4. จับคู่ตามกลุ่มงานเดียวกัน
     for (let idx = 0; idx < unitStaff.length; idx++) {
       if (usedStaff.has(idx)) continue;
       const st = unitStaff[idx];
@@ -6344,7 +6387,7 @@ function buildData1ReportRows() {
       }
     }
 
-    // 3. บุคลากรที่เหลือของ รพ.สต. นี้ (กรณีกลุ่มงานว่างหรือไม่ตรงหรือเกินโควตากลุ่มย่อย) จัดลงช่องว่าง 2..maxSlots ถัดไป
+    // 5. บุคลากรที่เหลือของ รพ.สต. นี้ จัดลงช่องว่าง 2..maxSlots ถัดไปเพื่อไม่ให้ตกหล่น
     const overflowStaff = [];
     for (let idx = 0; idx < unitStaff.length; idx++) {
       if (usedStaff.has(idx)) continue;
@@ -6358,12 +6401,15 @@ function buildData1ReportRows() {
     }
 
     // สร้างแถวมาตรฐาน dataแบบ1 สำหรับช่อง 1..maxSlots
+    // กรณีว่าง: ชื่อ-สกุล = "อัตราว่าง" แต่ตำแหน่งปัจจุบันและระดับปัจจุบันใช้ตำแหน่งที่อยู่ในกรอบ (แผนฯ 2570)
     const makeRow = (sh, stOverride) => {
       const st = stOverride || sh.staff;
       const isVacant = !st || !String(st.fullname || '').trim() || String(st.fullname || '').trim() === 'ว่าง';
       const workGroup = isVacant
         ? sh.defaultGroup
         : (normalizeData1WorkGroup(st.work_group) || sh.defaultGroup);
+      const vacantPositionName = sh.planPos || (sh.slotNo === 1 ? 'ผู้อำนวยการโรงพยาบาลส่งเสริมสุขภาพตำบล' : 'ไม่ระบุตำแหน่งในกรอบ');
+      const vacantLevelName = sh.planLevel || '-';
       return {
         seq: globalIndex++,
         sml_seq: seq,
@@ -6384,8 +6430,8 @@ function buildData1ReportRows() {
         birth_date: isVacant ? '' : (st.birth_date || ''),
         age_text: isVacant ? '' : calcThaiAgeYearMonth(st.birth_date),
         transfer_date: isVacant ? '' : (st.transfer_date || ''),
-        current_position: isVacant ? 'อัตราว่าง' : (st.current_position || 'อัตราว่าง'),
-        current_level: isVacant ? '-' : (st.current_level || '-'),
+        current_position: isVacant ? vacantPositionName : (st.current_position || vacantPositionName),
+        current_level: isVacant ? vacantLevelName : (st.current_level || vacantLevelName),
         work_group: workGroup,
         position_no: isVacant ? (sh.planPosNo || '-') : (st.position_no || sh.planPosNo || '-'),
         edu_degree: isVacant ? '' : (st.edu_degree || ''),
@@ -6506,7 +6552,7 @@ function renderReportData1(filteredHospitals, rows) {
       ? `<span style="color:#dc2626; font-weight:bold;">อัตราว่าง</span>`
       : `<span style="color:#0f172a; font-weight:bold;">${escapeHtml(r.fullname)}</span>`;
     const posCell = r.is_vacant
-      ? `<span style="color:#dc2626; font-weight:bold;">อัตราว่าง</span>${r.plan_pos_hint ? `<div style="font-size:10.5px; color:#64748b;">(กรอบแผนฯ: ${escapeHtml(r.plan_pos_hint)})</div>` : ''}`
+      ? `<span style="color:#991b1b; font-weight:bold;">${escapeHtml(r.current_position)}</span>`
       : `${escapeHtml(r.current_position)}`;
     return `
       <tr style="background:${rowBg};">
@@ -6914,16 +6960,16 @@ function exportVacantOnlyExcel() {
   const { rows } = getFilteredData1ReportRows();
   const vacRows = rows.filter((r) => r.is_vacant);
   const aoa = [
-    ['ที่', 'ลำดับsml', 'ชื่อรพ.สต.', 'SML', 'โซนบริหาร', 'ลำดับกรอบ', 'กลุ่มงาน', 'ชื่อ-สกุล', 'ตำแหน่งปัจจุบัน', 'ตำแหน่งตามกรอบแผนฯ 2570', 'ระดับกรอบ', 'เลขที่ตำแหน่ง']
+    ['ที่', 'ลำดับsml', 'ชื่อรพ.สต.', 'SML', 'โซนบริหาร', 'ลำดับกรอบ', 'กลุ่มงาน', 'ชื่อ-สกุล', 'ตำแหน่งในกรอบ (ว่าง)', 'ระดับกรอบ', 'เลขที่ตำแหน่ง']
   ];
   vacRows.forEach((r, idx) => {
     aoa.push([
       idx + 1, r.sml_seq, r.hname, r.sml, r.zone, r.slot_no, r.work_group,
-      'อัตราว่าง', 'อัตราว่าง', r.plan_pos_hint || '', r.plan_level_hint || '', String(r.position_no || '')
+      'อัตราว่าง', r.current_position || r.plan_pos_hint || '', r.current_level || r.plan_level_hint || '', String(r.position_no || '')
     ]);
   });
   const ws = XLSX.utils.aoa_to_sheet(aoa);
-  ws['!cols'] = [{ wch: 7 }, { wch: 9 }, { wch: 44 }, { wch: 6 }, { wch: 9 }, { wch: 10 }, { wch: 26 }, { wch: 12 }, { wch: 12 }, { wch: 30 }, { wch: 12 }, { wch: 22 }];
+  ws['!cols'] = [{ wch: 7 }, { wch: 9 }, { wch: 44 }, { wch: 6 }, { wch: 9 }, { wch: 10 }, { wch: 26 }, { wch: 12 }, { wch: 32 }, { wch: 12 }, { wch: 22 }];
   const wb = XLSX.utils.book_new();
   XLSX.utils.book_append_sheet(wb, ws, 'เฉพาะอัตราว่าง_133แห่ง');
   const todayIso = new Date(Date.now() + (7 * 60 * 60 * 1000)).toISOString().slice(0, 10);
