@@ -1451,7 +1451,7 @@ async function openData70Modal(targetCid, isNewFromAdmin, forceAdminEditMode) {
         psr_allowance: fbSlip.money8 || 0,
         house_rent: fbSlip.money10 || 0,
         child_tuition: fbSlip.money12 || 0,
-        gpf_member: Number(fbSlip.exp6 || 0) > 0 ? 'มี' : 'ไม่มี',
+        gpf_member: Number(fbSlip.exp6 || 0) > 0 ? 'เป็น' : 'ไม่เป็น',
         gpf_amount: fbSlip.exp6 || 0,
         ch11_allowance: 0,
         coop_member: 'สหกรณ์ สสจ.ศรีสะเกษ',
@@ -1511,7 +1511,7 @@ function resetData70FormFields(cid) {
     psr_allowance: 0,
     house_rent: 0,
     child_tuition: 0,
-    gpf_member: 'มี',
+    gpf_member: 'ไม่เป็น',
     gpf_amount: 0,
     ch11_allowance: 0,
     coop_member: 'สหกรณ์ สสจ.ศรีสะเกษ',
@@ -1536,6 +1536,12 @@ function resetData70FormFields(cid) {
     emptyRec[`change_level_${i}`] = 'ยังไม่ได้ปรับระดับ';
   }
   populateData70Form(emptyRec);
+}
+
+function normalizeGpfMemberValue(val) {
+  const s = String(val ?? '').trim();
+  if (s === 'เป็น' || s === 'มี') return 'เป็น';
+  return 'ไม่เป็น';
 }
 
 function populateData70Form(r) {
@@ -1601,7 +1607,7 @@ function populateData70Form(r) {
     const amtEl = document.getElementById(`d70_child${c}_tuition`);
     if (amtEl) amtEl.value = fmtNumInput(r[`child${c}_tuition`]);
   }
-  document.getElementById('d70_gpf_member').value = r.gpf_member === 'ไม่มี' ? 'ไม่มี' : 'มี';
+  document.getElementById('d70_gpf_member').value = normalizeGpfMemberValue(r.gpf_member);
   document.getElementById('d70_gpf_amount').value = fmtNumInput(r.gpf_amount);
   document.getElementById('d70_ch11_allowance').value = fmtNumInput(r.ch11_allowance);
   setSelectOrAddOption('d70_coop_member', r.coop_member || 'ไม่ได้เป็นสมาชิกสหกรณ์');
@@ -1689,7 +1695,7 @@ function collectData70FormRecord() {
     psr_allowance: Number(document.getElementById('d70_psr_allowance').value || 0),
     house_rent: Number(document.getElementById('d70_house_rent').value || 0),
     child_tuition: Number(document.getElementById('d70_child_tuition').value || 0),
-    gpf_member: document.getElementById('d70_gpf_member').value.trim(),
+    gpf_member: normalizeGpfMemberValue(document.getElementById('d70_gpf_member').value),
     gpf_amount: Number(document.getElementById('d70_gpf_amount').value || 0),
     ch11_allowance: Number(document.getElementById('d70_ch11_allowance').value || 0),
     total_income: Number(document.getElementById('d70_total_income').value || 0),
@@ -2054,6 +2060,7 @@ function exportData70Excel() {
     const rArr = DATA70_EXPORT_COLUMNS.map(col => {
       let val = row[col.key];
       if (col.key === 'seq_no' && (!val || Number(val) === 0)) val = idx + 1;
+      if (col.key === 'gpf_member') return normalizeGpfMemberValue(val);
       if (col.isDate) {
         return formatThaiDateISO(val);
       }
@@ -2118,6 +2125,7 @@ function exportData70Csv() {
     const vals = DATA70_EXPORT_COLUMNS.map(col => {
       let val = row[col.key];
       if (col.key === 'seq_no' && (!val || Number(val) === 0)) val = idx + 1;
+      if (col.key === 'gpf_member') val = normalizeGpfMemberValue(val);
       if (col.isDate) {
         return escCsv(formatThaiDateISO(val), false);
       }
@@ -2450,7 +2458,7 @@ function handleData70FileSelect(e) {
           psr_allowance: psrVal,
           house_rent: houseRentVal,
           child_tuition: effectiveChildTuition,
-          gpf_member: cleanExcelTextValue(row[21 + shift]) || 'ไม่มี',
+          gpf_member: normalizeGpfMemberValue(cleanExcelTextValue(row[21 + shift])),
           gpf_amount: gpfVal,
           ch11_allowance: ch11Val,
           total_income: rawTotalIncome > 0 ? rawTotalIncome : calcIncome,
@@ -3425,6 +3433,7 @@ async function downloadDatabaseBackupExcel(triggerReason = '') {
       const arr = DATA70_EXPORT_COLUMNS.map((col) => {
         let val = row[col.key];
         if (col.key === 'seq_no' && (!val || Number(val) === 0)) val = idx + 1;
+        if (col.key === 'gpf_member') return normalizeGpfMemberValue(val);
         if (col.isDate) return formatThaiDateISO(val);
         if (col.isText) return String(val ?? '').trim();
         if (col.isNum) {

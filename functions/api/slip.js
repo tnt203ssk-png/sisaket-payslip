@@ -1186,6 +1186,12 @@ function normalizeFrameworkWorkGroup(rawGroup) {
   return s;
 }
 
+function normalizeGpfMemberValue(rawVal) {
+  const s = String(rawVal ?? '').trim();
+  if (s === 'เป็น' || s === 'มี') return 'เป็น';
+  return 'ไม่เป็น';
+}
+
 async function ensureData70Table(db) {
   await db.query(`
     CREATE TABLE IF NOT EXISTS personnel_data70 (
@@ -1211,7 +1217,7 @@ async function ensureData70Table(db) {
       psr_allowance DECIMAL(12,2) DEFAULT 0,
       house_rent DECIMAL(12,2) DEFAULT 0,
       child_tuition DECIMAL(12,2) DEFAULT 0,
-      gpf_member VARCHAR(50) DEFAULT 'ไม่มี',
+      gpf_member VARCHAR(50) DEFAULT 'ไม่เป็น',
       gpf_amount DECIMAL(12,2) DEFAULT 0,
       ch11_allowance DECIMAL(12,2) DEFAULT 0,
       total_income DECIMAL(12,2) DEFAULT 0,
@@ -1288,7 +1294,7 @@ async function ensureData70Table(db) {
       1, 16, 'รพ.สต.บ้านหนองคู ต.จาน อ.เมืองศรีสะเกษ', 'M', '3330100466968', '3110728796', 'นายธนโชติ ดวงตะวัน', '2518-03-11', '2565-10-02',
       'นักสาธารณสุข', 'ชำนาญการ', 'ผอ.รพ.สต.', '5-5106-3617-123 (ถ)', 'ปริญญาตรี', 'ปริญญาตรี',
       61460, 3500, 0, 1000, 0, 0, 0,
-      'มี', 1850, 2800, 70610, 'สหกรณ์ สสจ.ศรีสะเกษ',
+      'เป็น', 1850, 2800, 70610, 'สหกรณ์ สสจ.ศรีสะเกษ',
       '2538-06-01', 'เจ้าพนักงานสาธารณสุขชุมชน', '2',
       '2541-06-01', 'เจ้าพนักงานสาธารณสุขชุมชน', '3',
       '2544-04-01', 'เจ้าพนักงานสาธารณสุขชุมชน', '4',
@@ -1310,6 +1316,10 @@ async function ensureData70Table(db) {
 
   // อัปเดตค่าเริ่มต้นกลุ่มงานของ 3330100466968 หากยังว่างอยู่
   await db.query("UPDATE personnel_data70 SET work_group = 'ผอ.รพ.สต.' WHERE cid = '3330100466968' AND (work_group IS NULL OR work_group = '');");
+
+  // ปรับมาตรฐานค่าคอลัมน์ gpf_member เดิม ('มี'/'ไม่มี'/'-00'/'0'/ค่าว่าง) เป็น ('เป็น'/'ไม่เป็น') อัตโนมัติ
+  await db.query("UPDATE personnel_data70 SET gpf_member = 'เป็น' WHERE TRIM(gpf_member) = 'มี';");
+  await db.query("UPDATE personnel_data70 SET gpf_member = 'ไม่เป็น' WHERE gpf_member IS NULL OR TRIM(gpf_member) NOT IN ('เป็น', 'ไม่เป็น');");
 }
 
 // Helper กรองและจัดรูปแบบเบอร์โทรศัพท์ที่ใช้งานได้จริง (ปฏิเสธค่าว่าง, NULL, '0', '-', หรือตัวเลขน้อยกว่า 9 หลัก)
@@ -2636,7 +2646,7 @@ export async function onRequest(context) {
           ${sqlNum(psrAllowance)},
           ${sqlNum(houseRent)},
           ${sqlNum(childTuition)},
-          ${sqlEsc(String(rec.gpf_member || 'ไม่มี').trim())},
+          ${sqlEsc(normalizeGpfMemberValue(rec.gpf_member))},
           ${sqlNum(gpfAmount)},
           ${sqlNum(ch11Allowance)},
           ${sqlNum(totalIncome)},
@@ -2734,7 +2744,7 @@ export async function onRequest(context) {
         psr_allowance: psrAllowance,
         house_rent: houseRent,
         child_tuition: childTuition,
-        gpf_member: String(rec.gpf_member || 'ไม่มี').trim(),
+        gpf_member: normalizeGpfMemberValue(rec.gpf_member),
         gpf_amount: gpfAmount,
         ch11_allowance: ch11Allowance,
         total_income: totalIncome,
@@ -3090,7 +3100,7 @@ export async function onRequest(context) {
             ${sqlNum(psrAllowance)},
             ${sqlNum(houseRent)},
             ${sqlNum(childTuition)},
-            ${sqlEsc(String(rec.gpf_member || 'ไม่มี').trim())},
+            ${sqlEsc(normalizeGpfMemberValue(rec.gpf_member))},
             ${sqlNum(gpfAmount)},
             ${sqlNum(ch11Allowance)},
             ${sqlNum(totalIncome)},
@@ -3868,6 +3878,7 @@ export async function onRequest(context) {
         psr_allowance: Number(r.psr_allowance || 0),
         house_rent: Number(r.house_rent || 0),
         child_tuition: Number(r.child_tuition || 0),
+        gpf_member: normalizeGpfMemberValue(r.gpf_member),
         gpf_amount: Number(r.gpf_amount || 0),
         ch11_allowance: Number(r.ch11_allowance || 0),
         child1_tuition: Number(r.child1_tuition || 0),
