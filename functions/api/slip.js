@@ -4852,6 +4852,138 @@ export async function onRequest(context) {
       }), { headers: corsHeaders });
     }
 
+    // ========================================================================
+    // 17. รายงานบุคลากรแบบฟอร์ม dataแบบ1 (เชื่อม personnel_data70 + tbmain + person)
+    //     รองรับ MySQL 5.7 เต็มรูปแบบ ส่งข้อมูลครบ 44 คอลัมน์ (A-AR) ให้จัดเรียง SML 1-133
+    // ========================================================================
+    if (action === 'get_report_data1') {
+      await ensureAdminUsersTable(db);
+      await ensureData70Table(db);
+      await ensureManpowerFrameworkTable(db);
+      const auth = await requireAdminAuth(db, body, url, corsHeaders);
+      if (!auth.ok) {
+        db.close();
+        return auth.response;
+      }
+
+      const qStaff = await db.query(`
+        SELECT d.*,
+               COALESCE(m.nname, '') AS tbmain_nname,
+               COALESCE(m.nobank, '') AS tbmain_nobank,
+               COALESCE(m.nposit, '') AS tbmain_nposit,
+               COALESCE(m.mbphone, '') AS tbmain_phone,
+               COALESCE(m.email, '') AS tbmain_email,
+               COALESCE(p.mbphone, '') AS person_phone,
+               COALESCE(p.email, '') AS person_email
+        FROM personnel_data70 d
+        LEFT JOIN tbmain m
+          ON REPLACE(TRIM(d.cid), '-', '') COLLATE utf8_general_ci = REPLACE(TRIM(m.idno), '-', '') COLLATE utf8_general_ci
+        LEFT JOIN person p
+          ON REPLACE(TRIM(d.cid), '-', '') COLLATE utf8_general_ci = REPLACE(TRIM(p.idno), '-', '') COLLATE utf8_general_ci
+        ORDER BY CASE WHEN d.sml_seq > 0 THEN d.sml_seq ELSE 999999 END ASC,
+                 CASE WHEN d.work_group LIKE '%ผอ%' THEN 0 ELSE 1 END ASC,
+                 d.seq_no ASC, d.fullname ASC;
+      `);
+
+      const qFw = await db.query(`
+        SELECT sml_seq, hname, work_group, slot_order,
+               old_position_no, new_position_no, framework_position, framework_level,
+               assigned_cid, acting_note, remark
+        FROM manpower_framework
+        ORDER BY sml_seq ASC,
+                 FIELD(work_group, 'ผอ.รพ.สต.', 'กลุ่มบริหารสาธารณสุข', 'กลุ่มส่งเสริมป้องกันควบคุมโรค', 'กลุ่มเวชปฏิบัติครอบครัว'),
+                 slot_order ASC, id ASC;
+      `);
+
+      const personnel = (qStaff.rows || []).map((r) => {
+        const phoneRes = resolveContactPhone(r.phone, r.tbmain_phone, r.person_phone);
+        const emails = collectValidEmails(r.email, r.tbmain_email, r.person_email);
+
+        // หาประวัติเปลี่ยนตำแหน่งและระดับครั้งล่าสุด (ไล่จากครั้งที่ 14 ลงมา 1)
+        let latestChangeDate = '';
+        let latestChangePos = 'ยังไม่ได้ปรับเปลี่ยนตำแหน่ง';
+        let latestChangeLevel = 'ยังไม่ได้ปรับระดับ';
+        for (let i = 14; i >= 1; i--) {
+          const cd = formatThaiDateISO(r[`change_date_${i}`] || '');
+          const cp = normalizeSpaces(r[`change_pos_${i}`] || '');
+          const cl = normalizeSpaces(r[`change_level_${i}`] || '');
+          const hasPos = cp && cp !== 'ยังไม่ได้ปรับเปลี่ยนตำแหน่ง' && cp !== '-';
+          const hasLvl = cl && cl !== 'ยังไม่ได้ปรับระดับ' && cl !== 'ยังไม่ได้เลื่อนระดับ' && cl !== '-';
+          if (cd || hasPos || hasLvl) {
+            latestChangeDate = cd;
+            latestChangePos = hasPos ? cp : 'ยังไม่ได้ปรับเปลี่ยนตำแหน่ง';
+            latestChangeLevel = hasLvl ? cl : 'ยังไม่ได้ปรับระดับ';
+            break;
+          }
+        }
+
+        return {
+          seq_no: Number(r.seq_no || 0),
+          sml_seq: Number(r.sml_seq || 0),
+          sml_size: String(r.sml_size || '').trim().toUpperCase(),
+          hname: normalizeSpaces(r.hname || ''),
+          cid: cleanCid13(r.cid || ''),
+          bank_account: normalizeSpaces(r.bank_account || r.tbmain_nobank || ''),
+          fullname: normalizeSpaces(r.fullname || r.tbmain_nname || ''),
+          birth_date: formatThaiDateISO(r.birth_date || ''),
+          transfer_date: formatThaiDateISO(r.transfer_date || ''),
+          current_position: normalizeSpaces(r.current_position || r.tbmain_nposit || ''),
+          current_level: normalizeSpaces(r.current_level || ''),
+          work_group: normalizeSpaces(r.work_group || ''),
+          position_no: normalizeSpaces(r.position_no || ''),
+          edu_degree: normalizeSpaces(r.edu_degree || ''),
+          edu_major: normalizeSpaces(r.edu_major || ''),
+          salary: Number(r.salary || 0),
+          allowance: Number(r.allowance || 0),
+          position_allowance: Number(r.position_allowance || 0),
+          pts_allowance: Number(r.pts_allowance || 0),
+          psr_allowance: Number(r.psr_allowance || 0),
+          house_rent: Number(r.house_rent || 0),
+          child_tuition: Number(r.child_tuition || 0),
+          gpf_member: normalizeGpfMemberValue(r.gpf_member),
+          gpf_amount: Number(r.gpf_amount || 0),
+          ch11_allowance: Number(r.ch11_allowance || 0),
+          coop_member: normalizeSpaces(r.coop_member || ''),
+          first_appoint_date: formatThaiDateISO(r.first_appoint_date || ''),
+          first_appoint_pos: normalizeSpaces(r.first_appoint_pos || ''),
+          first_appoint_level: normalizeSpaces(r.first_appoint_level || ''),
+          latest_change_date: latestChangeDate,
+          latest_change_pos: latestChangePos,
+          latest_change_level: latestChangeLevel,
+          phone: phoneRes.formatted || phoneRes.digits || '',
+          email: emails[0] || '',
+          child1_school_type: normalizeSpaces(r.child1_school_type || ''),
+          child1_grade: normalizeSpaces(r.child1_grade || ''),
+          child1_tuition: Number(r.child1_tuition || 0),
+          child2_school_type: normalizeSpaces(r.child2_school_type || ''),
+          child2_grade: normalizeSpaces(r.child2_grade || ''),
+          child2_tuition: Number(r.child2_tuition || 0),
+          child3_school_type: normalizeSpaces(r.child3_school_type || ''),
+          child3_grade: normalizeSpaces(r.child3_grade || ''),
+          child3_tuition: Number(r.child3_tuition || 0)
+        };
+      });
+
+      db.close();
+      return new Response(JSON.stringify({
+        success: true,
+        total_personnel: personnel.length,
+        personnel,
+        framework_saved_rows: (qFw.rows || []).map((r) => ({
+          sml_seq: Number(r.sml_seq || 0),
+          hname: r.hname || '',
+          work_group: normalizeFrameworkWorkGroup(r.work_group || ''),
+          slot_order: Number(r.slot_order || 0),
+          pos_no: r.new_position_no || r.old_position_no || '',
+          framework_position: r.framework_position || '',
+          framework_level: r.framework_level || '',
+          assigned_cid: cleanCid13(r.assigned_cid || ''),
+          acting_note: r.acting_note || '',
+          remark: r.remark || ''
+        }))
+      }), { headers: corsHeaders });
+    }
+
     db.close();
     return new Response(JSON.stringify({ success: false, message: 'Unknown action: ' + action }), { headers: corsHeaders });
   } catch (err) {
