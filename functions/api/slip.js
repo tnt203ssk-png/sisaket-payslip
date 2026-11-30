@@ -4773,6 +4773,85 @@ export async function onRequest(context) {
       }), { headers: corsHeaders });
     }
 
+    // ========================================================================
+    // 16. รายงานบุคลากร และสรุปอัตรากำลัง รพ.สต. (เชื่อมโยง personnel_data70 + manpower_framework)
+    // ========================================================================
+    if (action === 'get_personnel_report') {
+      await ensureAdminUsersTable(db);
+      await ensureData70Table(db);
+      await ensureManpowerFrameworkTable(db);
+      const auth = await requireAdminAuth(db, body, url, corsHeaders);
+      if (!auth.ok) {
+        db.close();
+        return auth.response;
+      }
+
+      const normalizeBasePos = (rawPos, workGroup) => {
+        const wg = String(workGroup || '').trim();
+        let p = normalizeSpaces(rawPos || '');
+        if (wg.includes('ผอ') || p.startsWith('ผู้อำนวยการ')) {
+          return 'ผู้อำนวยการโรงพยาบาลส่งเสริมสุขภาพตำบล';
+        }
+        p = p.replace(/\s*(ปก\.\/ชก\.|ปง\.\/ชง\.|ปฏิบัติการ|ปฎิบัติการ|ชำนาญการพิเศษ|ชำนาญการ|ปฏิบัติงาน|ปฎิบัติงาน|ชำนาญงาน|อาวุโส|เชี่ยวชาญ).*$/i, '').trim();
+        if (p === 'เจ้าพนักงานสาธารณสุขชุมชน') return 'เจ้าพนักงานสาธารณสุข';
+        return p || 'ไม่ระบุตำแหน่ง';
+      };
+
+      const qD70 = await db.query(`
+        SELECT cid, sml_seq, sml_size, hname, fullname, work_group, current_position, current_level, position_no
+        FROM personnel_data70
+        ORDER BY CASE WHEN sml_seq > 0 THEN sml_seq ELSE 999999 END ASC, fullname ASC;
+      `);
+
+      const byPosMap = new Map();
+      const byWgMap = new Map();
+      const d70Rows = qD70.rows || [];
+      for (const r of d70Rows) {
+        const basePos = normalizeBasePos(r.current_position, r.work_group);
+        byPosMap.set(basePos, (byPosMap.get(basePos) || 0) + 1);
+        const wg = normalizeFrameworkWorkGroup(r.work_group || '');
+        byWgMap.set(wg, (byWgMap.get(wg) || 0) + 1);
+      }
+
+      const qFw = await db.query(`
+        SELECT f.sml_seq, f.hname, f.work_group, f.slot_order,
+               f.new_position_no, f.old_position_no, f.framework_position, f.framework_level,
+               f.assigned_cid, f.acting_note, f.remark,
+               COALESCE(d.fullname, '') AS person_fullname
+        FROM manpower_framework f
+        LEFT JOIN personnel_data70 d
+          ON TRIM(f.assigned_cid) COLLATE utf8_general_ci = TRIM(d.cid) COLLATE utf8_general_ci
+          AND TRIM(f.assigned_cid) <> ''
+        ORDER BY f.sml_seq ASC,
+                 FIELD(f.work_group, 'ผอ.รพ.สต.', 'กลุ่มบริหารสาธารณสุข', 'กลุ่มส่งเสริมป้องกันควบคุมโรค', 'กลุ่มเวชปฏิบัติครอบครัว'),
+                 f.slot_order ASC, f.id ASC;
+      `);
+
+      db.close();
+      return new Response(JSON.stringify({
+        success: true,
+        data70_total: d70Rows.length,
+        data70_by_position: Array.from(byPosMap.entries())
+          .map(([position, count]) => ({ position, count }))
+          .sort((a, b) => b.count - a.count),
+        data70_by_work_group: Array.from(byWgMap.entries())
+          .map(([work_group, count]) => ({ work_group, count })),
+        framework_saved_rows: (qFw.rows || []).map((r) => ({
+          sml_seq: Number(r.sml_seq || 0),
+          hname: r.hname || '',
+          work_group: normalizeFrameworkWorkGroup(r.work_group || ''),
+          slot_order: Number(r.slot_order || 0),
+          pos_no: r.new_position_no || r.old_position_no || '',
+          framework_position: normalizeBasePos(r.framework_position, r.work_group),
+          framework_level: r.framework_level || '',
+          assigned_cid: cleanCid13(r.assigned_cid || ''),
+          acting_note: r.acting_note || '',
+          person_fullname: r.person_fullname || '',
+          remark: r.remark || ''
+        }))
+      }), { headers: corsHeaders });
+    }
+
     db.close();
     return new Response(JSON.stringify({ success: false, message: 'Unknown action: ' + action }), { headers: corsHeaders });
   } catch (err) {

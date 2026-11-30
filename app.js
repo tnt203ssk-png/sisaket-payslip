@@ -279,7 +279,7 @@ function populateMemberHeader() {
     if (admD70Body) admD70Body.innerHTML = '';
     const auditBody = document.getElementById('auditLogTableBody');
     if (auditBody) auditBody.innerHTML = '';
-    ['adminData70Modal', 'adminRolesModal', 'adminAuditLogModal', 'adminBackupModal', 'preActionBackupModal', 'manpowerFrameworkModal', 'updateContactsModal', 'emailConfigModal'].forEach((id) => {
+    ['adminData70Modal', 'adminRolesModal', 'adminAuditLogModal', 'adminBackupModal', 'preActionBackupModal', 'manpowerFrameworkModal', 'personnelReportModal', 'updateContactsModal', 'emailConfigModal'].forEach((id) => {
       const el = document.getElementById(id);
       if (el) el.style.display = 'none';
     });
@@ -793,7 +793,7 @@ function handleLogout() {
   if (btnMainAdminD70) btnMainAdminD70.style.display = 'none';
   const btnOpenRoles = document.getElementById('btnOpenAdminRolesModal');
   if (btnOpenRoles) btnOpenRoles.style.display = 'none';
-  ['data70Modal', 'adminData70Modal', 'adminRolesModal', 'adminAuditLogModal', 'adminBackupModal', 'preActionBackupModal', 'manpowerFrameworkModal', 'updateContactsModal', 'emailConfigModal'].forEach((id) => {
+  ['data70Modal', 'adminData70Modal', 'adminRolesModal', 'adminAuditLogModal', 'adminBackupModal', 'preActionBackupModal', 'manpowerFrameworkModal', 'personnelReportModal', 'updateContactsModal', 'emailConfigModal'].forEach((id) => {
     const el = document.getElementById(id);
     if (el) el.style.display = 'none';
   });

@@ -1350,6 +1350,9 @@
           <button type="button" id="btnOpenManpowerModal" onclick="openManpowerFrameworkModal()" style="background:#1e3a8a; color:#fff; border:none; padding:6px 12px; border-radius:5px; font-weight:bold; font-size:12.5px; cursor:pointer;">
             🏛️ กรอบอัตรากำลัง (133 รพ.สต.)
           </button>
+          <button type="button" id="btnOpenPersonnelReportModal" onclick="openPersonnelReportModal()" style="background:#be185d; color:#fff; border:none; padding:6px 12px; border-radius:5px; font-weight:bold; font-size:12.5px; cursor:pointer;">
+            📊 รายงานบุคลากร (สรุปอัตรากำลัง รพ.สต.)
+          </button>
           <button type="button" id="btnSyncAllD70ToMain" onclick="syncAllData70ToTbmain()" style="background:#7c3aed; color:#fff; border:none; padding:6px 12px; border-radius:5px; font-weight:bold; font-size:12.5px; cursor:pointer;">
             🔄 ซิงก์ข้อมูลทั้งหมดลงใบแจ้งเงินเดือน (tbmain)
           </button>
@@ -1797,6 +1800,140 @@
     </div>
   </div>
 
+  <!-- Modal: รายงานบุคลากร และสรุปอัตรากำลัง รพ.สต. (แผนอัตรากำลัง 2570 รวมถ่ายโอน 133 แห่ง) -->
+  <div id="personnelReportModal" style="display:none; position:fixed; top:0; left:0; width:100%; height:100%; background:rgba(15,23,42,0.72); z-index:10075; align-items:flex-start; justify-content:center; overflow-y:auto; padding:16px 10px; box-sizing:border-box;">
+    <div style="background:#ffffff; width:100%; max-width:1280px; border-radius:10px; padding:18px 20px; box-shadow:0 16px 40px rgba(0,0,0,0.4); font-family:Tahoma, sans-serif; color:#1e293b; box-sizing:border-box;">
+      <!-- Header -->
+      <div style="display:flex; justify-content:space-between; align-items:flex-start; border-bottom:2px solid #be185d; padding-bottom:10px; margin-bottom:12px; gap:10px; flex-wrap:wrap;">
+        <div>
+          <strong style="color:#9d174d; font-size:17px;">📊 รายงานบุคลากร และสรุปอัตรากำลัง รพ.สต. (แผนอัตรากำลัง รพ.สต. 2570 รวมถ่ายโอน 133 แห่ง)</strong>
+          <div id="prSubtitleText" style="font-size:12.5px; color:#475569; margin-top:3px;">วิเคราะห์จากไฟล์ แผนอัตรากำลัง รพ.สต. 2570 รวมถ่ายโอน.pdf (133 รพ.สต.) เชื่อมโยงฐานข้อมูล personnel_data70 &amp; manpower_framework</div>
+        </div>
+        <div style="display:flex; gap:6px; flex-wrap:wrap; align-items:center;">
+          <button type="button" onclick="exportPersonnelReportExcel()" style="background:#15803d; color:#fff; border:none; padding:7px 12px; border-radius:5px; font-weight:bold; font-size:12.5px; cursor:pointer;">
+            📊 ส่งออก Excel ครบ 4 ชีต (.xlsx)
+          </button>
+          <button type="button" onclick="printPersonnelReport()" style="background:#0f766e; color:#fff; border:none; padding:7px 12px; border-radius:5px; font-weight:bold; font-size:12.5px; cursor:pointer;">
+            🖨️ พิมพ์รายงาน / PDF
+          </button>
+          <button type="button" onclick="closePersonnelReportModal()" style="border:none; background:#f1f5f9; padding:7px 12px; border-radius:5px; cursor:pointer; font-weight:bold;">✕</button>
+        </div>
+      </div>
+
+      <!-- แถบตัวกรอง -->
+      <div style="background:#fdf2f8; border:1px solid #fbcfe8; border-radius:8px; padding:10px 12px; margin-bottom:12px; display:grid; grid-template-columns:repeat(auto-fit, minmax(190px, 1fr)); gap:8px;">
+        <div>
+          <label style="font-size:11.5px; font-weight:bold; color:#831843; display:block; margin-bottom:2px;">📚 แหล่งข้อมูลกรอบอัตรากำลัง:</label>
+          <select id="prDataSourceSelect" onchange="renderPersonnelReportAll()" style="width:100%; padding:6px 8px; font-size:12.5px; border:1px solid #f472b6; border-radius:4px; background:#fff;">
+            <option value="plan2570">📘 แผนฯ 2570 (PDF รวมถ่ายโอน 133 แห่ง)</option>
+            <option value="merged">🔄 แผนฯ 2570 + อัปเดตจากกรอบในระบบ (manpower_framework)</option>
+          </select>
+        </div>
+        <div>
+          <label style="font-size:11.5px; font-weight:bold; color:#831843; display:block; margin-bottom:2px;">📍 กรองตามอำเภอ:</label>
+          <select id="prFilterAmphoe" onchange="renderPersonnelReportAll()" style="width:100%; padding:6px 8px; font-size:12.5px; border:1px solid #cbd5e1; border-radius:4px; background:#fff;">
+            <option value="">-- ทุกอำเภอ --</option>
+          </select>
+        </div>
+        <div>
+          <label style="font-size:11.5px; font-weight:bold; color:#831843; display:block; margin-bottom:2px;">📐 กรองตามขนาด รพ.สต.:</label>
+          <select id="prFilterSize" onchange="renderPersonnelReportAll()" style="width:100%; padding:6px 8px; font-size:12.5px; border:1px solid #cbd5e1; border-radius:4px; background:#fff;">
+            <option value="">-- ทุกขนาด (S / M / L) --</option>
+            <option value="S">ขนาด S (7 อัตรา/แห่ง)</option>
+            <option value="M">ขนาด M (12 อัตรา/แห่ง)</option>
+            <option value="L">ขนาด L (14 อัตรา/แห่ง)</option>
+          </select>
+        </div>
+        <div>
+          <label style="font-size:11.5px; font-weight:bold; color:#831843; display:block; margin-bottom:2px;">📂 กรองตามกลุ่มงาน:</label>
+          <select id="prFilterGroup" onchange="renderPersonnelReportAll()" style="width:100%; padding:6px 8px; font-size:12.5px; border:1px solid #cbd5e1; border-radius:4px; background:#fff;">
+            <option value="">-- ทุกกลุ่มงาน --</option>
+            <option value="ผอ.รพ.สต.">ผอ.รพ.สต.</option>
+            <option value="กลุ่มบริหารสาธารณสุข">กลุ่มบริหารสาธารณสุข</option>
+            <option value="กลุ่มส่งเสริมป้องกันควบคุมโรค">กลุ่มส่งเสริมป้องกันควบคุมโรค</option>
+            <option value="กลุ่มเวชปฏิบัติครอบครัว">กลุ่มเวชปฏิบัติครอบครัว</option>
+          </select>
+        </div>
+        <div style="display:flex; align-items:flex-end;">
+          <button type="button" onclick="resetPersonnelReportFilters()" style="width:100%; background:#fff; color:#831843; border:1px solid #f472b6; padding:6px 10px; border-radius:4px; font-weight:bold; font-size:12.5px; cursor:pointer;">
+            ♻️ ล้างตัวกรองทั้งหมด
+          </button>
+        </div>
+      </div>
+
+      <!-- KPI Cards -->
+      <div style="display:grid; grid-template-columns:repeat(auto-fit, minmax(185px, 1fr)); gap:10px; margin-bottom:12px;">
+        <div style="background:#f8fafc; border:1px solid #cbd5e1; border-left:5px solid #475569; border-radius:6px; padding:10px 12px;">
+          <div style="font-size:11.5px; color:#475569; font-weight:bold;">🏥 จำนวน รพ.สต. ที่แสดง</div>
+          <div id="prKpiHospitals" style="font-size:22px; font-weight:bold; color:#0f172a;">0 แห่ง</div>
+          <div id="prKpiSizes" style="font-size:11px; color:#64748b; margin-top:2px;">S: 0 | M: 0 | L: 0</div>
+        </div>
+        <div style="background:#eff6ff; border:1px solid #bfdbfe; border-left:5px solid #2563eb; border-radius:6px; padding:10px 12px;">
+          <div style="font-size:11.5px; color:#1e40af; font-weight:bold;">📋 กรอบอัตรากำลังรวม</div>
+          <div id="prKpiFramework" style="font-size:22px; font-weight:bold; color:#1d4ed8;">0 อัตรา</div>
+          <div style="font-size:11px; color:#3b82f6; margin-top:2px;">100% ของกรอบที่กรอง</div>
+        </div>
+        <div style="background:#f0fdf4; border:1px solid #bbf7d0; border-left:5px solid #16a34a; border-radius:6px; padding:10px 12px;">
+          <div style="font-size:11.5px; color:#166534; font-weight:bold;">👤 มีผู้ครองตำแหน่ง</div>
+          <div id="prKpiFilled" style="font-size:22px; font-weight:bold; color:#15803d;">0 อัตรา</div>
+          <div id="prKpiActing" style="font-size:11px; color:#15803d; margin-top:2px;">(รวมรักษาการในตำแหน่ง 0 อัตรา)</div>
+        </div>
+        <div style="background:#fef2f2; border:1px solid #fecaca; border-left:5px solid #dc2626; border-radius:6px; padding:10px 12px;">
+          <div style="font-size:11.5px; color:#991b1b; font-weight:bold;">⭕ อัตราว่าง</div>
+          <div id="prKpiVacant" style="font-size:22px; font-weight:bold; color:#dc2626;">0 อัตรา</div>
+          <div id="prKpiVacantPct" style="font-size:11px; color:#b91c1c; margin-top:2px;">คิดเป็น 0.00%</div>
+        </div>
+        <div style="background:#fdf4ff; border:1px solid #f0abfc; border-left:5px solid #a21caf; border-radius:6px; padding:10px 12px;">
+          <div style="font-size:11.5px; color:#86198f; font-weight:bold;">📈 ร้อยละการครองตำแหน่ง</div>
+          <div id="prKpiFillRate" style="font-size:22px; font-weight:bold; color:#a21caf;">0.00%</div>
+          <div style="background:#e9d5ff; border-radius:4px; height:7px; margin-top:5px; overflow:hidden;">
+            <div id="prKpiFillBar" style="background:#a21caf; height:100%; width:0%;"></div>
+          </div>
+        </div>
+      </div>
+
+      <!-- แท็บสลับมุมมองรายงาน -->
+      <div style="display:flex; gap:6px; flex-wrap:wrap; border-bottom:2px solid #e2e8f0; padding-bottom:8px; margin-bottom:12px;">
+        <button type="button" id="prTabBtnPos" onclick="switchPersonnelReportTab('positions')" style="background:#be185d; color:#fff; border:none; padding:7px 14px; border-radius:6px; font-weight:bold; font-size:13px; cursor:pointer;">
+          📋 1. สรุปแยกตามตำแหน่ง
+        </button>
+        <button type="button" id="prTabBtnGroup" onclick="switchPersonnelReportTab('groups')" style="background:#f1f5f9; color:#334155; border:1px solid #cbd5e1; padding:7px 14px; border-radius:6px; font-weight:bold; font-size:13px; cursor:pointer;">
+          🧩 2. แยกตามกลุ่มงาน / ขนาด / อำเภอ
+        </button>
+        <button type="button" id="prTabBtnHosp" onclick="switchPersonnelReportTab('hospitals')" style="background:#f1f5f9; color:#334155; border:1px solid #cbd5e1; padding:7px 14px; border-radius:6px; font-weight:bold; font-size:13px; cursor:pointer;">
+          🏥 3. สรุปราย รพ.สต. (133 แห่ง)
+        </button>
+        <button type="button" id="prTabBtnCompare" onclick="switchPersonnelReportTab('compare')" style="background:#f1f5f9; color:#334155; border:1px solid #cbd5e1; padding:7px 14px; border-radius:6px; font-weight:bold; font-size:13px; cursor:pointer;">
+          👥 4. เทียบกับฐานข้อมูลจริง (data70)
+        </button>
+      </div>
+
+      <!-- พื้นที่เนื้อหาแต่ละแท็บ -->
+      <div id="prTabPositions" style="display:block;"></div>
+      <div id="prTabGroups" style="display:none;"></div>
+      <div id="prTabHospitals" style="display:none;"></div>
+      <div id="prTabCompare" style="display:none;"></div>
+
+      <!-- พื้นที่เจาะลึกรายละเอียด (Drill-down Panel เมื่อคลิกดูรายตำแหน่งหรือราย รพ.สต.) -->
+      <div id="prDrilldownPanel" style="display:none; margin-top:14px; background:#f8fafc; border:2px solid #2563eb; border-radius:8px; padding:12px 14px;">
+        <div style="display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:8px; margin-bottom:8px; border-bottom:1px solid #cbd5e1; padding-bottom:6px;">
+          <strong id="prDrilldownTitle" style="color:#1e3a8a; font-size:14px;">รายละเอียด</strong>
+          <div style="display:flex; gap:6px; align-items:center; flex-wrap:wrap;">
+            <select id="prDrillStatusFilter" onchange="renderPersonnelReportDrilldown()" style="padding:4px 8px; font-size:12px; border:1px solid #94a3b8; border-radius:4px;">
+              <option value="">แสดงทั้งหมด</option>
+              <option value="filled">เฉพาะมีผู้ครองตำแหน่ง</option>
+              <option value="vacant">เฉพาะอัตราว่าง</option>
+              <option value="acting">เฉพาะรักษาการในตำแหน่ง</option>
+            </select>
+            <input type="text" id="prDrillSearchInput" oninput="renderPersonnelReportDrilldown()" placeholder="ค้นหาชื่อ/รพ.สต./เลขที่ตำแหน่ง..." style="padding:4px 8px; font-size:12px; border:1px solid #94a3b8; border-radius:4px; width:210px;">
+            <button type="button" onclick="closePersonnelReportDrilldown()" style="background:#e2e8f0; border:none; padding:4px 10px; border-radius:4px; cursor:pointer; font-weight:bold; font-size:12px;">✕ ปิดรายละเอียด</button>
+          </div>
+        </div>
+        <div id="prDrilldownBody" style="max-height:360px; overflow-y:auto;"></div>
+      </div>
+    </div>
+  </div>
+
   <!-- แถบจำลองข้อความ SMS แจ้งเตือนเข้าหมายเลขโทรศัพท์ -->
   <div id="smsPushBanner" style="display:none; position:fixed; top:14px; right:14px; z-index:99999; max-width:390px; background:#0f172a; color:#f8fafc; border-left:5px solid #22c55e; border-radius:8px; padding:12px 14px; box-shadow:0 10px 25px rgba(0,0,0,0.4); font-family:Tahoma, sans-serif; font-size:13px; line-height:1.5;">
     <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:4px;">
@@ -1811,7 +1948,8 @@
     </div>
   </div>
 
-  <script src="app.js?v=20261130f"></script>
-  <script src="data70.js?v=20261130f"></script>
+  <script src="app.js?v=20261130g"></script>
+  <script src="manpower_plan2570.js?v=20261130g"></script>
+  <script src="data70.js?v=20261130g"></script>
 </BODY>
 </HTML>

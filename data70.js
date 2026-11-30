@@ -5223,3 +5223,836 @@ async function exportManpowerFrameworkExcel(scope = 'current') {
     alert('เกิดข้อผิดพลาดในการส่งออก Excel: ' + err.message);
   }
 }
+
+// ============================================================================
+// 11. เมนูรายงานบุคลากร และสรุปอัตรากำลัง รพ.สต. (แผนอัตรากำลัง 2570 รวมถ่ายโอน 133 แห่ง)
+//     สรุปกรอบอัตรากำลังรวม / มีผู้ครองตำแหน่ง (รวมรักษาการ) / อัตราว่าง แยกตามตำแหน่ง, กลุ่มงาน, ขนาด, อำเภอ และราย รพ.สต.
+// ============================================================================
+const prState = {
+  activeTab: 'positions',
+  liveDataLoaded: false,
+  data70Total: 0,
+  data70ByPosition: [],
+  data70ByWorkGroup: [],
+  frameworkSavedRows: [],
+  drillMode: '',
+  drillKey: '',
+  drillTitle: '',
+  drillRows: [],
+  hospSearch: ''
+};
+
+function escapeHtml(str) {
+  return String(str ?? '')
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;')
+    .replace(/"/g, '&quot;')
+    .replace(/'/g, '&#39;');
+}
+
+function escapeHtmlAttr(str) {
+  return escapeHtml(str).replace(/\\/g, '\\\\');
+}
+
+function getPlan2570ExpandedHospitals() {
+  const rawList = Array.isArray(window.MANPOWER_PLAN_2570_HOSPITALS) ? window.MANPOWER_PLAN_2570_HOSPITALS : [];
+  const groups = Array.isArray(window.MANPOWER_PLAN_2570_GROUPS)
+    ? window.MANPOWER_PLAN_2570_GROUPS
+    : ['ผอ.รพ.สต.', 'กลุ่มบริหารสาธารณสุข', 'กลุ่มส่งเสริมป้องกันควบคุมโรค', 'กลุ่มเวชปฏิบัติครอบครัว'];
+
+  const mode = document.getElementById('prDataSourceSelect') ? document.getElementById('prDataSourceSelect').value : 'plan2570';
+  const savedBySml = new Map();
+  if (mode === 'merged' && Array.isArray(prState.frameworkSavedRows) && prState.frameworkSavedRows.length > 0) {
+    for (const r of prState.frameworkSavedRows) {
+      if (!savedBySml.has(r.sml_seq)) savedBySml.set(r.sml_seq, []);
+      savedBySml.get(r.sml_seq).push(r);
+    }
+  }
+
+  return rawList.map((h) => {
+    let slots = [];
+    if (mode === 'merged' && savedBySml.has(h.seq)) {
+      slots = savedBySml.get(h.seq).map((r) => {
+        const isFilled = Boolean(r.assigned_cid && r.assigned_cid.length === 13);
+        const isActing = Boolean(r.acting_note && r.acting_note.trim() !== '');
+        return {
+          sml_seq: h.seq,
+          hname: h.hname,
+          tam: h.tam,
+          amp: h.amp,
+          size: h.size,
+          group: r.work_group || 'กลุ่มเวชปฏิบัติครอบครัว',
+          order: r.slot_order || 0,
+          pos: r.framework_position || 'ไม่ระบุตำแหน่ง',
+          level: r.framework_level || '',
+          filled: isFilled,
+          acting: isActing,
+          name: isFilled ? (r.person_fullname || r.assigned_cid) : '',
+          pos_no: r.pos_no || '',
+          sub_pos: '',
+          acting_note: r.acting_note || ''
+        };
+      });
+    } else {
+      slots = (h.slots || []).map((arr) => ({
+        sml_seq: h.seq,
+        hname: h.hname,
+        tam: h.tam,
+        amp: h.amp,
+        size: h.size,
+        group: groups[arr[0]] || 'กลุ่มเวชปฏิบัติครอบครัว',
+        order: arr[1] || 0,
+        pos: arr[2] || 'ไม่ระบุตำแหน่ง',
+        level: arr[3] || '',
+        filled: arr[4] === 1,
+        acting: arr[5] === 1,
+        name: arr[6] || '',
+        pos_no: arr[7] || '',
+        sub_pos: arr[8] || '',
+        acting_note: arr[9] || ''
+      }));
+    }
+    return {
+      seq: h.seq,
+      hname: h.hname,
+      tam: h.tam,
+      amp: h.amp,
+      size: h.size,
+      total: slots.length,
+      slots
+    };
+  });
+}
+
+function getFilteredPersonnelReportData() {
+  const ampFilter = document.getElementById('prFilterAmphoe') ? document.getElementById('prFilterAmphoe').value : '';
+  const sizeFilter = document.getElementById('prFilterSize') ? document.getElementById('prFilterSize').value : '';
+  const groupFilter = document.getElementById('prFilterGroup') ? document.getElementById('prFilterGroup').value : '';
+
+  const allHospitals = getPlan2570ExpandedHospitals();
+  const filteredHospitals = allHospitals.filter((h) => {
+    if (ampFilter && h.amp !== ampFilter) return false;
+    if (sizeFilter && h.size !== sizeFilter) return false;
+    return true;
+  });
+
+  const allSlots = [];
+  for (const h of filteredHospitals) {
+    for (const s of h.slots) {
+      if (groupFilter && s.group !== groupFilter) continue;
+      allSlots.push(s);
+    }
+  }
+
+  return { filteredHospitals, allSlots };
+}
+
+async function openPersonnelReportModal() {
+  if (!hasData70AdminPermission()) {
+    alert('⛔ ไม่มีสิทธิ์เข้าถึงเมนูรายงานบุคลากร เฉพาะผู้ดูแลระบบเท่านั้น');
+    return;
+  }
+  const modal = document.getElementById('personnelReportModal');
+  if (!modal) return;
+  modal.style.display = 'flex';
+
+  // เติมรายชื่ออำเภอในตัวกรอง
+  const ampSel = document.getElementById('prFilterAmphoe');
+  if (ampSel && ampSel.options.length <= 1) {
+    const rawList = Array.isArray(window.MANPOWER_PLAN_2570_HOSPITALS) ? window.MANPOWER_PLAN_2570_HOSPITALS : [];
+    const amps = Array.from(new Set(rawList.map((h) => h.amp).filter(Boolean))).sort((a, b) => a.localeCompare(b, 'th'));
+    ampSel.innerHTML = '<option value="">-- ทุกอำเภอ (' + amps.length + ' อำเภอ) --</option>' +
+      amps.map((a) => `<option value="${escapeHtmlAttr(a)}">อ.${escapeHtml(a)}</option>`).join('');
+  }
+
+  closePersonnelReportDrilldown();
+  switchPersonnelReportTab(prState.activeTab || 'positions');
+  renderPersonnelReportAll();
+
+  // โหลดข้อมูลจริงจากฐานข้อมูล (personnel_data70 + manpower_framework) แบบเบื้องหลัง
+  try {
+    const adminCid = getActiveActorCid();
+    const res = await apiPost({ action: 'get_personnel_report', admin_cid: adminCid });
+    if (res && res.success) {
+      prState.liveDataLoaded = true;
+      prState.data70Total = Number(res.data70_total || 0);
+      prState.data70ByPosition = Array.isArray(res.data70_by_position) ? res.data70_by_position : [];
+      prState.data70ByWorkGroup = Array.isArray(res.data70_by_work_group) ? res.data70_by_work_group : [];
+      prState.frameworkSavedRows = Array.isArray(res.framework_saved_rows) ? res.framework_saved_rows : [];
+      const savedHospCount = new Set(prState.frameworkSavedRows.map((r) => r.sml_seq)).size;
+      const subEl = document.getElementById('prSubtitleText');
+      if (subEl) {
+        subEl.textContent = `วิเคราะห์จากไฟล์ แผนอัตรากำลัง รพ.สต. 2570 รวมถ่ายโอน.pdf (133 รพ.สต.) | ข้อมูลจริงใน personnel_data70: ${prState.data70Total.toLocaleString('th-TH')} คน | บันทึกใน manpower_framework แล้ว: ${savedHospCount} แห่ง`;
+      }
+      renderPersonnelReportAll();
+    }
+  } catch (err) {
+    console.warn('get_personnel_report error:', err);
+  }
+}
+
+function closePersonnelReportModal() {
+  const modal = document.getElementById('personnelReportModal');
+  if (modal) modal.style.display = 'none';
+}
+
+function resetPersonnelReportFilters() {
+  if (document.getElementById('prFilterAmphoe')) document.getElementById('prFilterAmphoe').value = '';
+  if (document.getElementById('prFilterSize')) document.getElementById('prFilterSize').value = '';
+  if (document.getElementById('prFilterGroup')) document.getElementById('prFilterGroup').value = '';
+  prState.hospSearch = '';
+  closePersonnelReportDrilldown();
+  renderPersonnelReportAll();
+}
+
+function switchPersonnelReportTab(tabKey) {
+  prState.activeTab = tabKey;
+  const tabs = [
+    { key: 'positions', btnId: 'prTabBtnPos', divId: 'prTabPositions' },
+    { key: 'groups', btnId: 'prTabBtnGroup', divId: 'prTabGroups' },
+    { key: 'hospitals', btnId: 'prTabBtnHosp', divId: 'prTabHospitals' },
+    { key: 'compare', btnId: 'prTabBtnCompare', divId: 'prTabCompare' }
+  ];
+  tabs.forEach((t) => {
+    const btn = document.getElementById(t.btnId);
+    const div = document.getElementById(t.divId);
+    const active = t.key === tabKey;
+    if (div) div.style.display = active ? 'block' : 'none';
+    if (btn) {
+      btn.style.background = active ? '#be185d' : '#f1f5f9';
+      btn.style.color = active ? '#ffffff' : '#334155';
+      btn.style.border = active ? 'none' : '1px solid #cbd5e1';
+    }
+  });
+}
+
+function aggregateByKey(slots, keyFn) {
+  const map = new Map();
+  for (const s of slots) {
+    const k = keyFn(s);
+    if (!map.has(k)) map.set(k, { key: k, total: 0, filled: 0, acting: 0, vacant: 0, slots: [] });
+    const item = map.get(k);
+    item.total++;
+    if (s.filled) item.filled++;
+    else item.vacant++;
+    if (s.acting) item.acting++;
+    item.slots.push(s);
+  }
+  return Array.from(map.values());
+}
+
+function renderPersonnelReportAll() {
+  const { filteredHospitals, allSlots } = getFilteredPersonnelReportData();
+
+  const totalHosp = filteredHospitals.length;
+  let cntS = 0, cntM = 0, cntL = 0;
+  filteredHospitals.forEach((h) => {
+    if (h.size === 'S') cntS++;
+    else if (h.size === 'M') cntM++;
+    else cntL++;
+  });
+
+  const totalSlots = allSlots.length;
+  let totalFilled = 0, totalActing = 0, totalVacant = 0;
+  allSlots.forEach((s) => {
+    if (s.filled) totalFilled++;
+    else totalVacant++;
+    if (s.acting) totalActing++;
+  });
+  const fillPct = totalSlots > 0 ? ((totalFilled / totalSlots) * 100) : 0;
+  const vacantPct = totalSlots > 0 ? ((totalVacant / totalSlots) * 100) : 0;
+
+  // Update KPI Cards
+  const setTxt = (id, v) => { const el = document.getElementById(id); if (el) el.textContent = v; };
+  setTxt('prKpiHospitals', `${totalHosp.toLocaleString('th-TH')} แห่ง`);
+  setTxt('prKpiSizes', `S: ${cntS} | M: ${cntM} | L: ${cntL}`);
+  setTxt('prKpiFramework', `${totalSlots.toLocaleString('th-TH')} อัตรา`);
+  setTxt('prKpiFilled', `${totalFilled.toLocaleString('th-TH')} อัตรา`);
+  setTxt('prKpiActing', `(รวมรักษาการในตำแหน่ง ${totalActing.toLocaleString('th-TH')} อัตรา)`);
+  setTxt('prKpiVacant', `${totalVacant.toLocaleString('th-TH')} อัตรา`);
+  setTxt('prKpiVacantPct', `คิดเป็น ${vacantPct.toFixed(2)}% ของกรอบรวม`);
+  setTxt('prKpiFillRate', `${fillPct.toFixed(2)}%`);
+  const barEl = document.getElementById('prKpiFillBar');
+  if (barEl) barEl.style.width = `${Math.min(100, Math.max(0, fillPct)).toFixed(1)}%`;
+
+  renderPrTabPositions(allSlots, totalSlots, totalFilled, totalActing, totalVacant);
+  renderPrTabGroups(filteredHospitals, allSlots);
+  renderPrTabHospitals(filteredHospitals);
+  renderPrTabCompare(allSlots);
+}
+
+function renderPrTabPositions(allSlots, totalSlots, totalFilled, totalActing, totalVacant) {
+  const el = document.getElementById('prTabPositions');
+  if (!el) return;
+
+  const posRows = aggregateByKey(allSlots, (s) => s.pos)
+    .sort((a, b) => b.total - a.total || a.key.localeCompare(b.key, 'th'));
+
+  let html = `
+    <div style="font-size:12.5px; color:#475569; margin-bottom:8px;">
+      💡 แสดงสรุป <b>กรอบอัตรากำลังรวม / มีผู้ครองตำแหน่ง / อัตราว่าง</b> แยกตามแต่ละสายงานตำแหน่ง (${posRows.length} ตำแหน่ง) — คลิกปุ่ม <b>🔍 ดูราย รพ.สต.</b> เพื่อเจาะดูรายชื่อผู้ครองและ รพ.สต. ที่มีอัตราว่าง
+    </div>
+    <div style="overflow-x:auto; border:1px solid #cbd5e1; border-radius:6px;">
+      <table style="width:100%; border-collapse:collapse; font-size:13px;">
+        <thead>
+          <tr style="background:#9d174d; color:#fff;">
+            <th style="padding:8px 6px; border:1px solid #be185d; text-align:center; width:46px;">ที่</th>
+            <th style="padding:8px 10px; border:1px solid #be185d; text-align:left;">ชื่อตำแหน่ง (สายงาน)</th>
+            <th style="padding:8px 8px; border:1px solid #be185d; text-align:right; width:115px;">กรอบอัตรากำลังรวม</th>
+            <th style="padding:8px 8px; border:1px solid #be185d; text-align:right; width:125px;">มีผู้ครองตำแหน่ง</th>
+            <th style="padding:8px 8px; border:1px solid #be185d; text-align:right; width:100px;">รักษาการฯ</th>
+            <th style="padding:8px 8px; border:1px solid #be185d; text-align:right; width:110px;">อัตราว่าง</th>
+            <th style="padding:8px 8px; border:1px solid #be185d; text-align:center; width:155px;">ร้อยละการครอง (%)</th>
+            <th style="padding:8px 8px; border:1px solid #be185d; text-align:center; width:110px;">รายละเอียด</th>
+          </tr>
+        </thead>
+        <tbody>
+  `;
+
+  if (posRows.length === 0) {
+    html += `<tr><td colspan="8" style="padding:18px; text-align:center; color:#64748b;">ไม่พบข้อมูลตามเงื่อนไขตัวกรองที่เลือก</td></tr>`;
+  } else {
+    posRows.forEach((r, idx) => {
+      const pct = r.total > 0 ? ((r.filled / r.total) * 100) : 0;
+      const barColor = pct >= 70 ? '#16a34a' : (pct >= 40 ? '#2563eb' : (pct > 0 ? '#d97706' : '#dc2626'));
+      const bg = idx % 2 === 0 ? '#ffffff' : '#f8fafc';
+      html += `
+        <tr style="background:${bg};">
+          <td style="padding:7px 6px; border:1px solid #e2e8f0; text-align:center; color:#475569;">${idx + 1}</td>
+          <td style="padding:7px 10px; border:1px solid #e2e8f0; font-weight:bold; color:#0f172a;">${escapeHtml(r.key)}</td>
+          <td style="padding:7px 8px; border:1px solid #e2e8f0; text-align:right; font-weight:bold; color:#1d4ed8;">${r.total.toLocaleString('th-TH')}</td>
+          <td style="padding:7px 8px; border:1px solid #e2e8f0; text-align:right; font-weight:bold; color:#15803d;">${r.filled.toLocaleString('th-TH')}</td>
+          <td style="padding:7px 8px; border:1px solid #e2e8f0; text-align:right; color:#b45309;">${r.acting > 0 ? r.acting.toLocaleString('th-TH') : '-'}</td>
+          <td style="padding:7px 8px; border:1px solid #e2e8f0; text-align:right; font-weight:bold; color:#dc2626;">${r.vacant.toLocaleString('th-TH')}</td>
+          <td style="padding:7px 10px; border:1px solid #e2e8f0;">
+            <div style="display:flex; align-items:center; gap:6px;">
+              <div style="flex:1; background:#e2e8f0; height:8px; border-radius:4px; overflow:hidden;">
+                <div style="width:${pct.toFixed(1)}%; height:100%; background:${barColor};"></div>
+              </div>
+              <span style="font-size:12px; font-weight:bold; color:${barColor}; width:46px; text-align:right;">${pct.toFixed(1)}%</span>
+            </div>
+          </td>
+          <td style="padding:7px 6px; border:1px solid #e2e8f0; text-align:center;">
+            <button type="button" onclick="openPersonnelReportDrilldown('position', '${escapeHtmlAttr(r.key)}')" style="background:#eff6ff; color:#1d4ed8; border:1px solid #93c5fd; padding:3px 8px; border-radius:4px; font-size:11.5px; font-weight:bold; cursor:pointer;">🔍 ดูราย รพ.สต.</button>
+          </td>
+        </tr>
+      `;
+    });
+
+    const grandPct = totalSlots > 0 ? ((totalFilled / totalSlots) * 100) : 0;
+    html += `
+      <tr style="background:#fdf2f8; font-weight:bold; border-top:2px solid #9d174d;">
+        <td colspan="2" style="padding:9px 10px; border:1px solid #f472b6; text-align:right; color:#831843;">รวมทั้งหมดทุกตำแหน่ง</td>
+        <td style="padding:9px 8px; border:1px solid #f472b6; text-align:right; color:#1d4ed8; font-size:14px;">${totalSlots.toLocaleString('th-TH')}</td>
+        <td style="padding:9px 8px; border:1px solid #f472b6; text-align:right; color:#15803d; font-size:14px;">${totalFilled.toLocaleString('th-TH')}</td>
+        <td style="padding:9px 8px; border:1px solid #f472b6; text-align:right; color:#b45309;">${totalActing.toLocaleString('th-TH')}</td>
+        <td style="padding:9px 8px; border:1px solid #f472b6; text-align:right; color:#dc2626; font-size:14px;">${totalVacant.toLocaleString('th-TH')}</td>
+        <td style="padding:9px 10px; border:1px solid #f472b6; text-align:center; color:#831843; font-size:13.5px;">${grandPct.toFixed(2)}%</td>
+        <td style="padding:9px 6px; border:1px solid #f472b6; text-align:center; color:#831843;">100%</td>
+      </tr>
+    `;
+  }
+
+  html += `</tbody></table></div>`;
+  el.innerHTML = html;
+}
+
+function renderPrTabGroups(filteredHospitals, allSlots) {
+  const el = document.getElementById('prTabGroups');
+  if (!el) return;
+
+  // 1. แยกตามกลุ่มงาน
+  const groupOrder = ['ผอ.รพ.สต.', 'กลุ่มบริหารสาธารณสุข', 'กลุ่มส่งเสริมป้องกันควบคุมโรค', 'กลุ่มเวชปฏิบัติครอบครัว'];
+  const grpRows = aggregateByKey(allSlots, (s) => s.group)
+    .sort((a, b) => groupOrder.indexOf(a.key) - groupOrder.indexOf(b.key));
+
+  // 2. แยกตามขนาด S/M/L
+  const sizeOrder = ['S', 'M', 'L'];
+  const sizeHospCounts = { S: 0, M: 0, L: 0 };
+  filteredHospitals.forEach((h) => { sizeHospCounts[h.size] = (sizeHospCounts[h.size] || 0) + 1; });
+  const sizeRows = aggregateByKey(allSlots, (s) => s.size)
+    .sort((a, b) => sizeOrder.indexOf(a.key) - sizeOrder.indexOf(b.key));
+
+  // 3. แยกตามอำเภอ
+  const ampHospCounts = {};
+  filteredHospitals.forEach((h) => { ampHospCounts[h.amp] = (ampHospCounts[h.amp] || 0) + 1; });
+  const ampRows = aggregateByKey(allSlots, (s) => s.amp || 'ไม่ระบุ')
+    .sort((a, b) => b.total - a.total || a.key.localeCompare(b.key, 'th'));
+
+  const buildMiniTable = (title, col1Header, rows, extraHospMap) => {
+    let tTotal = 0, tFilled = 0, tVacant = 0, tHosp = 0;
+    let body = rows.map((r, i) => {
+      const pct = r.total > 0 ? ((r.filled / r.total) * 100) : 0;
+      const hCnt = extraHospMap ? (extraHospMap[r.key] || 0) : null;
+      tTotal += r.total; tFilled += r.filled; tVacant += r.vacant;
+      if (hCnt !== null) tHosp += hCnt;
+      const label = col1Header === 'ขนาด รพ.สต.'
+        ? `ขนาด ${r.key} (${r.key === 'S' ? '7' : (r.key === 'M' ? '12' : '14')} อัตรา/แห่ง)`
+        : (col1Header === 'อำเภอ' ? `อ.${r.key}` : r.key);
+      return `
+        <tr style="background:${i % 2 === 0 ? '#fff' : '#f8fafc'};">
+          <td style="padding:6px 8px; border:1px solid #e2e8f0; font-weight:bold;">${escapeHtml(label)}</td>
+          ${extraHospMap ? `<td style="padding:6px 8px; border:1px solid #e2e8f0; text-align:center;">${hCnt}</td>` : ''}
+          <td style="padding:6px 8px; border:1px solid #e2e8f0; text-align:right; font-weight:bold; color:#1d4ed8;">${r.total.toLocaleString('th-TH')}</td>
+          <td style="padding:6px 8px; border:1px solid #e2e8f0; text-align:right; font-weight:bold; color:#15803d;">${r.filled.toLocaleString('th-TH')}</td>
+          <td style="padding:6px 8px; border:1px solid #e2e8f0; text-align:right; font-weight:bold; color:#dc2626;">${r.vacant.toLocaleString('th-TH')}</td>
+          <td style="padding:6px 8px; border:1px solid #e2e8f0; text-align:right; font-weight:bold; color:#475569;">${pct.toFixed(1)}%</td>
+        </tr>
+      `;
+    }).join('');
+    const grandPct = tTotal > 0 ? ((tFilled / tTotal) * 100) : 0;
+    return `
+      <div style="margin-bottom:14px;">
+        <div style="font-weight:bold; color:#1e3a8a; font-size:13.5px; margin-bottom:6px;">${title}</div>
+        <div style="overflow-x:auto; border:1px solid #cbd5e1; border-radius:6px;">
+          <table style="width:100%; border-collapse:collapse; font-size:12.5px;">
+            <thead>
+              <tr style="background:#1e3a8a; color:#fff;">
+                <th style="padding:7px 8px; border:1px solid #1e40af; text-align:left;">${col1Header}</th>
+                ${extraHospMap ? '<th style="padding:7px 8px; border:1px solid #1e40af; text-align:center; width:90px;">จำนวน รพ.สต.</th>' : ''}
+                <th style="padding:7px 8px; border:1px solid #1e40af; text-align:right; width:100px;">กรอบรวม</th>
+                <th style="padding:7px 8px; border:1px solid #1e40af; text-align:right; width:100px;">ครองตำแหน่ง</th>
+                <th style="padding:7px 8px; border:1px solid #1e40af; text-align:right; width:100px;">อัตราว่าง</th>
+                <th style="padding:7px 8px; border:1px solid #1e40af; text-align:right; width:95px;">ร้อยละครอง</th>
+              </tr>
+            </thead>
+            <tbody>
+              ${body}
+              <tr style="background:#eff6ff; font-weight:bold;">
+                <td style="padding:7px 8px; border:1px solid #93c5fd; text-align:right;">รวมทั้งหมด</td>
+                ${extraHospMap ? `<td style="padding:7px 8px; border:1px solid #93c5fd; text-align:center;">${tHosp}</td>` : ''}
+                <td style="padding:7px 8px; border:1px solid #93c5fd; text-align:right; color:#1d4ed8;">${tTotal.toLocaleString('th-TH')}</td>
+                <td style="padding:7px 8px; border:1px solid #93c5fd; text-align:right; color:#15803d;">${tFilled.toLocaleString('th-TH')}</td>
+                <td style="padding:7px 8px; border:1px solid #93c5fd; text-align:right; color:#dc2626;">${tVacant.toLocaleString('th-TH')}</td>
+                <td style="padding:7px 8px; border:1px solid #93c5fd; text-align:right;">${grandPct.toFixed(2)}%</td>
+              </tr>
+            </tbody>
+          </table>
+        </div>
+      </div>
+    `;
+  };
+
+  el.innerHTML =
+    `<div style="display:grid; grid-template-columns:repeat(auto-fit, minmax(460px, 1fr)); gap:14px;">` +
+      buildMiniTable('📂 1) สรุปแยกตามกลุ่มงาน (4 กลุ่มงาน)', 'กลุ่มงาน', grpRows, null) +
+      buildMiniTable('📐 2) สรุปแยกตามขนาด รพ.สต. (S / M / L)', 'ขนาด รพ.สต.', sizeRows, sizeHospCounts) +
+    `</div>` +
+    buildMiniTable('📍 3) สรุปแยกตามอำเภอ', 'อำเภอ', ampRows, ampHospCounts);
+}
+
+function renderPrTabHospitals(filteredHospitals) {
+  const el = document.getElementById('prTabHospitals');
+  if (!el) return;
+  const groupFilter = document.getElementById('prFilterGroup') ? document.getElementById('prFilterGroup').value : '';
+  const q = String(prState.hospSearch || '').trim().toLowerCase();
+
+  const rows = filteredHospitals.filter((h) => {
+    if (!q) return true;
+    const hitHosp = `${h.seq} ${h.hname} ${h.tam} ${h.amp}`.toLowerCase().includes(q);
+    if (hitHosp) return true;
+    return h.slots.some((s) => `${s.pos} ${s.name} ${s.pos_no}`.toLowerCase().includes(q));
+  });
+
+  let tbody = rows.map((h, idx) => {
+    const slots = groupFilter ? h.slots.filter((s) => s.group === groupFilter) : h.slots;
+    const tot = slots.length;
+    const fil = slots.filter((s) => s.filled).length;
+    const vac = tot - fil;
+    const pct = tot > 0 ? ((fil / tot) * 100) : 0;
+    const sizeColor = h.size === 'L' ? '#7c3aed' : (h.size === 'M' ? '#2563eb' : '#0f766e');
+    return `
+      <tr style="background:${idx % 2 === 0 ? '#fff' : '#f8fafc'};">
+        <td style="padding:6px 6px; border:1px solid #e2e8f0; text-align:center;">${h.seq}</td>
+        <td style="padding:6px 8px; border:1px solid #e2e8f0; font-weight:bold; color:#0f172a;">${escapeHtml(h.hname)}</td>
+        <td style="padding:6px 8px; border:1px solid #e2e8f0;">อ.${escapeHtml(h.amp || '-')}</td>
+        <td style="padding:6px 6px; border:1px solid #e2e8f0; text-align:center;">
+          <span style="background:${sizeColor}; color:#fff; padding:1px 7px; border-radius:10px; font-size:11px; font-weight:bold;">${h.size}</span>
+        </td>
+        <td style="padding:6px 8px; border:1px solid #e2e8f0; text-align:right; font-weight:bold; color:#1d4ed8;">${tot}</td>
+        <td style="padding:6px 8px; border:1px solid #e2e8f0; text-align:right; font-weight:bold; color:#15803d;">${fil}</td>
+        <td style="padding:6px 8px; border:1px solid #e2e8f0; text-align:right; font-weight:bold; color:#dc2626;">${vac}</td>
+        <td style="padding:6px 8px; border:1px solid #e2e8f0; text-align:right; font-weight:bold;">${pct.toFixed(1)}%</td>
+        <td style="padding:6px 6px; border:1px solid #e2e8f0; text-align:center;">
+          <button type="button" onclick="openPersonnelReportDrilldown('hospital', '${h.seq}')" style="background:#f0fdf4; color:#15803d; border:1px solid #86efac; padding:3px 8px; border-radius:4px; font-size:11.5px; font-weight:bold; cursor:pointer;">🔍 ดูรายตำแหน่ง</button>
+        </td>
+      </tr>
+    `;
+  }).join('');
+
+  el.innerHTML = `
+    <div style="display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:8px; margin-bottom:8px;">
+      <div style="font-size:12.5px; color:#475569;">แสดง <b>${rows.length}</b> จาก ${filteredHospitals.length} รพ.สต.</div>
+      <input type="text" id="prHospSearchInput" value="${escapeHtmlAttr(prState.hospSearch)}" oninput="prState.hospSearch = this.value; renderPrTabHospitals(getFilteredPersonnelReportData().filteredHospitals);" placeholder="🔍 ค้นหาชื่อ รพ.สต. / อำเภอ / ชื่อบุคลากร / เลขที่ตำแหน่ง..." style="padding:6px 10px; font-size:12.5px; border:1px solid #94a3b8; border-radius:5px; width:320px;">
+    </div>
+    <div style="max-height:420px; overflow-y:auto; border:1px solid #cbd5e1; border-radius:6px;">
+      <table style="width:100%; border-collapse:collapse; font-size:12.5px;">
+        <thead style="position:sticky; top:0; z-index:2;">
+          <tr style="background:#0f766e; color:#fff;">
+            <th style="padding:7px 6px; border:1px solid #0d9488; text-align:center; width:46px;">ลำดับ</th>
+            <th style="padding:7px 8px; border:1px solid #0d9488; text-align:left;">ชื่อ รพ.สต.</th>
+            <th style="padding:7px 8px; border:1px solid #0d9488; text-align:left; width:130px;">อำเภอ</th>
+            <th style="padding:7px 6px; border:1px solid #0d9488; text-align:center; width:60px;">ขนาด</th>
+            <th style="padding:7px 8px; border:1px solid #0d9488; text-align:right; width:75px;">กรอบรวม</th>
+            <th style="padding:7px 8px; border:1px solid #0d9488; text-align:right; width:75px;">ครอง</th>
+            <th style="padding:7px 8px; border:1px solid #0d9488; text-align:right; width:75px;">ว่าง</th>
+            <th style="padding:7px 8px; border:1px solid #0d9488; text-align:right; width:75px;">ร้อยละ</th>
+            <th style="padding:7px 6px; border:1px solid #0d9488; text-align:center; width:105px;">ดูตำแหน่ง</th>
+          </tr>
+        </thead>
+        <tbody>${tbody || '<tr><td colspan="9" style="padding:18px; text-align:center; color:#64748b;">ไม่พบ รพ.สต. ที่ตรงกับคำค้นหา</td></tr>'}</tbody>
+      </table>
+    </div>
+  `;
+}
+
+function renderPrTabCompare(allSlots) {
+  const el = document.getElementById('prTabCompare');
+  if (!el) return;
+
+  if (!prState.liveDataLoaded) {
+    el.innerHTML = `<div style="padding:20px; text-align:center; color:#475569;">⏳ กำลังดึงข้อมูลจริงจากฐานข้อมูล <code>personnel_data70</code>...</div>`;
+    return;
+  }
+
+  const planByPos = new Map();
+  for (const s of allSlots) {
+    if (!planByPos.has(s.pos)) planByPos.set(s.pos, { total: 0, filled: 0, vacant: 0 });
+    const p = planByPos.get(s.pos);
+    p.total++;
+    if (s.filled) p.filled++;
+    else p.vacant++;
+  }
+
+  const d70ByPos = new Map();
+  (prState.data70ByPosition || []).forEach((r) => d70ByPos.set(r.position, Number(r.count || 0)));
+
+  const allPosNames = Array.from(new Set([...planByPos.keys(), ...d70ByPos.keys()]))
+    .sort((a, b) => ((planByPos.get(b)?.total || 0) - (planByPos.get(a)?.total || 0)) || ((d70ByPos.get(b) || 0) - (d70ByPos.get(a) || 0)));
+
+  let sumPlan = 0, sumPdfFilled = 0, sumD70 = 0, sumGap = 0;
+  const rowsHtml = allPosNames.map((pos, i) => {
+    const p = planByPos.get(pos) || { total: 0, filled: 0, vacant: 0 };
+    const d70Cnt = d70ByPos.get(pos) || 0;
+    const gapVsPlan = p.total - d70Cnt;
+    sumPlan += p.total;
+    sumPdfFilled += p.filled;
+    sumD70 += d70Cnt;
+    sumGap += gapVsPlan;
+    const diffPdf = d70Cnt - p.filled;
+    const diffBadge = diffPdf === 0
+      ? '<span style="color:#15803d;">ตรงกัน</span>'
+      : `<span style="color:${diffPdf > 0 ? '#2563eb' : '#d97706'}; font-weight:bold;">${diffPdf > 0 ? '+' : ''}${diffPdf}</span>`;
+    return `
+      <tr style="background:${i % 2 === 0 ? '#fff' : '#f8fafc'};">
+        <td style="padding:7px 6px; border:1px solid #e2e8f0; text-align:center;">${i + 1}</td>
+        <td style="padding:7px 10px; border:1px solid #e2e8f0; font-weight:bold;">${escapeHtml(pos)}</td>
+        <td style="padding:7px 8px; border:1px solid #e2e8f0; text-align:right; font-weight:bold; color:#1d4ed8;">${p.total.toLocaleString('th-TH')}</td>
+        <td style="padding:7px 8px; border:1px solid #e2e8f0; text-align:right; color:#15803d;">${p.filled.toLocaleString('th-TH')}</td>
+        <td style="padding:7px 8px; border:1px solid #e2e8f0; text-align:right; font-weight:bold; color:#7c3aed;">${d70Cnt.toLocaleString('th-TH')}</td>
+        <td style="padding:7px 8px; border:1px solid #e2e8f0; text-align:center;">${diffBadge}</td>
+        <td style="padding:7px 8px; border:1px solid #e2e8f0; text-align:right; font-weight:bold; color:${gapVsPlan > 0 ? '#dc2626' : '#15803d'};">${gapVsPlan.toLocaleString('th-TH')}</td>
+      </tr>
+    `;
+  }).join('');
+
+  el.innerHTML = `
+    <div style="font-size:12.5px; color:#475569; margin-bottom:8px; background:#f5f3ff; border:1px solid #ddd6fe; border-radius:6px; padding:8px 10px;">
+      ℹ️ เปรียบเทียบ <b>กรอบอัตรากำลังตามแผนฯ 2570 (PDF 133 แห่ง)</b> กับ <b>จำนวนบุคลากรจริงในฐานข้อมูล <code>personnel_data70</code> ทั้งหมด ${prState.data70Total.toLocaleString('th-TH')} คน</b> (หมายเหตุ: ข้อมูล <code>data70</code> นับรวมบุคลากรทั้งจังหวัดที่บันทึกอยู่ในระบบปัจจุบัน)
+    </div>
+    <div style="overflow-x:auto; border:1px solid #cbd5e1; border-radius:6px;">
+      <table style="width:100%; border-collapse:collapse; font-size:12.5px;">
+        <thead>
+          <tr style="background:#5b21b6; color:#fff;">
+            <th style="padding:7px 6px; border:1px solid #6d28d9; text-align:center; width:44px;">ที่</th>
+            <th style="padding:7px 10px; border:1px solid #6d28d9; text-align:left;">ชื่อตำแหน่ง (สายงาน)</th>
+            <th style="padding:7px 8px; border:1px solid #6d28d9; text-align:right; width:110px;">กรอบแผนฯ 2570</th>
+            <th style="padding:7px 8px; border:1px solid #6d28d9; text-align:right; width:115px;">ครองตาม PDF</th>
+            <th style="padding:7px 8px; border:1px solid #6d28d9; text-align:right; width:125px;">ตัวจริงใน data70</th>
+            <th style="padding:7px 8px; border:1px solid #6d28d9; text-align:center; width:100px;">ส่วนต่าง (data70-PDF)</th>
+            <th style="padding:7px 8px; border:1px solid #6d28d9; text-align:right; width:125px;">คงเหลือว่าง (กรอบ-data70)</th>
+          </tr>
+        </thead>
+        <tbody>
+          ${rowsHtml}
+          <tr style="background:#f5f3ff; font-weight:bold; border-top:2px solid #5b21b6;">
+            <td colspan="2" style="padding:8px 10px; border:1px solid #c4b5fd; text-align:right;">รวมทั้งหมด</td>
+            <td style="padding:8px 8px; border:1px solid #c4b5fd; text-align:right; color:#1d4ed8;">${sumPlan.toLocaleString('th-TH')}</td>
+            <td style="padding:8px 8px; border:1px solid #c4b5fd; text-align:right; color:#15803d;">${sumPdfFilled.toLocaleString('th-TH')}</td>
+            <td style="padding:8px 8px; border:1px solid #c4b5fd; text-align:right; color:#7c3aed;">${sumD70.toLocaleString('th-TH')}</td>
+            <td style="padding:8px 8px; border:1px solid #c4b5fd; text-align:center;">${sumD70 - sumPdfFilled >= 0 ? '+' : ''}${(sumD70 - sumPdfFilled).toLocaleString('th-TH')}</td>
+            <td style="padding:8px 8px; border:1px solid #c4b5fd; text-align:right; color:#dc2626;">${sumGap.toLocaleString('th-TH')}</td>
+          </tr>
+        </tbody>
+      </table>
+    </div>
+  `;
+}
+
+function openPersonnelReportDrilldown(mode, key) {
+  const { filteredHospitals, allSlots } = getFilteredPersonnelReportData();
+  prState.drillMode = mode;
+  prState.drillKey = key;
+
+  if (mode === 'position') {
+    prState.drillRows = allSlots.filter((s) => s.pos === key);
+    const filledCnt = prState.drillRows.filter((s) => s.filled).length;
+    const vacCnt = prState.drillRows.length - filledCnt;
+    prState.drillTitle = `🔍 รายละเอียดตำแหน่ง "${key}" — กรอบรวม ${prState.drillRows.length} อัตรา | ครอง ${filledCnt} | ว่าง ${vacCnt}`;
+  } else if (mode === 'hospital') {
+    const seqNum = Number(key);
+    const hosp = filteredHospitals.find((h) => h.seq === seqNum);
+    prState.drillRows = hosp ? hosp.slots : [];
+    const filledCnt = prState.drillRows.filter((s) => s.filled).length;
+    const vacCnt = prState.drillRows.length - filledCnt;
+    prState.drillTitle = hosp
+      ? `🏥 ลำดับที่ ${hosp.seq}. ${hosp.hname} (ขนาด ${hosp.size}) — กรอบรวม ${prState.drillRows.length} | ครอง ${filledCnt} | ว่าง ${vacCnt}`
+      : 'รายละเอียด รพ.สต.';
+  }
+
+  if (document.getElementById('prDrillStatusFilter')) document.getElementById('prDrillStatusFilter').value = '';
+  if (document.getElementById('prDrillSearchInput')) document.getElementById('prDrillSearchInput').value = '';
+  const panel = document.getElementById('prDrilldownPanel');
+  if (panel) {
+    panel.style.display = 'block';
+    panel.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
+  }
+  renderPersonnelReportDrilldown();
+}
+
+function closePersonnelReportDrilldown() {
+  const panel = document.getElementById('prDrilldownPanel');
+  if (panel) panel.style.display = 'none';
+}
+
+function renderPersonnelReportDrilldown() {
+  const titleEl = document.getElementById('prDrilldownTitle');
+  const bodyEl = document.getElementById('prDrilldownBody');
+  if (!bodyEl) return;
+  if (titleEl) titleEl.textContent = prState.drillTitle;
+
+  const statusFilter = document.getElementById('prDrillStatusFilter') ? document.getElementById('prDrillStatusFilter').value : '';
+  const q = document.getElementById('prDrillSearchInput') ? document.getElementById('prDrillSearchInput').value.trim().toLowerCase() : '';
+
+  const rows = (prState.drillRows || []).filter((s) => {
+    if (statusFilter === 'filled' && !s.filled) return false;
+    if (statusFilter === 'vacant' && s.filled) return false;
+    if (statusFilter === 'acting' && !s.acting) return false;
+    if (q) {
+      const hay = `${s.sml_seq} ${s.hname} ${s.amp} ${s.group} ${s.pos} ${s.level} ${s.name} ${s.pos_no}`.toLowerCase();
+      if (!hay.includes(q)) return false;
+    }
+    return true;
+  });
+
+  const rowsHtml = rows.map((s, idx) => {
+    const statusHtml = s.filled
+      ? (s.acting
+        ? `<span style="background:#fef3c7; color:#92400e; border:1px solid #fcd34d; padding:1px 6px; border-radius:4px; font-size:11px; font-weight:bold;">⭐ รักษาการฯ</span>`
+        : `<span style="background:#dcfce7; color:#166534; border:1px solid #86efac; padding:1px 6px; border-radius:4px; font-size:11px; font-weight:bold;">✅ ครองตำแหน่ง</span>`)
+      : `<span style="background:#fee2e2; color:#991b1b; border:1px solid #fca5a5; padding:1px 6px; border-radius:4px; font-size:11px; font-weight:bold;">⭕ ว่าง</span>`;
+    return `
+      <tr style="background:${idx % 2 === 0 ? '#fff' : '#f8fafc'};">
+        <td style="padding:5px 6px; border:1px solid #e2e8f0; text-align:center;">${idx + 1}</td>
+        <td style="padding:5px 8px; border:1px solid #e2e8f0;">${s.sml_seq}. ${escapeHtml(s.hname)}</td>
+        <td style="padding:5px 6px; border:1px solid #e2e8f0;">${escapeHtml(s.group)}</td>
+        <td style="padding:5px 8px; border:1px solid #e2e8f0; font-weight:bold;">${escapeHtml(s.pos)}${s.sub_pos ? ` <span style="color:#475569; font-weight:normal;">(${escapeHtml(s.sub_pos)})</span>` : ''}</td>
+        <td style="padding:5px 6px; border:1px solid #e2e8f0; text-align:center;">${escapeHtml(s.level || '-')}</td>
+        <td style="padding:5px 8px; border:1px solid #e2e8f0; font-family:Consolas, monospace; font-size:11.5px;">${escapeHtml(s.pos_no || '-')}</td>
+        <td style="padding:5px 6px; border:1px solid #e2e8f0; text-align:center;">${statusHtml}</td>
+        <td style="padding:5px 8px; border:1px solid #e2e8f0; font-weight:${s.filled ? 'bold' : 'normal'}; color:${s.filled ? '#0f172a' : '#dc2626'};">${s.filled ? escapeHtml(s.name) : 'ว่าง'}</td>
+      </tr>
+    `;
+  }).join('');
+
+  bodyEl.innerHTML = `
+    <table style="width:100%; border-collapse:collapse; font-size:12px;">
+      <thead>
+        <tr style="background:#1e3a8a; color:#fff;">
+          <th style="padding:6px; border:1px solid #1e40af; text-align:center; width:40px;">ที่</th>
+          <th style="padding:6px; border:1px solid #1e40af; text-align:left;">รพ.สต.</th>
+          <th style="padding:6px; border:1px solid #1e40af; text-align:left; width:145px;">กลุ่มงาน</th>
+          <th style="padding:6px; border:1px solid #1e40af; text-align:left;">ตำแหน่ง</th>
+          <th style="padding:6px; border:1px solid #1e40af; text-align:center; width:85px;">ระดับ</th>
+          <th style="padding:6px; border:1px solid #1e40af; text-align:left; width:145px;">เลขที่ตำแหน่ง</th>
+          <th style="padding:6px; border:1px solid #1e40af; text-align:center; width:95px;">สถานะ</th>
+          <th style="padding:6px; border:1px solid #1e40af; text-align:left;">ชื่อผู้ครองตำแหน่ง</th>
+        </tr>
+      </thead>
+      <tbody>${rowsHtml || '<tr><td colspan="8" style="padding:14px; text-align:center; color:#64748b;">ไม่พบรายการตามตัวกรอง</td></tr>'}</tbody>
+    </table>
+  `;
+}
+
+function exportPersonnelReportExcel() {
+  if (!hasData70AdminPermission()) {
+    alert('⛔ ไม่มีสิทธิ์ส่งออกรายงาน');
+    return;
+  }
+  if (typeof XLSX === 'undefined') {
+    alert('ไม่สามารถโหลดไลบรารี SheetJS (XLSX) ได้ กรุณารีเฟรชหน้าเว็บ');
+    return;
+  }
+
+  const { filteredHospitals, allSlots } = getFilteredPersonnelReportData();
+  const wb = XLSX.utils.book_new();
+
+  // Sheet 1: สรุปแยกตามตำแหน่ง
+  const posRows = aggregateByKey(allSlots, (s) => s.pos)
+    .sort((a, b) => b.total - a.total || a.key.localeCompare(b.key, 'th'));
+  const aoa1 = [
+    ['รายงานสรุปอัตรากำลัง รพ.สต. อบจ.ศรีสะเกษ (แผนอัตรากำลัง 2570 รวมถ่ายโอน 133 แห่ง) — แยกตามตำแหน่ง'],
+    [],
+    ['ลำดับ', 'ชื่อตำแหน่ง (สายงาน)', 'กรอบอัตรากำลังรวม', 'มีผู้ครองตำแหน่ง', 'รวมรักษาการในตำแหน่ง', 'อัตราว่าง', 'ร้อยละการครองตำแหน่ง (%)']
+  ];
+  let sT = 0, sF = 0, sA = 0, sV = 0;
+  posRows.forEach((r, idx) => {
+    sT += r.total; sF += r.filled; sA += r.acting; sV += r.vacant;
+    const pct = r.total > 0 ? Number(((r.filled / r.total) * 100).toFixed(2)) : 0;
+    aoa1.push([idx + 1, r.key, r.total, r.filled, r.acting, r.vacant, pct]);
+  });
+  aoa1.push(['', 'รวมทั้งหมดทุกตำแหน่ง', sT, sF, sA, sV, sT > 0 ? Number(((sF / sT) * 100).toFixed(2)) : 0]);
+  const ws1 = XLSX.utils.aoa_to_sheet(aoa1);
+  ws1['!merges'] = [{ s: { r: 0, c: 0 }, e: { r: 0, c: 6 } }];
+  ws1['!cols'] = [{ wch: 8 }, { wch: 42 }, { wch: 18 }, { wch: 18 }, { wch: 20 }, { wch: 14 }, { wch: 22 }];
+  XLSX.utils.book_append_sheet(wb, ws1, 'สรุปแยกตามตำแหน่ง');
+
+  // Sheet 2: สรุปแยกกลุ่มงาน & ขนาด & อำเภอ
+  const groupOrder = ['ผอ.รพ.สต.', 'กลุ่มบริหารสาธารณสุข', 'กลุ่มส่งเสริมป้องกันควบคุมโรค', 'กลุ่มเวชปฏิบัติครอบครัว'];
+  const grpRows = aggregateByKey(allSlots, (s) => s.group).sort((a, b) => groupOrder.indexOf(a.key) - groupOrder.indexOf(b.key));
+  const ampHosp = {};
+  filteredHospitals.forEach((h) => { ampHosp[h.amp] = (ampHosp[h.amp] || 0) + 1; });
+  const ampRows = aggregateByKey(allSlots, (s) => s.amp || 'ไม่ระบุ').sort((a, b) => b.total - a.total);
+  const aoa2 = [
+    ['1. สรุปอัตรากำลังแยกตามกลุ่มงาน'],
+    ['กลุ่มงาน', 'กรอบรวม', 'มีผู้ครองตำแหน่ง', 'อัตราว่าง', 'ร้อยละการครอง (%)'],
+    ...grpRows.map((r) => [r.key, r.total, r.filled, r.vacant, r.total > 0 ? Number(((r.filled / r.total) * 100).toFixed(2)) : 0]),
+    ['รวมทั้งหมด', sT, sF, sV, sT > 0 ? Number(((sF / sT) * 100).toFixed(2)) : 0],
+    [],
+    ['2. สรุปอัตรากำลังแยกตามอำเภอ'],
+    ['อำเภอ', 'จำนวน รพ.สต.', 'กรอบรวม', 'มีผู้ครองตำแหน่ง', 'อัตราว่าง', 'ร้อยละการครอง (%)'],
+    ...ampRows.map((r) => [`อ.${r.key}`, ampHosp[r.key] || 0, r.total, r.filled, r.vacant, r.total > 0 ? Number(((r.filled / r.total) * 100).toFixed(2)) : 0]),
+    ['รวมทั้งหมด', filteredHospitals.length, sT, sF, sV, sT > 0 ? Number(((sF / sT) * 100).toFixed(2)) : 0]
+  ];
+  const ws2 = XLSX.utils.aoa_to_sheet(aoa2);
+  ws2['!cols'] = [{ wch: 34 }, { wch: 15 }, { wch: 15 }, { wch: 18 }, { wch: 15 }, { wch: 18 }];
+  XLSX.utils.book_append_sheet(wb, ws2, 'กลุ่มงานและอำเภอ');
+
+  // Sheet 3: สรุปราย รพ.สต. 133 แห่ง
+  const aoa3 = [
+    ['ลำดับ', 'ชื่อ รพ.สต.', 'ตำบล', 'อำเภอ', 'ขนาด', 'กรอบอัตรากำลังรวม', 'มีผู้ครองตำแหน่ง', 'รักษาการฯ', 'อัตราว่าง', 'ร้อยละการครอง (%)']
+  ];
+  filteredHospitals.forEach((h) => {
+    const tot = h.slots.length;
+    const fil = h.slots.filter((s) => s.filled).length;
+    const act = h.slots.filter((s) => s.acting).length;
+    const vac = tot - fil;
+    aoa3.push([h.seq, h.hname, h.tam, h.amp, h.size, tot, fil, act, vac, tot > 0 ? Number(((fil / tot) * 100).toFixed(2)) : 0]);
+  });
+  const ws3 = XLSX.utils.aoa_to_sheet(aoa3);
+  ws3['!cols'] = [{ wch: 8 }, { wch: 48 }, { wch: 16 }, { wch: 18 }, { wch: 8 }, { wch: 16 }, { wch: 16 }, { wch: 12 }, { wch: 12 }, { wch: 16 }];
+  XLSX.utils.book_append_sheet(wb, ws3, 'สรุปราย_รพสต_133แห่ง');
+
+  // Sheet 4: บัญชีรายตำแหน่งทั้งหมด 1,545 อัตรา
+  const aoa4 = [
+    ['ลำดับที่', 'ลำดับ รพ.สต.', 'ชื่อ รพ.สต.', 'อำเภอ', 'ขนาด', 'กลุ่มงาน', 'ลำดับใน รพ.สต.', 'ตำแหน่ง', 'ตำแหน่งในวงเล็บ (ผอ.)', 'ระดับ', 'เลขที่ตำแหน่ง', 'สถานะ', 'ชื่อผู้ครองตำแหน่ง', 'หมายเหตุรักษาการ']
+  ];
+  allSlots.forEach((s, idx) => {
+    aoa4.push([
+      idx + 1, s.sml_seq, s.hname, s.amp, s.size, s.group, s.order,
+      s.pos, s.sub_pos || '', s.level || '', s.pos_no || '',
+      s.filled ? (s.acting ? 'มีผู้ครอง (รักษาการ)' : 'มีผู้ครองตำแหน่ง') : 'ว่าง',
+      s.filled ? s.name : 'ว่าง',
+      s.acting_note || ''
+    ]);
+  });
+  const ws4 = XLSX.utils.aoa_to_sheet(aoa4);
+  ws4['!cols'] = [
+    { wch: 9 }, { wch: 10 }, { wch: 44 }, { wch: 16 }, { wch: 7 }, { wch: 26 },
+    { wch: 10 }, { wch: 36 }, { wch: 26 }, { wch: 14 }, { wch: 24 }, { wch: 18 }, { wch: 28 }, { wch: 34 }
+  ];
+  XLSX.utils.book_append_sheet(wb, ws4, 'บัญชีรายตำแหน่งทั้งหมด');
+
+  const todayIso = new Date(Date.now() + (7 * 60 * 60 * 1000)).toISOString().slice(0, 10);
+  XLSX.writeFile(wb, `รายงานสรุปอัตรากำลัง_รพสต_2570_${todayIso}.xlsx`);
+}
+
+function printPersonnelReport() {
+  const { filteredHospitals, allSlots } = getFilteredPersonnelReportData();
+  const posRows = aggregateByKey(allSlots, (s) => s.pos).sort((a, b) => b.total - a.total);
+  const tot = allSlots.length;
+  const fil = allSlots.filter((s) => s.filled).length;
+  const act = allSlots.filter((s) => s.acting).length;
+  const vac = tot - fil;
+  const pct = tot > 0 ? ((fil / tot) * 100).toFixed(2) : '0.00';
+
+  const rowsHtml = posRows.map((r, i) => `
+    <tr>
+      <td style="text-align:center;">${i + 1}</td>
+      <td>${escapeHtml(r.key)}</td>
+      <td style="text-align:right; font-weight:bold;">${r.total.toLocaleString('th-TH')}</td>
+      <td style="text-align:right; color:#15803d; font-weight:bold;">${r.filled.toLocaleString('th-TH')}</td>
+      <td style="text-align:right; color:#b45309;">${r.acting > 0 ? r.acting.toLocaleString('th-TH') : '-'}</td>
+      <td style="text-align:right; color:#dc2626; font-weight:bold;">${r.vacant.toLocaleString('th-TH')}</td>
+      <td style="text-align:right;">${r.total > 0 ? ((r.filled / r.total) * 100).toFixed(2) : '0.00'}%</td>
+    </tr>
+  `).join('');
+
+  const w = window.open('', '_blank', 'width=960,height=720');
+  if (!w) {
+    alert('เบราว์เซอร์บล็อกหน้าต่างพิมพ์ กรุณาอนุญาต Pop-up แล้วลองอีกครั้ง');
+    return;
+  }
+  w.document.write(`<!DOCTYPE html>
+    <html lang="th"><head><meta charset="utf-8"><title>รายงานสรุปอัตรากำลัง รพ.สต. 2570</title>
+    <style>
+      body { font-family: 'TH Sarabun New', Tahoma, sans-serif; padding: 20px; color: #0f172a; }
+      h2 { text-align: center; margin: 0 0 4px 0; }
+      .sub { text-align: center; font-size: 14px; color: #475569; margin-bottom: 14px; }
+      .kpi { display: flex; gap: 10px; justify-content: center; margin-bottom: 16px; flex-wrap: wrap; }
+      .card { border: 1px solid #cbd5e1; border-radius: 6px; padding: 8px 16px; text-align: center; min-width: 140px; }
+      table { width: 100%; border-collapse: collapse; font-size: 14px; }
+      th, td { border: 1px solid #334155; padding: 6px 8px; }
+      th { background: #f1f5f9; }
+      @media print { .no-print { display: none; } }
+    </style></head><body>
+    <div class="no-print" style="text-align:right; margin-bottom:10px;">
+      <button onclick="window.print()" style="padding:6px 14px; background:#0f766e; color:#fff; border:none; border-radius:4px; cursor:pointer; font-weight:bold;">🖨️ สั่งพิมพ์ / บันทึก PDF</button>
+    </div>
+    <h2>รายงานสรุปอัตรากำลัง รพ.สต. สังกัดองค์การบริหารส่วนจังหวัดศรีสะเกษ</h2>
+    <div class="sub">อ้างอิงไฟล์ แผนอัตรากำลัง รพ.สต. 2570 รวมถ่ายโอน.pdf (${filteredHospitals.length} รพ.สต.)</div>
+    <div class="kpi">
+      <div class="card"><div>จำนวน รพ.สต.</div><b>${filteredHospitals.length} แห่ง</b></div>
+      <div class="card"><div>กรอบอัตรากำลังรวม</div><b>${tot.toLocaleString('th-TH')} อัตรา</b></div>
+      <div class="card"><div>มีผู้ครองตำแหน่ง</div><b style="color:#15803d;">${fil.toLocaleString('th-TH')} อัตรา (รักษาการ ${act})</b></div>
+      <div class="card"><div>อัตราว่าง</div><b style="color:#dc2626;">${vac.toLocaleString('th-TH')} อัตรา</b></div>
+      <div class="card"><div>ร้อยละการครอง</div><b>${pct}%</b></div>
+    </div>
+    <table>
+      <thead>
+        <tr>
+          <th style="width:45px;">ที่</th>
+          <th>ชื่อตำแหน่ง (สายงาน)</th>
+          <th style="width:110px;">กรอบรวม</th>
+          <th style="width:115px;">มีผู้ครองตำแหน่ง</th>
+          <th style="width:90px;">รักษาการฯ</th>
+          <th style="width:95px;">อัตราว่าง</th>
+          <th style="width:100px;">ร้อยละการครอง</th>
+        </tr>
+      </thead>
+      <tbody>
+        ${rowsHtml}
+        <tr style="background:#f8fafc; font-weight:bold;">
+          <td colspan="2" style="text-align:right;">รวมทั้งหมดทุกตำแหน่ง</td>
+          <td style="text-align:right;">${tot.toLocaleString('th-TH')}</td>
+          <td style="text-align:right; color:#15803d;">${fil.toLocaleString('th-TH')}</td>
+          <td style="text-align:right; color:#b45309;">${act.toLocaleString('th-TH')}</td>
+          <td style="text-align:right; color:#dc2626;">${vac.toLocaleString('th-TH')}</td>
+          <td style="text-align:right;">${pct}%</td>
+        </tr>
+      </tbody>
+    </table>
+    </body></html>`);
+  w.document.close();
+}
