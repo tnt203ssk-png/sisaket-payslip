@@ -330,7 +330,7 @@
                   </button>
                 </div>
                 <font face="ms sans serif" size="3" color="#FF3333">
-                  <b>&lt;&lt; <a href="javascript:void(0)" onclick="showView('view-chpass')">เปลี่ยนรหัสผ่าน (ยืนยัน OTP เบอร์โทรศัพท์ / อีเมล)</a> &gt;&gt;</b>
+                  <b>&lt;&lt; <a href="javascript:void(0)" onclick="openChangePasswordView()">เปลี่ยนรหัสผ่าน (ยืนยัน OTP เบอร์โทรศัพท์ / อีเมล)</a> &gt;&gt;</b>
                 </font>
                 ||
                 <font face="ms sans serif" size="3" color="#FF3333">
@@ -693,6 +693,13 @@
                     <tr>
                       <td align="center">
                         <table width="98%" border="0" align="center" cellpadding="4">
+                          <tr>
+                            <td align="right" width="40%"><font color="#0000CC"><strong>เลขประจำตัวประชาชน 13 หลัก :</strong></font></td>
+                            <td>
+                              <input type="text" id="chpIdno" size="18" maxlength="13" readonly style="background:#f1f5f9; font-weight:bold; color:#1e3a8a; border:1px solid #cbd5e1; padding:3px 6px; border-radius:4px; letter-spacing:0.5px;">
+                              <span id="chpContactSyncBadge" style="font-size:11.5px; color:#0f766e; margin-left:4px;"></span>
+                            </td>
+                          </tr>
                           <tr>
                             <td align="right" width="40%"><font color="#0000CC"><strong>เบอร์โทรศัพท์ที่ลงทะเบียน :</strong></font></td>
                             <td>
@@ -1804,7 +1811,7 @@
     </div>
   </div>
 
-  <script src="app.js?v=20261130e"></script>
-  <script src="data70.js?v=20261130e"></script>
+  <script src="app.js?v=20261130f"></script>
+  <script src="data70.js?v=20261130f"></script>
 </BODY>
 </HTML>

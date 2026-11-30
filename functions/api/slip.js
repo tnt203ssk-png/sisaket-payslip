@@ -1386,6 +1386,311 @@ function resolveContactPhone(d70Phone, tbmainPhone, personPhone) {
   return { valid: false, digits: '', formatted: '', source: '' };
 }
 
+function formatData70Position(rawPos, rawLevel) {
+  const pos = normalizeSpaces(rawPos || '');
+  const lvl = normalizeSpaces(rawLevel || '');
+  if (!pos) return '';
+  if (
+    lvl &&
+    !['ยังไม่ได้เลื่อนระดับ', 'ยังไม่ได้ปรับระดับ', 'ไม่มี', '-'].includes(lvl) &&
+    !pos.replace(/ฏิ/g, 'ฎิ').includes(lvl.replace(/ฏิ/g, 'ฎิ'))
+  ) {
+    return `${pos} ${lvl}`;
+  }
+  return pos;
+}
+
+function sanitizeEmailCandidate(raw) {
+  if (raw === null || raw === undefined) return '';
+  const text = String(raw).trim();
+  if (!text) return '';
+  const lower = text.toLowerCase();
+  if (['0', '-', '--', 'ไม่มี', 'ไม่ระบุ', 'null', 'undefined'].includes(lower)) return '';
+  if (!text.includes('@')) return '';
+  return text;
+}
+
+function collectValidPhones(...rawValues) {
+  const seen = new Set();
+  const list = [];
+  for (const raw of rawValues) {
+    if (raw === null || raw === undefined) continue;
+    const text = String(raw).trim();
+    if (!text) continue;
+    const parts = text.split(/[/,;|]+/);
+    for (const part of parts) {
+      const digits = sanitizePhoneCandidate(part);
+      if (digits && !seen.has(digits)) {
+        seen.add(digits);
+        list.push(digits);
+      }
+    }
+    const whole = sanitizePhoneCandidate(text);
+    if (whole && !seen.has(whole)) {
+      seen.add(whole);
+      list.push(whole);
+    }
+  }
+  return list;
+}
+
+function collectValidEmails(...rawValues) {
+  const seen = new Set();
+  const list = [];
+  for (const raw of rawValues) {
+    const clean = sanitizeEmailCandidate(raw);
+    if (!clean) continue;
+    const key = clean.toLowerCase();
+    if (!seen.has(key)) {
+      seen.add(key);
+      list.push(clean);
+    }
+  }
+  return list;
+}
+
+// สร้างหรืออัปเดตแถวสมาชิกในตาราง tbmain อัตโนมัติจากข้อมูล personnel_data70 (ป้องกัน Error ไม่พบใน tbmain ซ้ำ)
+async function ensureTbmainRowFromData70(db, d70Row, opts = {}) {
+  const cid = cleanCid13(d70Row?.cid || opts.cid || '');
+  if (cid.length !== 13) return { synced: false, inserted: false, idno: cid };
+
+  const qExist = await db.query(`
+    SELECT noman, idno
+    FROM tbmain
+    WHERE REPLACE(TRIM(idno), '-', '') = ${sqlEsc(cid)}
+    LIMIT 1;
+  `);
+
+  const cleanPhone = sanitizePhoneCandidate(opts.mbphone || d70Row?.phone || '');
+  const cleanEmail = sanitizeEmailCandidate(opts.email || d70Row?.email || '');
+  const passcVal = String(opts.password || '#123456#').trim().slice(0, 30) || '#123456#';
+
+  if (qExist.rows.length > 0) {
+    const updates = [];
+    if (opts.password) {
+      updates.push(`passc = ${sqlEsc(passcVal)}`);
+      updates.push(`dayup = NOW()`);
+      updates.push(`chn = ${opts.markChanged ? 1 : 0}`);
+    }
+    if (cleanPhone) updates.push(`mbphone = ${sqlEsc(cleanPhone)}`);
+    if (cleanEmail) updates.push(`email = ${sqlEsc(cleanEmail)}`);
+    if (updates.length > 0) {
+      await db.query(`
+        UPDATE tbmain
+        SET ${updates.join(', ')}
+        WHERE REPLACE(TRIM(idno), '-', '') = ${sqlEsc(cid)};
+      `);
+    }
+    return { synced: true, inserted: false, idno: cid };
+  }
+
+  const nname = normalizeSpaces(d70Row?.fullname || opts.fullname || '') || cid;
+  const nobank = String(d70Row?.bank_account || '').replace(/[^0-9]/g, '').slice(0, 15);
+  const nposit = formatData70Position(d70Row?.current_position || opts.position || '', d70Row?.current_level || '');
+  const chnVal = opts.markChanged ? 1 : 0;
+
+  await db.query(`
+    INSERT INTO tbmain (nname, nobank, idno, nposit, noffice, passc, cbank, mbphone, email, dayup, chn)
+    VALUES (
+      ${sqlEsc(nname.slice(0, 250))},
+      ${sqlEsc(nobank)},
+      ${sqlEsc(cid)},
+      ${sqlEsc(nposit.slice(0, 250))},
+      21,
+      ${sqlEsc(passcVal)},
+      '0311',
+      ${sqlEsc(cleanPhone.slice(0, 20))},
+      ${sqlEsc(cleanEmail.slice(0, 150))},
+      NOW(),
+      ${chnVal}
+    );
+  `);
+
+  return { synced: true, inserted: true, idno: cid };
+}
+
+// ค้นหาสมาชิกจาก tbmain ก่อน และ Fallback ไปยัง personnel_data70 + Auto-Sync เข้า tbmain อัตโนมัติ
+async function findOrSyncMemberForAuth(db, rawIdno, opts = {}) {
+  const autoSyncToTbmain = opts.autoSyncToTbmain !== false;
+  const cid = cleanCid13(rawIdno);
+  if (cid.length !== 13) return null;
+
+  await ensureData70Table(db);
+
+  // 1. ค้นหาใน tbmain พร้อมเชื่อม personnel_data70 และ person เพื่อดึงเบอร์โทร/อีเมลครบทุกตาราง
+  const qTb = await db.query(`
+    SELECT m.noman, m.nname, m.nobank, m.idno, m.nposit,
+           m.mbphone AS tbmain_phone, m.email AS tbmain_email,
+           p.mbphone AS person_phone, p.email AS person_email,
+           d70.cid AS d70_cid, d70.fullname AS d70_fullname, d70.phone AS d70_phone,
+           d70.email AS d70_email, d70.hname AS d70_hname,
+           d70.current_position AS d70_position, d70.current_level AS d70_level,
+           d70.bank_account AS d70_bank_account
+    FROM tbmain m
+    LEFT JOIN person p ON REPLACE(TRIM(m.idno), '-', '') COLLATE utf8_general_ci = REPLACE(TRIM(p.idno), '-', '') COLLATE utf8_general_ci
+    LEFT JOIN personnel_data70 d70 ON REPLACE(TRIM(m.idno), '-', '') COLLATE utf8_general_ci = REPLACE(TRIM(d70.cid), '-', '') COLLATE utf8_general_ci
+    WHERE REPLACE(TRIM(m.idno), '-', '') = ${sqlEsc(cid)}
+    LIMIT 1;
+  `);
+
+  if (qTb.rows.length > 0) {
+    const row = qTb.rows[0];
+    const phones = collectValidPhones(row.d70_phone, row.tbmain_phone, row.person_phone);
+    const emails = collectValidEmails(row.d70_email, row.tbmain_email, row.person_email);
+    const d70Pos = formatData70Position(row.d70_position, row.d70_level);
+    return {
+      idno: cid,
+      noman: row.noman,
+      nname: normalizeSpaces(row.d70_fullname || row.nname || '') || cid,
+      nposit: d70Pos || normalizeSpaces(row.nposit || ''),
+      hname: normalizeSpaces(row.d70_hname || ''),
+      nobank: String(row.d70_bank_account || row.nobank || '').trim(),
+      phones,
+      emails,
+      primaryPhone: phones[0] || '',
+      primaryEmail: emails[0] || '',
+      source: 'tbmain',
+      autoSyncedToTbmain: false,
+      inTbmain: true,
+      inData70: Boolean(row.d70_cid)
+    };
+  }
+
+  // 2. Fallback: ไม่พบใน tbmain -> ค้นหาใน personnel_data70
+  const qD70 = await db.query(`
+    SELECT d70.cid, d70.fullname, d70.phone AS d70_phone, d70.email AS d70_email,
+           d70.hname, d70.current_position, d70.current_level, d70.bank_account,
+           p.mbphone AS person_phone, p.email AS person_email
+    FROM personnel_data70 d70
+    LEFT JOIN person p ON REPLACE(TRIM(d70.cid), '-', '') COLLATE utf8_general_ci = REPLACE(TRIM(p.idno), '-', '') COLLATE utf8_general_ci
+    WHERE REPLACE(TRIM(d70.cid), '-', '') = ${sqlEsc(cid)}
+    LIMIT 1;
+  `);
+
+  if (qD70.rows.length === 0) {
+    return null;
+  }
+
+  const d70 = qD70.rows[0];
+  const phones = collectValidPhones(d70.d70_phone, d70.person_phone);
+  const emails = collectValidEmails(d70.d70_email, d70.person_email);
+  let syncedInserted = false;
+
+  if (autoSyncToTbmain) {
+    const syncRes = await ensureTbmainRowFromData70(db, d70, {
+      cid,
+      password: '#123456#',
+      mbphone: phones[0] || '',
+      email: emails[0] || '',
+      markChanged: false
+    });
+    syncedInserted = Boolean(syncRes.inserted);
+  }
+
+  return {
+    idno: cid,
+    noman: null,
+    nname: normalizeSpaces(d70.fullname || '') || cid,
+    nposit: formatData70Position(d70.current_position, d70.current_level),
+    hname: normalizeSpaces(d70.hname || ''),
+    nobank: String(d70.bank_account || '').trim(),
+    phones,
+    emails,
+    primaryPhone: phones[0] || '',
+    primaryEmail: emails[0] || '',
+    source: 'personnel_data70',
+    autoSyncedToTbmain: syncedInserted,
+    inTbmain: autoSyncToTbmain,
+    inData70: true
+  };
+}
+
+// บันทึกรหัสผ่านใหม่ลง tbmain (UPDATE และหาก affectedRows === 0 / ยังไม่มีแถวใน tbmain ให้ดึงจาก personnel_data70 มา INSERT ทันที)
+async function upsertMemberPasswordInTbmain(db, rawIdno, newPass, opts = {}) {
+  const cid = cleanCid13(rawIdno);
+  const cleanPhone = opts.mbphone ? sanitizePhoneCandidate(opts.mbphone) : '';
+  const cleanEmail = opts.email !== null && opts.email !== undefined ? sanitizeEmailCandidate(opts.email) : '';
+
+  let extraSet = '';
+  if (cleanPhone) extraSet += `, mbphone = ${sqlEsc(cleanPhone)}`;
+  if (opts.email !== null && opts.email !== undefined && cleanEmail) extraSet += `, email = ${sqlEsc(cleanEmail)}`;
+
+  const qCheck = await db.query(`
+    SELECT noman
+    FROM tbmain
+    WHERE REPLACE(TRIM(idno), '-', '') = ${sqlEsc(cid)}
+    LIMIT 1;
+  `);
+
+  let insertedNewRow = false;
+  if (qCheck.rows.length > 0) {
+    const updRes = await db.query(`
+      UPDATE tbmain
+      SET passc = ${sqlEsc(newPass)}, dayup = NOW(), chn = 1${extraSet}
+      WHERE REPLACE(TRIM(idno), '-', '') = ${sqlEsc(cid)};
+    `);
+    if (Number(updRes.affectedRows || 0) === 0) {
+      // เผื่อกรณีแถวถูกลบระหว่างดำเนินการ ให้ตรวจสอบอีกครั้งและ INSERT จาก personnel_data70
+      const qRecheck = await db.query(`SELECT noman FROM tbmain WHERE REPLACE(TRIM(idno), '-', '') = ${sqlEsc(cid)} LIMIT 1;`);
+      if (qRecheck.rows.length === 0) {
+        await ensureData70Table(db);
+        const qD70 = await db.query(`SELECT cid, fullname, phone, email, hname, current_position, current_level, bank_account FROM personnel_data70 WHERE REPLACE(TRIM(cid), '-', '') = ${sqlEsc(cid)} LIMIT 1;`);
+        const syncRes = await ensureTbmainRowFromData70(db, qD70.rows[0] || { cid }, {
+          cid,
+          password: newPass,
+          mbphone: cleanPhone,
+          email: cleanEmail,
+          markChanged: true
+        });
+        insertedNewRow = Boolean(syncRes.inserted);
+      }
+    }
+  } else {
+    // ยังไม่มีแถวใน tbmain -> ดึงข้อมูลจาก personnel_data70 แล้ว INSERT พร้อมรหัสผ่านใหม่ทันที
+    await ensureData70Table(db);
+    const qD70 = await db.query(`
+      SELECT cid, fullname, phone, email, hname, current_position, current_level, bank_account
+      FROM personnel_data70
+      WHERE REPLACE(TRIM(cid), '-', '') = ${sqlEsc(cid)}
+      LIMIT 1;
+    `);
+    const syncRes = await ensureTbmainRowFromData70(db, qD70.rows[0] || { cid }, {
+      cid,
+      password: newPass,
+      mbphone: cleanPhone,
+      email: cleanEmail,
+      markChanged: true
+    });
+    insertedNewRow = Boolean(syncRes.inserted);
+  }
+
+  // ซิงก์เบอร์โทรและอีเมลให้ตรงกันทั้งตาราง person และ personnel_data70
+  if (cleanPhone || cleanEmail) {
+    const pSet = [];
+    const d70Set = [];
+    if (cleanPhone) {
+      pSet.push(`mbphone = ${sqlEsc(cleanPhone)}`);
+      d70Set.push(`phone = ${sqlEsc(cleanPhone)}`);
+    }
+    if (cleanEmail) {
+      pSet.push(`email = ${sqlEsc(cleanEmail)}`);
+      d70Set.push(`email = ${sqlEsc(cleanEmail)}`);
+    }
+    if (pSet.length > 0) {
+      try {
+        await db.query(`UPDATE person SET ${pSet.join(', ')} WHERE REPLACE(TRIM(idno), '-', '') = ${sqlEsc(cid)};`);
+      } catch {}
+    }
+    if (d70Set.length > 0) {
+      try {
+        await db.query(`UPDATE personnel_data70 SET ${d70Set.join(', ')} WHERE REPLACE(TRIM(cid), '-', '') = ${sqlEsc(cid)};`);
+      } catch {}
+    }
+  }
+
+  return { idno: cid, insertedNewRow };
+}
+
 function enrichDuplicateRecord(row) {
   if (!row) return null;
   const phoneInfo = resolveContactPhone(row.d70_phone ?? row.phone, row.tbmain_phone ?? row.mbphone, row.person_phone);
@@ -1624,27 +1929,28 @@ export async function onRequest(context) {
 
     // 2. Member / Admin Login
     if (action === 'login') {
-      let idno = String(body.idno || body.usnm || '').trim();
+      const rawLoginId = String(body.idno || body.usnm || '').trim();
       const pass = String(body.password || body.pswd || '').trim();
-      if (!idno || !pass) {
+      if (!rawLoginId || !pass) {
         db.close();
         return new Response(JSON.stringify({ success: false, message: 'กรุณากรอกเลขประจำตัวประชาชน 13 หลัก และรหัสผ่าน' }), { headers: corsHeaders });
       }
 
       let isAdminLogin = false;
-      if (idno.toLowerCase() === 'admin' && (pass === 'admpasw' || pass === 'jo11032518jo')) {
+      let idno = rawLoginId;
+      if (rawLoginId.toLowerCase() === 'admin' && (pass === 'admpasw' || pass === 'jo11032518jo')) {
         idno = '3330100466968';
         isAdminLogin = true;
+      } else {
+        const cleanedId = cleanCid13(rawLoginId);
+        if (cleanedId.length === 13) idno = cleanedId;
       }
 
-      const whereSql = isAdminLogin
-        ? `m.idno = ${sqlEsc(idno)}`
-        : `m.idno = ${sqlEsc(idno)} AND m.passc = ${sqlEsc(pass)}`;
-
-      await ensureData70Table(db);
-      await ensureAdminUsersTable(db);
-
-      const qMember = await db.query(`
+      const buildLoginQuery = () => {
+        const whereSql = isAdminLogin
+          ? `REPLACE(TRIM(m.idno), '-', '') = ${sqlEsc(idno)}`
+          : `REPLACE(TRIM(m.idno), '-', '') = ${sqlEsc(idno)} AND m.passc = ${sqlEsc(pass)}`;
+        return `
         SELECT m.noman,
                COALESCE(NULLIF(TRIM(d70.fullname), ''), m.nname) AS nname,
                COALESCE(NULLIF(TRIM(d70.bank_account), ''), m.nobank) AS nobank,
@@ -1664,7 +1970,9 @@ export async function onRequest(context) {
                d70.phone AS d70_phone,
                m.mbphone AS tbmain_phone,
                p.mbphone AS person_phone,
-               COALESCE(NULLIF(TRIM(d70.email), ''), COALESCE(m.email, '')) AS email,
+               d70.email AS d70_email,
+               m.email AS tbmain_email,
+               p.email AS person_email,
                m.chn,
                COALESCE(o.noffice, 'องค์การบริหารส่วนจังหวัดศรีสะเกษ') AS office_name,
                COALESCE(b.namebank, 'ธนาคารกรุงไทย จำกัด(มหาชน)') AS bank_name,
@@ -1678,11 +1986,29 @@ export async function onRequest(context) {
         FROM tbmain m
         LEFT JOIN tboffice o ON m.noffice = o.coff
         LEFT JOIN tbbank b ON LPAD(TRIM(m.cbank), 4, '0') = LPAD(TRIM(b.cbank), 4, '0')
-        LEFT JOIN person p ON TRIM(m.idno) COLLATE utf8_general_ci = TRIM(p.idno) COLLATE utf8_general_ci
-        LEFT JOIN personnel_data70 d70 ON TRIM(m.idno) COLLATE utf8_general_ci = TRIM(d70.cid) COLLATE utf8_general_ci
+        LEFT JOIN person p ON REPLACE(TRIM(m.idno), '-', '') COLLATE utf8_general_ci = REPLACE(TRIM(p.idno), '-', '') COLLATE utf8_general_ci
+        LEFT JOIN personnel_data70 d70 ON REPLACE(TRIM(m.idno), '-', '') COLLATE utf8_general_ci = REPLACE(TRIM(d70.cid), '-', '') COLLATE utf8_general_ci
         WHERE ${whereSql}
         LIMIT 1;
-      `);
+      `;
+      };
+
+      await ensureData70Table(db);
+      await ensureAdminUsersTable(db);
+
+      let qMember = await db.query(buildLoginQuery());
+
+      // Fallback: หากยังไม่พบใน tbmain แต่มีข้อมูลใน personnel_data70 และใช้รหัสผ่านเริ่มต้น #123456# (หรือ Admin Login)
+      // ให้ Auto-Sync สร้างแถวใน tbmain อัตโนมัติแล้วเข้าสู่ระบบได้ทันที
+      if (qMember.rows.length === 0 && idno.length === 13 && (isAdminLogin || pass === '#123456#')) {
+        const qExistMain = await db.query(`SELECT noman FROM tbmain WHERE REPLACE(TRIM(idno), '-', '') = ${sqlEsc(idno)} LIMIT 1;`);
+        if (qExistMain.rows.length === 0) {
+          const synced = await findOrSyncMemberForAuth(db, idno, { autoSyncToTbmain: true });
+          if (synced) {
+            qMember = await db.query(buildLoginQuery());
+          }
+        }
+      }
 
       if (qMember.rows.length === 0) {
         db.close();
@@ -1691,10 +2017,15 @@ export async function onRequest(context) {
 
       const member = qMember.rows[0];
       const resolvedMemberPhone = resolveContactPhone(member.d70_phone, member.tbmain_phone, member.person_phone);
+      const resolvedEmails = collectValidEmails(member.d70_email, member.tbmain_email, member.person_email);
       member.mbphone = resolvedMemberPhone.digits;
+      member.email = resolvedEmails[0] || '';
       delete member.d70_phone;
       delete member.tbmain_phone;
       delete member.person_phone;
+      delete member.d70_email;
+      delete member.tbmain_email;
+      delete member.person_email;
       const adminStatus = await getAdminStatus(db, member.idno);
       member.cid = cleanCid13(member.idno);
       member.idno = member.cid || String(member.idno || '').trim();
@@ -1711,7 +2042,7 @@ export async function onRequest(context) {
                d.daypay, d.notes, d.sumget, d.sumpay, d.sumnet
         FROM tbdetail d
         LEFT JOIN tbmonth mt ON d.mm = mt.mm
-        WHERE d.idno = ${sqlEsc(idno)}
+        WHERE REPLACE(TRIM(d.idno), '-', '') = ${sqlEsc(member.cid || idno)}
         ORDER BY CAST(d.yy AS UNSIGNED) DESC, CAST(d.mm AS UNSIGNED) DESC;
       `);
 
@@ -1808,16 +2139,45 @@ export async function onRequest(context) {
       return (namePart.length > 2 ? namePart.slice(0, 2) + '***' : namePart.slice(0, 1) + '***') + '@' + domPart;
     };
 
+    // 3.9 Get Member Contact (ดึงเบอร์โทรศัพท์/อีเมลล่าสุดจากทั้ง tbmain และ personnel_data70 พร้อม Auto-Sync)
+    if (action === 'get_member_contact') {
+      const idno = cleanCid13(body.idno || body.cid || body.requester_cid || '');
+      if (idno.length !== 13) {
+        db.close();
+        return new Response(JSON.stringify({ success: false, message: 'กรุณาระบุเลขประจำตัวประชาชน 13 หลักให้ถูกต้อง' }), { headers: corsHeaders });
+      }
+      const member = await findOrSyncMemberForAuth(db, idno, { autoSyncToTbmain: true });
+      db.close();
+      if (!member) {
+        return new Response(JSON.stringify({ success: false, message: 'ไม่พบเลขประจำตัวประชาชนนี้ในระบบทะเบียนสมาชิก (tbmain / personnel_data70)' }), { headers: corsHeaders });
+      }
+      return new Response(JSON.stringify({
+        success: true,
+        idno: member.idno,
+        nname: member.nname,
+        nposit: member.nposit,
+        hname: member.hname,
+        mbphone: member.primaryPhone,
+        email: member.primaryEmail,
+        masked_phone: maskPhoneStr(member.primaryPhone),
+        masked_email: maskEmailStr(member.primaryEmail),
+        has_phone: member.phones.length > 0,
+        has_email: member.emails.length > 0,
+        source: member.source,
+        auto_synced_tbmain: Boolean(member.autoSyncedToTbmain)
+      }), { headers: corsHeaders });
+    }
+
     // 4. Change Password & Update Phone/Email (logged-in user - requires OTP verification via registered phone or email)
     if (action === 'change_password') {
-      const idno = String(body.idno || '').trim();
+      const idno = cleanCid13(body.idno || body.cid || '');
       const newPass = String(body.new_password || '').trim();
       const otpCode = String(body.otp_code || '').trim();
       const refCode = String(body.ref_code || '').trim();
       const mbphone = body.mbphone !== undefined ? normPhone(body.mbphone) : null;
       const email = body.email !== undefined ? String(body.email).trim() : null;
 
-      if (!idno || !newPass || newPass.length < 4) {
+      if (!idno || idno.length !== 13 || !newPass || newPass.length < 4) {
         db.close();
         return new Response(JSON.stringify({ success: false, message: 'กรุณากำหนดรหัสผ่านใหม่อย่างน้อย 4 ตัวอักษร' }), { headers: corsHeaders });
       }
@@ -1830,7 +2190,7 @@ export async function onRequest(context) {
       const qOtp = await db.query(`
         SELECT id, expires_at < NOW() AS is_expired
         FROM tb_otp
-        WHERE idno = ${sqlEsc(idno)} AND otp_code = ${sqlEsc(otpCode)} AND ref_code = ${sqlEsc(refCode)} AND is_used = 0
+        WHERE REPLACE(TRIM(idno), '-', '') = ${sqlEsc(idno)} AND otp_code = ${sqlEsc(otpCode)} AND ref_code = ${sqlEsc(refCode)} AND is_used = 0
         ORDER BY id DESC LIMIT 1;
       `);
 
@@ -1845,30 +2205,19 @@ export async function onRequest(context) {
       }
 
       const otpId = qOtp.rows[0].id;
-      let extraSet = '';
-      if (mbphone !== null && mbphone !== '') extraSet += `, mbphone = ${sqlEsc(mbphone)}`;
-      if (email !== null) extraSet += `, email = ${sqlEsc(email)}`;
-
-      await db.query(`UPDATE tbmain SET passc = ${sqlEsc(newPass)}, dayup = NOW(), chn = 1${extraSet} WHERE idno = ${sqlEsc(idno)};`);
-      if ((mbphone !== null && mbphone !== '') || email !== null) {
-        let pSet = [];
-        if (mbphone !== null && mbphone !== '') pSet.push(`mbphone = ${sqlEsc(mbphone)}`);
-        if (email !== null) pSet.push(`email = ${sqlEsc(email)}`);
-        if (pSet.length > 0) {
-          await db.query(`UPDATE person SET ${pSet.join(', ')} WHERE idno = ${sqlEsc(idno)};`);
-        }
-      }
+      const syncResult = await upsertMemberPasswordInTbmain(db, idno, newPass, { mbphone, email });
       await db.query(`UPDATE tb_otp SET is_used = 1 WHERE id = ${Number(otpId)};`);
       db.close();
       return new Response(JSON.stringify({
         success: true,
+        auto_inserted_tbmain: Boolean(syncResult.insertedNewRow),
         message: 'ยืนยันรหัส OTP และบันทึกเปลี่ยนรหัสผ่านใหม่เรียบร้อยแล้ว!'
       }), { headers: corsHeaders });
     }
 
-    // 5. Request OTP via Registered Phone Number OR Registered Email
+    // 5. Request OTP via Registered Phone Number OR Registered Email (ค้นหาทั้ง tbmain และ personnel_data70 พร้อม Auto-Sync)
     if (action === 'request_otp') {
-      const idno = String(body.idno || '').trim();
+      const idno = cleanCid13(body.idno || body.cid || '');
       const rawContact = String(body.contact || body.phone || body.email || '').trim();
       const reqChannel = String(body.channel || (rawContact.includes('@') ? 'email' : 'phone')).trim().toLowerCase();
       const inputPhone = normPhone(body.phone || (reqChannel === 'phone' ? rawContact : ''));
@@ -1880,25 +2229,18 @@ export async function onRequest(context) {
         return new Response(JSON.stringify({ success: false, message: 'กรุณากรอกเลขประจำตัวประชาชน 13 หลักให้ถูกต้อง' }), { headers: corsHeaders });
       }
 
-      const qMem = await db.query(`
-        SELECT m.noman, m.nname, m.nobank, m.idno, m.nposit,
-               COALESCE(NULLIF(m.mbphone, '0'), p.mbphone, '') AS mbphone,
-               COALESCE(NULLIF(m.email, ''), p.email, '') AS email
-        FROM tbmain m
-        LEFT JOIN person p ON m.idno COLLATE utf8_general_ci = p.idno COLLATE utf8_general_ci
-        WHERE m.idno = ${sqlEsc(idno)}
-        LIMIT 1;
-      `);
-      if (qMem.rows.length === 0) {
+      const member = await findOrSyncMemberForAuth(db, idno, { autoSyncToTbmain: true });
+      if (!member) {
         db.close();
-        return new Response(JSON.stringify({ success: false, message: 'ไม่พบเลขประจำตัวประชาชนนี้ในระบบทะเบียนสมาชิก tbmain' }), { headers: corsHeaders });
+        return new Response(JSON.stringify({ success: false, message: 'ไม่พบเลขประจำตัวประชาชนนี้ในระบบทะเบียนสมาชิก (tbmain / personnel_data70)' }), { headers: corsHeaders });
       }
 
-      const member = qMem.rows[0];
-      const regPhone = normPhone(member.mbphone);
-      const regEmail = String(member.email || '').trim();
-      const hasPhone = regPhone.length >= 9;
-      const hasEmail = regEmail.includes('@');
+      const regPhones = member.phones || [];
+      const regEmails = member.emails || [];
+      const regPhone = member.primaryPhone || '';
+      const regEmail = member.primaryEmail || '';
+      const hasPhone = regPhones.length > 0;
+      const hasEmail = regEmails.length > 0;
       const maskedRegPhone = maskPhoneStr(regPhone);
       const maskedRegEmail = maskEmailStr(regEmail);
 
@@ -1915,14 +2257,15 @@ export async function onRequest(context) {
               message: `กรุณากรอกอีเมลที่ลงทะเบียนไว้ (${maskedRegEmail}) เพื่อยืนยันตัวตนและรับรหัส OTP`
             }), { headers: corsHeaders });
           }
-          if (inputEmail !== regEmail.toLowerCase()) {
+          const matchedEmail = regEmails.find((em) => em.toLowerCase() === inputEmail);
+          if (!matchedEmail) {
             db.close();
             return new Response(JSON.stringify({
               success: false,
               message: `อีเมลที่กรอกไม่ตรงกับอีเมลที่ลงทะเบียนไว้ในระบบ (${maskedRegEmail})`
             }), { headers: corsHeaders });
           }
-          targetEmail = regEmail;
+          targetEmail = matchedEmail;
         } else {
           if (!isLoggedIn) {
             db.close();
@@ -1951,14 +2294,15 @@ export async function onRequest(context) {
               message: `กรุณากรอกหมายเลขโทรศัพท์ที่ลงทะเบียนไว้ (${maskedRegPhone}) เพื่อยืนยันตัวตนและรับรหัส OTP`
             }), { headers: corsHeaders });
           }
-          if (inputPhone !== regPhone) {
+          const matchedPhone = regPhones.find((ph) => ph === inputPhone);
+          if (!matchedPhone) {
             db.close();
             return new Response(JSON.stringify({
               success: false,
               message: `หมายเลขโทรศัพท์ที่กรอกไม่ตรงกับหมายเลขที่ลงทะเบียนไว้ในระบบ (${maskedRegPhone})`
             }), { headers: corsHeaders });
           }
-          targetPhone = regPhone;
+          targetPhone = matchedPhone;
         } else {
           if (!isLoggedIn) {
             db.close();
@@ -2118,6 +2462,9 @@ export async function onRequest(context) {
         email: targetEmail,
         member_name: member.nname,
         member_position: member.nposit,
+        member_hname: member.hname || '',
+        source: member.source || 'tbmain',
+        auto_synced_tbmain: Boolean(member.autoSyncedToTbmain),
         expires_in_seconds: 300,
         sms_sent: smsSent,
         sms_status: smsStatusDetail,
@@ -2126,14 +2473,22 @@ export async function onRequest(context) {
       }), { headers: corsHeaders });
     }
 
-    // 6. Verify OTP & Reset Password
+    // 6. Verify OTP & Reset Password (อัปเดต tbmain และหากยังไม่มีแถวใน tbmain ให้ INSERT จาก personnel_data70 ทันที)
     if (action === 'reset_password_otp') {
-      const idno = String(body.idno || '').trim();
+      const idno = cleanCid13(body.idno || body.cid || '');
       const otpCode = String(body.otp_code || '').trim();
       const refCode = String(body.ref_code || '').trim();
       const newPass = String(body.new_password || '').trim();
       const mbphone = normPhone(body.mbphone);
       const email = String(body.email || '').trim();
+
+      if (!idno || idno.length !== 13) {
+        db.close();
+        return new Response(JSON.stringify({
+          success: false,
+          message: 'กรุณากรอกเลขประจำตัวประชาชน 13 หลักให้ถูกต้อง'
+        }), { headers: corsHeaders });
+      }
 
       if (!newPass || newPass.length < 4) {
         db.close();
@@ -2146,7 +2501,7 @@ export async function onRequest(context) {
       const qOtp = await db.query(`
         SELECT id, expires_at < NOW() AS is_expired
         FROM tb_otp
-        WHERE idno = ${sqlEsc(idno)} AND otp_code = ${sqlEsc(otpCode)} AND ref_code = ${sqlEsc(refCode)} AND is_used = 0
+        WHERE REPLACE(TRIM(idno), '-', '') = ${sqlEsc(idno)} AND otp_code = ${sqlEsc(otpCode)} AND ref_code = ${sqlEsc(refCode)} AND is_used = 0
         ORDER BY id DESC LIMIT 1;
       `);
 
@@ -2161,22 +2516,13 @@ export async function onRequest(context) {
       }
 
       const otpId = qOtp.rows[0].id;
-      let extraMain = '';
-      if (mbphone) extraMain += `, mbphone = ${sqlEsc(mbphone)}`;
-      if (email) extraMain += `, email = ${sqlEsc(email)}`;
-
-      await db.query(`UPDATE tbmain SET passc = ${sqlEsc(newPass)}, dayup = NOW(), chn = 1${extraMain} WHERE idno = ${sqlEsc(idno)};`);
-      if (mbphone || email) {
-        let pUpdates = [];
-        if (mbphone) pUpdates.push(`mbphone = ${sqlEsc(mbphone)}`);
-        if (email) pUpdates.push(`email = ${sqlEsc(email)}`);
-        await db.query(`UPDATE person SET ${pUpdates.join(', ')} WHERE idno = ${sqlEsc(idno)};`);
-      }
+      const syncResult = await upsertMemberPasswordInTbmain(db, idno, newPass, { mbphone, email });
       await db.query(`UPDATE tb_otp SET is_used = 1 WHERE id = ${Number(otpId)};`);
 
       db.close();
       return new Response(JSON.stringify({
         success: true,
+        auto_inserted_tbmain: Boolean(syncResult.insertedNewRow),
         message: 'ยืนยันรหัส OTP และเปลี่ยนรหัสผ่านใหม่สำเร็จเรียบร้อยแล้ว!',
         new_password: newPass
       }), { headers: corsHeaders });

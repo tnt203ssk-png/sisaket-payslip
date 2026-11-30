@@ -290,8 +290,10 @@ function populateMemberHeader() {
   document.getElementById('chpFullName').textContent = currentMember.nname || '-';
   document.getElementById('chpPosition').textContent = currentMember.nposit || '-';
   document.getElementById('chpOffice').textContent = officeName;
+  const chpIdnoEl = document.getElementById('chpIdno');
   const chpPhoneEl = document.getElementById('chpPhone');
   const chpEmailEl = document.getElementById('chpEmail');
+  if (chpIdnoEl) chpIdnoEl.value = getCurrentUserCid() || String(currentMember.idno || '').trim();
   if (chpPhoneEl) chpPhoneEl.value = (currentMember.mbphone && currentMember.mbphone !== '0') ? currentMember.mbphone : '';
   if (chpEmailEl) chpEmailEl.value = currentMember.email || '';
 
@@ -561,10 +563,77 @@ function hideSmsNotification() {
 // ============================================================================
 let chpCurrentRef = '';
 
+async function openChangePasswordView() {
+  if (!currentMember) {
+    showView('view-login');
+    return;
+  }
+  const activeCid = getCurrentUserCid() || String(currentMember.idno || '').replace(/[^0-9]/g, '').trim();
+  const chpIdnoEl = document.getElementById('chpIdno');
+  const chpPhoneEl = document.getElementById('chpPhone');
+  const chpEmailEl = document.getElementById('chpEmail');
+  const badgeEl = document.getElementById('chpContactSyncBadge');
+
+  if (chpIdnoEl) chpIdnoEl.value = activeCid;
+  if (chpPhoneEl) chpPhoneEl.value = (currentMember.mbphone && currentMember.mbphone !== '0') ? String(currentMember.mbphone).replace(/[^0-9]/g, '') : '';
+  if (chpEmailEl) chpEmailEl.value = currentMember.email || '';
+  if (document.getElementById('chpOtpCode')) document.getElementById('chpOtpCode').value = '';
+  if (document.getElementById('newPwd1')) document.getElementById('newPwd1').value = '';
+  if (document.getElementById('newPwd2')) document.getElementById('newPwd2').value = '';
+  if (document.getElementById('chpOtpInfoRow')) document.getElementById('chpOtpInfoRow').style.display = 'none';
+  if (badgeEl) badgeEl.textContent = '⏳ กำลังดึงเบอร์โทร/อีเมลล่าสุด...';
+
+  showView('view-chpass');
+
+  // ดึงเบอร์โทรศัพท์และอีเมลล่าสุดจากทั้ง tbmain และ personnel_data70 (พร้อม Auto-Sync เข้า tbmain)
+  if (activeCid.length === 13) {
+    try {
+      const data = await apiPost({ action: 'get_member_contact', idno: activeCid });
+      if (data && data.success) {
+        if (data.nname && document.getElementById('chpFullName')) {
+          document.getElementById('chpFullName').textContent = data.nname;
+        }
+        if (data.nposit && document.getElementById('chpPosition')) {
+          document.getElementById('chpPosition').textContent = data.nposit;
+        }
+        if (data.mbphone) {
+          currentMember.mbphone = data.mbphone;
+          if (chpPhoneEl) chpPhoneEl.value = data.mbphone;
+        }
+        if (data.email) {
+          currentMember.email = data.email;
+          if (chpEmailEl) chpEmailEl.value = data.email;
+        }
+        if (badgeEl) {
+          badgeEl.textContent = (data.mbphone || data.email)
+            ? '✅ ซิงก์ข้อมูลติดต่อล่าสุดแล้ว'
+            : 'ℹ️ กรอกเบอร์โทรหรืออีเมลเพื่อรับ OTP';
+        }
+      } else if (badgeEl) {
+        badgeEl.textContent = '';
+      }
+    } catch {
+      if (badgeEl) badgeEl.textContent = '';
+    }
+  } else if (badgeEl) {
+    badgeEl.textContent = '';
+  }
+}
+
 async function requestChpOtp(channel = 'phone') {
   if (!currentMember) return;
+  const activeCid = (
+    (document.getElementById('chpIdno') ? document.getElementById('chpIdno').value : '') ||
+    getCurrentUserCid() ||
+    currentMember.idno || ''
+  ).replace(/[^0-9]/g, '').trim();
   const chpPhone = document.getElementById('chpPhone') ? document.getElementById('chpPhone').value.trim() : '';
   const chpEmail = document.getElementById('chpEmail') ? document.getElementById('chpEmail').value.trim() : '';
+
+  if (activeCid.length !== 13) {
+    alert('ไม่พบเลขประจำตัวประชาชน 13 หลักของผู้ใช้งาน กรุณาเข้าสู่ระบบใหม่อีกครั้ง');
+    return;
+  }
 
   if (channel === 'email') {
     if (!chpEmail || !chpEmail.includes('@')) {
@@ -586,21 +655,16 @@ async function requestChpOtp(channel = 'phone') {
   }
 
   try {
-    const res = await fetch(API_ENDPOINT, {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({
-        action: 'request_otp',
-        idno: currentMember.idno,
-        channel: channel,
-        phone: chpPhone,
-        email: chpEmail,
-        contact: channel === 'email' ? chpEmail : chpPhone,
-        logged_in: true,
-        is_admin: isCurrentUserAdmin()
-      })
+    const data = await apiPost({
+      action: 'request_otp',
+      idno: activeCid,
+      channel: channel,
+      phone: chpPhone,
+      email: chpEmail,
+      contact: channel === 'email' ? chpEmail : chpPhone,
+      logged_in: true,
+      is_admin: isCurrentUserAdmin()
     });
-    const data = await res.json();
     if (!data.success) {
       alert(data.message || 'ไม่สามารถขอรหัส OTP ได้');
       return;
@@ -656,12 +720,21 @@ async function handleChangePassword(e) {
   e.preventDefault();
   if (!currentMember) return;
 
+  const activeCid = (
+    (document.getElementById('chpIdno') ? document.getElementById('chpIdno').value : '') ||
+    getCurrentUserCid() ||
+    currentMember.idno || ''
+  ).replace(/[^0-9]/g, '').trim();
   const p1 = document.getElementById('newPwd1').value.trim();
   const p2 = document.getElementById('newPwd2').value.trim();
   const chpPhone = document.getElementById('chpPhone') ? document.getElementById('chpPhone').value.trim() : '';
   const chpEmail = document.getElementById('chpEmail') ? document.getElementById('chpEmail').value.trim() : '';
   const chpOtpCode = document.getElementById('chpOtpCode') ? document.getElementById('chpOtpCode').value.trim() : '';
 
+  if (activeCid.length !== 13) {
+    alert('ไม่พบเลขประจำตัวประชาชน 13 หลักของผู้ใช้งาน กรุณาเข้าสู่ระบบใหม่อีกครั้ง');
+    return;
+  }
   if (!chpOtpCode || chpOtpCode.length !== 6) {
     alert('กรุณากดปุ่ม "📲 ขอรหัส OTP" และกรอกรหัสยืนยัน OTP 6 หลักก่อนเปลี่ยนรหัสผ่าน');
     return;
@@ -676,20 +749,15 @@ async function handleChangePassword(e) {
   }
 
   try {
-    const res = await fetch(API_ENDPOINT, {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({
-        action: 'change_password',
-        idno: currentMember.idno,
-        new_password: p1,
-        otp_code: chpOtpCode,
-        ref_code: chpCurrentRef,
-        mbphone: chpPhone,
-        email: chpEmail
-      })
+    const data = await apiPost({
+      action: 'change_password',
+      idno: activeCid,
+      new_password: p1,
+      otp_code: chpOtpCode,
+      ref_code: chpCurrentRef,
+      mbphone: chpPhone,
+      email: chpEmail
     });
-    const data = await res.json();
     if (data.success) {
       if (chpTimerInterval) clearInterval(chpTimerInterval);
       hideSmsNotification();
@@ -817,9 +885,20 @@ function openOtpModal(defaultChannel = 'phone') {
   setOtpChannel(defaultChannel);
   const admCfgWrap = document.getElementById('otpAdminEmailConfigWrap');
   if (admCfgWrap) admCfgWrap.style.display = isCurrentUserAdmin() ? 'block' : 'none';
-  const typedId = document.getElementById('usnm').value.trim();
-  if (typedId.length === 13) {
-    document.getElementById('otpIdno').value = typedId;
+  const typedId = (document.getElementById('usnm') ? document.getElementById('usnm').value : '').replace(/[^0-9]/g, '').trim();
+  const loggedInCid = currentMember ? getCurrentUserCid() : '';
+  const targetCid = typedId.length === 13 ? typedId : (loggedInCid.length === 13 ? loggedInCid : '');
+  const idnoEl = document.getElementById('otpIdno');
+  const contactEl = document.getElementById('otpContactInput');
+  if (idnoEl && targetCid) {
+    idnoEl.value = targetCid;
+  }
+  if (contactEl && currentMember && targetCid === loggedInCid) {
+    if (defaultChannel === 'email' && currentMember.email) {
+      contactEl.value = currentMember.email;
+    } else if (defaultChannel !== 'email' && currentMember.mbphone && currentMember.mbphone !== '0') {
+      contactEl.value = String(currentMember.mbphone).replace(/[^0-9]/g, '');
+    }
   }
   document.getElementById('otpModal').style.display = 'flex';
 }
@@ -843,11 +922,14 @@ function resetOtpModal() {
 }
 
 async function requestOtpCode() {
-  const idno = document.getElementById('otpIdno').value.trim();
+  const idno = (document.getElementById('otpIdno') ? document.getElementById('otpIdno').value : '').replace(/[^0-9]/g, '').trim();
   const rawContact = document.getElementById('otpContactInput') ? document.getElementById('otpContactInput').value.trim() : '';
   if (idno.length !== 13) {
     alert('กรุณากรอกเลขประจำตัวประชาชน 13 หลักให้ครบถ้วน');
     return;
+  }
+  if (document.getElementById('otpIdno')) {
+    document.getElementById('otpIdno').value = idno;
   }
 
   // ถ้าระบุ @ ในช่องกรอก ให้สลับเป็นโหมดยืนยันด้วยอีเมลอัตโนมัติ
