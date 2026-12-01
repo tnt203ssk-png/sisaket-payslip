@@ -1933,16 +1933,21 @@ async function loadAdminData70List() {
       const cleanRowCid = String(r.cid || '').replace(/[^0-9]/g, '').trim();
       const incomeNum = Number(r.total_income || 0).toLocaleString('th-TH', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
       const salNum = Number(r.salary || 0).toLocaleString('th-TH', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+      const statusBadgeHtml = renderEmploymentStatusBadge(r.employment_status, r.employment_status_date, r.employment_status_note);
+      const isSeparatedRow = isSeparatedEmploymentStatus(r.employment_status);
+      const rowBgStyle = isSeparatedRow ? 'background:#fef2f2;' : '';
       const deleteBtnHtml = isSuperAdmin
         ? `<button type="button" onclick="deleteAdminData70Row('${cleanRowCid}', '${(r.fullname || '').replace(/['"\\]/g, '')}')" title="ลบข้อมูลบุคลากร (เฉพาะ Super Admin)" style="background:#fee2e2; color:#b91c1c; border:1px solid #fca5a5; padding:4px 7px; border-radius:4px; font-size:12px; cursor:pointer; font-weight:bold; margin-left:3px;">🗑️</button>`
         : '';
       return `
-        <tr style="border-bottom:1px solid #e2e8f0;">
+        <tr style="border-bottom:1px solid #e2e8f0; ${rowBgStyle}">
           <td align="center">${r.seq_no || (idx + 1)}</td>
           <td align="center">${r.sml_seq || '-'} (${r.sml_size || '-'})</td>
           <td align="left">${r.hname || '-'}</td>
           <td align="center" style="font-family:Consolas, monospace; font-weight:bold; color:#1e3a8a;">${cleanRowCid || r.cid}</td>
-          <td align="left"><b>${r.fullname || '-'}</b></td>
+          <td align="left">
+            <b>${r.fullname || '-'}</b>${statusBadgeHtml}
+          </td>
           <td align="left">${r.current_position || '-'}${r.current_level && r.current_level !== 'ไม่มี' ? ' ' + r.current_level : ''}</td>
           <td align="center"><span style="background:#eff6ff; color:#1e40af; padding:2px 6px; border-radius:4px; font-weight:bold; font-size:11.5px;">${r.work_group || '-'}</span></td>
           <td align="center" style="font-size:12px;">${r.position_no || '-'}</td>
@@ -4302,10 +4307,11 @@ function buildStandardDraftSlotsForHospital(hosp, localStaff) {
     remark: ''
   }));
 
-  // จับคู่บุคลากรจริงใน รพ.สต. นี้ลงตำแหน่งตามกลุ่มงานอัตโนมัติ (ไม่ซ้ำกับ รพ.สต. อื่น)
+  // จับคู่บุคลากรจริงใน รพ.สต. นี้ลงตำแหน่งตามกลุ่มงานอัตโนมัติ (ไม่ซ้ำกับ รพ.สต. อื่น และไม่ดึงผู้ที่พ้นจากตำแหน่งข้อ 3-6)
   const usedCids = new Set();
   const remainingStaff = [];
   for (const p of (localStaff || [])) {
+    if (isSeparatedEmploymentStatus(p.employment_status)) continue;
     const cid = String(p.cid || '').replace(/[^0-9]/g, '').trim();
     if (cid.length !== 13) continue;
     const otherAssign = mfState.allAssignedMap.get(cid);
@@ -4797,6 +4803,9 @@ function onMfPersonSearchInput(slotIdx, rawQuery) {
   box.innerHTML = top.map((p) => {
     const owner = getAssignedCidOwnerInCurrentOrOther(p.cid, slotIdx);
     const salTxt = Number(p.salary || 0).toLocaleString('th-TH', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+    const sepTag = isSeparatedEmploymentStatus(p.employment_status)
+      ? `<div style="font-size:10.5px; color:#b91c1c; font-weight:bold;">⚠️ พ้นจากตำแหน่ง: ${escAdminHtml(p.employment_status)}${p.employment_status_date ? ' (' + escAdminHtml(p.employment_status_date) + ')' : ''}</div>`
+      : '';
     const conflictHtml = owner
       ? (owner.local
           ? `<div style="font-size:10.5px; color:#dc2626; font-weight:bold;">⛔ ถูกผูกในลำดับที่ ${owner.slot_order} แล้ว (ห้ามซ้ำ)</div>`
@@ -4810,7 +4819,7 @@ function onMfPersonSearchInput(slotIdx, rawQuery) {
         <div style="font-size:11px; color:#475569;">
           ${escAdminHtml(p.current_position || '-')} | เงินเดือน ${salTxt} บ. | ${escAdminHtml(p.hname || '-')}
         </div>
-        ${conflictHtml}
+        ${sepTag}${conflictHtml}
       </div>
     `;
   }).join('');
@@ -4844,11 +4853,533 @@ function selectMfPersonForSlot(slotIdx, cid) {
   renderManpowerEditor();
 }
 
+const MF_SEPARATION_STATUS_STYLES = {
+  'เสียชีวิต': { icon: '🕊️', bg: '#f1f5f9', color: '#334155', border: '#94a3b8' },
+  'ย้ายไปต่างจังหวัด': { icon: '🚗', bg: '#fef3c7', color: '#92400e', border: '#f59e0b' },
+  'ย้ายไปหน่วยงานอื่น': { icon: '🏛️', bg: '#f3e8ff', color: '#6b21a8', border: '#c084fc' },
+  'เกษียณอายุ': { icon: '🎖️', bg: '#fce7f3', color: '#9d174d', border: '#f472b6' }
+};
+
+function isSeparatedEmploymentStatus(status) {
+  const s = String(status || '').trim();
+  return Boolean(s && Object.prototype.hasOwnProperty.call(MF_SEPARATION_STATUS_STYLES, s));
+}
+
+function renderEmploymentStatusBadge(status, dateStr, noteStr) {
+  const s = String(status || '').trim();
+  if (!isSeparatedEmploymentStatus(s)) return '';
+  const st = MF_SEPARATION_STATUS_STYLES[s];
+  const d = String(dateStr || '').trim();
+  const n = String(noteStr || '').trim();
+  const titleText = [s, d ? `วันที่มีผล: ${d}` : '', n ? `หมายเหตุ: ${n}` : ''].filter(Boolean).join(' | ');
+  return `<div style="margin-top:3px;"><span title="${escAdminHtml(titleText)}" style="display:inline-block; background:${st.bg}; color:${st.color}; border:1px solid ${st.border}; padding:1px 6px; border-radius:999px; font-size:10.5px; font-weight:bold;">${st.icon} ${escAdminHtml(s)}${d ? ' (' + escAdminHtml(d) + ')' : ''}</span></div>`;
+}
+
+const MF_UNASSIGN_REASON_LABELS = {
+  move_same_hosp: 'ย้ายไปลงช่องอื่นๆ ใน รพ.สต.ตัวเอง',
+  move_other_hosp: 'ย้ายไปลงช่องอื่นๆ ใน รพ.สต.อื่น',
+  deceased: 'เสียชีวิต',
+  transfer_other_province: 'ย้ายไปต่างจังหวัด',
+  transfer_other_agency: 'ย้ายไปหน่วยงานอื่น',
+  retired: 'เกษียณอายุ'
+};
+
+let mfUnassignState = {
+  slotIdx: -1,
+  cid: '',
+  reasonCode: 'move_same_hosp',
+  targetHospSeq: 0,
+  targetHospSlots: [],
+  targetHospIsSaved: false,
+  loadingTarget: false
+};
+
 function unassignMfSlot(slotIdx) {
-  if (!mfState.slots[slotIdx]) return;
-  mfState.slots[slotIdx].assigned_cid = '';
-  renderManpowerSummaryCards();
-  renderManpowerEditor();
+  const slot = mfState.slots[slotIdx];
+  if (!slot || !slot.assigned_cid) return;
+  openMfUnassignModal(slotIdx);
+}
+
+function openMfUnassignModal(slotIdx) {
+  const slot = mfState.slots[slotIdx];
+  if (!slot || !slot.assigned_cid) return;
+
+  const modal = document.getElementById('mfUnassignModal');
+  if (!modal) return;
+
+  const hosp = getMfHospitalBySmlSeq(mfState.currentSmlSeq);
+  const cid = String(slot.assigned_cid || '').replace(/[^0-9]/g, '').trim();
+  const person = mfState.personnelMap.get(cid);
+  const pName = person ? person.fullname : cid;
+  const pPos = person ? `${person.current_position || ''}${person.current_level && person.current_level !== 'ไม่มี' ? ' ' + person.current_level : ''}`.trim() : '-';
+
+  mfUnassignState = {
+    slotIdx,
+    cid,
+    reasonCode: 'move_same_hosp',
+    targetHospSeq: 0,
+    targetHospSlots: [],
+    targetHospIsSaved: false,
+    loadingTarget: false
+  };
+
+  const infoEl = document.getElementById('mfUnassignPersonInfo');
+  if (infoEl) {
+    infoEl.innerHTML = `
+      <div><b>👤 ผู้ครองตำแหน่ง:</b> <span style="color:#14532d; font-weight:bold;">${escAdminHtml(pName)}</span> <span style="font-family:Consolas, monospace; color:#1e3a8a;">(${escAdminHtml(cid)})</span></div>
+      <div><b>🏥 หน่วยงานเดิม:</b> ลำดับ ${hosp.sml_seq}. ${escAdminHtml(hosp.hname)} [ขนาด ${escAdminHtml(hosp.sml_size)}]</div>
+      <div><b>📌 ตำแหน่งเดิม (ช่องที่ ${slot.slot_order}):</b> ${escAdminHtml(slot.framework_position || '-')} ${escAdminHtml(slot.framework_level || '')} | กลุ่มงาน: <b>${escAdminHtml(slot.work_group || '-')}</b> | เลขตำแหน่ง: <code>${escAdminHtml(slot.new_position_no || slot.old_position_no || '-')}</code></div>
+      <div style="font-size:11.5px; color:#475569;">ตำแหน่งจริงใน data70: ${escAdminHtml(pPos || '-')}</div>
+    `;
+  }
+
+  // ตั้งค่าเริ่มต้นช่องสร้างใหม่ให้ตรงกับข้อมูลเดิมของบุคลากรเพื่อความสะดวก
+  const defaultWg = normalizeMfWorkGroupClient(slot.work_group || (person && person.work_group) || 'กลุ่มเวชปฏิบัติครอบครัว');
+  const defaultPos = (person && person.current_position) || slot.framework_position || 'นักสาธารณสุข';
+  const defaultLvl = (person && person.current_level && person.current_level !== 'ไม่มี') ? person.current_level : (slot.framework_level || 'ปก./ชก.');
+  const setVal = (id, v) => { const el = document.getElementById(id); if (el) el.value = v; };
+  setVal('mfUnassignSameNewWg', defaultWg);
+  setVal('mfUnassignSameNewPos', defaultPos);
+  setVal('mfUnassignSameNewLevel', defaultLvl);
+  setVal('mfUnassignSameNewPosNo', '');
+  setVal('mfUnassignOtherNewWg', defaultWg);
+  setVal('mfUnassignOtherNewPos', defaultPos);
+  setVal('mfUnassignOtherNewLevel', defaultLvl);
+  setVal('mfUnassignOtherNewPosNo', '');
+
+  const mainDateEl = document.getElementById('mfChangeDateInput');
+  setVal('mfUnassignEffectiveDate', (mainDateEl && mainDateEl.value) ? mainDateEl.value : getTodayThaiDateISO());
+  setVal('mfUnassignNote', '');
+  setVal('mfUnassignOtherHospSearch', '');
+
+  const autoRemarkEl = document.getElementById('mfUnassignAutoRemark');
+  if (autoRemarkEl) autoRemarkEl.checked = true;
+  const syncDbEl = document.getElementById('mfUnassignSyncDb');
+  if (syncDbEl) syncDbEl.checked = true;
+
+  // รีเซ็ต Radio เป็นข้อ 1
+  const radios = document.querySelectorAll('input[name="mfUnassignReason"]');
+  radios.forEach((r) => { r.checked = (r.value === 'move_same_hosp'); });
+
+  populateMfUnassignSameSlots();
+  filterMfUnassignOtherHospitals('');
+  onMfUnassignReasonChange('move_same_hosp');
+
+  modal.style.display = 'flex';
+}
+
+function closeMfUnassignModal() {
+  const modal = document.getElementById('mfUnassignModal');
+  if (modal) modal.style.display = 'none';
+}
+
+function populateMfUnassignSameSlots() {
+  const sel = document.getElementById('mfUnassignSameSlotSelect');
+  if (!sel) return;
+  const vacantSlots = mfState.slots
+    .map((s, idx) => ({ slot: s, idx }))
+    .filter((item) => item.idx !== mfUnassignState.slotIdx && (!item.slot.assigned_cid || item.slot.assigned_cid.length !== 13));
+
+  const options = vacantSlots.map(({ slot }) => {
+    const posNo = slot.new_position_no || slot.old_position_no || '-';
+    return `<option value="${slot.slot_order}">[อัตราว่าง] ช่องที่ ${slot.slot_order} — ${escAdminHtml(slot.framework_position || '-')} ${escAdminHtml(slot.framework_level || '')} (${escAdminHtml(slot.work_group)}) | เลขตำแหน่ง: ${escAdminHtml(posNo)}</option>`;
+  });
+  options.push('<option value="__NEW_SLOT__">➕ สร้างช่องใหม่ใน รพ.สต. นี้ แล้วย้ายไปลงทันที</option>');
+  sel.innerHTML = options.join('');
+  sel.value = vacantSlots.length > 0 ? String(vacantSlots[0].slot.slot_order) : '__NEW_SLOT__';
+  onMfUnassignSameSlotChange();
+}
+
+function onMfUnassignSameSlotChange() {
+  const sel = document.getElementById('mfUnassignSameSlotSelect');
+  const box = document.getElementById('mfUnassignSameNewSlotBox');
+  if (box && sel) {
+    box.style.display = sel.value === '__NEW_SLOT__' ? 'block' : 'none';
+  }
+  updateMfUnassignSummaryPreview();
+}
+
+function filterMfUnassignOtherHospitals(rawQuery) {
+  const sel = document.getElementById('mfUnassignOtherHospSelect');
+  if (!sel) return;
+  const q = String(rawQuery || '').trim().toLowerCase();
+  const list = DATA70_HOSPITALS.filter((h) => {
+    if (h.sml_seq === mfState.currentSmlSeq) return false;
+    if (!q) return true;
+    return String(h.sml_seq).includes(q) || String(h.hname || '').toLowerCase().includes(q) || String(h.sml_size || '').toLowerCase() === q;
+  });
+
+  if (list.length === 0) {
+    sel.innerHTML = '<option value="">-- ไม่พบ รพ.สต. ที่ตรงกับคำค้นหา --</option>';
+    mfUnassignState.targetHospSeq = 0;
+    mfUnassignState.targetHospSlots = [];
+    const slotSel = document.getElementById('mfUnassignOtherSlotSelect');
+    if (slotSel) slotSel.innerHTML = '<option value="">-- กรุณาเลือก รพ.สต. ปลายทาง --</option>';
+    updateMfUnassignSummaryPreview();
+    return;
+  }
+
+  const prevVal = Number(sel.value || mfUnassignState.targetHospSeq || 0);
+  sel.innerHTML = list.map((h) =>
+    `<option value="${h.sml_seq}">${h.sml_seq}. ${escAdminHtml(h.hname)} [ขนาด ${escAdminHtml(h.sml_size)}]</option>`
+  ).join('');
+
+  if (list.some((h) => h.sml_seq === prevVal)) {
+    sel.value = String(prevVal);
+  } else {
+    sel.value = String(list[0].sml_seq);
+  }
+
+  if (mfUnassignState.reasonCode === 'move_other_hosp') {
+    onMfUnassignOtherHospChange();
+  }
+}
+
+async function onMfUnassignOtherHospChange() {
+  const hospSel = document.getElementById('mfUnassignOtherHospSelect');
+  const slotSel = document.getElementById('mfUnassignOtherSlotSelect');
+  const statusEl = document.getElementById('mfUnassignOtherHospStatus');
+  if (!hospSel || !slotSel) return;
+
+  const targetSeq = Number(hospSel.value || 0);
+  if (!targetSeq) {
+    mfUnassignState.targetHospSeq = 0;
+    mfUnassignState.targetHospSlots = [];
+    slotSel.innerHTML = '<option value="">-- กรุณาเลือก รพ.สต. ปลายทาง --</option>';
+    updateMfUnassignSummaryPreview();
+    return;
+  }
+
+  const targetHosp = getMfHospitalBySmlSeq(targetSeq);
+  mfUnassignState.targetHospSeq = targetHosp.sml_seq;
+  mfUnassignState.loadingTarget = true;
+  if (statusEl) statusEl.textContent = '⏳ กำลังโหลดช่องว่าง...';
+  slotSel.innerHTML = '<option value="">⏳ กำลังโหลดรายการช่องว่างของ รพ.สต. ปลายทาง...</option>';
+  updateMfUnassignSummaryPreview();
+
+  try {
+    const actorCid = getActiveActorCid();
+    const res = await apiPost({
+      action: 'get_manpower_framework',
+      requester_cid: actorCid,
+      admin_cid: actorCid,
+      sml_seq: targetHosp.sml_seq,
+      hname: targetHosp.hname,
+      include_personnel: false
+    });
+    if (mfUnassignState.targetHospSeq !== targetHosp.sml_seq) return;
+
+    if (!res || !res.success) {
+      if (statusEl) statusEl.textContent = '❌ โหลดไม่สำเร็จ';
+      slotSel.innerHTML = '<option value="__NEW_SLOT__">➕ สร้างช่องใหม่ใน รพ.สต. ปลายทาง แล้วย้ายไปลงทันที</option>';
+      mfUnassignState.targetHospSlots = [];
+      mfUnassignState.targetHospIsSaved = false;
+      mfUnassignState.loadingTarget = false;
+      onMfUnassignOtherSlotChange();
+      return;
+    }
+
+    let targetSlots = [];
+    const isSaved = Boolean(res.is_saved && Array.isArray(res.slots) && res.slots.length > 0);
+    if (isSaved) {
+      targetSlots = res.slots.map((s) => ({
+        id: Number(s.id || 0),
+        sml_seq: targetHosp.sml_seq,
+        hname: targetHosp.hname,
+        work_group: normalizeMfWorkGroupClient(s.work_group),
+        slot_order: Number(s.slot_order || 0),
+        old_position_no: s.old_position_no || '',
+        new_position_no: s.new_position_no || '',
+        framework_position: s.framework_position || '',
+        framework_level: s.framework_level || '',
+        assigned_cid: s.assigned_cid || '',
+        acting_note: s.acting_note || '',
+        remark: s.remark || ''
+      }));
+      resequenceMfSlots(targetSlots);
+    } else {
+      targetSlots = buildStandardDraftSlotsForHospital(targetHosp, res.local_staff || []);
+    }
+
+    mfUnassignState.targetHospSlots = targetSlots;
+    mfUnassignState.targetHospIsSaved = isSaved;
+    mfUnassignState.loadingTarget = false;
+
+    const vacantSlots = targetSlots.filter((s) => !s.assigned_cid || s.assigned_cid.length !== 13);
+    if (statusEl) {
+      statusEl.textContent = isSaved
+        ? `พบช่องว่าง ${vacantSlots.length}/${targetSlots.length} อัตรา (บันทึกแล้ว)`
+        : `พบช่องว่าง ${vacantSlots.length}/${targetSlots.length} อัตรา (ร่างมาตรฐาน ${targetHosp.sml_size})`;
+    }
+
+    const opts = vacantSlots.map((s) => {
+      const posNo = s.new_position_no || s.old_position_no || '-';
+      const val = isSaved && s.id ? `id:${s.id}|ord:${s.slot_order}` : `ord:${s.slot_order}`;
+      return `<option value="${val}">[อัตราว่าง] ช่องที่ ${s.slot_order} — ${escAdminHtml(s.framework_position || '-')} ${escAdminHtml(s.framework_level || '')} (${escAdminHtml(s.work_group)}) | เลขตำแหน่ง: ${escAdminHtml(posNo)}</option>`;
+    });
+    opts.push('<option value="__NEW_SLOT__">➕ สร้างช่องใหม่ใน รพ.สต. ปลายทาง แล้วย้ายไปลงทันที</option>');
+    slotSel.innerHTML = opts.join('');
+    slotSel.value = vacantSlots.length > 0 ? (isSaved && vacantSlots[0].id ? `id:${vacantSlots[0].id}|ord:${vacantSlots[0].slot_order}` : `ord:${vacantSlots[0].slot_order}`) : '__NEW_SLOT__';
+    onMfUnassignOtherSlotChange();
+  } catch (err) {
+    mfUnassignState.loadingTarget = false;
+    if (statusEl) statusEl.textContent = '❌ เกิดข้อผิดพลาดในการโหลด';
+    slotSel.innerHTML = '<option value="__NEW_SLOT__">➕ สร้างช่องใหม่ใน รพ.สต. ปลายทาง แล้วย้ายไปลงทันที</option>';
+    onMfUnassignOtherSlotChange();
+  }
+}
+
+function onMfUnassignOtherSlotChange() {
+  const sel = document.getElementById('mfUnassignOtherSlotSelect');
+  const box = document.getElementById('mfUnassignOtherNewSlotBox');
+  if (box && sel) {
+    box.style.display = sel.value === '__NEW_SLOT__' ? 'block' : 'none';
+  }
+  updateMfUnassignSummaryPreview();
+}
+
+function onMfUnassignReasonChange(reasonCode) {
+  mfUnassignState.reasonCode = reasonCode;
+
+  // ไฮไลต์การ์ดตัวเลือกที่กำลังเลือกอยู่
+  Object.keys(MF_UNASSIGN_REASON_LABELS).forEach((code) => {
+    const card = document.getElementById(`mfUnassignOptCard_${code}`);
+    if (!card) return;
+    if (code === reasonCode) {
+      card.style.borderColor = (code === 'move_same_hosp') ? '#2563eb' : (code === 'move_other_hosp' ? '#0f766e' : '#dc2626');
+      card.style.background = (code === 'move_same_hosp') ? '#eff6ff' : (code === 'move_other_hosp' ? '#f0fdfa' : '#fef2f2');
+    } else {
+      card.style.borderColor = '#cbd5e1';
+      card.style.background = '#fff';
+    }
+  });
+
+  const samePanel = document.getElementById('mfUnassignSameHospPanel');
+  const otherPanel = document.getElementById('mfUnassignOtherHospPanel');
+  if (samePanel) samePanel.style.display = reasonCode === 'move_same_hosp' ? 'block' : 'none';
+  if (otherPanel) otherPanel.style.display = reasonCode === 'move_other_hosp' ? 'block' : 'none';
+
+  if (reasonCode === 'move_other_hosp' && mfUnassignState.targetHospSlots.length === 0 && !mfUnassignState.loadingTarget) {
+    onMfUnassignOtherHospChange();
+  }
+
+  const btnConfirm = document.getElementById('btnMfUnassignConfirm');
+  if (btnConfirm) {
+    if (reasonCode === 'move_same_hosp' || reasonCode === 'move_other_hosp') {
+      btnConfirm.style.background = '#15803d';
+      btnConfirm.textContent = '✅ ยืนยันย้ายตำแหน่งและปรับช่องเดิมเป็นอัตราว่าง';
+    } else {
+      btnConfirm.style.background = '#dc2626';
+      btnConfirm.textContent = `✅ ยืนยันปลดออก (${MF_UNASSIGN_REASON_LABELS[reasonCode] || ''})`;
+    }
+  }
+
+  updateMfUnassignSummaryPreview();
+}
+
+function updateMfUnassignSummaryPreview() {
+  const box = document.getElementById('mfUnassignSummaryBox');
+  if (!box) return;
+
+  const slot = mfState.slots[mfUnassignState.slotIdx];
+  if (!slot) return;
+  const hosp = getMfHospitalBySmlSeq(mfState.currentSmlSeq);
+  const person = mfState.personnelMap.get(mfUnassignState.cid);
+  const pName = person ? person.fullname : mfUnassignState.cid;
+  const code = mfUnassignState.reasonCode;
+  const effDate = (document.getElementById('mfUnassignEffectiveDate')?.value || '').trim() || getTodayThaiDateISO();
+  const note = (document.getElementById('mfUnassignNote')?.value || '').trim();
+  const autoRemark = Boolean(document.getElementById('mfUnassignAutoRemark')?.checked);
+  const syncDb = Boolean(document.getElementById('mfUnassignSyncDb')?.checked);
+
+  let actionLine = '';
+  if (code === 'move_same_hosp') {
+    const sel = document.getElementById('mfUnassignSameSlotSelect');
+    if (sel && sel.value === '__NEW_SLOT__') {
+      const nWg = document.getElementById('mfUnassignSameNewWg')?.value || '-';
+      const nPos = document.getElementById('mfUnassignSameNewPos')?.value.trim() || '-';
+      const nLvl = document.getElementById('mfUnassignSameNewLevel')?.value.trim() || '';
+      actionLine = `สร้างช่องใหม่ใน <b>${escAdminHtml(hosp.hname)}</b> (${escAdminHtml(nWg)}: ${escAdminHtml(nPos)} ${escAdminHtml(nLvl)}) แล้วย้าย <b>${escAdminHtml(pName)}</b> ไปลงทันที`;
+    } else {
+      const optText = sel && sel.selectedOptions && sel.selectedOptions[0] ? sel.selectedOptions[0].textContent : '-';
+      actionLine = `ย้าย <b>${escAdminHtml(pName)}</b> ไปลง ${escAdminHtml(optText)} ภายใน <b>${escAdminHtml(hosp.hname)}</b>`;
+    }
+  } else if (code === 'move_other_hosp') {
+    const targetHosp = mfUnassignState.targetHospSeq ? getMfHospitalBySmlSeq(mfUnassignState.targetHospSeq) : null;
+    const sel = document.getElementById('mfUnassignOtherSlotSelect');
+    if (!targetHosp) {
+      actionLine = '<span style="color:#dc2626;">⚠️ กรุณาเลือก รพ.สต. ปลายทาง</span>';
+    } else if (mfUnassignState.loadingTarget) {
+      actionLine = '⏳ กำลังโหลดข้อมูลช่องว่างของ รพ.สต. ปลายทาง...';
+    } else if (sel && sel.value === '__NEW_SLOT__') {
+      const nWg = document.getElementById('mfUnassignOtherNewWg')?.value || '-';
+      const nPos = document.getElementById('mfUnassignOtherNewPos')?.value.trim() || '-';
+      const nLvl = document.getElementById('mfUnassignOtherNewLevel')?.value.trim() || '';
+      actionLine = `สร้างช่องใหม่ที่ <b>${targetHosp.sml_seq}. ${escAdminHtml(targetHosp.hname)}</b> (${escAdminHtml(nWg)}: ${escAdminHtml(nPos)} ${escAdminHtml(nLvl)}) แล้วย้าย <b>${escAdminHtml(pName)}</b> ไปลงทันที`;
+    } else {
+      const optText = sel && sel.selectedOptions && sel.selectedOptions[0] ? sel.selectedOptions[0].textContent : '-';
+      actionLine = `ย้าย <b>${escAdminHtml(pName)}</b> ไปที่ <b>${targetHosp.sml_seq}. ${escAdminHtml(targetHosp.hname)}</b> → ${escAdminHtml(optText)}`;
+    }
+  } else {
+    const label = MF_UNASSIGN_REASON_LABELS[code] || code;
+    actionLine = `บันทึกสถานะพ้นจากตำแหน่ง <b>"${escAdminHtml(label)}"</b> ให้ <b>${escAdminHtml(pName)}</b> (จะแสดงป้ายสถานะในตาราง data70 และไม่ถูกดึงกลับไปจับคู่ในร่างกรอบอัตโนมัติอีก)`;
+  }
+
+  box.innerHTML = `
+    <div style="font-weight:bold; color:#92400e; margin-bottom:4px;">📋 สรุปผลที่จะเกิดขึ้นเมื่อยืนยัน:</div>
+    <div>• ช่องเดิม (ช่องที่ ${slot.slot_order} ${escAdminHtml(slot.framework_position || '')}) จะเปลี่ยนเป็น <b style="color:#dc2626;">[ อัตราว่าง ]</b> ทันที${autoRemark ? ' พร้อมบันทึกหมายเหตุสาเหตุการว่างอัตโนมัติ' : ''}</div>
+    <div>• ${actionLine}</div>
+    <div>• วันที่มีผล: <b>${escAdminHtml(effDate)}</b>${note ? ` | หมายเหตุ: <b>${escAdminHtml(note)}</b>` : ''}</div>
+    <div>• ฐานข้อมูลจริง: ${syncDb ? '<b style="color:#15803d;">อัปเดต personnel_data70 + tbmain + ประวัติ change_date_X + Audit Log ทันที</b>' : '<span style="color:#64748b;">บันทึกเฉพาะในตาราง manpower_framework + Audit Log (ไม่อัปเดต data70/tbmain)</span>'}</div>
+  `;
+}
+
+async function confirmMfUnassignAction() {
+  if (!hasData70AdminPermission()) {
+    alert('⛔ ไม่มีสิทธิ์เข้าถึงเมนูนี้ เฉพาะผู้ดูแลระบบเท่านั้น');
+    return;
+  }
+  const slot = mfState.slots[mfUnassignState.slotIdx];
+  if (!slot) return;
+
+  const hosp = getMfHospitalBySmlSeq(mfState.currentSmlSeq);
+  const code = mfUnassignState.reasonCode;
+  const effDateEl = document.getElementById('mfUnassignEffectiveDate');
+  const effDate = formatThaiDateISO(effDateEl ? effDateEl.value : '') || getTodayThaiDateISO();
+  if (effDateEl) effDateEl.value = effDate;
+  const note = (document.getElementById('mfUnassignNote')?.value || '').trim();
+  const autoRemarkSource = Boolean(document.getElementById('mfUnassignAutoRemark')?.checked);
+  const syncToData70 = Boolean(document.getElementById('mfUnassignSyncDb')?.checked);
+
+  const actorCid = getActiveActorCid();
+  const payload = {
+    action: 'process_manpower_unassign',
+    requester_cid: actorCid,
+    admin_cid: actorCid,
+    cid: mfUnassignState.cid,
+    reason_code: code,
+    source_sml_seq: hosp.sml_seq,
+    source_hname: hosp.hname,
+    source_sml_size: hosp.sml_size,
+    source_slot_order: slot.slot_order,
+    source_slots: mfState.slots,
+    effective_date: effDate,
+    note,
+    auto_remark_source: autoRemarkSource,
+    sync_to_data70: syncToData70
+  };
+
+  if (code === 'move_same_hosp') {
+    const sel = document.getElementById('mfUnassignSameSlotSelect');
+    const val = sel ? sel.value : '';
+    if (!val) {
+      alert('กรุณาเลือกช่องว่างปลายทางภายใน รพ.สต. ปัจจุบัน');
+      return;
+    }
+    payload.target_sml_seq = hosp.sml_seq;
+    payload.target_hname = hosp.hname;
+    payload.target_sml_size = hosp.sml_size;
+    if (val === '__NEW_SLOT__') {
+      const nPos = (document.getElementById('mfUnassignSameNewPos')?.value || '').trim();
+      if (!nPos) {
+        alert('กรุณาระบุชื่อตำแหน่งตามกรอบสำหรับช่องใหม่');
+        return;
+      }
+      payload.target_mode = 'new_slot';
+      payload.new_slot = {
+        work_group: document.getElementById('mfUnassignSameNewWg')?.value || 'กลุ่มเวชปฏิบัติครอบครัว',
+        framework_position: nPos,
+        framework_level: (document.getElementById('mfUnassignSameNewLevel')?.value || '').trim() || 'ปก./ชก.',
+        new_position_no: (document.getElementById('mfUnassignSameNewPosNo')?.value || '').trim(),
+        old_position_no: (document.getElementById('mfUnassignSameNewPosNo')?.value || '').trim()
+      };
+    } else {
+      payload.target_mode = 'existing_slot';
+      payload.target_slot_order = Number(val);
+    }
+  } else if (code === 'move_other_hosp') {
+    if (mfUnassignState.loadingTarget) {
+      alert('กรุณารอโหลดรายการช่องว่างของ รพ.สต. ปลายทางสักครู่ครับ');
+      return;
+    }
+    if (!mfUnassignState.targetHospSeq) {
+      alert('กรุณาเลือก รพ.สต. ปลายทาง');
+      return;
+    }
+    const targetHosp = getMfHospitalBySmlSeq(mfUnassignState.targetHospSeq);
+    const sel = document.getElementById('mfUnassignOtherSlotSelect');
+    const val = sel ? sel.value : '';
+    if (!val) {
+      alert('กรุณาเลือกช่องว่างปลายทางใน รพ.สต. ปลายทาง');
+      return;
+    }
+    payload.target_sml_seq = targetHosp.sml_seq;
+    payload.target_hname = targetHosp.hname;
+    payload.target_sml_size = targetHosp.sml_size;
+    payload.target_slots = mfUnassignState.targetHospSlots;
+    if (val === '__NEW_SLOT__') {
+      const nPos = (document.getElementById('mfUnassignOtherNewPos')?.value || '').trim();
+      if (!nPos) {
+        alert('กรุณาระบุชื่อตำแหน่งตามกรอบสำหรับช่องใหม่ใน รพ.สต. ปลายทาง');
+        return;
+      }
+      payload.target_mode = 'new_slot';
+      payload.new_slot = {
+        work_group: document.getElementById('mfUnassignOtherNewWg')?.value || 'กลุ่มเวชปฏิบัติครอบครัว',
+        framework_position: nPos,
+        framework_level: (document.getElementById('mfUnassignOtherNewLevel')?.value || '').trim() || 'ปก./ชก.',
+        new_position_no: (document.getElementById('mfUnassignOtherNewPosNo')?.value || '').trim(),
+        old_position_no: (document.getElementById('mfUnassignOtherNewPosNo')?.value || '').trim()
+      };
+    } else {
+      payload.target_mode = 'existing_slot';
+      const idMatch = val.match(/id:(\d+)/);
+      const ordMatch = val.match(/ord:(\d+)/);
+      if (idMatch) payload.target_slot_id = Number(idMatch[1]);
+      if (ordMatch) payload.target_slot_order = Number(ordMatch[1]);
+    }
+  }
+
+  const btn = document.getElementById('btnMfUnassignConfirm');
+  const origBtnText = btn ? btn.textContent : '';
+  if (btn) {
+    btn.disabled = true;
+    btn.textContent = '⏳ กำลังบันทึกและปรับปรุงฐานข้อมูล...';
+  }
+
+  try {
+    const res = await apiPost(payload);
+    if (!res || !res.success) {
+      alert((res && res.message) || 'ดำเนินการไม่สำเร็จ');
+      return;
+    }
+
+    // ปรับหน้าจอทันทีให้ช่องเดิมเป็นอัตราว่าง + อัปเดตการ์ดสรุป
+    if (mfState.slots[mfUnassignState.slotIdx]) {
+      mfState.slots[mfUnassignState.slotIdx].assigned_cid = '';
+    }
+    closeMfUnassignModal();
+    renderManpowerSummaryCards();
+    renderManpowerEditor();
+    if (mfState.viewMode === 'org') renderManpowerOrgChart();
+
+    alert('✅ ' + res.message);
+
+    // รีโหลดข้อมูลล่าสุดจากฐานข้อมูล (ทั้งกรอบอัตรากำลังและบุคลากรทั้งหมด)
+    await loadManpowerFramework(hosp.sml_seq, true);
+
+    const admModal = document.getElementById('adminData70Modal');
+    if (admModal && admModal.style.display === 'flex') {
+      loadAdminData70List();
+    }
+  } catch (err) {
+    alert('เกิดข้อผิดพลาดในการดำเนินการ: ' + err.message);
+  } finally {
+    if (btn) {
+      btn.disabled = false;
+      btn.textContent = origBtnText || '✅ ยืนยันดำเนินการ';
+    }
+  }
 }
 
 async function saveManpowerFramework(syncToData70) {

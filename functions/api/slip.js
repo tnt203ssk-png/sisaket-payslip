@@ -656,6 +656,7 @@ function standardizeData70RecordDates(row) {
   if ('birth_date' in out) out.birth_date = formatThaiDateISO(out.birth_date);
   if ('transfer_date' in out) out.transfer_date = formatThaiDateISO(out.transfer_date);
   if ('first_appoint_date' in out) out.first_appoint_date = formatThaiDateISO(out.first_appoint_date);
+  if ('employment_status_date' in out) out.employment_status_date = formatThaiDateISO(out.employment_status_date);
   for (let i = 1; i <= 14; i++) {
     const k = `change_date_${i}`;
     if (k in out) out[k] = formatThaiDateISO(out[k]);
@@ -1237,12 +1238,15 @@ async function ensureData70Table(db) {
       child3_school_type VARCHAR(100) DEFAULT '',
       child3_grade VARCHAR(100) DEFAULT '',
       child3_tuition DECIMAL(12,2) DEFAULT 0,
+      employment_status VARCHAR(80) DEFAULT '',
+      employment_status_date VARCHAR(40) DEFAULT '',
+      employment_status_note VARCHAR(255) DEFAULT '',
       updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
       PRIMARY KEY (cid)
     ) ENGINE=InnoDB DEFAULT CHARSET=utf8 COLLATE=utf8_general_ci;
   `);
 
-  // Auto-Migration: เพิ่มคอลัมน์ work_group และคอลัมน์ค่าเล่าเรียนบุตรคนที่ 1-3 หากตารางเดิมยังไม่มี
+  // Auto-Migration: เพิ่มคอลัมน์ work_group, ค่าเล่าเรียนบุตรคนที่ 1-3 และสถานะการดำรงตำแหน่ง (employment_status*) หากตารางเดิมยังไม่มี
   const qAllCols = await db.query("SHOW COLUMNS FROM personnel_data70;");
   const existingCols = new Set((qAllCols.rows || []).map(r => String(r.Field || '').toLowerCase()));
   if (!existingCols.has('work_group')) {
@@ -1258,7 +1262,10 @@ async function ensureData70Table(db) {
     { name: 'child2_tuition', ddl: 'DECIMAL(12,2) DEFAULT 0', after: 'child2_grade' },
     { name: 'child3_school_type', ddl: "VARCHAR(100) DEFAULT ''", after: 'child2_tuition' },
     { name: 'child3_grade', ddl: "VARCHAR(100) DEFAULT ''", after: 'child3_school_type' },
-    { name: 'child3_tuition', ddl: 'DECIMAL(12,2) DEFAULT 0', after: 'child3_grade' }
+    { name: 'child3_tuition', ddl: 'DECIMAL(12,2) DEFAULT 0', after: 'child3_grade' },
+    { name: 'employment_status', ddl: "VARCHAR(80) DEFAULT ''", after: 'child3_tuition' },
+    { name: 'employment_status_date', ddl: "VARCHAR(40) DEFAULT ''", after: 'employment_status' },
+    { name: 'employment_status_note', ddl: "VARCHAR(255) DEFAULT ''", after: 'employment_status_date' }
   ];
   for (const col of childMigrationCols) {
     if (!existingCols.has(col.name)) {
@@ -4292,7 +4299,10 @@ export async function onRequest(context) {
                COALESCE(d.total_income, 0) AS person_total_income,
                COALESCE(d.hname, '') AS person_hname,
                COALESCE(d.work_group, '') AS person_work_group,
-               COALESCE(d.position_no, '') AS person_position_no
+               COALESCE(d.position_no, '') AS person_position_no,
+               COALESCE(d.employment_status, '') AS person_employment_status,
+               COALESCE(d.employment_status_date, '') AS person_employment_status_date,
+               COALESCE(d.employment_status_note, '') AS person_employment_status_note
         FROM manpower_framework f
         LEFT JOIN personnel_data70 d
           ON TRIM(f.assigned_cid) COLLATE utf8_general_ci = TRIM(d.cid) COLLATE utf8_general_ci
@@ -4320,7 +4330,10 @@ export async function onRequest(context) {
       const qLocalStaff = await db.query(`
         SELECT cid, sml_seq, sml_size, hname, fullname, current_position, current_level,
                work_group, position_no, edu_degree, salary, position_allowance, allowance,
-               pts_allowance, psr_allowance, ch11_allowance, total_income
+               pts_allowance, psr_allowance, ch11_allowance, total_income,
+               COALESCE(employment_status, '') AS employment_status,
+               COALESCE(employment_status_date, '') AS employment_status_date,
+               COALESCE(employment_status_note, '') AS employment_status_note
         FROM personnel_data70
         WHERE ${hospCond}
         ORDER BY CASE WHEN work_group LIKE '%ผอ%' THEN 0 ELSE 1 END ASC, seq_no ASC, fullname ASC;
@@ -4331,7 +4344,10 @@ export async function onRequest(context) {
         const qAllP = await db.query(`
           SELECT cid, sml_seq, sml_size, hname, fullname, current_position, current_level,
                  work_group, position_no, edu_degree, salary, position_allowance, allowance,
-                 pts_allowance, psr_allowance, ch11_allowance, total_income
+                 pts_allowance, psr_allowance, ch11_allowance, total_income,
+                 COALESCE(employment_status, '') AS employment_status,
+                 COALESCE(employment_status_date, '') AS employment_status_date,
+                 COALESCE(employment_status_note, '') AS employment_status_note
           FROM personnel_data70
           ORDER BY CASE WHEN sml_seq > 0 THEN sml_seq ELSE 999999 END ASC, fullname ASC;
         `);
@@ -4539,7 +4555,8 @@ export async function onRequest(context) {
             `work_group = ${sqlEsc(targetWorkGroup)}`,
             `hname = ${sqlEsc(hname)}`,
             `sml_seq = ${smlSeq}`,
-            `sml_size = ${sqlEsc(targetSmlSize)}`
+            `sml_size = ${sqlEsc(targetSmlSize)}`,
+            `employment_status = ''`
           ];
           if (nextHistSlot >= 1 && nextHistSlot <= 14) {
             setParts.push(
@@ -4604,6 +4621,553 @@ export async function onRequest(context) {
         message: syncToData70
           ? `บันทึกกรอบอัตรากำลัง รพ.สต.ลำดับ ${smlSeq} (${normalizedSlots.length} อัตรา) และอัปเดตข้อมูลบุคลากรลง personnel_data70 + tbmain เรียบร้อยแล้ว จำนวน ${syncedCount} คน!`
           : `บันทึกแผนกรอบอัตรากำลัง รพ.สต.ลำดับ ${smlSeq} (${normalizedSlots.length} อัตรา) เรียบร้อยแล้ว!`
+      }), { headers: corsHeaders });
+    }
+
+    if (action === 'process_manpower_unassign') {
+      await ensureAdminUsersTable(db);
+      await ensureData70Table(db);
+      await ensureManpowerFrameworkTable(db);
+      await ensureAdminAuditLogTable(db);
+      const auth = await requireAdminAuth(db, body, url, corsHeaders);
+      if (!auth.ok) {
+        db.close();
+        return auth.response;
+      }
+
+      const cid = cleanCid13(body.cid || '');
+      const reasonCode = String(body.reason_code || '').trim();
+      const sourceSmlSeq = Number(body.source_sml_seq || 0);
+      const sourceHname = normalizeSpaces(body.source_hname || '');
+      const sourceSmlSize = String(body.source_sml_size || '').trim().toUpperCase();
+      const sourceSlotOrder = Number(body.source_slot_order || 0);
+      const rawSourceSlots = Array.isArray(body.source_slots) ? body.source_slots : null;
+
+      const targetSmlSeq = Number(body.target_sml_seq || (reasonCode === 'move_same_hosp' ? sourceSmlSeq : 0));
+      const targetHname = normalizeSpaces(body.target_hname || (reasonCode === 'move_same_hosp' ? sourceHname : ''));
+      const targetSmlSize = String(body.target_sml_size || (reasonCode === 'move_same_hosp' ? sourceSmlSize : '')).trim().toUpperCase();
+      const targetMode = String(body.target_mode || 'existing_slot').trim(); // 'existing_slot' | 'new_slot'
+      const targetSlotOrder = Number(body.target_slot_order || 0);
+      const targetSlotId = Number(body.target_slot_id || 0);
+      const rawTargetSlots = Array.isArray(body.target_slots) ? body.target_slots : null;
+      const newSlotReq = (body.new_slot && typeof body.new_slot === 'object') ? body.new_slot : null;
+
+      const nowTh = new Date(Date.now() + (7 * 60 * 60 * 1000));
+      const defaultBeDate = `${nowTh.getUTCFullYear() + 543}-${String(nowTh.getUTCMonth() + 1).padStart(2, '0')}-${String(nowTh.getUTCDate()).padStart(2, '0')}`;
+      const effectiveDate = formatThaiDateISO(body.effective_date || '') || defaultBeDate;
+      const note = normalizeSpaces(body.note || '');
+      const autoRemarkSource = body.auto_remark_source !== false;
+      const syncToData70 = body.sync_to_data70 !== false;
+
+      const REASON_LABEL_MAP = {
+        move_same_hosp: 'ย้ายตำแหน่งภายใน รพ.สต.',
+        move_other_hosp: 'ย้ายไป รพ.สต.อื่น',
+        deceased: 'เสียชีวิต',
+        transfer_other_province: 'ย้ายไปต่างจังหวัด',
+        transfer_other_agency: 'ย้ายไปหน่วยงานอื่น',
+        retired: 'เกษียณอายุ'
+      };
+      const SEPARATION_CODES = new Set(['deceased', 'transfer_other_province', 'transfer_other_agency', 'retired']);
+
+      if (cid.length !== 13) {
+        db.close();
+        return new Response(JSON.stringify({ success: false, message: 'กรุณาระบุเลขประจำตัวประชาชน 13 หลักของผู้ครองตำแหน่งให้ถูกต้อง' }), { headers: corsHeaders });
+      }
+      if (!REASON_LABEL_MAP[reasonCode]) {
+        db.close();
+        return new Response(JSON.stringify({ success: false, message: 'กรุณาเลือกเหตุผลการปลดออก / ย้ายตำแหน่ง (6 ทางเลือก) ให้ถูกต้อง' }), { headers: corsHeaders });
+      }
+      if (!sourceSmlSeq || sourceSmlSeq < 1 || sourceSmlSeq > 133 || !sourceHname) {
+        db.close();
+        return new Response(JSON.stringify({ success: false, message: 'ข้อมูล รพ.สต. ต้นทางไม่ถูกต้อง' }), { headers: corsHeaders });
+      }
+
+      const reasonLabel = REASON_LABEL_MAP[reasonCode];
+      const isMove = (reasonCode === 'move_same_hosp' || reasonCode === 'move_other_hosp');
+      const isSeparation = SEPARATION_CODES.has(reasonCode);
+
+      if (reasonCode === 'move_other_hosp') {
+        if (!targetSmlSeq || targetSmlSeq < 1 || targetSmlSeq > 133 || !targetHname) {
+          db.close();
+          return new Response(JSON.stringify({ success: false, message: 'กรุณาเลือก รพ.สต. ปลายทางให้ถูกต้อง' }), { headers: corsHeaders });
+        }
+        if (targetSmlSeq === sourceSmlSeq) {
+          db.close();
+          return new Response(JSON.stringify({ success: false, message: 'รพ.สต. ปลายทางซ้ำกับ รพ.สต. ต้นทาง กรุณาเลือกข้อ 1 (ย้ายภายใน รพ.สต.ตัวเอง)' }), { headers: corsHeaders });
+        }
+      }
+
+      const qPerson = await db.query(`SELECT * FROM personnel_data70 WHERE TRIM(cid) COLLATE utf8_general_ci = ${sqlEsc(cid)} COLLATE utf8_general_ci LIMIT 1;`);
+      const pRow = (qPerson.rows && qPerson.rows.length > 0) ? qPerson.rows[0] : null;
+      const personName = (pRow && normalizeSpaces(pRow.fullname)) || await resolvePersonNameByCid(db, cid, cid);
+
+      const wgOrder = {
+        'ผอ.รพ.สต.': 0,
+        'กลุ่มบริหารสาธารณสุข': 1,
+        'กลุ่มส่งเสริมป้องกันควบคุมโรค': 2,
+        'กลุ่มเวชปฏิบัติครอบครัว': 3
+      };
+      const sortAndResequence = (arr) => {
+        arr.sort((a, b) => {
+          const ga = Object.prototype.hasOwnProperty.call(wgOrder, a.work_group) ? wgOrder[a.work_group] : 99;
+          const gb = Object.prototype.hasOwnProperty.call(wgOrder, b.work_group) ? wgOrder[b.work_group] : 99;
+          if (ga !== gb) return ga - gb;
+          return Number(a.slot_order || 0) - Number(b.slot_order || 0);
+        });
+        arr.forEach((s, idx) => { s.slot_order = idx + 1; });
+        return arr;
+      };
+      const normalizeSlotObj = (s, smlSeqVal, hnameVal, fallbackOrder) => ({
+        id: Number(s.id || 0),
+        sml_seq: smlSeqVal,
+        hname: hnameVal,
+        work_group: normalizeFrameworkWorkGroup(s.work_group || ''),
+        slot_order: Number(s.slot_order || fallbackOrder) || fallbackOrder,
+        old_position_no: normalizeSpaces(s.old_position_no || ''),
+        new_position_no: normalizeSpaces(s.new_position_no || ''),
+        framework_position: normalizeSpaces(s.framework_position || ''),
+        framework_level: normalizeSpaces(s.framework_level || ''),
+        assigned_cid: cleanCid13(s.assigned_cid || ''),
+        acting_note: normalizeSpaces(s.acting_note || ''),
+        remark: normalizeSpaces(s.remark || '')
+      });
+
+      const buildNewSlotPayload = (destSeq, destName, nextOrder) => {
+        const wg = normalizeFrameworkWorkGroup(newSlotReq?.work_group || pRow?.work_group || 'กลุ่มเวชปฏิบัติครอบครัว');
+        const fwPos = normalizeSpaces(newSlotReq?.framework_position || '') ||
+          (wg === 'ผอ.รพ.สต.' ? 'ผู้อำนวยการโรงพยาบาลส่งเสริมสุขภาพตำบล' : (pRow?.current_position || 'นักสาธารณสุข'));
+        const fwLvl = normalizeSpaces(newSlotReq?.framework_level || '') || (pRow?.current_level || 'ปก./ชก.');
+        const newPos = normalizeSpaces(newSlotReq?.new_position_no || '');
+        const oldPos = normalizeSpaces(newSlotReq?.old_position_no || newPos || '');
+        return {
+          sml_seq: destSeq,
+          hname: destName,
+          work_group: wg,
+          slot_order: nextOrder,
+          old_position_no: oldPos,
+          new_position_no: newPos,
+          framework_position: fwPos,
+          framework_level: fwLvl,
+          assigned_cid: cid,
+          acting_note: normalizeSpaces(newSlotReq?.acting_note || ''),
+          remark: normalizeSpaces(newSlotReq?.remark || `ย้ายมาลงตำแหน่งใหม่ วันที่ ${effectiveDate}${note ? ' - ' + note : ''}`).slice(0, 255)
+        };
+      };
+
+      // ตรวจสอบช่องปลายทางล่วงหน้าก่อนแก้ไขฐานข้อมูล (ป้องกันผูกซ้ำหรือทับตำแหน่งที่มีผู้ครองอยู่แล้ว)
+      let destSlotSummary = null;
+      let preparedSourceSlots = null;
+      let preparedTargetSlots = null;
+      let targetUseExistingDbRows = false;
+      let targetDbRowToUpdate = null;
+      let targetNewSlotToInsert = null;
+
+      if (rawSourceSlots && rawSourceSlots.length > 0) {
+        preparedSourceSlots = rawSourceSlots.map((s, idx) => normalizeSlotObj(s, sourceSmlSeq, sourceHname, idx + 1));
+      } else {
+        const qSrcDb = await db.query(`SELECT * FROM manpower_framework WHERE sml_seq = ${sourceSmlSeq} ORDER BY slot_order ASC, id ASC;`);
+        preparedSourceSlots = (qSrcDb.rows || []).map((s, idx) => normalizeSlotObj(s, sourceSmlSeq, sourceHname, idx + 1));
+      }
+
+      // หาช่องต้นทางที่จะปลดออก
+      let srcIdx = preparedSourceSlots.findIndex((s) => s.assigned_cid === cid && (!sourceSlotOrder || s.slot_order === sourceSlotOrder));
+      if (srcIdx === -1) {
+        srcIdx = preparedSourceSlots.findIndex((s) => s.assigned_cid === cid);
+      }
+      const srcSlotMeta = srcIdx >= 0 ? { ...preparedSourceSlots[srcIdx] } : {
+        slot_order: sourceSlotOrder || 0,
+        work_group: pRow?.work_group || '',
+        framework_position: pRow?.current_position || '',
+        new_position_no: pRow?.position_no || ''
+      };
+
+      // ตรวจสอบและเตรียมข้อมูลปลายทาง (ข้อ 1 และ ข้อ 2)
+      if (reasonCode === 'move_same_hosp') {
+        if (targetMode === 'existing_slot') {
+          const tIdx = preparedSourceSlots.findIndex((s, i) => i !== srcIdx && s.slot_order === targetSlotOrder);
+          if (tIdx === -1) {
+            db.close();
+            return new Response(JSON.stringify({ success: false, message: 'ไม่พบช่องว่างปลายทางที่เลือกใน รพ.สต. ปัจจุบัน' }), { headers: corsHeaders });
+          }
+          if (preparedSourceSlots[tIdx].assigned_cid && preparedSourceSlots[tIdx].assigned_cid !== cid) {
+            const occName = await resolvePersonNameByCid(db, preparedSourceSlots[tIdx].assigned_cid, preparedSourceSlots[tIdx].assigned_cid);
+            db.close();
+            return new Response(JSON.stringify({ success: false, message: `⚠️ ช่องปลายทางลำดับที่ ${targetSlotOrder} มีผู้ครองตำแหน่งอยู่แล้ว (${occName})` }), { headers: corsHeaders });
+          }
+          destSlotSummary = { ...preparedSourceSlots[tIdx], sml_seq: sourceSmlSeq, hname: sourceHname };
+        } else if (targetMode === 'new_slot') {
+          const ns = buildNewSlotPayload(sourceSmlSeq, sourceHname, preparedSourceSlots.length + 1);
+          destSlotSummary = { ...ns };
+        } else {
+          db.close();
+          return new Response(JSON.stringify({ success: false, message: 'รูปแบบช่องปลายทางไม่ถูกต้อง' }), { headers: corsHeaders });
+        }
+      } else if (reasonCode === 'move_other_hosp') {
+        const qTgtDb = await db.query(`SELECT * FROM manpower_framework WHERE sml_seq = ${targetSmlSeq} ORDER BY slot_order ASC, id ASC;`);
+        const tgtDbRows = (qTgtDb.rows || []).map((s, idx) => normalizeSlotObj(s, targetSmlSeq, targetHname, idx + 1));
+
+        if (tgtDbRows.length > 0) {
+          targetUseExistingDbRows = true;
+          if (targetMode === 'existing_slot') {
+            let matchRow = null;
+            if (targetSlotId > 0) {
+              matchRow = tgtDbRows.find((r) => r.id === targetSlotId);
+            }
+            if (!matchRow && targetSlotOrder > 0) {
+              matchRow = tgtDbRows.find((r) => r.slot_order === targetSlotOrder);
+            }
+            if (!matchRow) {
+              db.close();
+              return new Response(JSON.stringify({ success: false, message: `ไม่พบช่องว่างปลายทางที่เลือกใน ${targetHname}` }), { headers: corsHeaders });
+            }
+            if (matchRow.assigned_cid && matchRow.assigned_cid !== cid) {
+              const occName = await resolvePersonNameByCid(db, matchRow.assigned_cid, matchRow.assigned_cid);
+              db.close();
+              return new Response(JSON.stringify({ success: false, message: `⚠️ ช่องปลายทางลำดับที่ ${matchRow.slot_order} ของ ${targetHname} มีผู้ครองตำแหน่งแล้ว (${occName})` }), { headers: corsHeaders });
+            }
+            targetDbRowToUpdate = matchRow;
+            destSlotSummary = { ...matchRow, sml_seq: targetSmlSeq, hname: targetHname };
+          } else if (targetMode === 'new_slot') {
+            const maxOrder = tgtDbRows.reduce((m, r) => Math.max(m, r.slot_order), 0);
+            targetNewSlotToInsert = buildNewSlotPayload(targetSmlSeq, targetHname, maxOrder + 1);
+            destSlotSummary = { ...targetNewSlotToInsert };
+          }
+        } else {
+          // รพ.สต. ปลายทางยังไม่เคยบันทึกกรอบใน DB -> ใช้ target_slots (ร่างอัตโนมัติ) จากฝั่ง Frontend
+          if (rawTargetSlots && rawTargetSlots.length > 0) {
+            preparedTargetSlots = rawTargetSlots.map((s, idx) => normalizeSlotObj(s, targetSmlSeq, targetHname, idx + 1));
+          } else {
+            preparedTargetSlots = [];
+          }
+          if (targetMode === 'existing_slot') {
+            const tIdx = preparedTargetSlots.findIndex((s) => s.slot_order === targetSlotOrder);
+            if (tIdx === -1) {
+              db.close();
+              return new Response(JSON.stringify({ success: false, message: `ไม่พบช่องว่างปลายทางลำดับที่ ${targetSlotOrder} ของ ${targetHname}` }), { headers: corsHeaders });
+            }
+            if (preparedTargetSlots[tIdx].assigned_cid && preparedTargetSlots[tIdx].assigned_cid !== cid) {
+              const occName = await resolvePersonNameByCid(db, preparedTargetSlots[tIdx].assigned_cid, preparedTargetSlots[tIdx].assigned_cid);
+              db.close();
+              return new Response(JSON.stringify({ success: false, message: `⚠️ ช่องปลายทางลำดับที่ ${targetSlotOrder} ของ ${targetHname} มีผู้ครองตำแหน่งแล้ว (${occName})` }), { headers: corsHeaders });
+            }
+            preparedTargetSlots[tIdx].assigned_cid = cid;
+            destSlotSummary = { ...preparedTargetSlots[tIdx], sml_seq: targetSmlSeq, hname: targetHname };
+          } else if (targetMode === 'new_slot') {
+            const ns = buildNewSlotPayload(targetSmlSeq, targetHname, preparedTargetSlots.length + 1);
+            preparedTargetSlots.push(ns);
+            sortAndResequence(preparedTargetSlots);
+            destSlotSummary = { ...ns };
+          }
+        }
+      }
+
+      // สร้างข้อความหมายเหตุสาเหตุการว่างสำหรับช่องเดิม
+      let sourceVacancyRemark = '';
+      if (autoRemarkSource) {
+        const destDesc = reasonCode === 'move_same_hosp'
+          ? `ย้ายไปช่อง ${destSlotSummary?.framework_position || destSlotSummary?.work_group || 'ใหม่'} ใน รพ.สต.เดียวกัน`
+          : reasonCode === 'move_other_hosp'
+            ? `ย้ายไป ${targetHname} (${destSlotSummary?.framework_position || destSlotSummary?.work_group || ''})`
+            : reasonLabel;
+        sourceVacancyRemark = `ว่าง (${personName} ${destDesc} วันที่ ${effectiveDate}${note ? ' - ' + note : ''})`.slice(0, 255);
+      }
+
+      // 1) ป้องกันการผูกคนซ้ำ 2 ตำแหน่งทั่วทั้งจังหวัด: ปลด cid ออกจากทุกแถวใน manpower_framework ก่อน
+      await db.query(`
+        UPDATE manpower_framework
+        SET assigned_cid = ''
+        WHERE TRIM(assigned_cid) COLLATE utf8_general_ci = ${sqlEsc(cid)} COLLATE utf8_general_ci;
+      `);
+
+      // 2) ปรับช่องต้นทางใน preparedSourceSlots ให้ว่าง (และย้ายลงช่องใหม่หากเป็นข้อ 1)
+      if (preparedSourceSlots.length > 0) {
+        preparedSourceSlots.forEach((s, i) => {
+          if (s.assigned_cid === cid) {
+            s.assigned_cid = '';
+            if (autoRemarkSource && sourceVacancyRemark && (i === srcIdx || srcIdx === -1)) {
+              s.remark = sourceVacancyRemark;
+            }
+          }
+        });
+
+        if (reasonCode === 'move_same_hosp') {
+          if (targetMode === 'existing_slot') {
+            const tIdx = preparedSourceSlots.findIndex((s, i) => i !== srcIdx && s.slot_order === targetSlotOrder);
+            if (tIdx >= 0) {
+              preparedSourceSlots[tIdx].assigned_cid = cid;
+              if (note) {
+                preparedSourceSlots[tIdx].remark = normalizeSpaces(
+                  preparedSourceSlots[tIdx].remark
+                    ? `${preparedSourceSlots[tIdx].remark} | ย้ายลงตำแหน่ง ${effectiveDate}: ${note}`
+                    : `ย้ายลงตำแหน่ง ${effectiveDate}: ${note}`
+                ).slice(0, 255);
+              }
+              destSlotSummary = { ...preparedSourceSlots[tIdx] };
+            }
+          } else if (targetMode === 'new_slot') {
+            const ns = buildNewSlotPayload(sourceSmlSeq, sourceHname, preparedSourceSlots.length + 1);
+            preparedSourceSlots.push(ns);
+            sortAndResequence(preparedSourceSlots);
+            destSlotSummary = { ...ns };
+          }
+        }
+
+        sortAndResequence(preparedSourceSlots);
+        await db.query(`DELETE FROM manpower_framework WHERE sml_seq = ${sourceSmlSeq};`);
+        for (const sl of preparedSourceSlots) {
+          await db.query(`
+            INSERT INTO manpower_framework (
+              sml_seq, hname, work_group, slot_order,
+              old_position_no, new_position_no, framework_position, framework_level,
+              assigned_cid, acting_note, remark
+            ) VALUES (
+              ${sl.sml_seq},
+              ${sqlEsc(sl.hname)},
+              ${sqlEsc(sl.work_group)},
+              ${sl.slot_order},
+              ${sqlEsc(sl.old_position_no)},
+              ${sqlEsc(sl.new_position_no)},
+              ${sqlEsc(sl.framework_position)},
+              ${sqlEsc(sl.framework_level)},
+              ${sqlEsc(sl.assigned_cid)},
+              ${sqlEsc(sl.acting_note)},
+              ${sqlEsc(sl.remark)}
+            );
+          `);
+        }
+      }
+
+      // 3) บันทึกช่องปลายทางสำหรับข้อ 2 (ย้ายไป รพ.สต.อื่น)
+      if (reasonCode === 'move_other_hosp') {
+        if (targetUseExistingDbRows) {
+          if (targetMode === 'existing_slot' && targetDbRowToUpdate) {
+            const moveRemark = normalizeSpaces(
+              targetDbRowToUpdate.remark
+                ? `${targetDbRowToUpdate.remark} | ย้ายมาจาก ${sourceHname} (${effectiveDate})${note ? ' - ' + note : ''}`
+                : `ย้ายมาจาก ${sourceHname} (${effectiveDate})${note ? ' - ' + note : ''}`
+            ).slice(0, 255);
+            await db.query(`
+              UPDATE manpower_framework
+              SET assigned_cid = ${sqlEsc(cid)},
+                  remark = ${sqlEsc(moveRemark)}
+              WHERE id = ${targetDbRowToUpdate.id};
+            `);
+          } else if (targetMode === 'new_slot' && targetNewSlotToInsert) {
+            const ns = targetNewSlotToInsert;
+            await db.query(`
+              INSERT INTO manpower_framework (
+                sml_seq, hname, work_group, slot_order,
+                old_position_no, new_position_no, framework_position, framework_level,
+                assigned_cid, acting_note, remark
+              ) VALUES (
+                ${ns.sml_seq},
+                ${sqlEsc(ns.hname)},
+                ${sqlEsc(ns.work_group)},
+                ${ns.slot_order},
+                ${sqlEsc(ns.old_position_no)},
+                ${sqlEsc(ns.new_position_no)},
+                ${sqlEsc(ns.framework_position)},
+                ${sqlEsc(ns.framework_level)},
+                ${sqlEsc(ns.assigned_cid)},
+                ${sqlEsc(ns.acting_note)},
+                ${sqlEsc(ns.remark)}
+              );
+            `);
+          }
+        } else if (preparedTargetSlots && preparedTargetSlots.length > 0) {
+          // ตรวจสอบไม่ให้คนอื่นในร่างปลายทางซ้ำกับ cid ที่เพิ่งย้ายมา และลบกรณี cid โผล่ซ้ำ
+          preparedTargetSlots.forEach((s) => {
+            if (s.assigned_cid === cid && s !== destSlotSummary && s.slot_order !== destSlotSummary?.slot_order) {
+              s.assigned_cid = '';
+            }
+          });
+          // ตรวจสอบคนอื่นในร่างปลายทางว่าไม่มีใครถูกผูกไว้ใน รพ.สต. อื่นอยู่แล้ว
+          const otherDraftCids = preparedTargetSlots
+            .map((s) => s.assigned_cid)
+            .filter((c) => c.length === 13 && c !== cid);
+          if (otherDraftCids.length > 0) {
+            const inList = otherDraftCids.map((c) => sqlEsc(c)).join(', ');
+            const qAssignedElsewhere = await db.query(`
+              SELECT TRIM(assigned_cid) AS cid
+              FROM manpower_framework
+              WHERE sml_seq <> ${targetSmlSeq}
+                AND TRIM(assigned_cid) COLLATE utf8_general_ci IN (${inList});
+            `);
+            const busyElsewhere = new Set((qAssignedElsewhere.rows || []).map((r) => cleanCid13(r.cid)));
+            preparedTargetSlots.forEach((s) => {
+              if (s.assigned_cid !== cid && busyElsewhere.has(s.assigned_cid)) {
+                s.assigned_cid = '';
+              }
+            });
+          }
+
+          sortAndResequence(preparedTargetSlots);
+          await db.query(`DELETE FROM manpower_framework WHERE sml_seq = ${targetSmlSeq};`);
+          for (const sl of preparedTargetSlots) {
+            await db.query(`
+              INSERT INTO manpower_framework (
+                sml_seq, hname, work_group, slot_order,
+                old_position_no, new_position_no, framework_position, framework_level,
+                assigned_cid, acting_note, remark
+              ) VALUES (
+                ${sl.sml_seq},
+                ${sqlEsc(sl.hname)},
+                ${sqlEsc(sl.work_group)},
+                ${sl.slot_order},
+                ${sqlEsc(sl.old_position_no)},
+                ${sqlEsc(sl.new_position_no)},
+                ${sqlEsc(sl.framework_position)},
+                ${sqlEsc(sl.framework_level)},
+                ${sqlEsc(sl.assigned_cid)},
+                ${sqlEsc(sl.acting_note)},
+                ${sqlEsc(sl.remark)}
+              );
+            `);
+          }
+        }
+      }
+
+      // 4) อัปเดตฐานข้อมูลจริง personnel_data70 + ประวัติ change_date_X + ซิงก์ tbmain
+      let syncedData70 = false;
+      let histSlotUsed = 0;
+      if (syncToData70 && pRow) {
+        for (let hIdx = 1; hIdx <= 14; hIdx++) {
+          const hd = String(pRow[`change_date_${hIdx}`] || '').trim();
+          const hp = String(pRow[`change_pos_${hIdx}`] || '').trim();
+          if (!hd && (!hp || hp === 'ยังไม่ได้ปรับเปลี่ยนตำแหน่ง')) {
+            histSlotUsed = hIdx;
+            break;
+          }
+        }
+
+        if (isMove && destSlotSummary) {
+          const destSeq = reasonCode === 'move_other_hosp' ? targetSmlSeq : sourceSmlSeq;
+          const destName = reasonCode === 'move_other_hosp' ? targetHname : sourceHname;
+          const destSize = (reasonCode === 'move_other_hosp' ? targetSmlSize : sourceSmlSize) || pRow.sml_size || '';
+          const destWg = destSlotSummary.work_group || pRow.work_group || '';
+          const destPosNo = destSlotSummary.new_position_no || destSlotSummary.old_position_no || pRow.position_no || '';
+          const histPosLabel = (reasonCode === 'move_other_hosp'
+            ? `${destSlotSummary.framework_position || pRow.current_position || ''} (ย้ายไป ${destName})`
+            : `${destSlotSummary.framework_position || pRow.current_position || ''} (${destWg})`
+          ).trim();
+          const histLvlLabel = destSlotSummary.framework_level || pRow.current_level || 'ยังไม่ได้ปรับระดับ';
+
+          const setParts = [
+            `sml_seq = ${destSeq}`,
+            `hname = ${sqlEsc(destName)}`,
+            `sml_size = ${sqlEsc(destSize)}`,
+            `work_group = ${sqlEsc(destWg)}`,
+            `position_no = ${sqlEsc(destPosNo)}`,
+            `employment_status = ''`,
+            `employment_status_date = ${sqlEsc(effectiveDate)}`,
+            `employment_status_note = ${sqlEsc(note || `${reasonLabel} -> ${destName}`)}`
+          ];
+          if (histSlotUsed >= 1 && histSlotUsed <= 14) {
+            setParts.push(
+              `change_date_${histSlotUsed} = ${sqlEsc(effectiveDate)}`,
+              `change_pos_${histSlotUsed} = ${sqlEsc(histPosLabel.slice(0, 150))}`,
+              `change_level_${histSlotUsed} = ${sqlEsc(histLvlLabel.slice(0, 100))}`
+            );
+          }
+
+          await db.query(`
+            UPDATE personnel_data70
+            SET ${setParts.join(', ')}
+            WHERE TRIM(cid) COLLATE utf8_general_ci = ${sqlEsc(cid)} COLLATE utf8_general_ci;
+          `);
+
+          await syncData70ToLegacyTables(db, {
+            cid,
+            fullname: pRow.fullname || '',
+            current_position: pRow.current_position || destSlotSummary.framework_position || '',
+            current_level: pRow.current_level || destSlotSummary.framework_level || '',
+            hname: destName,
+            bank_account: pRow.bank_account || '',
+            email: pRow.email || ''
+          }, normPhone(pRow.phone || ''));
+          syncedData70 = true;
+        } else if (isSeparation) {
+          const histPosLabel = `พ้นจากตำแหน่ง: ${reasonLabel}${note ? ' (' + note + ')' : ''}`;
+          const histLvlLabel = pRow.current_level || 'ยังไม่ได้ปรับระดับ';
+          const setParts = [
+            `employment_status = ${sqlEsc(reasonLabel)}`,
+            `employment_status_date = ${sqlEsc(effectiveDate)}`,
+            `employment_status_note = ${sqlEsc(note)}`
+          ];
+          if (histSlotUsed >= 1 && histSlotUsed <= 14) {
+            setParts.push(
+              `change_date_${histSlotUsed} = ${sqlEsc(effectiveDate)}`,
+              `change_pos_${histSlotUsed} = ${sqlEsc(histPosLabel.slice(0, 150))}`,
+              `change_level_${histSlotUsed} = ${sqlEsc(histLvlLabel.slice(0, 100))}`
+            );
+          }
+
+          await db.query(`
+            UPDATE personnel_data70
+            SET ${setParts.join(', ')}
+            WHERE TRIM(cid) COLLATE utf8_general_ci = ${sqlEsc(cid)} COLLATE utf8_general_ci;
+          `);
+
+          // ซิงก์สถานะพ้นจากตำแหน่งไปยัง tbmain โดยไม่ทำลายเลขบัตรหรือชื่อ-สกุลเดิม
+          const cleanBasePos = String(pRow.current_position || '').replace(/\s*\[(เสียชีวิต|ย้ายไปต่างจังหวัด|ย้ายไปหน่วยงานอื่น|เกษียณอายุ)\]\s*/g, '').trim();
+          await syncData70ToLegacyTables(db, {
+            cid,
+            fullname: pRow.fullname || '',
+            current_position: cleanBasePos ? `${cleanBasePos} [${reasonLabel}]` : `[${reasonLabel}]`,
+            current_level: pRow.current_level || '',
+            hname: pRow.hname || sourceHname,
+            bank_account: pRow.bank_account || '',
+            email: pRow.email || ''
+          }, normPhone(pRow.phone || ''));
+          syncedData70 = true;
+        }
+      }
+
+      // 5) บันทึก Admin Audit Log (UPDATE_FRAMEWORK)
+      const actorDisplayName = auth.status?.fullname || await resolvePersonNameByCid(db, auth.adminCid, auth.adminCid);
+      const srcDesc = `รพ.สต.ลำดับ ${sourceSmlSeq} ${sourceHname} (ช่อง ${srcSlotMeta.slot_order || '-'} ${srcSlotMeta.framework_position || srcSlotMeta.work_group || ''})`;
+      let auditDetail = '';
+      if (reasonCode === 'move_same_hosp') {
+        auditDetail = `ปลดออกและย้ายภายใน รพ.สต.เดียวกัน: ${srcDesc} -> ช่อง ${destSlotSummary?.slot_order || '-'} (${destSlotSummary?.framework_position || ''} / ${destSlotSummary?.work_group || ''} เลขตำแหน่ง ${destSlotSummary?.new_position_no || '-'})`;
+      } else if (reasonCode === 'move_other_hosp') {
+        auditDetail = `ปลดออกและย้ายข้าม รพ.สต.: ${srcDesc} -> รพ.สต.ลำดับ ${targetSmlSeq} ${targetHname} (ช่อง ${destSlotSummary?.slot_order || '-'} ${destSlotSummary?.framework_position || ''} เลขตำแหน่ง ${destSlotSummary?.new_position_no || '-'})`;
+      } else {
+        auditDetail = `ปลดผู้ครองตำแหน่ง (${reasonLabel}): ${srcDesc} -> ช่องเดิมปรับเป็น [อัตราว่าง]`;
+      }
+      auditDetail += ` | วันที่มีผล: ${effectiveDate}`;
+      if (note) auditDetail += ` | หมายเหตุ: ${note}`;
+      if (syncedData70) auditDetail += ` | ซิงก์ data70 + tbmain${histSlotUsed > 0 ? ` (ประวัติครั้งที่ ${histSlotUsed})` : ''}`;
+
+      await writeAuditLog(db, {
+        actorCid: auth.adminCid,
+        actorName: actorDisplayName,
+        actorRole: auth.status?.role || 'admin',
+        actionType: 'UPDATE_FRAMEWORK',
+        targetCid: cid,
+        targetName: personName,
+        changedFields: auditDetail,
+        ipAddress: clientIp
+      });
+
+      const successMsg = reasonCode === 'move_same_hosp'
+        ? `ย้าย "${personName}" ไปลงตำแหน่ง "${destSlotSummary?.framework_position || ''}" (${destSlotSummary?.work_group || ''}) ใน ${sourceHname} และปรับช่องเดิมเป็น [อัตราว่าง] เรียบร้อยแล้ว!`
+        : reasonCode === 'move_other_hosp'
+          ? `ย้าย "${personName}" ไปลงตำแหน่ง "${destSlotSummary?.framework_position || ''}" ที่ ${targetHname} และปรับช่องเดิมเป็น [อัตราว่าง] เรียบร้อยแล้ว!`
+          : `ปลด "${personName}" ออกจากตำแหน่ง (เหตุผล: ${reasonLabel}) และปรับช่องเดิมเป็น [อัตราว่าง] เรียบร้อยแล้ว!`;
+
+      db.close();
+      return new Response(JSON.stringify({
+        success: true,
+        reason_code: reasonCode,
+        reason_label: reasonLabel,
+        cid,
+        person_name: personName,
+        source_sml_seq: sourceSmlSeq,
+        target_sml_seq: isMove ? (reasonCode === 'move_other_hosp' ? targetSmlSeq : sourceSmlSeq) : 0,
+        effective_date: effectiveDate,
+        synced_data70: syncedData70,
+        hist_slot_used: histSlotUsed,
+        message: successMsg
       }), { headers: corsHeaders });
     }
 
