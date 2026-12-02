@@ -1198,8 +1198,8 @@
               <input type="number" step="0.01" id="d70_house_rent" oninput="calcD70TotalIncome()" value="0" style="width:100%; padding:7px; font-size:13.5px; border:1px solid #94a3b8; border-radius:4px; box-sizing:border-box;">
             </div>
             <div>
-              <label style="font-size:12.5px; font-weight:bold; display:block; margin-bottom:3px;">ค่าเล่าเรียนบุตร (รวมอัตโนมัติจากบุตร 1–3 / ไม่มีใส่ 0):</label>
-              <input type="number" step="0.01" id="d70_child_tuition" oninput="calcD70TotalIncome()" value="0" style="width:100%; padding:7px; font-size:13.5px; font-weight:bold; color:#0f766e; background:#f0fdfa; border:1px solid #0d9488; border-radius:4px; box-sizing:border-box;">
+              <label style="font-size:12.5px; font-weight:bold; display:block; margin-bottom:3px;">ค่าเล่าเรียนบุตร (รวมอัตโนมัติจากบุตร 1–3 ):</label>
+              <input type="number" step="0.01" id="d70_child_tuition" value="0" readonly tabindex="-1" title="คำนวณอัตโนมัติจากรายละเอียดค่าเล่าเรียนบุตร (คนที่ 1 – 3) ด้านล่างเท่านั้น ไม่อนุญาตให้กรอกช่องนี้โดยตรง" style="width:100%; padding:7px; font-size:13.5px; font-weight:bold; color:#0f766e; background:#e2e8f0; border:1px solid #0d9488; border-radius:4px; box-sizing:border-box; cursor:not-allowed;">
             </div>
             <div>
               <label style="font-size:12.5px; font-weight:bold; display:block; margin-bottom:3px;">เป็นสมาชิก กบข. หรือไม่:</label>
@@ -2385,6 +2385,6 @@
 
   <script src="app.js?v=20261130j"></script>
   <script src="manpower_plan2570.js?v=20261130j"></script>
-  <script src="data70.js?v=20261202c"></script>
+  <script src="data70.js?v=20261202d"></script>
 </BODY>
 </HTML>

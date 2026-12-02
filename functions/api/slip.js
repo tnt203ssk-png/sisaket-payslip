@@ -1327,6 +1327,17 @@ async function ensureData70Table(db) {
   // ปรับมาตรฐานค่าคอลัมน์ gpf_member เดิม ('มี'/'ไม่มี'/'-00'/'0'/ค่าว่าง) เป็น ('เป็น'/'ไม่เป็น') อัตโนมัติ
   await db.query("UPDATE personnel_data70 SET gpf_member = 'เป็น' WHERE TRIM(gpf_member) = 'มี';");
   await db.query("UPDATE personnel_data70 SET gpf_member = 'ไม่เป็น' WHERE gpf_member IS NULL OR TRIM(gpf_member) NOT IN ('เป็น', 'ไม่เป็น');");
+
+  // ยึดรายละเอียดค่าเล่าเรียนบุตร (คนที่ 1-3) เป็นหลักเสมอ และปรับยอด child_tuition + total_income กรณีไม่ตรงกันอัตโนมัติ
+  await db.query(`
+    UPDATE personnel_data70
+    SET child_tuition = (COALESCE(child1_tuition, 0) + COALESCE(child2_tuition, 0) + COALESCE(child3_tuition, 0)),
+        total_income = COALESCE(salary, 0) + COALESCE(allowance, 0) + COALESCE(position_allowance, 0)
+          + COALESCE(pts_allowance, 0) + COALESCE(psr_allowance, 0) + COALESCE(house_rent, 0)
+          + (COALESCE(child1_tuition, 0) + COALESCE(child2_tuition, 0) + COALESCE(child3_tuition, 0))
+          + COALESCE(gpf_amount, 0) + COALESCE(ch11_allowance, 0)
+    WHERE ABS(COALESCE(child_tuition, 0) - (COALESCE(child1_tuition, 0) + COALESCE(child2_tuition, 0) + COALESCE(child3_tuition, 0))) > 0.001;
+  `);
 }
 
 // Helper กรองและจัดรูปแบบเบอร์โทรศัพท์ที่ใช้งานได้จริง (ปฏิเสธค่าว่าง, NULL, '0', '-', หรือตัวเลขน้อยกว่า 9 หลัก)
@@ -2930,16 +2941,12 @@ export async function onRequest(context) {
       const child3Grade = String(rec.child3_grade || '').trim();
       const child3Tuition = Number(String(rec.child3_tuition || 0).replace(/,/g, '')) || 0;
       const childrenTuitionSum = child1Tuition + child2Tuition + child3Tuition;
-      const rawChildTuition = Number(String(rec.child_tuition || 0).replace(/,/g, '')) || 0;
-      const childTuition = (childrenTuitionSum > 0 && (rec.child_tuition === undefined || rec.child_tuition === '' || rawChildTuition === 0))
-        ? childrenTuitionSum
-        : rawChildTuition;
+      // ยึดผลรวมจากรายละเอียดค่าเล่าเรียนบุตร (คนที่ 1-3) เป็นหลักเสมอ (ห้ามกรอกช่องหลักแยก)
+      const childTuition = childrenTuitionSum;
       const gpfAmount = Number(String(rec.gpf_amount || 0).replace(/,/g, '')) || 0;
       const ch11Allowance = Number(String(rec.ch11_allowance || 0).replace(/,/g, '')) || 0;
       const calcTotal = salary + allowance + posAllowance + ptsAllowance + psrAllowance + houseRent + childTuition + gpfAmount + ch11Allowance;
-      const totalIncome = rec.total_income !== undefined && rec.total_income !== ''
-        ? (Number(String(rec.total_income).replace(/,/g, '')) || calcTotal)
-        : calcTotal;
+      const totalIncome = calcTotal;
 
       const changeCols = [];
       const changeVals = [];
@@ -3399,14 +3406,12 @@ export async function onRequest(context) {
         const child3Grade = String(rec.child3_grade || '').trim();
         const child3Tuition = Number(String(rec.child3_tuition || 0).replace(/,/g, '')) || 0;
         const childrenTuitionSum = child1Tuition + child2Tuition + child3Tuition;
-        const rawChildTuition = Number(String(rec.child_tuition || 0).replace(/,/g, '')) || 0;
-        const childTuition = (childrenTuitionSum > 0 && (rec.child_tuition === undefined || rec.child_tuition === '' || rawChildTuition === 0))
-          ? childrenTuitionSum
-          : rawChildTuition;
+        // ยึดผลรวมจากรายละเอียดค่าเล่าเรียนบุตร (คนที่ 1-3) เป็นหลักเสมอ
+        const childTuition = childrenTuitionSum;
         const gpfAmount = Number(String(rec.gpf_amount || 0).replace(/,/g, '')) || 0;
         const ch11Allowance = Number(String(rec.ch11_allowance || 0).replace(/,/g, '')) || 0;
         const calcTotal = salary + allowance + posAllowance + ptsAllowance + psrAllowance + houseRent + childTuition + gpfAmount + ch11Allowance;
-        const totalIncome = Number(String(rec.total_income || '').replace(/,/g, '')) || calcTotal;
+        const totalIncome = calcTotal;
 
         const changeCols = [];
         const changeVals = [];

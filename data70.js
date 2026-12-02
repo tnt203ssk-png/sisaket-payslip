@@ -965,15 +965,9 @@ function syncD70ChildTuitionTotal(forceUpdateMain) {
     sumBadgeEl.textContent = sum.toLocaleString('th-TH', { maximumFractionDigits: 2 });
   }
 
-  const hasAnyChildDetail = Boolean(
-    c1 > 0 || c2 > 0 || c3 > 0 ||
-    strVal('d70_child1_school_type') || strVal('d70_child1_grade') ||
-    strVal('d70_child2_school_type') || strVal('d70_child2_grade') ||
-    strVal('d70_child3_school_type') || strVal('d70_child3_grade')
-  );
-
+  // ยึดผลรวมจากรายละเอียดค่าเล่าเรียนบุตร (คนที่ 1 - 3) เป็นหลักเสมอ (หากยังไม่มีรายละเอียดให้เป็น 0)
   const mainTuitionEl = document.getElementById('d70_child_tuition');
-  if (mainTuitionEl && (forceUpdateMain || hasAnyChildDetail)) {
+  if (mainTuitionEl) {
     mainTuitionEl.value = Number.isInteger(sum) ? String(sum) : sum.toFixed(2);
   }
 
@@ -1450,7 +1444,7 @@ async function openData70Modal(targetCid, isNewFromAdmin, forceAdminEditMode) {
         pts_allowance: fbSlip.money5 || 0,
         psr_allowance: fbSlip.money8 || 0,
         house_rent: fbSlip.money10 || 0,
-        child_tuition: fbSlip.money12 || 0,
+        child_tuition: 0,
         gpf_member: Number(fbSlip.exp6 || 0) > 0 ? 'เป็น' : 'ไม่เป็น',
         gpf_amount: fbSlip.exp6 || 0,
         ch11_allowance: 0,
@@ -1600,7 +1594,6 @@ function populateData70Form(r) {
   document.getElementById('d70_pts_allowance').value = fmtNumInput(r.pts_allowance);
   document.getElementById('d70_psr_allowance').value = fmtNumInput(r.psr_allowance);
   document.getElementById('d70_house_rent').value = fmtNumInput(r.house_rent);
-  document.getElementById('d70_child_tuition').value = fmtNumInput(r.child_tuition);
   for (let c = 1; c <= 3; c++) {
     setSelectOrAddOption(`d70_child${c}_school_type`, r[`child${c}_school_type`] || '');
     setSelectOrAddOption(`d70_child${c}_grade`, r[`child${c}_grade`] || '');
@@ -1611,7 +1604,7 @@ function populateData70Form(r) {
   document.getElementById('d70_gpf_amount').value = fmtNumInput(r.gpf_amount);
   document.getElementById('d70_ch11_allowance').value = fmtNumInput(r.ch11_allowance);
   setSelectOrAddOption('d70_coop_member', r.coop_member || 'ไม่ได้เป็นสมาชิกสหกรณ์');
-  syncD70ChildTuitionTotal(false);
+  syncD70ChildTuitionTotal(true);
 
   const stdFirstAppoint = formatThaiDateISO(r.first_appoint_date || '');
   document.getElementById('d70_first_appoint_date').value = stdFirstAppoint;
@@ -1694,7 +1687,10 @@ function collectData70FormRecord() {
     pts_allowance: Number(document.getElementById('d70_pts_allowance').value || 0),
     psr_allowance: Number(document.getElementById('d70_psr_allowance').value || 0),
     house_rent: Number(document.getElementById('d70_house_rent').value || 0),
-    child_tuition: Number(document.getElementById('d70_child_tuition').value || 0),
+    child_tuition:
+      (document.getElementById('d70_child1_tuition') ? (Number(document.getElementById('d70_child1_tuition').value || 0) || 0) : 0) +
+      (document.getElementById('d70_child2_tuition') ? (Number(document.getElementById('d70_child2_tuition').value || 0) || 0) : 0) +
+      (document.getElementById('d70_child3_tuition') ? (Number(document.getElementById('d70_child3_tuition').value || 0) || 0) : 0),
     gpf_member: normalizeGpfMemberValue(document.getElementById('d70_gpf_member').value),
     gpf_amount: Number(document.getElementById('d70_gpf_amount').value || 0),
     ch11_allowance: Number(document.getElementById('d70_ch11_allowance').value || 0),
@@ -2440,9 +2436,7 @@ function handleData70FileSelect(e) {
         const c2 = parseChildImport(childColIdx.c2_st, childColIdx.c2_gr, childColIdx.c2_amt);
         const c3 = parseChildImport(childColIdx.c3_st, childColIdx.c3_gr, childColIdx.c3_amt);
         const childrenSum = c1.amt + c2.amt + c3.amt;
-
-        const rawChildTuitionVal = Number(cleanExcelTextValue(row[20 + shift]).replace(/,/g, '')) || 0;
-        const effectiveChildTuition = (rawChildTuitionVal === 0 && childrenSum > 0) ? childrenSum : rawChildTuitionVal;
+        const effectiveChildTuition = childrenSum;
 
         const salaryVal = Number(cleanExcelTextValue(row[14 + shift]).replace(/,/g, '')) || 0;
         const allowanceVal = Number(cleanExcelTextValue(row[15 + shift]).replace(/,/g, '')) || 0;
