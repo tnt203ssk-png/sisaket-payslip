@@ -1542,9 +1542,12 @@
       </div>
 
       <!-- ตารางรายชื่อผู้มีสิทธิ์แอดมินปัจจุบัน -->
-      <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:6px;">
+      <div style="display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:6px; margin-bottom:6px;">
         <strong style="font-size:13.5px; color:#1e293b;">📋 รายชื่อผู้มีสิทธิ์เข้าถึงระบบจัดการฐานข้อมูลบุคลากรปัจจุบัน (<span id="adminRolesCount">0</span> คน)</strong>
-        <button type="button" onclick="loadAdminRolesList()" style="background:#f1f5f9; color:#334155; border:1px solid #cbd5e1; padding:4px 10px; border-radius:4px; font-size:12px; cursor:pointer;">🔄 รีเฟรชรายชื่อ</button>
+        <div style="display:flex; gap:6px; flex-wrap:wrap;">
+          <button type="button" id="btnExportAdminRolesExcel" onclick="exportAdminRolesExcel()" style="background:#16a34a; color:#fff; border:none; padding:5px 11px; border-radius:4px; font-size:12px; font-weight:bold; cursor:pointer;">📊 ส่งออกรายชื่อ Admin (.xlsx)</button>
+          <button type="button" onclick="loadAdminRolesList()" style="background:#f1f5f9; color:#334155; border:1px solid #cbd5e1; padding:4px 10px; border-radius:4px; font-size:12px; cursor:pointer;">🔄 รีเฟรชรายชื่อ</button>
+        </div>
       </div>
       <div style="max-height:340px; overflow-y:auto; border:1px solid #cbd5e1; border-radius:6px;">
         <table width="100%" border="1" cellpadding="7" cellspacing="0" style="border-collapse:collapse; font-size:12.5px;">
@@ -2378,6 +2381,6 @@
 
   <script src="app.js?v=20261130j"></script>
   <script src="manpower_plan2570.js?v=20261130j"></script>
-  <script src="data70.js?v=20261202a"></script>
+  <script src="data70.js?v=20261202b"></script>
 </BODY>
 </HTML>

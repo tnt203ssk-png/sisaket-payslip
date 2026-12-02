@@ -2750,6 +2750,8 @@ async function lookupMemberForAdminRole() {
   }
 }
 
+let adminRolesCacheRows = [];
+
 async function loadAdminRolesList() {
   if (!hasData70SuperAdminPermission()) {
     alert('⛔ เฉพาะ Super Admin (3330100466968) เท่านั้นที่มีสิทธิ์จัดการสิทธิ์ผู้ดูแลระบบ');
@@ -2777,6 +2779,7 @@ async function loadAdminRolesList() {
     }
 
     const rows = res.rows || [];
+    adminRolesCacheRows = rows;
     if (countEl) countEl.textContent = String(rows.length);
 
     if (!tbody) return;
@@ -2816,6 +2819,129 @@ async function loadAdminRolesList() {
   } catch (err) {
     if (tbody) {
       tbody.innerHTML = `<tr><td colspan="6" align="center" style="padding:14px; color:#dc2626;">เกิดข้อผิดพลาด: ${escAdminHtml(err.message)}</td></tr>`;
+    }
+  }
+}
+
+async function exportAdminRolesExcel() {
+  if (!hasData70SuperAdminPermission()) {
+    alert('⛔ เฉพาะ Super Admin (3330100466968) เท่านั้นที่มีสิทธิ์ส่งออกรายชื่อผู้ดูแลระบบ');
+    return;
+  }
+  if (typeof XLSX === 'undefined') {
+    alert('ไม่พบไลบรารี SheetJS (XLSX) กรุณารีเฟรชหน้าเว็บ');
+    return;
+  }
+
+  const btn = document.getElementById('btnExportAdminRolesExcel');
+  if (btn) {
+    btn.disabled = true;
+    btn.textContent = '⏳ กำลังสร้างไฟล์ Excel...';
+  }
+
+  try {
+    let rows = Array.isArray(adminRolesCacheRows) && adminRolesCacheRows.length > 0 ? adminRolesCacheRows : [];
+    // ดึงข้อมูลล่าสุดจากฐานข้อมูลทุกครั้งเพื่อความแม่นยำ 100%
+    const actorCid = getActiveActorCid();
+    const res = await apiPost({
+      action: 'list_admin_users',
+      requester_cid: actorCid,
+      admin_cid: actorCid
+    });
+    if (res && res.success && Array.isArray(res.rows)) {
+      rows = res.rows;
+      adminRolesCacheRows = rows;
+    }
+    if (rows.length === 0) {
+      alert('ยังไม่มีรายชื่อผู้ดูแลระบบสำหรับส่งออก');
+      return;
+    }
+
+    const fmtBeDt = (raw) => {
+      const s = String(raw || '').trim();
+      const m = s.match(/^(\d{4})-(\d{2})-(\d{2})(?:\s+(\d{2}:\d{2}:\d{2}))?/);
+      if (!m) return s || '-';
+      return `${m[3]}/${m[2]}/${Number(m[1]) + 543}${m[4] ? ' ' + m[4] : ''}`;
+    };
+
+    const nowTh = new Date(Date.now() + (7 * 60 * 60 * 1000));
+    const beYr = nowTh.getUTCFullYear() + 543;
+    const mo = String(nowTh.getUTCMonth() + 1).padStart(2, '0');
+    const dy = String(nowTh.getUTCDate()).padStart(2, '0');
+    const hh = String(nowTh.getUTCHours()).padStart(2, '0');
+    const mm = String(nowTh.getUTCMinutes()).padStart(2, '0');
+    const exportTimeBe = `${dy}/${mo}/${beYr} ${hh}:${mm} น.`;
+
+    const superCnt = rows.filter((r) => r.cid === '3330100466968' || r.role === 'super_admin').length;
+    const adminCnt = rows.length - superCnt;
+
+    const aoa = [
+      ['รายชื่อผู้ดูแลระบบ (Admin) — เว็บไซต์แจ้งเงินเดือนออนไลน์ อบจ.ศรีสะเกษ (sisaket-payslip.pages.dev)'],
+      [`ข้อมูล ณ วันที่ ${exportTimeBe} | รวมทั้งหมด ${rows.length} คน (Super Admin ${superCnt} คน, Admin ${adminCnt} คน)`],
+      [
+        'ลำดับ',
+        'เลขประจำตัวประชาชน 13 หลัก',
+        'ชื่อ - สกุล',
+        'ระดับสิทธิ์',
+        'ตำแหน่ง / ระดับ',
+        'กลุ่มงาน',
+        'ลำดับ/ขนาด รพ.สต.',
+        'สังกัด รพ.สต.',
+        'เบอร์โทรศัพท์',
+        'อีเมล',
+        'ผู้ให้สิทธิ์',
+        'วันที่/เวลาที่เพิ่มสิทธิ์ (พ.ศ.)'
+      ]
+    ];
+
+    rows.forEach((r, idx) => {
+      const isRoot = Boolean(r.cid === '3330100466968' || r.role === 'super_admin');
+      const smlInfo = Number(r.sml_seq || 0) > 0 ? `${r.sml_seq} (${r.sml_size || '-'})` : '-';
+      aoa.push([
+        idx + 1,
+        String(r.cid || '').trim(),
+        r.fullname || '-',
+        isRoot ? 'Super Admin (หลัก)' : 'Admin',
+        r.position || '-',
+        r.work_group || '-',
+        smlInfo,
+        r.hname || '-',
+        String(r.phone || '-'),
+        r.email || '-',
+        r.granted_by_name || r.granted_by || '-',
+        fmtBeDt(r.created_at)
+      ]);
+    });
+
+    aoa.push([`รวมผู้ดูแลระบบทั้งหมด ${rows.length} คน (Super Admin ${superCnt} คน / Admin ${adminCnt} คน)`]);
+
+    const ws = XLSX.utils.aoa_to_sheet(aoa);
+    // บังคับคอลัมน์เลข 13 หลัก (B) และเบอร์โทร (I) เป็น Text เพื่อไม่ให้ Excel แปลงเป็น E+12
+    for (let r = 3; r < 3 + rows.length; r++) {
+      const cidRef = XLSX.utils.encode_cell({ r, c: 1 });
+      if (ws[cidRef]) { ws[cidRef].t = 's'; ws[cidRef].z = '@'; }
+      const phRef = XLSX.utils.encode_cell({ r, c: 8 });
+      if (ws[phRef]) { ws[phRef].t = 's'; ws[phRef].z = '@'; }
+    }
+    ws['!merges'] = [
+      { s: { r: 0, c: 0 }, e: { r: 0, c: 11 } },
+      { s: { r: 1, c: 0 }, e: { r: 1, c: 11 } },
+      { s: { r: 3 + rows.length, c: 0 }, e: { r: 3 + rows.length, c: 11 } }
+    ];
+    ws['!cols'] = [
+      { wch: 7 }, { wch: 20 }, { wch: 28 }, { wch: 20 }, { wch: 30 }, { wch: 24 },
+      { wch: 16 }, { wch: 42 }, { wch: 15 }, { wch: 26 }, { wch: 22 }, { wch: 22 }
+    ];
+
+    const wb = XLSX.utils.book_new();
+    XLSX.utils.book_append_sheet(wb, ws, 'รายชื่อ_Admin');
+    XLSX.writeFile(wb, `รายชื่อ_Admin_sisaket-payslip_${beYr}-${mo}-${dy}.xlsx`);
+  } catch (err) {
+    alert('เกิดข้อผิดพลาดในการส่งออกไฟล์ Excel: ' + err.message);
+  } finally {
+    if (btn) {
+      btn.disabled = false;
+      btn.textContent = '📊 ส่งออกรายชื่อ Admin (.xlsx)';
     }
   }
 }

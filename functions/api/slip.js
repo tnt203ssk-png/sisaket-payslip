@@ -3666,6 +3666,11 @@ export async function onRequest(context) {
                COALESCE(NULLIF(TRIM(dg.fullname), ''), NULLIF(TRIM(mg.nname), ''), a.granted_by, '-') AS granted_by_name,
                DATE_FORMAT(a.created_at, '%Y-%m-%d %H:%i:%s') AS created_at,
                COALESCE(NULLIF(TRIM(d.hname), ''), '') AS hname,
+               COALESCE(d.work_group, '') AS work_group,
+               COALESCE(d.sml_seq, 0) AS sml_seq,
+               COALESCE(d.sml_size, '') AS sml_size,
+               COALESCE(NULLIF(TRIM(d.phone), ''), NULLIF(NULLIF(TRIM(m.mbphone), ''), '0'), '') AS phone,
+               COALESCE(NULLIF(TRIM(d.email), ''), NULLIF(TRIM(m.email), ''), '') AS email,
                COALESCE(
                  NULLIF(TRIM(CASE WHEN TRIM(COALESCE(d.current_level, '')) IN ('', 'ไม่มี', 'ยังไม่ได้เลื่อนระดับ', 'ยังไม่ได้ปรับระดับ') THEN COALESCE(d.current_position, '') ELSE CONCAT(COALESCE(d.current_position, ''), ' ', COALESCE(d.current_level, '')) END), ''),
                  NULLIF(TRIM(m.nposit), ''),
