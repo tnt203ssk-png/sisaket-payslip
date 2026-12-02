@@ -3073,6 +3073,19 @@ export async function onRequest(context) {
         position_no: normPositionNo
       }, normP);
 
+      // หากมีการเปลี่ยนสังกัด รพ.สต. (sml_seq) ในเมนู data70 ให้ปลดการผูกค้างใน manpower_framework ของ รพ.สต. เดิมอัตโนมัติ
+      if (smlSeq >= 1 && smlSeq <= 133) {
+        try {
+          await ensureManpowerFrameworkTable(db);
+          await db.query(`
+            UPDATE manpower_framework
+            SET assigned_cid = ''
+            WHERE TRIM(assigned_cid) COLLATE utf8_general_ci = ${sqlEsc(cid)} COLLATE utf8_general_ci
+              AND sml_seq <> ${smlSeq};
+          `);
+        } catch {}
+      }
+
       // บันทึกประวัติการเปลี่ยนแปลงลงตาราง admin_audit_log อัตโนมัติ (ทั้งกรณี Admin แก้ให้ผู้อื่น และผู้ใช้แก้ข้อมูลตนเอง)
       const newRowSnapshot = {
         seq_no: seqNo,
@@ -4218,6 +4231,7 @@ export async function onRequest(context) {
         FROM personnel_data70 d
         LEFT JOIN tbmain m ON REPLACE(TRIM(d.cid), '-', '') COLLATE utf8_general_ci = REPLACE(TRIM(m.idno), '-', '') COLLATE utf8_general_ci
         LEFT JOIN person p ON REPLACE(TRIM(d.cid), '-', '') COLLATE utf8_general_ci = REPLACE(TRIM(p.idno), '-', '') COLLATE utf8_general_ci
+        WHERE TRIM(COALESCE(d.employment_status, '')) NOT IN ('เสียชีวิต', 'ย้ายไปต่างจังหวัด', 'ย้ายไปหน่วยงานอื่น', 'เกษียณอายุ')
         ORDER BY CASE WHEN d.sml_seq > 0 THEN d.sml_seq ELSE 999999 END ASC,
                  TRIM(COALESCE(NULLIF(TRIM(d.fullname), ''), m.nname, '')) ASC,
                  d.cid ASC;
@@ -5367,8 +5381,10 @@ export async function onRequest(context) {
       };
 
       const qD70 = await db.query(`
-        SELECT cid, sml_seq, sml_size, hname, fullname, work_group, current_position, current_level, position_no
+        SELECT cid, sml_seq, sml_size, hname, fullname, work_group, current_position, current_level, position_no,
+               COALESCE(employment_status, '') AS employment_status
         FROM personnel_data70
+        WHERE TRIM(COALESCE(employment_status, '')) NOT IN ('เสียชีวิต', 'ย้ายไปต่างจังหวัด', 'ย้ายไปหน่วยงานอื่น', 'เกษียณอายุ')
         ORDER BY CASE WHEN sml_seq > 0 THEN sml_seq ELSE 999999 END ASC, fullname ASC;
       `);
 
@@ -5514,8 +5530,11 @@ export async function onRequest(context) {
           ch11_allowance: Number(r.ch11_allowance || 0),
           coop_member: normalizeSpaces(r.coop_member || ''),
           first_appoint_date: formatThaiDateISO(r.first_appoint_date || ''),
-          first_appoint_pos: normalizeSpaces(r.first_appoint_pos || ''),
-          first_appoint_level: normalizeSpaces(r.first_appoint_level || ''),
+          first_appoint_pos: normalizeSpaces(r.first_position || r.first_appoint_pos || ''),
+          first_appoint_level: normalizeSpaces(r.first_level || r.first_appoint_level || ''),
+          employment_status: normalizeSpaces(r.employment_status || ''),
+          employment_status_date: formatThaiDateISO(r.employment_status_date || ''),
+          employment_status_note: normalizeSpaces(r.employment_status_note || ''),
           latest_change_date: latestChangeDate,
           latest_change_pos: latestChangePos,
           latest_change_level: latestChangeLevel,
@@ -5536,6 +5555,7 @@ export async function onRequest(context) {
       db.close();
       return new Response(JSON.stringify({
         success: true,
+        fetched_at: new Date().toISOString(),
         total_personnel: personnel.length,
         personnel,
         framework_saved_rows: (qFw.rows || []).map((r) => ({
@@ -5550,7 +5570,7 @@ export async function onRequest(context) {
           acting_note: r.acting_note || '',
           remark: r.remark || ''
         }))
-      }), { headers: corsHeaders });
+      }), { headers: { ...corsHeaders, 'Cache-Control': 'no-store, no-cache, must-revalidate' } });
     }
 
     // ========================================================================

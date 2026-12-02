@@ -2223,6 +2223,9 @@
             <option value="summary_zone">4. รายงานสรุปอัตรากำลัง แยกตามโซนบริหาร 1–6</option>
             <option value="vacant_only">5. รายงานเฉพาะตำแหน่งอัตราว่าง 133 แห่ง</option>
           </select>
+          <button type="button" id="btnPrRefreshLive" onclick="refreshPersonnelReportLiveData(true)" style="background:#2563eb; color:#fff; border:none; padding:7px 11px; border-radius:5px; font-weight:bold; font-size:12.5px; cursor:pointer;" title="ดึงข้อมูลล่าสุดจากตาราง personnel_data70 ทันที">
+            🔄 รีเฟรชข้อมูลล่าสุด
+          </button>
           <button type="button" id="btnPrExportExcel" onclick="exportActivePersonnelReportExcel()" style="background:#15803d; color:#fff; border:none; padding:7px 12px; border-radius:5px; font-weight:bold; font-size:12.5px; cursor:pointer;">
             📊 ส่งออก Excel (.xlsx)
           </button>
@@ -2238,8 +2241,9 @@
         <div id="prDataSourceWrap">
           <label style="font-size:11.5px; font-weight:bold; color:#831843; display:block; margin-bottom:2px;">📚 แหล่งข้อมูล:</label>
           <select id="prDataSourceSelect" onchange="renderPersonnelReportAll()" style="width:100%; padding:6px 8px; font-size:12.5px; border:1px solid #f472b6; border-radius:4px; background:#fff;">
-            <option value="plan2570">📘 แผนฯ 2570 (PDF 133 แห่ง)</option>
-            <option value="merged">🔄 แผนฯ 2570 + กรอบในระบบ</option>
+            <option value="live_data70" selected>🟢 ฐานข้อมูลล่าสุด (personnel_data70 + กรอบ 133 แห่ง)</option>
+            <option value="merged">🔄 แผนฯ 2570 + กรอบในระบบ (manpower_framework)</option>
+            <option value="plan2570">📘 แผนฯ 2570 (เอกสาร PDF ตั้งต้น 133 แห่ง)</option>
           </select>
         </div>
         <div>
@@ -2381,6 +2385,6 @@
 
   <script src="app.js?v=20261130j"></script>
   <script src="manpower_plan2570.js?v=20261130j"></script>
-  <script src="data70.js?v=20261202b"></script>
+  <script src="data70.js?v=20261202c"></script>
 </BODY>
 </HTML>

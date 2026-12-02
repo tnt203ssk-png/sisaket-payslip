@@ -1808,6 +1808,11 @@ async function saveData70Form(e) {
 
     d70OriginalCid = rec.cid;
     d70IsNewRecord = false;
+    // ล้างแคชรายงานบุคลากรเพื่อให้ทุกรายงานดึงข้อมูลที่เพิ่งบันทึกใหม่เสมอ
+    if (typeof prState !== 'undefined' && prState) {
+      prState.data1Loaded = false;
+      prState.liveDataLoaded = false;
+    }
 
     // อัปเดต currentMember ในหน้าเว็บทันทีหากเป็นเลข 13 หลักเดียวกับที่ล็อกอินอยู่ (ไม่ต้อง Logout แล้ว Login ใหม่)
     if (typeof currentMember !== 'undefined' && currentMember && String(currentMember.idno).trim() === rec.cid) {
@@ -2048,17 +2053,19 @@ function formatPositionNoForExcel(rawVal) {
   return String(rawVal ?? '').replace(/-/g, '').replace(/\s+/g, '').trim();
 }
 
-function exportData70Excel() {
+async function exportData70Excel() {
   if (!hasData70AdminPermission()) {
     alert('⛔ ไม่มีสิทธิ์เข้าถึงเมนูนี้ เฉพาะผู้ดูแลระบบเท่านั้น');
     return;
   }
-  if (!adminData70List || adminData70List.length === 0) {
-    alert('ยังไม่มีข้อมูลสำหรับส่งออก กรุณาโหลดข้อมูลก่อน');
-    return;
-  }
   if (typeof XLSX === 'undefined') {
     alert('ไม่พบไลบรารี SheetJS (XLSX) กรุณารีเฟรชหน้าเว็บแล้วลองใหม่');
+    return;
+  }
+  // รีเฟรชข้อมูลล่าสุดจากฐานข้อมูล personnel_data70 ก่อนส่งออกทุกครั้ง
+  await loadAdminData70List();
+  if (!adminData70List || adminData70List.length === 0) {
+    alert('ยังไม่มีข้อมูลสำหรับส่งออก กรุณาโหลดข้อมูลก่อน');
     return;
   }
 
@@ -2106,11 +2113,13 @@ function exportData70Excel() {
   XLSX.writeFile(wb, `personnel_data70_${today}.xlsx`);
 }
 
-function exportData70Csv() {
+async function exportData70Csv() {
   if (!hasData70AdminPermission()) {
     alert('⛔ ไม่มีสิทธิ์เข้าถึงเมนูนี้ เฉพาะผู้ดูแลระบบเท่านั้น');
     return;
   }
+  // รีเฟรชข้อมูลล่าสุดจากฐานข้อมูล personnel_data70 ก่อนส่งออกทุกครั้ง
+  await loadAdminData70List();
   if (!adminData70List || adminData70List.length === 0) {
     alert('ยังไม่มีข้อมูลสำหรับส่งออก กรุณาโหลดข้อมูลก่อน');
     return;
@@ -5961,13 +5970,67 @@ function getHospitalZoneBySeq(seq) {
   return found && found.zone ? found.zone : '';
 }
 
-function getPlan2570ExpandedHospitals() {
+function normalizeReportBasePosition(rawPos, workGroup) {
+  const wg = String(workGroup || '').trim();
+  let p = String(rawPos || '').replace(/\s+/g, ' ').trim();
+  if (wg.includes('ผอ') || p.startsWith('ผู้อำนวยการ')) {
+    return 'ผู้อำนวยการโรงพยาบาลส่งเสริมสุขภาพตำบล';
+  }
+  p = p.replace(/\s*(ปก\.\/ชก\.|ปง\.\/ชง\.|ปฏิบัติการ|ปฎิบัติการ|ชำนาญการพิเศษ|ชำนาญการ|ปฏิบัติงาน|ปฎิบัติงาน|ชำนาญงาน|อาวุโส|เชี่ยวชาญ).*$/i, '').trim();
+  if (p === 'เจ้าพนักงานสาธารณสุขชุมชน') return 'เจ้าพนักงานสาธารณสุข';
+  return p || 'ไม่ระบุตำแหน่ง';
+}
+
+function getPlan2570ExpandedHospitals(forceMode) {
   const rawList = Array.isArray(window.MANPOWER_PLAN_2570_HOSPITALS) ? window.MANPOWER_PLAN_2570_HOSPITALS : [];
   const groups = Array.isArray(window.MANPOWER_PLAN_2570_GROUPS)
     ? window.MANPOWER_PLAN_2570_GROUPS
     : ['ผอ.รพ.สต.', 'กลุ่มบริหารสาธารณสุข', 'กลุ่มส่งเสริมป้องกันควบคุมโรค', 'กลุ่มเวชปฏิบัติครอบครัว'];
 
-  const mode = document.getElementById('prDataSourceSelect') ? document.getElementById('prDataSourceSelect').value : 'plan2570';
+  const mode = forceMode || (document.getElementById('prDataSourceSelect') ? document.getElementById('prDataSourceSelect').value : 'live_data70');
+
+  // โหมดค่าเริ่มต้น: ดึงข้อมูลล่าสุดจาก personnel_data70 จับคู่กรอบ 133 รพ.สต. (ใช้แหล่งข้อมูลเดียวกับ dataแบบ1)
+  if (mode === 'live_data70' && prState.data1Loaded) {
+    const liveRows = buildData1ReportRows();
+    const rowsBySeq = new Map();
+    for (const r of liveRows) {
+      if (!rowsBySeq.has(r.sml_seq)) rowsBySeq.set(r.sml_seq, []);
+      rowsBySeq.get(r.sml_seq).push(r);
+    }
+    return rawList.map((h) => {
+      const zone = getHospitalZoneBySeq(h.seq);
+      const hospRows = rowsBySeq.get(Number(h.seq)) || [];
+      const slots = hospRows.map((r) => ({
+        sml_seq: h.seq,
+        hname: h.hname,
+        tam: h.tam,
+        amp: h.amp,
+        zone,
+        size: h.size,
+        group: r.work_group || 'กลุ่มเวชปฏิบัติครอบครัว',
+        order: r.slot_no || 0,
+        pos: normalizeReportBasePosition(r.is_vacant ? (r.plan_pos_hint || r.current_position) : r.current_position, r.work_group),
+        level: r.current_level || '',
+        filled: !r.is_vacant,
+        acting: false,
+        name: r.is_vacant ? '' : (r.fullname || ''),
+        pos_no: r.position_no && r.position_no !== '-' ? r.position_no : '',
+        sub_pos: !r.is_vacant && r.slot_no === 1 ? (r.current_position || '') : '',
+        acting_note: ''
+      }));
+      return {
+        seq: h.seq,
+        hname: h.hname,
+        tam: h.tam,
+        amp: h.amp,
+        zone,
+        size: h.size,
+        total: slots.length,
+        slots
+      };
+    });
+  }
+
   const savedBySml = new Map();
   if (mode === 'merged' && Array.isArray(prState.frameworkSavedRows) && prState.frameworkSavedRows.length > 0) {
     for (const r of prState.frameworkSavedRows) {
@@ -6060,6 +6123,66 @@ function getFilteredPersonnelReportData() {
   return { filteredHospitals, allSlots };
 }
 
+async function refreshPersonnelReportLiveData(showFeedback = false) {
+  const refreshBtn = document.getElementById('btnPrRefreshLive');
+  const exportBtn = document.getElementById('btnPrExportExcel');
+  const subEl = document.getElementById('prSubtitleText');
+  if (refreshBtn) {
+    refreshBtn.disabled = true;
+    refreshBtn.textContent = '⏳ กำลังดึงข้อมูลล่าสุด...';
+  }
+  if (exportBtn) exportBtn.disabled = true;
+  if (subEl) subEl.textContent = '⏳ กำลังดึงข้อมูลล่าสุดจากตาราง personnel_data70 และ tbmain...';
+
+  try {
+    const adminCid = getActiveActorCid();
+    const [resSummary, resData1] = await Promise.all([
+      apiPost({ action: 'get_personnel_report', requester_cid: adminCid, admin_cid: adminCid }),
+      apiPost({ action: 'get_report_data1', requester_cid: adminCid, admin_cid: adminCid })
+    ]);
+    if (resSummary && resSummary.success) {
+      prState.liveDataLoaded = true;
+      prState.data70Total = Number(resSummary.data70_total || 0);
+      prState.data70ByPosition = Array.isArray(resSummary.data70_by_position) ? resSummary.data70_by_position : [];
+      prState.data70ByWorkGroup = Array.isArray(resSummary.data70_by_work_group) ? resSummary.data70_by_work_group : [];
+      prState.frameworkSavedRows = Array.isArray(resSummary.framework_saved_rows) ? resSummary.framework_saved_rows : [];
+    }
+    if (resData1 && resData1.success) {
+      prState.data1Loaded = true;
+      prState.data1Personnel = Array.isArray(resData1.personnel) ? resData1.personnel : [];
+      if (Array.isArray(resData1.framework_saved_rows) && prState.frameworkSavedRows.length === 0) {
+        prState.frameworkSavedRows = resData1.framework_saved_rows;
+      }
+    }
+    const activeCount = prState.data1Personnel.filter((p) => !isSeparatedEmploymentStatus(p.employment_status)).length;
+    const savedHospCount = new Set(prState.frameworkSavedRows.map((r) => r.sml_seq)).size;
+    const nowTh = new Date(Date.now() + (7 * 60 * 60 * 1000));
+    const timeStr = `${String(nowTh.getUTCHours()).padStart(2, '0')}:${String(nowTh.getUTCMinutes()).padStart(2, '0')}:${String(nowTh.getUTCSeconds()).padStart(2, '0')} น.`;
+    if (subEl) {
+      subEl.textContent = `🟢 ข้อมูลสดจาก personnel_data70 ล่าสุด ณ ${timeStr} (บุคลากรปฏิบัติงานจริง ${activeCount || prState.data70Total} คน / กรอบ 133 รพ.สต. | บันทึกกรอบในระบบ ${savedHospCount} แห่ง)`;
+    }
+    renderPersonnelReportAll();
+    if (showFeedback) {
+      if (refreshBtn) refreshBtn.textContent = '✅ อัปเดตข้อมูลล่าสุดแล้ว';
+      setTimeout(() => {
+        const b = document.getElementById('btnPrRefreshLive');
+        if (b && !b.disabled) b.textContent = '🔄 รีเฟรชข้อมูลล่าสุด';
+      }, 1500);
+    }
+    return true;
+  } catch (err) {
+    console.warn('load personnel report error:', err);
+    if (subEl) subEl.textContent = `⚠️ ดึงข้อมูลล่าสุดไม่สำเร็จ: ${err.message}`;
+    return false;
+  } finally {
+    if (refreshBtn) {
+      refreshBtn.disabled = false;
+      if (!showFeedback) refreshBtn.textContent = '🔄 รีเฟรชข้อมูลล่าสุด';
+    }
+    if (exportBtn) exportBtn.disabled = false;
+  }
+}
+
 async function openPersonnelReportModal(requestedType) {
   if (!hasData70AdminPermission()) {
     alert('⛔ ไม่มีสิทธิ์เข้าถึงเมนูรายงานบุคลากร เฉพาะผู้ดูแลระบบเท่านั้น');
@@ -6085,38 +6208,12 @@ async function openPersonnelReportModal(requestedType) {
 
   closePersonnelReportDrilldown();
   switchPersonnelReportTab(prState.activeTab || 'positions');
+  // รีเซ็ตสถานะโหลดก่อนดึงข้อมูลสด เพื่อป้องกันการแสดงหรือส่งออกข้อมูลเก่าที่ค้างอยู่ในหน่วยความจำ
+  prState.data1Loaded = false;
+  prState.liveDataLoaded = false;
   renderPersonnelReportAll();
 
-  // โหลดข้อมูลจริงจากฐานข้อมูลทั้ง get_personnel_report และ get_report_data1 (personnel_data70 + tbmain)
-  try {
-    const adminCid = getActiveActorCid();
-    const [resSummary, resData1] = await Promise.all([
-      apiPost({ action: 'get_personnel_report', admin_cid: adminCid }),
-      apiPost({ action: 'get_report_data1', admin_cid: adminCid })
-    ]);
-    if (resSummary && resSummary.success) {
-      prState.liveDataLoaded = true;
-      prState.data70Total = Number(resSummary.data70_total || 0);
-      prState.data70ByPosition = Array.isArray(resSummary.data70_by_position) ? resSummary.data70_by_position : [];
-      prState.data70ByWorkGroup = Array.isArray(resSummary.data70_by_work_group) ? resSummary.data70_by_work_group : [];
-      prState.frameworkSavedRows = Array.isArray(resSummary.framework_saved_rows) ? resSummary.framework_saved_rows : [];
-    }
-    if (resData1 && resData1.success) {
-      prState.data1Loaded = true;
-      prState.data1Personnel = Array.isArray(resData1.personnel) ? resData1.personnel : [];
-      if (Array.isArray(resData1.framework_saved_rows) && prState.frameworkSavedRows.length === 0) {
-        prState.frameworkSavedRows = resData1.framework_saved_rows;
-      }
-    }
-    const savedHospCount = new Set(prState.frameworkSavedRows.map((r) => r.sml_seq)).size;
-    const subEl = document.getElementById('prSubtitleText');
-    if (subEl) {
-      subEl.textContent = `ฐานข้อมูลจริง personnel_data70 + tbmain (${prState.data1Personnel.length || prState.data70Total} คน) | แผนอัตรากำลัง 2570 (133 รพ.สต. / 1,545 อัตรา) | บันทึกใน manpower_framework: ${savedHospCount} แห่ง`;
-    }
-    renderPersonnelReportAll();
-  } catch (err) {
-    console.warn('load personnel report error:', err);
-  }
+  await refreshPersonnelReportLiveData(false);
 }
 
 function closePersonnelReportModal() {
@@ -6923,10 +7020,12 @@ function buildData1ReportRows() {
     .sort((a, b) => Number(a.sml_seq) - Number(b.sml_seq));
 
   const planBySeq = new Map();
-  const planList = getPlan2570ExpandedHospitals();
+  const planList = getPlan2570ExpandedHospitals('plan2570');
   planList.forEach((h) => planBySeq.set(Number(h.seq), h));
 
-  const staffAll = Array.isArray(prState.data1Personnel) ? prState.data1Personnel : [];
+  // ใช้เฉพาะบุคลากรที่ยังปฏิบัติงานอยู่จริงจากฐานข้อมูลล่าสุด personnel_data70 (ไม่รวมผู้พ้นจากตำแหน่งข้อ 3-6)
+  const staffAll = (Array.isArray(prState.data1Personnel) ? prState.data1Personnel : [])
+    .filter((st) => !isSeparatedEmploymentStatus(st.employment_status));
   const normText = (t) => String(t || '').trim().replace(/\s+/g, ' ');
   const normShort = (t) => normText(t).replace(/^โรงพยาบาลส่งเสริมสุขภาพตำบล/, 'รพ.สต.').replace(/\s+/g, '');
 
@@ -7489,14 +7588,29 @@ function renderReportVacantOnly(filteredHospitals, rows) {
   `;
 }
 
-function exportActivePersonnelReportExcel() {
+async function exportActivePersonnelReportExcel() {
   const rType = prState.reportType || 'data1';
-  if (rType === 'summary_position') {
-    exportPersonnelReportExcel();
-  } else if (rType === 'vacant_only') {
-    exportVacantOnlyExcel();
-  } else {
-    exportData1Excel(rType);
+  const btn = document.getElementById('btnPrExportExcel');
+  const origText = btn ? btn.textContent : '';
+  if (btn) {
+    btn.disabled = true;
+    btn.textContent = '⏳ กำลังดึงข้อมูลล่าสุดจาก data70...';
+  }
+  try {
+    // ดึงข้อมูลล่าสุดจากฐานข้อมูล personnel_data70 เสมอทุกครั้งก่อนส่งออก Excel เพื่อป้องกันข้อมูลเก่าค้าง
+    await refreshPersonnelReportLiveData(false);
+    if (rType === 'summary_position') {
+      exportPersonnelReportExcel();
+    } else if (rType === 'vacant_only') {
+      exportVacantOnlyExcel();
+    } else {
+      exportData1Excel(rType);
+    }
+  } finally {
+    if (btn) {
+      btn.disabled = false;
+      if (origText) btn.textContent = origText;
+    }
   }
 }
 
