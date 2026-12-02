@@ -5548,6 +5548,403 @@ export async function onRequest(context) {
       }), { headers: corsHeaders });
     }
 
+    // ========================================================================
+    // 17. ระบบจัดการบุคลากร (person + tbmain) — รูปแบบเดียวกับ SalaryWebImporter.exe
+    // ========================================================================
+    if (action === 'tbmain_person_search') {
+      await ensureAdminUsersTable(db);
+      const auth = await requireAdminAuth(db, body, url, corsHeaders);
+      if (!auth.ok) {
+        db.close();
+        return auth.response;
+      }
+
+      const kw = normalizeSpaces(body.keyword || url.searchParams.get('keyword') || '');
+      let whereClause = '';
+      if (kw) {
+        const likeVal = sqlEsc(`%${kw}%`);
+        whereClause = `
+          WHERE m.idno LIKE ${likeVal}
+             OR m.nname LIKE ${likeVal}
+             OR m.nposit LIKE ${likeVal}
+             OR m.nobank LIKE ${likeVal}
+             OR p.hosp1 LIKE ${likeVal}
+             OR m.mbphone LIKE ${likeVal}
+             OR m.email LIKE ${likeVal}
+        `;
+      }
+
+      const qRows = await db.query(`
+        SELECT
+          m.noman,
+          TRIM(m.idno) AS idno,
+          COALESCE(m.nname, '') AS nname,
+          COALESCE(m.nobank, '') AS nobank,
+          COALESCE(m.nposit, '') AS nposit,
+          COALESCE(m.noffice, 21) AS noffice,
+          COALESCE(p.hosp1, '') AS hosp1,
+          COALESCE(m.passc, '') AS passc,
+          COALESCE(NULLIF(NULLIF(TRIM(m.mbphone), ''), '0'), p.mbphone, m.mbphone, '') AS mbphone,
+          COALESCE(NULLIF(TRIM(m.email), ''), p.email, '') AS email,
+          COALESCE(m.cbank, '0311') AS cbank,
+          COALESCE(p.tam1, '') AS tam1,
+          COALESCE(p.amp1, '') AS amp1,
+          COALESCE(NULLIF(TRIM(p.provine1), ''), 'ศรีสะเกษ') AS provine1,
+          COALESCE(p.hoscode, '') AS hoscode
+        FROM tbmain m
+        LEFT JOIN person p
+          ON TRIM(m.idno) COLLATE utf8_general_ci = TRIM(p.idno) COLLATE utf8_general_ci
+        ${whereClause}
+        ORDER BY m.noman DESC
+        LIMIT 300;
+      `);
+
+      const qCount = await db.query('SELECT COUNT(*) AS cnt FROM tbmain;');
+      const totalTbmain = Number((qCount.rows && qCount.rows[0] && qCount.rows[0].cnt) || 0);
+
+      db.close();
+      return new Response(JSON.stringify({
+        success: true,
+        total_tbmain: totalTbmain,
+        rows: (qRows.rows || []).map((r) => ({
+          noman: Number(r.noman || 0),
+          idno: String(r.idno || '').trim(),
+          nname: String(r.nname || '').trim(),
+          nobank: String(r.nobank || '').trim(),
+          nposit: String(r.nposit || '').trim(),
+          noffice: String(r.noffice ?? '21').trim(),
+          hosp1: String(r.hosp1 || '').trim(),
+          passc: String(r.passc || '').trim(),
+          mbphone: String(r.mbphone || '').trim() === '0' ? '' : String(r.mbphone || '').trim(),
+          email: String(r.email || '').trim(),
+          cbank: String(r.cbank || '0311').trim(),
+          tam1: String(r.tam1 || '').trim(),
+          amp1: String(r.amp1 || '').trim(),
+          provine1: String(r.provine1 || 'ศรีสะเกษ').trim(),
+          hoscode: String(r.hoscode || '').trim()
+        }))
+      }), { headers: corsHeaders });
+    }
+
+    if (action === 'tbmain_person_save') {
+      await ensureAdminUsersTable(db);
+      await ensureAdminAuditLogTable(db);
+      const auth = await requireAdminAuth(db, body, url, corsHeaders);
+      if (!auth.ok) {
+        db.close();
+        return auth.response;
+      }
+
+      const idno = cleanCid13(body.idno || '');
+      const nname = normalizeSpaces(body.nname || '');
+      const nobank = String(body.nobank || '').trim();
+      const nposit = normalizeSpaces(body.nposit || '');
+      const officeParsed = parseInt(String(body.noffice || '21').trim(), 10);
+      const noffice = Number.isFinite(officeParsed) ? officeParsed : 21;
+      const cbank = String(body.cbank || '0311').trim() || '0311';
+      let passc = String(body.passc || '').trim();
+      const mbphone = String(body.mbphone || '').trim();
+      const email = String(body.email || '').trim();
+      const hosp1 = normalizeSpaces(body.hosp1 || '');
+      const tam1 = normalizeSpaces(body.tam1 || '');
+      const amp1 = normalizeSpaces(body.amp1 || '');
+      const provine1 = normalizeSpaces(body.provine1 || '') || 'ศรีสะเกษ';
+      const hoscode = String(body.hoscode || '').trim();
+
+      if (idno.length !== 13) {
+        db.close();
+        return new Response(JSON.stringify({ success: false, message: 'กรุณากรอกเลขบัตรประชาชน 13 หลักให้ถูกต้อง' }), { headers: corsHeaders });
+      }
+      if (!nname) {
+        db.close();
+        return new Response(JSON.stringify({ success: false, message: 'กรุณากรอกคำนำหน้า ชื่อ-สกุล บุคลากร' }), { headers: corsHeaders });
+      }
+      if (!passc) {
+        passc = idno.slice(-4);
+      }
+
+      // 1. บันทึกหรืออัปเดตตาราง person
+      const qPExists = await db.query(`SELECT COUNT(*) AS cnt FROM person WHERE TRIM(idno) COLLATE utf8_general_ci = ${sqlEsc(idno)} COLLATE utf8_general_ci;`);
+      const pCount = Number((qPExists.rows && qPExists.rows[0] && qPExists.rows[0].cnt) || 0);
+      if (pCount > 0) {
+        await db.query(`
+          UPDATE person SET
+            nname = ${sqlEsc(nname)},
+            nobank = ${sqlEsc(nobank)},
+            nposit = ${sqlEsc(nposit)},
+            hosp1 = ${sqlEsc(hosp1)},
+            tam1 = ${sqlEsc(tam1)},
+            amp1 = ${sqlEsc(amp1)},
+            provine1 = ${sqlEsc(provine1)},
+            hoscode = ${sqlEsc(hoscode)},
+            mbphone = ${sqlEsc(mbphone)},
+            email = ${sqlEsc(email)}
+          WHERE TRIM(idno) COLLATE utf8_general_ci = ${sqlEsc(idno)} COLLATE utf8_general_ci;
+        `);
+      } else {
+        await db.query(`
+          INSERT INTO person (idno, nname, nobank, nposit, hosp1, tam1, amp1, provine1, hoscode, mbphone, email)
+          VALUES (
+            ${sqlEsc(idno)}, ${sqlEsc(nname)}, ${sqlEsc(nobank)}, ${sqlEsc(nposit)},
+            ${sqlEsc(hosp1)}, ${sqlEsc(tam1)}, ${sqlEsc(amp1)}, ${sqlEsc(provine1)},
+            ${sqlEsc(hoscode)}, ${sqlEsc(mbphone)}, ${sqlEsc(email)}
+          );
+        `);
+      }
+
+      // 2. บันทึกหรืออัปเดตตาราง tbmain
+      const qMExists = await db.query(`SELECT noman FROM tbmain WHERE TRIM(idno) COLLATE utf8_general_ci = ${sqlEsc(idno)} COLLATE utf8_general_ci LIMIT 1;`);
+      const isUpdate = Boolean(qMExists.rows && qMExists.rows.length > 0);
+      if (isUpdate) {
+        await db.query(`
+          UPDATE tbmain SET
+            nname = ${sqlEsc(nname)},
+            nobank = ${sqlEsc(nobank)},
+            nposit = ${sqlEsc(nposit)},
+            noffice = ${noffice},
+            cbank = ${sqlEsc(cbank)},
+            passc = ${sqlEsc(passc)},
+            mbphone = ${sqlEsc(mbphone)},
+            email = ${sqlEsc(email)},
+            dayup = NOW()
+          WHERE TRIM(idno) COLLATE utf8_general_ci = ${sqlEsc(idno)} COLLATE utf8_general_ci;
+        `);
+      } else {
+        await db.query(`
+          INSERT INTO tbmain (nname, nobank, idno, nposit, noffice, cbank, passc, mbphone, email, dayup, chn)
+          VALUES (
+            ${sqlEsc(nname)}, ${sqlEsc(nobank)}, ${sqlEsc(idno)}, ${sqlEsc(nposit)},
+            ${noffice}, ${sqlEsc(cbank)}, ${sqlEsc(passc)}, ${sqlEsc(mbphone)}, ${sqlEsc(email)},
+            NOW(), 0
+          );
+        `);
+      }
+
+      // 3. ซิงก์เบอร์โทรศัพท์ อีเมล ชื่อ เลขบัญชี ไปที่ตาราง personnel_data70 (หากมีแถวอยู่แล้ว)
+      try {
+        await ensureData70Table(db);
+        await db.query(`
+          UPDATE personnel_data70 SET
+            phone = CASE WHEN ${sqlEsc(mbphone)} <> '' THEN ${sqlEsc(mbphone)} ELSE phone END,
+            email = CASE WHEN ${sqlEsc(email)} <> '' THEN ${sqlEsc(email)} ELSE email END,
+            bank_account = CASE WHEN ${sqlEsc(nobank)} <> '' THEN ${sqlEsc(nobank)} ELSE bank_account END
+          WHERE REPLACE(TRIM(cid), '-', '') COLLATE utf8_general_ci = ${sqlEsc(idno)} COLLATE utf8_general_ci;
+        `);
+      } catch {}
+
+      const actorDisplayName = auth.status?.fullname || await resolvePersonNameByCid(db, auth.adminCid, auth.adminCid);
+      await writeAuditLog(db, {
+        actorCid: auth.adminCid,
+        actorName: actorDisplayName,
+        actorRole: auth.status?.role || 'admin',
+        actionType: isUpdate ? 'UPDATE_TBMAIN_PERSON' : 'INSERT_TBMAIN_PERSON',
+        targetCid: idno,
+        targetName: nname,
+        changedFields: `${isUpdate ? 'แก้ไข' : 'เพิ่ม'}ข้อมูลบุคลากร (person + tbmain) | ตำแหน่ง: ${nposit || '-'} | บัญชี: ${nobank || '-'} | รพ.สต.: ${hosp1 || '-'} | โทร: ${mbphone || '-'} | อีเมล: ${email || '-'}`,
+        ipAddress: clientIp
+      });
+
+      db.close();
+      return new Response(JSON.stringify({
+        success: true,
+        mode: isUpdate ? 'update' : 'insert',
+        idno,
+        message: 'บันทึกข้อมูลบุคลากร (รวมถึงเบอร์โทรศัพท์และอีเมล) ลงตาราง person และ tbmain สำเร็จเรียบร้อย! สามารถเข้าใช้งานบน https://sisaket-payslip.pages.dev/ ได้ทันที'
+      }), { headers: corsHeaders });
+    }
+
+    if (action === 'tbmain_person_delete') {
+      await ensureAdminUsersTable(db);
+      await ensureAdminAuditLogTable(db);
+      const auth = await requireAdminAuth(db, body, url, corsHeaders);
+      if (!auth.ok) {
+        db.close();
+        return auth.response;
+      }
+
+      const idno = cleanCid13(body.idno || '');
+      if (idno.length !== 13) {
+        db.close();
+        return new Response(JSON.stringify({ success: false, message: 'กรุณาเลือกบุคลากร (เลข 13 หลัก) ที่ต้องการลบก่อนครับ' }), { headers: corsHeaders });
+      }
+      if (idno === SUPER_ADMIN_CID) {
+        db.close();
+        return new Response(JSON.stringify({ success: false, message: '⛔ ไม่อนุญาตให้ลบบัญชี Super Admin หลักออกจากระบบ' }), { headers: corsHeaders });
+      }
+
+      const targetName = normalizeSpaces(body.nname || '') || await resolvePersonNameByCid(db, idno, idno);
+      await db.query(`DELETE FROM person WHERE TRIM(idno) COLLATE utf8_general_ci = ${sqlEsc(idno)} COLLATE utf8_general_ci;`);
+      await db.query(`DELETE FROM tbmain WHERE TRIM(idno) COLLATE utf8_general_ci = ${sqlEsc(idno)} COLLATE utf8_general_ci;`);
+
+      const actorDisplayName = auth.status?.fullname || await resolvePersonNameByCid(db, auth.adminCid, auth.adminCid);
+      await writeAuditLog(db, {
+        actorCid: auth.adminCid,
+        actorName: actorDisplayName,
+        actorRole: auth.status?.role || 'admin',
+        actionType: 'DELETE_TBMAIN_PERSON',
+        targetCid: idno,
+        targetName,
+        changedFields: `ลบข้อมูลบุคลากร ${targetName} (${idno}) ออกจากตาราง person และ tbmain`,
+        ipAddress: clientIp
+      });
+
+      db.close();
+      return new Response(JSON.stringify({
+        success: true,
+        idno,
+        message: `ลบข้อมูลบุคลากร "${targetName}" (${idno}) ออกจากตาราง person และ tbmain เรียบร้อยแล้ว!`
+      }), { headers: corsHeaders });
+    }
+
+    if (action === 'tbmain_person_import_batch') {
+      await ensureAdminUsersTable(db);
+      await ensureAdminAuditLogTable(db);
+      const auth = await requireAdminAuth(db, body, url, corsHeaders);
+      if (!auth.ok) {
+        db.close();
+        return auth.response;
+      }
+
+      const rows = Array.isArray(body.rows) ? body.rows : [];
+      const overwriteExisting = body.overwrite_existing !== false;
+      const syncPerson = body.sync_person !== false;
+      const onlyPhoneEmail = Boolean(body.only_phone_email);
+      const logAudit = body.log_audit !== false;
+
+      if (rows.length === 0) {
+        db.close();
+        return new Response(JSON.stringify({ success: false, message: 'ไม่พบรายการข้อมูลสำหรับนำเข้า' }), { headers: corsHeaders });
+      }
+
+      let insertedTbmain = 0;
+      let updatedTbmain = 0;
+      let skippedTbmain = 0;
+      let syncedPerson = 0;
+
+      for (const item of rows) {
+        const idno = cleanCid13(item.idno || '');
+        if (idno.length !== 13) {
+          skippedTbmain++;
+          continue;
+        }
+        const nname = normalizeSpaces(item.nname || '');
+        const nobank = String(item.nobank || '').trim();
+        const nposit = normalizeSpaces(item.nposit || '');
+        const officeInt = parseInt(String(item.noffice || '21').trim(), 10);
+        const noffice = Number.isFinite(officeInt) ? officeInt : 21;
+        const passc = String(item.passc || '').trim() || 'a@123456@';
+        const cbank = String(item.cbank || '311').trim() || '311';
+        const mbphone = String(item.mbphone || '').trim();
+        const chnInt = parseInt(String(item.chn || '0').trim(), 10);
+        const chn = Number.isFinite(chnInt) ? chnInt : 0;
+        const email = String(item.email || '').trim();
+        const hosp1 = normalizeSpaces(item.hosp1 || '');
+        const tam1 = normalizeSpaces(item.tam1 || '');
+        const amp1 = normalizeSpaces(item.amp1 || '');
+        const provine1 = normalizeSpaces(item.provine1 || '') || 'จ.ศรีสะเกษ';
+
+        const qEx = await db.query(`SELECT noman FROM tbmain WHERE TRIM(idno) COLLATE utf8_general_ci = ${sqlEsc(idno)} COLLATE utf8_general_ci LIMIT 1;`);
+        const existingNoman = (qEx.rows && qEx.rows[0] && qEx.rows[0].noman) ? Number(qEx.rows[0].noman) : 0;
+
+        if (existingNoman > 0) {
+          if (onlyPhoneEmail) {
+            await db.query(`
+              UPDATE tbmain SET
+                mbphone = CASE WHEN ${sqlEsc(mbphone)} <> '' THEN ${sqlEsc(mbphone)} ELSE mbphone END,
+                email = CASE WHEN ${sqlEsc(email)} <> '' THEN ${sqlEsc(email)} ELSE email END
+              WHERE noman = ${existingNoman};
+            `);
+            updatedTbmain++;
+          } else if (overwriteExisting) {
+            await db.query(`
+              UPDATE tbmain SET
+                nname = ${sqlEsc(nname)},
+                nobank = ${sqlEsc(nobank)},
+                nposit = ${sqlEsc(nposit)},
+                noffice = ${noffice},
+                passc = ${sqlEsc(passc)},
+                cbank = ${sqlEsc(cbank)},
+                mbphone = ${sqlEsc(mbphone)},
+                email = ${sqlEsc(email)},
+                dayup = NOW(),
+                chn = ${chn}
+              WHERE noman = ${existingNoman};
+            `);
+            updatedTbmain++;
+          } else {
+            skippedTbmain++;
+          }
+        } else {
+          if (onlyPhoneEmail) {
+            skippedTbmain++;
+          } else {
+            await db.query(`
+              INSERT INTO tbmain (nname, nobank, idno, nposit, noffice, passc, cbank, mbphone, email, dayup, chn)
+              VALUES (
+                ${sqlEsc(nname)}, ${sqlEsc(nobank)}, ${sqlEsc(idno)}, ${sqlEsc(nposit)},
+                ${noffice}, ${sqlEsc(passc)}, ${sqlEsc(cbank)}, ${sqlEsc(mbphone)}, ${sqlEsc(email)},
+                NOW(), ${chn}
+              );
+            `);
+            insertedTbmain++;
+          }
+        }
+
+        if (syncPerson) {
+          const qP = await db.query(`SELECT COUNT(*) AS cnt FROM person WHERE TRIM(idno) COLLATE utf8_general_ci = ${sqlEsc(idno)} COLLATE utf8_general_ci;`);
+          const pCnt = Number((qP.rows && qP.rows[0] && qP.rows[0].cnt) || 0);
+          if (pCnt > 0) {
+            await db.query(`
+              UPDATE person SET
+                nname = CASE WHEN ${sqlEsc(nname)} <> '' THEN ${sqlEsc(nname)} ELSE nname END,
+                nobank = CASE WHEN ${sqlEsc(nobank)} <> '' THEN ${sqlEsc(nobank)} ELSE nobank END,
+                nposit = CASE WHEN ${sqlEsc(nposit)} <> '' THEN ${sqlEsc(nposit)} ELSE nposit END,
+                hosp1 = CASE WHEN ${sqlEsc(hosp1)} <> '' THEN ${sqlEsc(hosp1)} ELSE hosp1 END,
+                tam1 = CASE WHEN ${sqlEsc(tam1)} <> '' THEN ${sqlEsc(tam1)} ELSE tam1 END,
+                amp1 = CASE WHEN ${sqlEsc(amp1)} <> '' THEN ${sqlEsc(amp1)} ELSE amp1 END,
+                provine1 = CASE WHEN ${sqlEsc(provine1)} <> '' THEN ${sqlEsc(provine1)} ELSE provine1 END,
+                mbphone = CASE WHEN ${sqlEsc(mbphone)} <> '' THEN ${sqlEsc(mbphone)} ELSE mbphone END,
+                email = CASE WHEN ${sqlEsc(email)} <> '' THEN ${sqlEsc(email)} ELSE email END
+              WHERE TRIM(idno) COLLATE utf8_general_ci = ${sqlEsc(idno)} COLLATE utf8_general_ci;
+            `);
+          } else if (!onlyPhoneEmail) {
+            await db.query(`
+              INSERT INTO person (idno, nname, nobank, nposit, hosp1, tam1, amp1, provine1, mbphone, email)
+              VALUES (
+                ${sqlEsc(idno)}, ${sqlEsc(nname)}, ${sqlEsc(nobank)}, ${sqlEsc(nposit)},
+                ${sqlEsc(hosp1)}, ${sqlEsc(tam1)}, ${sqlEsc(amp1)}, ${sqlEsc(provine1)},
+                ${sqlEsc(mbphone)}, ${sqlEsc(email)}
+              );
+            `);
+          }
+          syncedPerson++;
+        }
+      }
+
+      if (logAudit) {
+        const actorDisplayName = auth.status?.fullname || await resolvePersonNameByCid(db, auth.adminCid, auth.adminCid);
+        await writeAuditLog(db, {
+          actorCid: auth.adminCid,
+          actorName: actorDisplayName,
+          actorRole: auth.status?.role || 'admin',
+          actionType: 'IMPORT_TBMAIN_BATCH',
+          targetCid: 'BATCH',
+          targetName: `นำเข้าบุคลากร tbmain/person (${rows.length} รายการ)`,
+          changedFields: `เพิ่มใหม่ tbmain: ${insertedTbmain} | อัปเดต tbmain: ${updatedTbmain} | ข้าม: ${skippedTbmain} | ซิงก์ person: ${syncedPerson}${onlyPhoneEmail ? ' (เฉพาะเบอร์โทร/อีเมล)' : ''}`,
+          ipAddress: clientIp
+        });
+      }
+
+      db.close();
+      return new Response(JSON.stringify({
+        success: true,
+        inserted_tbmain: insertedTbmain,
+        updated_tbmain: updatedTbmain,
+        skipped_tbmain: skippedTbmain,
+        synced_person: syncedPerson
+      }), { headers: corsHeaders });
+    }
+
     db.close();
     return new Response(JSON.stringify({ success: false, message: 'Unknown action: ' + action }), { headers: corsHeaders });
   } catch (err) {

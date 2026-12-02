@@ -7545,3 +7545,520 @@ function printActivePersonnelReport() {
     </body></html>`);
   w.document.close();
 }
+
+// ============================================================================
+// ระบบจัดการบุคลากร (person + tbmain) — ทำงานเหมือนแท็บ "บุคลากร" ใน SalaryWebImporter.exe
+// ============================================================================
+let pmState = {
+  rows: [],
+  selectedIdx: -1,
+  parsedImportRows: []
+};
+
+function openPersonManagerModal() {
+  if (!hasData70AdminPermission()) {
+    alert('⛔ ไม่มีสิทธิ์เข้าถึงเมนูนี้ เฉพาะผู้ดูแลระบบเท่านั้น');
+    return;
+  }
+  const modal = document.getElementById('personManagerModal');
+  if (!modal) return;
+  modal.style.display = 'flex';
+  cancelPersonManagerImport();
+  prepareNewPersonManagerForm(false);
+  const modeEl = document.getElementById('pmFormModeLabel');
+  if (modeEl) {
+    modeEl.textContent = 'สถานะ: พร้อมเพิ่มหรือแก้ไขข้อมูล';
+    modeEl.style.color = '#2563eb';
+  }
+  searchPersonManagerList();
+}
+
+function closePersonManagerModal() {
+  const modal = document.getElementById('personManagerModal');
+  if (modal) modal.style.display = 'none';
+}
+
+function prepareNewPersonManagerForm(focusCid = true) {
+  pmState.selectedIdx = -1;
+  const setVal = (id, v) => { const el = document.getElementById(id); if (el) el.value = v; };
+  setVal('pmIdno', '');
+  setVal('pmName', '');
+  setVal('pmNobank', '');
+  setVal('pmPosition', '');
+  setVal('pmOffice', '21');
+  setVal('pmCbank', '0311');
+  setVal('pmPassc', '');
+  setVal('pmPhone', '');
+  setVal('pmEmail', '');
+  setVal('pmHosp', '');
+  setVal('pmTam', '');
+  setVal('pmAmp', '');
+  setVal('pmProvince', 'ศรีสะเกษ');
+  setVal('pmHoscode', '');
+
+  const modeEl = document.getElementById('pmFormModeLabel');
+  if (modeEl) {
+    modeEl.textContent = 'สถานะ: โหมดเพิ่มบุคลากรใหม่ (Add New)';
+    modeEl.style.color = '#10b981';
+  }
+  renderPersonManagerTable();
+  if (focusCid) {
+    const cidEl = document.getElementById('pmIdno');
+    if (cidEl) cidEl.focus();
+  }
+}
+
+async function searchPersonManagerList() {
+  if (!hasData70AdminPermission()) return;
+  const kw = (document.getElementById('pmSearchInput')?.value || '').trim();
+  const btn = document.getElementById('btnPmSearch');
+  const tbody = document.getElementById('pmTableBody');
+  const statusEl = document.getElementById('pmListStatusText');
+
+  if (btn) btn.disabled = true;
+  if (tbody) {
+    tbody.innerHTML = '<tr><td colspan="10" align="center" style="padding:20px; color:#64748b;">⏳ กำลังค้นหาบุคลากรจากตาราง tbmain และ person...</td></tr>';
+  }
+
+  try {
+    const actorCid = getActiveActorCid();
+    const res = await apiPost({
+      action: 'tbmain_person_search',
+      requester_cid: actorCid,
+      admin_cid: actorCid,
+      keyword: kw
+    });
+    if (!res || !res.success) {
+      if (tbody) {
+        tbody.innerHTML = `<tr><td colspan="10" align="center" style="padding:18px; color:#dc2626;">❌ ${escAdminHtml((res && res.message) || 'ค้นหาบุคลากรไม่สำเร็จ')}</td></tr>`;
+      }
+      return;
+    }
+
+    pmState.rows = Array.isArray(res.rows) ? res.rows : [];
+    pmState.selectedIdx = -1;
+    if (statusEl) {
+      statusEl.innerHTML = `พบ <b style="color:#1e40af;">${pmState.rows.length.toLocaleString('th-TH')}</b> รายการ${kw ? ` (คำค้น: "${escAdminHtml(kw)}")` : ''} | ทั้งหมดใน <code>tbmain</code>: <b style="color:#15803d;">${Number(res.total_tbmain || 0).toLocaleString('th-TH')}</b> คน (แสดงสูงสุด 300 รายการล่าสุด)`;
+    }
+    renderPersonManagerTable();
+  } catch (err) {
+    if (tbody) {
+      tbody.innerHTML = `<tr><td colspan="10" align="center" style="padding:18px; color:#dc2626;">เกิดข้อผิดพลาดในการค้นหาบุคลากร: ${escAdminHtml(err.message)}</td></tr>`;
+    }
+  } finally {
+    if (btn) btn.disabled = false;
+  }
+}
+
+function renderPersonManagerTable() {
+  const tbody = document.getElementById('pmTableBody');
+  if (!tbody) return;
+  if (!pmState.rows || pmState.rows.length === 0) {
+    tbody.innerHTML = '<tr><td colspan="10" align="center" style="padding:20px; color:#64748b;">ไม่พบข้อมูลบุคลากรที่ตรงกับคำค้นหา</td></tr>';
+    return;
+  }
+
+  tbody.innerHTML = pmState.rows.map((r, idx) => {
+    const isSel = idx === pmState.selectedIdx;
+    const bg = isSel ? '#dbeafe' : (idx % 2 === 1 ? '#f8fafc' : '#ffffff');
+    return `
+      <tr onclick="selectPersonManagerRow(${idx})" style="cursor:pointer; background:${bg}; border-bottom:1px solid #e2e8f0;">
+        <td style="font-family:Consolas, monospace; font-weight:bold; color:#1e3a8a; white-space:nowrap;">${escAdminHtml(r.idno)}</td>
+        <td style="font-weight:bold; color:#0f172a; white-space:nowrap;">${escAdminHtml(r.nname)}</td>
+        <td style="font-family:Consolas, monospace; white-space:nowrap;">${escAdminHtml(r.nobank)}</td>
+        <td>${escAdminHtml(r.nposit)}</td>
+        <td align="center">${escAdminHtml(r.noffice)}</td>
+        <td>${escAdminHtml(r.hosp1)}</td>
+        <td style="font-family:Consolas, monospace; white-space:nowrap;">${escAdminHtml(r.passc)}</td>
+        <td style="font-family:Consolas, monospace; white-space:nowrap;">${escAdminHtml(r.mbphone)}</td>
+        <td style="white-space:nowrap;">${escAdminHtml(r.email)}</td>
+        <td align="center">${escAdminHtml(r.cbank)}</td>
+      </tr>
+    `;
+  }).join('');
+}
+
+function selectPersonManagerRow(idx) {
+  const r = pmState.rows[idx];
+  if (!r) return;
+  pmState.selectedIdx = idx;
+
+  const setVal = (id, v) => { const el = document.getElementById(id); if (el) el.value = v || ''; };
+  setVal('pmIdno', r.idno);
+  setVal('pmName', r.nname);
+  setVal('pmNobank', r.nobank);
+  setVal('pmPosition', r.nposit);
+  setVal('pmOffice', r.noffice || '21');
+  setVal('pmCbank', r.cbank || '0311');
+  setVal('pmPassc', r.passc);
+  setVal('pmPhone', r.mbphone);
+  setVal('pmEmail', r.email);
+  setVal('pmHosp', r.hosp1);
+  setVal('pmTam', r.tam1);
+  setVal('pmAmp', r.amp1);
+  setVal('pmProvince', r.provine1 || 'ศรีสะเกษ');
+  setVal('pmHoscode', r.hoscode);
+
+  const modeEl = document.getElementById('pmFormModeLabel');
+  if (modeEl) {
+    modeEl.textContent = `สถานะ: กำลังแก้ไขข้อมูลบุคลากร (${r.nname || r.idno})`;
+    modeEl.style.color = '#d97706';
+  }
+  renderPersonManagerTable();
+}
+
+async function savePersonManagerData() {
+  if (!hasData70AdminPermission()) {
+    alert('⛔ ไม่มีสิทธิ์เข้าถึงเมนูนี้ เฉพาะผู้ดูแลระบบเท่านั้น');
+    return;
+  }
+
+  const getVal = (id) => (document.getElementById(id)?.value || '').trim();
+  const idno = getVal('pmIdno').replace(/[^0-9]/g, '');
+  const nname = getVal('pmName');
+  const nobank = getVal('pmNobank');
+  const nposit = getVal('pmPosition');
+  const noffice = getVal('pmOffice') || '21';
+  const cbank = getVal('pmCbank') || '0311';
+  const passc = getVal('pmPassc');
+  const mbphone = getVal('pmPhone');
+  const email = getVal('pmEmail');
+  const hosp1 = getVal('pmHosp');
+  const tam1 = getVal('pmTam');
+  const amp1 = getVal('pmAmp');
+  const provine1 = getVal('pmProvince') || 'ศรีสะเกษ';
+  const hoscode = getVal('pmHoscode');
+
+  if (idno.length !== 13) {
+    alert('กรุณากรอกเลขบัตรประชาชน 13 หลักให้ถูกต้อง');
+    const el = document.getElementById('pmIdno');
+    if (el) el.focus();
+    return;
+  }
+  if (!nname) {
+    alert('กรุณากรอกชื่อ-สกุล บุคลากร');
+    const el = document.getElementById('pmName');
+    if (el) el.focus();
+    return;
+  }
+
+  const btn = document.getElementById('btnPmSave');
+  if (btn) {
+    btn.disabled = true;
+    btn.textContent = '⏳ กำลังบันทึก...';
+  }
+
+  try {
+    const actorCid = getActiveActorCid();
+    const res = await apiPost({
+      action: 'tbmain_person_save',
+      requester_cid: actorCid,
+      admin_cid: actorCid,
+      idno,
+      nname,
+      nobank,
+      nposit,
+      noffice,
+      cbank,
+      passc,
+      mbphone,
+      email,
+      hosp1,
+      tam1,
+      amp1,
+      provine1,
+      hoscode
+    });
+
+    if (!res || !res.success) {
+      alert((res && res.message) || 'บันทึกข้อมูลบุคลากรไม่สำเร็จ');
+      return;
+    }
+
+    alert('✅ ' + res.message);
+    await searchPersonManagerList();
+    const admModal = document.getElementById('adminData70Modal');
+    if (admModal && admModal.style.display === 'flex') {
+      loadAdminData70List();
+    }
+  } catch (err) {
+    alert('เกิดข้อผิดพลาดในการบันทึกข้อมูล: ' + err.message);
+  } finally {
+    if (btn) {
+      btn.disabled = false;
+      btn.textContent = '💾 บันทึกข้อมูล (Save)';
+    }
+  }
+}
+
+async function deletePersonManagerData() {
+  if (!hasData70AdminPermission()) {
+    alert('⛔ ไม่มีสิทธิ์เข้าถึงเมนูนี้ เฉพาะผู้ดูแลระบบเท่านั้น');
+    return;
+  }
+  const idno = (document.getElementById('pmIdno')?.value || '').replace(/[^0-9]/g, '').trim();
+  const nname = (document.getElementById('pmName')?.value || '').trim();
+  if (idno.length !== 13) {
+    alert('กรุณาเลือกบุคลากรที่ต้องการลบก่อนครับ');
+    return;
+  }
+  if (!confirm(`คุณต้องการลบข้อมูลบุคลากร [${nname || idno}] (เลข 13 หลัก: ${idno})\nออกจากตาราง person และ tbmain ใช่หรือไม่?`)) {
+    return;
+  }
+
+  const btn = document.getElementById('btnPmDelete');
+  if (btn) {
+    btn.disabled = true;
+    btn.textContent = '⏳ กำลังลบ...';
+  }
+
+  try {
+    const actorCid = getActiveActorCid();
+    const res = await apiPost({
+      action: 'tbmain_person_delete',
+      requester_cid: actorCid,
+      admin_cid: actorCid,
+      idno,
+      nname
+    });
+    if (!res || !res.success) {
+      alert((res && res.message) || 'ลบข้อมูลบุคลากรไม่สำเร็จ');
+      return;
+    }
+    alert('✅ ' + res.message);
+    prepareNewPersonManagerForm(false);
+    await searchPersonManagerList();
+    const admModal = document.getElementById('adminData70Modal');
+    if (admModal && admModal.style.display === 'flex') {
+      loadAdminData70List();
+    }
+  } catch (err) {
+    alert('เกิดข้อผิดพลาดในการลบข้อมูล: ' + err.message);
+  } finally {
+    if (btn) {
+      btn.disabled = false;
+      btn.textContent = '🗑️ ลบบุคลากร';
+    }
+  }
+}
+
+function openData70FormFromPersonManager() {
+  const idno = (document.getElementById('pmIdno')?.value || '').replace(/[^0-9]/g, '').trim();
+  if (idno.length !== 13) {
+    alert('กรุณาเลือกบุคลากรจากตาราง หรือกรอกเลขบัตรประชาชน 13 หลักก่อนครับ');
+    const el = document.getElementById('pmIdno');
+    if (el) el.focus();
+    return;
+  }
+  openData70Modal(idno, true, true);
+}
+
+function mapTbmainImportRow(rowArr, colMap) {
+  const getCol = (names, fallbackIdx) => {
+    for (const nm of names) {
+      const k = nm.toLowerCase();
+      if (Object.prototype.hasOwnProperty.call(colMap, k)) {
+        const i = colMap[k];
+        if (i >= 0 && i < rowArr.length) return String(rowArr[i] ?? '').trim();
+      }
+    }
+    if (fallbackIdx >= 0 && fallbackIdx < rowArr.length) {
+      return String(rowArr[fallbackIdx] ?? '').trim();
+    }
+    return '';
+  };
+
+  let idno = getCol(['idno', 'cid', 'เลขบัตร', 'เลขประจำตัวประชาชน', 'เลข13หลัก'], 3).replace(/[^0-9]/g, '');
+  if (idno.length !== 13) {
+    for (const cell of rowArr) {
+      const d = String(cell ?? '').replace(/[^0-9]/g, '');
+      if (d.length === 13) { idno = d; break; }
+    }
+  }
+  if (idno.length !== 13) return null;
+
+  const nname = getCol(['nname', 'f2', 'fname', 'name', 'ชื่อ-สกุล', 'ชื่อ'], 1).replace(/\s+/g, ' ').trim();
+  const nobankRaw = getCol(['nobank', 'bank', 'เลขบัญชี', 'เลขที่บัญชี'], 2);
+  const nobankDigits = nobankRaw.replace(/[^0-9]/g, '');
+  const nobank = nobankDigits || nobankRaw;
+  const nposit = getCol(['nposit', 'f8', 'position', 'posi', 'ตำแหน่ง'], 4);
+  const noffice = getCol(['noffice', 'office', 'รหัสหน่วยงาน'], 5) || '21';
+  const passc = getCol(['passc', 'password', 'รหัสผ่าน'], 6) || 'a@123456@';
+  const cbank = getCol(['cbank', 'ธนาคาร'], 7) || '311';
+
+  let mbphone = getCol(['mbphone', 'tel2', 'tel', 'tel1', 'phone', 'เบอร์โทร', 'เบอร์โทรศัพท์'], 8).replace(/[^0-9]/g, '');
+  if (!mbphone || mbphone === '0') {
+    for (const cell of rowArr) {
+      const d = String(cell ?? '').replace(/[^0-9]/g, '');
+      if ((d.length === 9 || d.length === 10) && /^(06|08|09|6|8|9)/.test(d)) {
+        mbphone = d;
+        break;
+      }
+    }
+  }
+  if (mbphone.length === 9 && !mbphone.startsWith('0')) mbphone = '0' + mbphone;
+  if (mbphone.length > 10 && mbphone.startsWith('0')) mbphone = mbphone.slice(0, 10);
+
+  const chn = getCol(['chn'], 10) || '0';
+  let email = getCol(['email', 'อีเมล'], 11);
+  if (!email || !email.includes('@')) {
+    for (const cell of rowArr) {
+      const s = String(cell ?? '').trim();
+      if (s.includes('@') && s.includes('.')) { email = s; break; }
+    }
+  }
+  const hosp1 = getCol(['hopital', 'hospital', 'hosp1', 'รพ.สต.', 'สถานพยาบาล'], 12);
+  const tam1 = getCol(['tambol', 'tam1', 'ntambon', 'ตำบล'], 13);
+  const amp1 = getCol(['amp', 'amp1', 'namphur', 'อำเภอ'], 14);
+  const provine1 = getCol(['province', 'provine1', 'nprovince', 'จังหวัด'], 15) || 'จ.ศรีสะเกษ';
+
+  return { idno, nname, nobank, nposit, noffice, passc, cbank, mbphone, chn, email, hosp1, tam1, amp1, provine1 };
+}
+
+function handlePersonManagerImportFile(e) {
+  const file = e && e.target && e.target.files ? e.target.files[0] : null;
+  if (!file) return;
+  if (typeof XLSX === 'undefined') {
+    alert('ไม่พบไลบรารี SheetJS (XLSX) กรุณารีเฟรชหน้าเว็บ');
+    return;
+  }
+
+  const reader = new FileReader();
+  reader.onload = (ev) => {
+    try {
+      const data = new Uint8Array(ev.target.result);
+      const wb = XLSX.read(data, { type: 'array' });
+      const ws = wb.Sheets[wb.SheetNames[0]];
+      const rawRows = XLSX.utils.sheet_to_json(ws, { header: 1, defval: '' });
+      if (!rawRows || rawRows.length === 0) {
+        alert('ไม่พบข้อมูลในไฟล์ที่เลือก');
+        return;
+      }
+
+      const colMap = {};
+      let startRow = 0;
+      const firstRow = rawRows[0] || [];
+      const firstJoined = firstRow.map((c) => String(c || '').trim().toLowerCase()).join('|');
+      if (firstJoined.includes('idno') || firstJoined.includes('cid') || firstJoined.includes('nname') || firstJoined.includes('เลขบัตร') || firstJoined.includes('ชื่อ')) {
+        firstRow.forEach((h, idx) => {
+          const k = String(h || '').trim().toLowerCase();
+          if (k && !Object.prototype.hasOwnProperty.call(colMap, k)) colMap[k] = idx;
+        });
+        startRow = 1;
+      }
+
+      const parsed = [];
+      for (let i = startRow; i < rawRows.length; i++) {
+        const m = mapTbmainImportRow(rawRows[i] || [], colMap);
+        if (m) parsed.push(m);
+      }
+
+      if (parsed.length === 0) {
+        alert('ไม่พบแถวที่มีเลขประจำตัวประชาชน 13 หลักในไฟล์ที่เลือก');
+        return;
+      }
+
+      pmState.parsedImportRows = parsed;
+      const box = document.getElementById('pmImportPreviewBox');
+      const titleEl = document.getElementById('pmImportSummaryTitle');
+      const progEl = document.getElementById('pmImportProgressText');
+      if (titleEl) {
+        titleEl.textContent = `📥 ไฟล์ "${file.name}" — พบข้อมูลบุคลากรพร้อมนำเข้า ${parsed.length.toLocaleString('th-TH')} รายการ (ชีต: ${wb.SheetNames[0]})`;
+      }
+      if (progEl) progEl.textContent = '';
+      if (box) box.style.display = 'block';
+    } catch (err) {
+      alert('อ่านไฟล์ Excel/CSV ไม่สำเร็จ: ' + err.message);
+    } finally {
+      if (e && e.target) e.target.value = '';
+    }
+  };
+  reader.readAsArrayBuffer(file);
+}
+
+function cancelPersonManagerImport() {
+  pmState.parsedImportRows = [];
+  const box = document.getElementById('pmImportPreviewBox');
+  if (box) box.style.display = 'none';
+  const progEl = document.getElementById('pmImportProgressText');
+  if (progEl) progEl.textContent = '';
+}
+
+async function executePersonManagerImport() {
+  if (!hasData70AdminPermission()) return;
+  const rows = pmState.parsedImportRows || [];
+  if (rows.length === 0) {
+    alert('ไม่พบรายการข้อมูลบุคลากรสำหรับนำเข้า');
+    return;
+  }
+
+  const overwriteExisting = Boolean(document.getElementById('pmImpOverwrite')?.checked);
+  const syncPerson = Boolean(document.getElementById('pmImpSyncPerson')?.checked);
+  const onlyPhoneEmail = Boolean(document.getElementById('pmImpOnlyPhoneEmail')?.checked);
+
+  if (!confirm(`ยืนยันการนำเข้าข้อมูลบุคลากรจำนวน ${rows.length.toLocaleString('th-TH')} รายการ ลงตาราง [tbmain]${syncPerson ? ' และซิงก์ตาราง [person]' : ''} ใช่หรือไม่?`)) {
+    return;
+  }
+
+  const btn = document.getElementById('btnPmConfirmImport');
+  const progEl = document.getElementById('pmImportProgressText');
+  if (btn) {
+    btn.disabled = true;
+    btn.textContent = '⏳ กำลังนำเข้าข้อมูล...';
+  }
+
+  let totalInserted = 0;
+  let totalUpdated = 0;
+  let totalSkipped = 0;
+  let totalSyncedPerson = 0;
+
+  try {
+    const actorCid = getActiveActorCid();
+    const chunkSize = 80;
+    for (let i = 0; i < rows.length; i += chunkSize) {
+      const chunk = rows.slice(i, i + chunkSize);
+      const isLast = (i + chunkSize) >= rows.length;
+      if (progEl) {
+        progEl.textContent = `⏳ กำลังนำเข้า ${Math.min(i + chunk.length, rows.length).toLocaleString('th-TH')} / ${rows.length.toLocaleString('th-TH')} รายการ...`;
+      }
+      const res = await apiPost({
+        action: 'tbmain_person_import_batch',
+        requester_cid: actorCid,
+        admin_cid: actorCid,
+        rows: chunk,
+        overwrite_existing: overwriteExisting,
+        sync_person: syncPerson,
+        only_phone_email: onlyPhoneEmail,
+        log_audit: isLast
+      });
+      if (!res || !res.success) {
+        throw new Error((res && res.message) || 'นำเข้าข้อมูลไม่สำเร็จ');
+      }
+      totalInserted += Number(res.inserted_tbmain || 0);
+      totalUpdated += Number(res.updated_tbmain || 0);
+      totalSkipped += Number(res.skipped_tbmain || 0);
+      totalSyncedPerson += Number(res.synced_person || 0);
+    }
+
+    alert(
+      `✅ นำเข้าข้อมูลบุคลากรสำเร็จ!\n\n` +
+      `• เพิ่มใหม่ใน tbmain: ${totalInserted.toLocaleString('th-TH')} รายการ\n` +
+      `• อัปเดตข้อมูลเดิมใน tbmain: ${totalUpdated.toLocaleString('th-TH')} รายการ\n` +
+      `• ข้ามรายการซ้ำ: ${totalSkipped.toLocaleString('th-TH')} รายการ\n` +
+      `• ซิงก์ตาราง person: ${totalSyncedPerson.toLocaleString('th-TH')} รายการ`
+    );
+    cancelPersonManagerImport();
+    await searchPersonManagerList();
+    const admModal = document.getElementById('adminData70Modal');
+    if (admModal && admModal.style.display === 'flex') {
+      loadAdminData70List();
+    }
+  } catch (err) {
+    alert('เกิดข้อผิดพลาดในการนำเข้าฐานข้อมูล: ' + err.message);
+  } finally {
+    if (btn) {
+      btn.disabled = false;
+      btn.textContent = '🚀 ยืนยันนำเข้าจากไฟล์ลง tbmain';
+    }
+  }
+}
