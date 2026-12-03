@@ -1193,6 +1193,49 @@ function normalizeGpfMemberValue(rawVal) {
   return 'ไม่เป็น';
 }
 
+const DATA70_ALLOWED_CURRENT_POSITIONS = [
+  'เจ้าพนักงานการเงินและบัญชี',
+  'เจ้าพนักงานทันตสาธารณสุข',
+  'เจ้าพนักงานธุรการ',
+  'เจ้าพนักงานเภสัชกรรม',
+  'เจ้าพนักงานสาธารณสุข',
+  'นักกายภาพบำบัด',
+  'นักวิชาการสาธารณสุข',
+  'นักสาธารณสุข',
+  'พยาบาลวิชาชีพ',
+  'แพทย์แผนไทย',
+  'เภสัชกร',
+  'แพทย์',
+  'ทันตแพทย์',
+  'พยาบาลเทคนิค',
+  'ลูกจ้างประจำ'
+];
+const DATA70_ALLOWED_CURRENT_POS_SET = new Set(DATA70_ALLOWED_CURRENT_POSITIONS);
+
+function sanitizeData70CurrentPosition(rawPos, rawLevel) {
+  let pos = normalizeSpaces(rawPos || '');
+  let lvl = normalizeSpaces(rawLevel || '');
+  if (!pos) return { pos: '', level: lvl };
+  if (DATA70_ALLOWED_CURRENT_POS_SET.has(pos)) {
+    return { pos, level: lvl };
+  }
+  const lvlPatterns = [
+    'ชำนาญการพิเศษ', 'ชำนาญการ', 'ปฏิบัติการ', 'ปฎิบัติการ',
+    'เชี่ยวชาญ', 'ทักษะพิเศษ', 'อาวุโส', 'ชำนาญงาน', 'ปฏิบัติงาน', 'ปฎิบัติงาน'
+  ];
+  for (const lp of lvlPatterns) {
+    if (pos.endsWith(lp)) {
+      const base = pos.slice(0, pos.length - lp.length).trim();
+      if (DATA70_ALLOWED_CURRENT_POS_SET.has(base)) {
+        const cleanLvl = lp.replace(/ปฏิบัติ/g, 'ปฎิบัติ');
+        return { pos: base, level: lvl || cleanLvl };
+      }
+    }
+  }
+  // ไม่อยู่ใน 15 ตำแหน่งที่อนุญาต -> ปรับเป็นค่าว่างเพื่อให้สมาชิกเข้ามาแก้ไข
+  return { pos: '', level: lvl };
+}
+
 async function ensureData70Table(db) {
   await db.query(`
     CREATE TABLE IF NOT EXISTS personnel_data70 (
@@ -1338,6 +1381,25 @@ async function ensureData70Table(db) {
           + COALESCE(gpf_amount, 0) + COALESCE(ch11_allowance, 0)
     WHERE ABS(COALESCE(child_tuition, 0) - (COALESCE(child1_tuition, 0) + COALESCE(child2_tuition, 0) + COALESCE(child3_tuition, 0))) > 0.001;
   `);
+
+  // ตรวจสอบตำแหน่งปัจจุบัน (current_position) ให้ตรงตาม 15 ตำแหน่งที่อนุญาตเท่านั้น
+  // กรณีตำแหน่งติดระดับ (เช่น นักสาธารณสุขชำนาญการ) ให้แยกตำแหน่ง+ระดับให้ถูกต้อง ส่วนตำแหน่งนอกรายการให้ปรับเป็นค่าว่างรอสมาชิกแก้ไข
+  const allowedInSql = DATA70_ALLOWED_CURRENT_POSITIONS.map((p) => sqlEsc(p)).join(', ');
+  const qInvalidPos = await db.query(`
+    SELECT cid, current_position, current_level
+    FROM personnel_data70
+    WHERE TRIM(COALESCE(current_position, '')) <> ''
+      AND TRIM(current_position) NOT IN (${allowedInSql});
+  `);
+  for (const invRow of (qInvalidPos.rows || [])) {
+    const sanitized = sanitizeData70CurrentPosition(invRow.current_position, invRow.current_level);
+    await db.query(`
+      UPDATE personnel_data70
+      SET current_position = ${sqlEsc(sanitized.pos)},
+          current_level = ${sqlEsc(sanitized.level)}
+      WHERE cid = ${sqlEsc(invRow.cid)};
+    `);
+  }
 }
 
 // Helper กรองและจัดรูปแบบเบอร์โทรศัพท์ที่ใช้งานได้จริง (ปฏิเสธค่าว่าง, NULL, '0', '-', หรือตัวเลขน้อยกว่า 9 หลัก)
@@ -2967,6 +3029,10 @@ export async function onRequest(context) {
       const cleanSavedPhone = sanitizePhoneCandidate(rec.phone);
       const rawPhone = cleanSavedPhone ? formatThaiPhoneDisplay(cleanSavedPhone) : '';
       const rawEmail = String(rec.email || '').trim();
+      const sanitizedCurPos = sanitizeData70CurrentPosition(rec.current_position, rec.current_level);
+      rec.current_position = sanitizedCurPos.pos;
+      rec.current_level = sanitizedCurPos.level;
+
       const stdBirthDate = formatThaiDateISO(rec.birth_date || '');
       const stdTransferDate = formatThaiDateISO(rec.transfer_date || '');
       const stdFirstAppointDate = formatThaiDateISO(rec.first_appoint_date || '');
@@ -3432,7 +3498,11 @@ export async function onRequest(context) {
         const cleanSavedPhone = sanitizePhoneCandidate(rec.phone);
         const rawPhone = cleanSavedPhone ? formatThaiPhoneDisplay(cleanSavedPhone) : '';
         const rawEmail = String(rec.email || '').trim();
-        const stdBirthDate = formatThaiDateISO(rec.birth_date || '');
+        const sanitizedCurPos = sanitizeData70CurrentPosition(rec.current_position, rec.current_level);
+      rec.current_position = sanitizedCurPos.pos;
+      rec.current_level = sanitizedCurPos.level;
+
+      const stdBirthDate = formatThaiDateISO(rec.birth_date || '');
         const stdTransferDate = formatThaiDateISO(rec.transfer_date || '');
         const stdFirstAppointDate = formatThaiDateISO(rec.first_appoint_date || '');
 

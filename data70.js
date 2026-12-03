@@ -140,7 +140,26 @@ const DATA70_HOSPITALS = [
   { sml_seq: 133, hname: "รพ.สต.บ้านพรานเหนือ ต.พราน อ.ขุนหาญ", short_name: "รพ.สต.บ้านพรานเหนือ", tam: "ต.พราน", amp: "อ.ขุนหาญ", sml_size: "L", zone: "โซน4" }
 ];
 
-// 2. Master Data: รายการตำแหน่ง
+// 2. Master Data: รายการตำแหน่งปัจจุบันที่อนุญาต (เฉพาะ 15 ตำแหน่งนี้เท่านั้น)
+const DATA70_CURRENT_POSITIONS = [
+  "เจ้าพนักงานการเงินและบัญชี",
+  "เจ้าพนักงานทันตสาธารณสุข",
+  "เจ้าพนักงานธุรการ",
+  "เจ้าพนักงานเภสัชกรรม",
+  "เจ้าพนักงานสาธารณสุข",
+  "นักกายภาพบำบัด",
+  "นักวิชาการสาธารณสุข",
+  "นักสาธารณสุข",
+  "พยาบาลวิชาชีพ",
+  "แพทย์แผนไทย",
+  "เภสัชกร",
+  "แพทย์",
+  "ทันตแพทย์",
+  "พยาบาลเทคนิค",
+  "ลูกจ้างประจำ"
+];
+
+// รายการตำแหน่งทั้งหมด (รวมตำแหน่งในอดีตสำหรับประวัติการบรรจุครั้งแรก / เปลี่ยนตำแหน่ง 1-14)
 const DATA70_POSITIONS = [
   "เจ้าพนักงานสาธารณสุขชุมชน",
   "เจ้าหน้าที่บริหารงานสาธารณสุข",
@@ -763,8 +782,8 @@ function initData70UI() {
     admHospFilter.innerHTML = html;
   }
 
-  // เติม Dropdown ตำแหน่ง ระดับ กลุ่มงาน วุฒิ สหกรณ์
-  populateSelectOptions(document.getElementById('d70_current_position'), DATA70_POSITIONS, '-- เลือกตำแหน่งปัจจุบัน --');
+  // เติม Dropdown ตำแหน่ง ระดับ กลุ่มงาน วุฒิ สหกรณ์ (ตำแหน่งปัจจุบันจำกัดเฉพาะ 15 ตำแหน่งที่กำหนดเท่านั้น)
+  populateSelectOptions(document.getElementById('d70_current_position'), DATA70_CURRENT_POSITIONS, '-- เลือกตำแหน่งปัจจุบัน --');
   populateSelectOptions(document.getElementById('d70_current_level'), DATA70_LEVELS, '-- เลือกระดับปัจจุบัน --');
   populateSelectOptions(document.getElementById('d70_work_group'), DATA70_WORK_GROUPS, '-- เลือกกลุ่มงาน --');
   populateSelectOptions(document.getElementById('d70_edu_degree'), DATA70_EDU_DEGREES, '-- เลือกวุฒิการศึกษา --');
@@ -1581,7 +1600,12 @@ function populateData70Form(r) {
     curLvl = curLvl.replace(/ปฏิบัติ/g, 'ปฎิบัติ');
   }
 
-  setSelectOrAddOption('d70_current_position', curPos);
+  // ตำแหน่งปัจจุบันอนุญาตเฉพาะ 15 ตำแหน่งใน DATA70_CURRENT_POSITIONS เท่านั้น หากไม่ถูกต้องให้ปรับเป็นค่าว่างเพื่อรอสมาชิกแก้ไข
+  const curPosSel = document.getElementById('d70_current_position');
+  if (curPosSel) {
+    populateSelectOptions(curPosSel, DATA70_CURRENT_POSITIONS, '-- เลือกตำแหน่งปัจจุบัน --');
+    curPosSel.value = DATA70_CURRENT_POSITIONS.includes(curPos) ? curPos : '';
+  }
   setSelectOrAddOption('d70_current_level', curLvl);
   setSelectOrAddOption('d70_work_group', r.work_group || '');
   setSelectOrAddOption('d70_edu_degree', r.edu_degree || '');
