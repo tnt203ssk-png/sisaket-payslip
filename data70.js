@@ -1555,7 +1555,10 @@ function resetData70FormFields(cid) {
     child2_tuition: 0,
     child3_school_type: '',
     child3_grade: '',
-    child3_tuition: 0
+    child3_tuition: 0,
+    employment_status: '',
+    employment_status_date: '',
+    employment_status_note: ''
   };
   for (let i = 1; i <= 14; i++) {
     emptyRec[`change_date_${i}`] = '';
@@ -1563,6 +1566,54 @@ function resetData70FormFields(cid) {
     emptyRec[`change_level_${i}`] = 'ยังไม่ได้ปรับระดับ';
   }
   populateData70Form(emptyRec);
+}
+
+function onD70EmploymentStatusChange(autoFillDate = true) {
+  const sel = document.getElementById('d70_employment_status');
+  const card = document.getElementById('d70EmploymentStatusCard');
+  const pill = document.getElementById('d70EmploymentStatusPill');
+  const dateWrap = document.getElementById('d70EmploymentStatusDateWrap');
+  const noteWrap = document.getElementById('d70EmploymentStatusNoteWrap');
+  const hint = document.getElementById('d70EmploymentStatusHint');
+  const dateEl = document.getElementById('d70_employment_status_date');
+  if (!sel) return;
+
+  const val = String(sel.value || '').trim();
+  const isSep = Boolean(val);
+
+  if (dateWrap) dateWrap.style.display = isSep ? 'block' : 'none';
+  if (noteWrap) noteWrap.style.display = isSep ? 'block' : 'none';
+  if (hint) hint.style.display = isSep ? 'block' : 'none';
+
+  if (isSep && autoFillDate && dateEl && !dateEl.value.trim()) {
+    dateEl.value = getTodayThaiDateISO();
+  }
+
+  if (card) {
+    if (isSep) {
+      card.style.background = '#fff1f2';
+      card.style.borderColor = '#fda4af';
+      card.style.borderLeftColor = '#dc2626';
+    } else {
+      card.style.background = '#f8fafc';
+      card.style.borderColor = '#cbd5e1';
+      card.style.borderLeftColor = '#64748b';
+    }
+  }
+  if (pill) {
+    if (isSep) {
+      const st = (typeof MF_SEPARATION_STATUS_STYLES !== 'undefined' && MF_SEPARATION_STATUS_STYLES[val]) || { icon: '⚠️', bg: '#fee2e2', color: '#991b1b', border: '#fca5a5' };
+      pill.textContent = `${st.icon} พ้นจากตำแหน่ง: ${val}`;
+      pill.style.background = st.bg;
+      pill.style.color = st.color;
+      pill.style.borderColor = st.border;
+    } else {
+      pill.textContent = '✅ ปฏิบัติงานปกติ';
+      pill.style.background = '#dcfce7';
+      pill.style.color = '#166534';
+      pill.style.borderColor = '#86efac';
+    }
+  }
 }
 
 function normalizeGpfMemberValue(val) {
@@ -1629,6 +1680,29 @@ function populateData70Form(r) {
   setSelectOrAddOption('d70_work_group', r.work_group || '');
   setSelectOrAddOption('d70_edu_degree', r.edu_degree || '');
   setSelectOrAddOption('d70_edu_major', r.edu_major || '');
+
+  // เติมสถานะการดำรงตำแหน่งรายบุคคล (เสียชีวิต / ย้ายไปต่างจังหวัด / เกษียณอายุ หรือปฏิบัติงานปกติ)
+  const empSel = document.getElementById('d70_employment_status');
+  if (empSel) {
+    const rawEmp = String(r.employment_status || '').trim();
+    // กรณีเดิมบันทึกเป็น 'ย้ายไปหน่วยงานอื่น' จากเมนู Manpower Framework ให้คงตัวเลือกไว้ได้โดยไม่หาย
+    Array.from(empSel.options).forEach((opt) => {
+      if (opt.dataset && opt.dataset.dynamic === '1') opt.remove();
+    });
+    if (rawEmp && !Array.from(empSel.options).some((o) => o.value === rawEmp)) {
+      const dynOpt = document.createElement('option');
+      dynOpt.value = rawEmp;
+      dynOpt.textContent = `🏛️ ${rawEmp}`;
+      dynOpt.dataset.dynamic = '1';
+      empSel.appendChild(dynOpt);
+    }
+    empSel.value = rawEmp;
+  }
+  const empDateEl = document.getElementById('d70_employment_status_date');
+  if (empDateEl) empDateEl.value = formatThaiDateISO(r.employment_status_date || '');
+  const empNoteEl = document.getElementById('d70_employment_status_note');
+  if (empNoteEl) empNoteEl.value = String(r.employment_status_note || '').trim();
+  onD70EmploymentStatusChange(false);
 
   document.getElementById('d70_bank_account').value = r.bank_account || '';
   document.getElementById('d70_salary').value = fmtNumInput(r.salary);
@@ -1752,8 +1826,26 @@ function collectData70FormRecord() {
     child2_tuition: document.getElementById('d70_child2_tuition') ? (Number(document.getElementById('d70_child2_tuition').value || 0) || 0) : 0,
     child3_school_type: document.getElementById('d70_child3_school_type') ? document.getElementById('d70_child3_school_type').value.trim() : '',
     child3_grade: document.getElementById('d70_child3_grade') ? document.getElementById('d70_child3_grade').value.trim() : '',
-    child3_tuition: document.getElementById('d70_child3_tuition') ? (Number(document.getElementById('d70_child3_tuition').value || 0) || 0) : 0
+    child3_tuition: document.getElementById('d70_child3_tuition') ? (Number(document.getElementById('d70_child3_tuition').value || 0) || 0) : 0,
+    employment_status: document.getElementById('d70_employment_status') ? document.getElementById('d70_employment_status').value.trim() : '',
+    employment_status_date: document.getElementById('d70_employment_status_date') ? formatThaiDateISO(document.getElementById('d70_employment_status_date').value || '') : '',
+    employment_status_note: document.getElementById('d70_employment_status_note') ? document.getElementById('d70_employment_status_note').value.trim() : ''
   };
+
+  if (rec.employment_status && !rec.employment_status_date) {
+    rec.employment_status_date = getTodayThaiDateISO();
+    const empDtEl = document.getElementById('d70_employment_status_date');
+    if (empDtEl) empDtEl.value = rec.employment_status_date;
+  }
+  if (rec.employment_status) {
+    const okSep = confirm(
+      `⚠️ ยืนยันการบันทึกสถานะพ้นจากตำแหน่ง "${rec.employment_status}"\n` +
+      `ของ "${rec.fullname || rec.cid}" (วันที่มีผล: ${rec.employment_status_date}) หรือไม่?\n\n` +
+      `• ระบบจะซิงก์ปลดผู้ครองตำแหน่งออกจากเมนู วางแผนเปลี่ยนกรอบอัตรากำลัง (Manpower Framework - 133 รพ.สต.) เป็น [อัตราว่าง] อัตโนมัติ\n` +
+      `• บันทึกประวัติ change_date_X, ซิงก์ tbmain และแสดงป้ายสถานะในตาราง data70`
+    );
+    if (!okSep) return;
+  }
 
   for (let i = 1; i <= 14; i++) {
     const dEl = document.getElementById(`d70_change_date_${i}`);
@@ -1889,6 +1981,15 @@ async function saveData70Form(e) {
     const admModal = document.getElementById('adminData70Modal');
     if (admModal && admModal.style.display === 'flex') {
       loadAdminData70List();
+    }
+
+    // ซิงก์และรีเฟรชเมนู วางแผนเปลี่ยนกรอบอัตรากำลัง (Manpower Framework - 133 รพ.สต.) ทันที
+    if (typeof mfState !== 'undefined' && mfState) {
+      mfState.allPersonnel = [];
+      const mfModal = document.getElementById('manpowerFrameworkModal');
+      if (mfModal && mfModal.style.display === 'flex' && typeof loadManpowerFramework === 'function') {
+        loadManpowerFramework(mfState.currentSmlSeq || 1, true);
+      }
     }
   } catch (err) {
     alert('เกิดข้อผิดพลาดในการบันทึกข้อมูล: ' + err.message);
@@ -8684,6 +8785,9 @@ function collectCurrentData70FormForPdf() {
     first_appoint_date: formatThaiDateISO(val('d70_first_appoint_date')),
     first_position: val('d70_first_position') || '-',
     first_level: val('d70_first_level') || '-',
+    employment_status: val('d70_employment_status'),
+    employment_status_date: formatThaiDateISO(val('d70_employment_status_date')),
+    employment_status_note: val('d70_employment_status_note'),
     history
   };
 }
@@ -8740,6 +8844,7 @@ function buildPersonalData70PdfHtml(d) {
         <div style="font-size:18px; font-weight:bold; color:#1e3a8a;">รายงานสรุปข้อมูลส่วนบุคคลและประวัติรับราชการ</div>
         <div style="font-size:13.5px; font-weight:bold; color:#334155;">กองสาธารณสุข องค์การบริหารส่วนจังหวัดศรีสะเกษ (ระบบฐานข้อมูลบุคลากร data70)</div>
         <div style="font-size:11.5px; color:#64748b; margin-top:3px;">พิมพ์เอกสารเมื่อวันที่ ${esc(printDateStr)}</div>
+        ${d.employment_status ? `<div style="display:inline-block; margin-top:6px; padding:3px 12px; border-radius:999px; background:#fee2e2; color:#991b1b; border:1px solid #fca5a5; font-size:12.5px; font-weight:bold;">สถานะ: พ้นจากตำแหน่ง (${esc(d.employment_status)})${d.employment_status_date ? ' ตั้งแต่วันที่ ' + esc(formatThaiFullDateForPdf(d.employment_status_date)) : ''}${d.employment_status_note ? ' — ' + esc(d.employment_status_note) : ''}</div>` : ''}
       </div>
 
       <!-- ส่วนที่ 1: ข้อมูลส่วนบุคคลและสังกัด -->

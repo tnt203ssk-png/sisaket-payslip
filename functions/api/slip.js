@@ -979,7 +979,10 @@ const DATA70_AUDIT_FIELD_SPECS = (() => {
     { key: 'child2_tuition', label: 'บุตรคนที่ 2 ค่าเล่าเรียน', type: 'money' },
     { key: 'child3_school_type', label: 'บุตรคนที่ 3 ประเภทสถานศึกษา', type: 'text' },
     { key: 'child3_grade', label: 'บุตรคนที่ 3 ระดับชั้น', type: 'text' },
-    { key: 'child3_tuition', label: 'บุตรคนที่ 3 ค่าเล่าเรียน', type: 'money' }
+    { key: 'child3_tuition', label: 'บุตรคนที่ 3 ค่าเล่าเรียน', type: 'money' },
+    { key: 'employment_status', label: 'สถานะการดำรงตำแหน่ง', type: 'text' },
+    { key: 'employment_status_date', label: 'วันที่มีผลสถานะ', type: 'date' },
+    { key: 'employment_status_note', label: 'หมายเหตุสถานะ', type: 'text' }
   ];
   for (let i = 1; i <= 14; i++) {
     specs.push(
@@ -3061,6 +3064,42 @@ export async function onRequest(context) {
       rec.current_position = sanitizedCurPos.pos;
       rec.current_level = sanitizedCurPos.level;
 
+      // สถานะการดำรงตำแหน่งรายบุคคล (รองรับ เสียชีวิต / ย้ายไปต่างจังหวัด / เกษียณอายุ / ย้ายไปหน่วยงานอื่น หรือค่าว่าง=ปฏิบัติงานปกติ)
+      const ALLOWED_EMP_STATUSES = new Set(['เสียชีวิต', 'ย้ายไปต่างจังหวัด', 'เกษียณอายุ', 'ย้ายไปหน่วยงานอื่น']);
+      const rawEmpStatus = normalizeSpaces(rec.employment_status !== undefined ? rec.employment_status : (prevData70Row ? prevData70Row.employment_status : ''));
+      const empStatus = ALLOWED_EMP_STATUSES.has(rawEmpStatus) ? rawEmpStatus : '';
+      const nowThEmp = new Date(Date.now() + (7 * 60 * 60 * 1000));
+      const defaultBeToday = `${nowThEmp.getUTCFullYear() + 543}-${String(nowThEmp.getUTCMonth() + 1).padStart(2, '0')}-${String(nowThEmp.getUTCDate()).padStart(2, '0')}`;
+      const empStatusDate = empStatus
+        ? (formatThaiDateISO(rec.employment_status_date !== undefined ? rec.employment_status_date : (prevData70Row ? prevData70Row.employment_status_date : '')) || defaultBeToday)
+        : '';
+      const empStatusNote = empStatus
+        ? normalizeSpaces(rec.employment_status_note !== undefined ? rec.employment_status_note : (prevData70Row ? prevData70Row.employment_status_note : '')).slice(0, 255)
+        : '';
+
+      // หากเปลี่ยนเป็นสถานะพ้นจากตำแหน่ง (เสียชีวิต / ย้ายไปต่างจังหวัด / เกษียณอายุ) ให้บันทึกประวัติใน change_date_X ช่องว่างถัดไปอัตโนมัติ
+      const prevEmpStatus = normalizeSpaces(prevData70Row ? prevData70Row.employment_status : '');
+      let autoHistSlotUsed = 0;
+      if (empStatus && empStatus !== prevEmpStatus) {
+        const histLabel = `พ้นจากตำแหน่ง: ${empStatus}${empStatusNote ? ' (' + empStatusNote + ')' : ''}`.slice(0, 150);
+        for (let i = 1; i <= 14; i++) {
+          const curCd = formatThaiDateISO(rec[`change_date_${i}`] || '');
+          const curCp = String(rec[`change_pos_${i}`] || '').trim();
+          if (!curCd && (!curCp || curCp === 'ยังไม่ได้ปรับเปลี่ยนตำแหน่ง')) {
+            rec[`change_date_${i}`] = empStatusDate;
+            rec[`change_pos_${i}`] = histLabel;
+            rec[`change_level_${i}`] = String(rec.current_level || '').trim() || 'ยังไม่ได้ปรับระดับ';
+            // อัปเดตค่าใน changeVals ที่ตำแหน่ง (i-1)*3
+            const baseVIdx = (i - 1) * 3;
+            changeVals[baseVIdx] = sqlEsc(empStatusDate);
+            changeVals[baseVIdx + 1] = sqlEsc(histLabel);
+            changeVals[baseVIdx + 2] = sqlEsc(rec[`change_level_${i}`]);
+            autoHistSlotUsed = i;
+            break;
+          }
+        }
+      }
+
       const stdBirthDate = formatThaiDateISO(rec.birth_date || '');
       const stdTransferDate = formatThaiDateISO(rec.transfer_date || '');
       const stdFirstAppointDate = formatThaiDateISO(rec.first_appoint_date || '');
@@ -3076,7 +3115,8 @@ export async function onRequest(context) {
           phone, email,
           child1_school_type, child1_grade, child1_tuition,
           child2_school_type, child2_grade, child2_tuition,
-          child3_school_type, child3_grade, child3_tuition
+          child3_school_type, child3_grade, child3_tuition,
+          employment_status, employment_status_date, employment_status_note
         ) VALUES (
           ${seqNo},
           ${smlSeq},
@@ -3119,7 +3159,10 @@ export async function onRequest(context) {
           ${sqlNum(child2Tuition)},
           ${sqlEsc(child3SchoolType)},
           ${sqlEsc(child3Grade)},
-          ${sqlNum(child3Tuition)}
+          ${sqlNum(child3Tuition)},
+          ${sqlEsc(empStatus)},
+          ${sqlEsc(empStatusDate)},
+          ${sqlEsc(empStatusNote)}
         )
         ON DUPLICATE KEY UPDATE
           seq_no = VALUES(seq_no),
@@ -3162,30 +3205,58 @@ export async function onRequest(context) {
           child2_tuition = VALUES(child2_tuition),
           child3_school_type = VALUES(child3_school_type),
           child3_grade = VALUES(child3_grade),
-          child3_tuition = VALUES(child3_tuition);
+          child3_tuition = VALUES(child3_tuition),
+          employment_status = VALUES(employment_status),
+          employment_status_date = VALUES(employment_status_date),
+          employment_status_note = VALUES(employment_status_note);
       `);
 
       // ซิงก์ข้อมูลบุคลากร (ชื่อ-สกุล, ตำแหน่ง+ระดับ, ชื่อ รพ.สต., เลขบัญชี, เบอร์โทร, อีเมล) กลับไปยัง tbmain, person, tbdetail โดยเทียบเลข 13 หลัก
       const normP = normPhone(rawPhone);
+      const cleanBasePosForSync = String(rec.current_position || '').replace(/\s*\[(เสียชีวิต|ย้ายไปต่างจังหวัด|ย้ายไปหน่วยงานอื่น|เกษียณอายุ)\]\s*/g, '').trim();
+      const posForLegacySync = empStatus
+        ? (cleanBasePosForSync ? `${cleanBasePosForSync} [${empStatus}]` : `[${empStatus}]`)
+        : cleanBasePosForSync;
       await syncData70ToLegacyTables(db, {
         ...rec,
         cid,
         fullname: normFullname,
+        current_position: posForLegacySync,
         position_no: normPositionNo
       }, normP);
 
-      // หากมีการเปลี่ยนสังกัด รพ.สต. (sml_seq) ในเมนู data70 ให้ปลดการผูกค้างใน manpower_framework ของ รพ.สต. เดิมอัตโนมัติ
-      if (smlSeq >= 1 && smlSeq <= 133) {
-        try {
-          await ensureManpowerFrameworkTable(db);
+      // ซิงก์กับเมนู วางแผนเปลี่ยนกรอบอัตรากำลัง (manpower_framework - 133 รพ.สต.) อัตโนมัติ
+      let frameworkVacatedCount = 0;
+      try {
+        await ensureManpowerFrameworkTable(db);
+        if (empStatus) {
+          // กรณีพ้นจากตำแหน่ง (เสียชีวิต / ย้ายไปต่างจังหวัด / เกษียณอายุ / ย้ายไปหน่วยงานอื่น):
+          // ปลดออกจากทุกช่องใน manpower_framework ทั่วทั้ง 133 รพ.สต. ให้เป็น [อัตราว่าง] พร้อมบันทึกหมายเหตุสาเหตุการว่าง
+          const qBound = await db.query(`
+            SELECT id, sml_seq, hname, slot_order, framework_position
+            FROM manpower_framework
+            WHERE TRIM(assigned_cid) COLLATE utf8_general_ci = ${sqlEsc(cid)} COLLATE utf8_general_ci;
+          `);
+          frameworkVacatedCount = (qBound.rows || []).length;
+          const vacRemark = `ว่าง (${normFullname || cid} ${empStatus} วันที่ ${empStatusDate}${empStatusNote ? ' - ' + empStatusNote : ''})`.slice(0, 255);
+          if (frameworkVacatedCount > 0) {
+            await db.query(`
+              UPDATE manpower_framework
+              SET assigned_cid = '',
+                  remark = ${sqlEsc(vacRemark)}
+              WHERE TRIM(assigned_cid) COLLATE utf8_general_ci = ${sqlEsc(cid)} COLLATE utf8_general_ci;
+            `);
+          }
+        } else if (smlSeq >= 1 && smlSeq <= 133) {
+          // กรณีปฏิบัติงานปกติและมีการเปลี่ยนสังกัด รพ.สต. (sml_seq) ให้ปลดการผูกค้างใน รพ.สต. เดิมอัตโนมัติ
           await db.query(`
             UPDATE manpower_framework
             SET assigned_cid = ''
             WHERE TRIM(assigned_cid) COLLATE utf8_general_ci = ${sqlEsc(cid)} COLLATE utf8_general_ci
               AND sml_seq <> ${smlSeq};
           `);
-        } catch {}
-      }
+        }
+      } catch {}
 
       // บันทึกประวัติการเปลี่ยนแปลงลงตาราง admin_audit_log อัตโนมัติ (ทั้งกรณี Admin แก้ให้ผู้อื่น และผู้ใช้แก้ข้อมูลตนเอง)
       const newRowSnapshot = {
@@ -3229,7 +3300,10 @@ export async function onRequest(context) {
         child2_tuition: child2Tuition,
         child3_school_type: child3SchoolType,
         child3_grade: child3Grade,
-        child3_tuition: child3Tuition
+        child3_tuition: child3Tuition,
+        employment_status: empStatus,
+        employment_status_date: empStatusDate,
+        employment_status_note: empStatusNote
       };
       for (let i = 1; i <= 14; i++) {
         newRowSnapshot[`change_date_${i}`] = formatThaiDateISO(rec[`change_date_${i}`] || '');
@@ -3253,12 +3327,21 @@ export async function onRequest(context) {
 
       const syncedFullPos = buildFullPosition(rec.current_position, rec.current_level);
 
+      const statusMsgExtra = empStatus
+        ? ` และปรับสถานะพ้นจากตำแหน่ง "${empStatus}" พร้อมซิงก์ปลดช่องเดิมในกรอบอัตรากำลัง (Manpower Framework - 133 รพ.สต.) เป็น [อัตราว่าง]${autoHistSlotUsed > 0 ? ` และบันทึกประวัติครั้งที่ ${autoHistSlotUsed}` : ''} เรียบร้อยแล้ว!`
+        : '';
+
       db.close();
       return new Response(JSON.stringify({
         success: true,
         cid,
         seq_no: seqNo,
         total_income: totalIncome,
+        employment_status: empStatus,
+        employment_status_date: empStatusDate,
+        employment_status_note: empStatusNote,
+        framework_vacated_count: frameworkVacatedCount,
+        auto_hist_slot_used: autoHistSlotUsed,
         synced_member: {
           idno: cid,
           nname: normFullname,
@@ -3270,7 +3353,7 @@ export async function onRequest(context) {
           work_group: String(rec.work_group || '').trim(),
           position_no: normPositionNo
         },
-        message: 'บันทึกข้อมูลบุคลากร (data70) และซิงก์ชื่อ-สกุล ตำแหน่ง รพ.สต. เลขบัญชี เบอร์โทร/อีเมล กับตารางใบแจ้งเงินเดือน (tbmain / tbdetail) เรียบร้อยแล้ว!'
+        message: 'บันทึกข้อมูลบุคลากร (data70) และซิงก์ชื่อ-สกุล ตำแหน่ง รพ.สต. เลขบัญชี เบอร์โทร/อีเมล กับตารางใบแจ้งเงินเดือน (tbmain / tbdetail)' + (statusMsgExtra || ' เรียบร้อยแล้ว!')
       }), { headers: corsHeaders });
     }
 
