@@ -8568,7 +8568,415 @@ if (typeof document !== 'undefined') {
       const overlay = document.getElementById('thaiBeCalendarOverlay');
       if (overlay && overlay.style.display === 'flex') {
         closeThaiBeCalendar();
+        return;
+      }
+      const pdfModal = document.getElementById('personalPdfPreviewModal');
+      if (pdfModal && pdfModal.style.display === 'flex') {
+        closePersonalData70PdfReport();
       }
     }
   });
+}
+
+// ============================================================================
+// รายงานสรุปข้อมูลส่วนบุคคลและประวัติรับราชการ (PDF / A4) จากหน้าฟอร์ม data70
+// ============================================================================
+let lastPersonalPdfReportTitle = 'รายงานสรุปข้อมูลส่วนบุคคล';
+
+function formatThaiFullDateForPdf(beIsoStr) {
+  const s = formatThaiDateISO(beIsoStr || '');
+  const m = String(s || '').match(/^(\d{4})-(\d{2})-(\d{2})$/);
+  if (!m) return '-';
+  const y = parseInt(m[1], 10);
+  const mo = parseInt(m[2], 10);
+  const d = parseInt(m[3], 10);
+  if (mo < 1 || mo > 12) return s;
+  return `${d} ${THAI_BE_CAL_MONTHS_TH[mo - 1]} พ.ศ. ${y} (${s})`;
+}
+
+function formatCidWithDashForPdf(cidRaw) {
+  const d = String(cidRaw || '').replace(/[^0-9]/g, '');
+  if (d.length !== 13) return d || '-';
+  return `${d.slice(0, 1)}-${d.slice(1, 5)}-${d.slice(5, 10)}-${d.slice(10, 12)}-${d.slice(12)}`;
+}
+
+function calcRetirementYearBe(beBirthDate) {
+  const s = formatThaiDateISO(beBirthDate || '');
+  const m = String(s || '').match(/^(\d{4})-(\d{2})-(\d{2})$/);
+  if (!m) return '-';
+  const y = parseInt(m[1], 10);
+  const mo = parseInt(m[2], 10);
+  const d = parseInt(m[3], 10);
+  // เกณฑ์เกษียณอายุราชการไทย: ครบ 60 ปีบริบูรณ์ เกษียณ 30 กันยายน ของปีงบประมาณนั้น
+  // หากเกิด 2 ต.ค. เป็นต้นไป (ถึง 31 ธ.ค.) จะเกษียณปีถัดไป (+61)
+  const retireBe = (mo > 10 || (mo === 10 && d >= 2)) ? (y + 61) : (y + 60);
+  return `30 กันยายน พ.ศ. ${retireBe}`;
+}
+
+function collectCurrentData70FormForPdf() {
+  const val = (id) => {
+    const el = document.getElementById(id);
+    return el ? String(el.value || '').trim() : '';
+  };
+  const num = (id) => {
+    const n = Number(val(id).replace(/,/g, ''));
+    return Number.isFinite(n) ? n : 0;
+  };
+  const c1 = num('d70_child1_tuition');
+  const c2 = num('d70_child2_tuition');
+  const c3 = num('d70_child3_tuition');
+  const childSum = c1 + c2 + c3;
+  const smlSeq = val('d70_sml_seq');
+  const hospObj = (typeof DATA70_HOSPITALS !== 'undefined' ? DATA70_HOSPITALS : []).find((h) => String(h.sml_seq) === String(smlSeq));
+
+  const history = [];
+  for (let i = 1; i <= 14; i++) {
+    const dt = formatThaiDateISO(val(`d70_change_date_${i}`));
+    const pos = val(`d70_change_pos_${i}`);
+    const lvl = val(`d70_change_level_${i}`);
+    const hasMeaningfulPos = pos && pos !== 'ยังไม่ได้ปรับเปลี่ยนตำแหน่ง' && pos !== '-';
+    const hasMeaningfulLvl = lvl && lvl !== 'ยังไม่ได้ปรับระดับ' && lvl !== 'ยังไม่ได้เลื่อนระดับ' && lvl !== '-';
+    if (dt || hasMeaningfulPos || hasMeaningfulLvl) {
+      history.push({
+        step: i,
+        date: dt,
+        pos: hasMeaningfulPos ? pos : '-',
+        level: hasMeaningfulLvl ? lvl : '-'
+      });
+    }
+  }
+
+  return {
+    cid: val('d70_cid').replace(/[^0-9]/g, ''),
+    fullname: val('d70_fullname') || '-',
+    birth_date: formatThaiDateISO(val('d70_birth_date')),
+    transfer_date: formatThaiDateISO(val('d70_transfer_date')),
+    hname: val('d70_hname') || '-',
+    sml_seq: smlSeq || '-',
+    sml_size: val('d70_sml_size') || '-',
+    zone: hospObj ? (hospObj.zone || '-') : '-',
+    current_position: val('d70_current_position') || '-',
+    current_level: val('d70_current_level') || '-',
+    work_group: val('d70_work_group') || '-',
+    position_no: val('d70_position_no') || '-',
+    edu_degree: val('d70_edu_degree') || '-',
+    edu_major: val('d70_edu_major') || '-',
+    phone: val('d70_phone') || '-',
+    email: val('d70_email') || '-',
+    bank_account: val('d70_bank_account') || '-',
+    salary: num('d70_salary'),
+    allowance: num('d70_allowance'),
+    position_allowance: num('d70_position_allowance'),
+    pts_allowance: num('d70_pts_allowance'),
+    psr_allowance: num('d70_psr_allowance'),
+    house_rent: num('d70_house_rent'),
+    child_tuition: childSum,
+    gpf_member: val('d70_gpf_member') || 'ไม่เป็น',
+    gpf_amount: num('d70_gpf_amount'),
+    ch11_allowance: num('d70_ch11_allowance'),
+    total_income: num('d70_total_income'),
+    coop_member: val('d70_coop_member') || 'ไม่ได้เป็นสมาชิกสหกรณ์',
+    children: [
+      { no: 1, school: val('d70_child1_school_type'), grade: val('d70_child1_grade'), amount: c1 },
+      { no: 2, school: val('d70_child2_school_type'), grade: val('d70_child2_grade'), amount: c2 },
+      { no: 3, school: val('d70_child3_school_type'), grade: val('d70_child3_grade'), amount: c3 }
+    ].filter((c) => c.school || c.grade || c.amount > 0),
+    first_appoint_date: formatThaiDateISO(val('d70_first_appoint_date')),
+    first_position: val('d70_first_position') || '-',
+    first_level: val('d70_first_level') || '-',
+    history
+  };
+}
+
+function buildPersonalData70PdfHtml(d) {
+  const esc = (v) => escapeHtml(String(v ?? ''));
+  const fmtMoney = (n) => Number(n || 0).toLocaleString('th-TH', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+  const nowTh = new Date(Date.now() + (7 * 60 * 60 * 1000));
+  const printDateStr = `${nowTh.getUTCDate()} ${THAI_BE_CAL_MONTHS_TH[nowTh.getUTCMonth()]} พ.ศ. ${nowTh.getUTCFullYear() + 543} เวลา ${String(nowTh.getUTCHours()).padStart(2, '0')}:${String(nowTh.getUTCMinutes()).padStart(2, '0')} น.`;
+  const ageText = d.birth_date ? calcThaiAgeYearMonth(d.birth_date) : '-';
+  const serviceAgeText = d.first_appoint_date ? calcThaiAgeYearMonth(d.first_appoint_date) : '-';
+  const retireText = d.birth_date ? calcRetirementYearBe(d.birth_date) : '-';
+
+  const childrenHtml = d.children.length > 0
+    ? `
+      <table style="width:100%; border-collapse:collapse; font-size:12px; margin-top:6px;">
+        <thead>
+          <tr style="background:#f0fdfa;">
+            <th style="border:1px solid #99f6e4; padding:4px 6px; text-align:center; width:75px;">บุตรคนที่</th>
+            <th style="border:1px solid #99f6e4; padding:4px 6px; text-align:left;">ประเภทสถานศึกษา</th>
+            <th style="border:1px solid #99f6e4; padding:4px 6px; text-align:left;">ระดับชั้น</th>
+            <th style="border:1px solid #99f6e4; padding:4px 6px; text-align:right; width:130px;">จำนวนเงิน (บาท)</th>
+          </tr>
+        </thead>
+        <tbody>
+          ${d.children.map((c) => `
+            <tr>
+              <td style="border:1px solid #cbd5e1; padding:4px 6px; text-align:center;">คนที่ ${c.no}</td>
+              <td style="border:1px solid #cbd5e1; padding:4px 6px;">${esc(c.school || '-')}</td>
+              <td style="border:1px solid #cbd5e1; padding:4px 6px;">${esc(c.grade || '-')}</td>
+              <td style="border:1px solid #cbd5e1; padding:4px 6px; text-align:right; font-weight:bold;">${fmtMoney(c.amount)}</td>
+            </tr>
+          `).join('')}
+        </tbody>
+      </table>
+    `
+    : '<div style="font-size:12px; color:#64748b; margin-top:4px;">- ไม่มีข้อมูลการเบิกค่าเล่าเรียนบุตร -</div>';
+
+  const historyRowsHtml = d.history.length > 0
+    ? d.history.map((h) => `
+        <tr>
+          <td style="border:1px solid #cbd5e1; padding:5px 6px; text-align:center; font-weight:bold;">ครั้งที่ ${h.step}</td>
+          <td style="border:1px solid #cbd5e1; padding:5px 6px; text-align:center; white-space:nowrap;">${esc(h.date ? formatThaiFullDateForPdf(h.date) : '-')}</td>
+          <td style="border:1px solid #cbd5e1; padding:5px 8px;">${esc(h.pos)}</td>
+          <td style="border:1px solid #cbd5e1; padding:5px 8px; text-align:center;">${esc(h.level)}</td>
+        </tr>
+      `).join('')
+    : '<tr><td colspan="4" style="border:1px solid #cbd5e1; padding:8px; text-align:center; color:#64748b;">- ยังไม่มีประวัติการปรับเปลี่ยนตำแหน่ง/ระดับ -</td></tr>';
+
+  return `
+    <div class="pdf-doc-root" style="font-family:'TH Sarabun New', Tahoma, sans-serif; color:#0f172a; line-height:1.45;">
+      <!-- ส่วนหัวเอกสาร -->
+      <div style="text-align:center; border-bottom:2px solid #1e3a8a; padding-bottom:10px; margin-bottom:12px;">
+        <div style="font-size:18px; font-weight:bold; color:#1e3a8a;">รายงานสรุปข้อมูลส่วนบุคคลและประวัติรับราชการ</div>
+        <div style="font-size:13.5px; font-weight:bold; color:#334155;">กองสาธารณสุข องค์การบริหารส่วนจังหวัดศรีสะเกษ (ระบบฐานข้อมูลบุคลากร data70)</div>
+        <div style="font-size:11.5px; color:#64748b; margin-top:3px;">พิมพ์เอกสารเมื่อวันที่ ${esc(printDateStr)}</div>
+      </div>
+
+      <!-- ส่วนที่ 1: ข้อมูลส่วนบุคคลและสังกัด -->
+      <div style="background:#eff6ff; border-left:4px solid #1e40af; padding:5px 10px; font-weight:bold; color:#1e3a8a; font-size:13.5px; margin-bottom:6px;">
+        1. ข้อมูลส่วนบุคคล ตำแหน่ง และสังกัดปัจจุบัน
+      </div>
+      <table style="width:100%; border-collapse:collapse; font-size:12.5px; margin-bottom:12px;">
+        <tbody>
+          <tr>
+            <td style="border:1px solid #cbd5e1; padding:5px 8px; background:#f8fafc; font-weight:bold; width:21%;">ชื่อ - สกุล</td>
+            <td style="border:1px solid #cbd5e1; padding:5px 8px; font-weight:bold; color:#0f172a; width:31%;">${esc(d.fullname)}</td>
+            <td style="border:1px solid #cbd5e1; padding:5px 8px; background:#f8fafc; font-weight:bold; width:21%;">เลขบัตรประชาชน</td>
+            <td style="border:1px solid #cbd5e1; padding:5px 8px; font-family:Consolas, monospace; font-weight:bold; color:#1e3a8a;">${esc(formatCidWithDashForPdf(d.cid))}</td>
+          </tr>
+          <tr>
+            <td style="border:1px solid #cbd5e1; padding:5px 8px; background:#f8fafc; font-weight:bold;">วันเดือนปีเกิด</td>
+            <td style="border:1px solid #cbd5e1; padding:5px 8px;">${esc(formatThaiFullDateForPdf(d.birth_date))}</td>
+            <td style="border:1px solid #cbd5e1; padding:5px 8px; background:#f8fafc; font-weight:bold;">อายุปัจจุบัน / เกษียณ</td>
+            <td style="border:1px solid #cbd5e1; padding:5px 8px;"><b>${esc(ageText)}</b> <span style="color:#64748b; font-size:11.5px;">(เกษียณ ${esc(retireText)})</span></td>
+          </tr>
+          <tr>
+            <td style="border:1px solid #cbd5e1; padding:5px 8px; background:#f8fafc; font-weight:bold;">สังกัด รพ.สต.</td>
+            <td colspan="3" style="border:1px solid #cbd5e1; padding:5px 8px; font-weight:bold; color:#1e3a8a;">
+              ${esc(d.hname)} &nbsp;<span style="font-weight:normal; color:#334155;">(ลำดับ SML: <b>${esc(d.sml_seq)}</b> | ขนาด: <b>${esc(d.sml_size)}</b> | โซน: <b>${esc(d.zone)}</b>)</span>
+            </td>
+          </tr>
+          <tr>
+            <td style="border:1px solid #cbd5e1; padding:5px 8px; background:#f8fafc; font-weight:bold;">ตำแหน่งปัจจุบัน</td>
+            <td style="border:1px solid #cbd5e1; padding:5px 8px; font-weight:bold;">${esc(d.current_position)}</td>
+            <td style="border:1px solid #cbd5e1; padding:5px 8px; background:#f8fafc; font-weight:bold;">ระดับปัจจุบัน</td>
+            <td style="border:1px solid #cbd5e1; padding:5px 8px; font-weight:bold;">${esc(d.current_level)}</td>
+          </tr>
+          <tr>
+            <td style="border:1px solid #cbd5e1; padding:5px 8px; background:#f8fafc; font-weight:bold;">กลุ่มงาน</td>
+            <td style="border:1px solid #cbd5e1; padding:5px 8px;">${esc(d.work_group)}</td>
+            <td style="border:1px solid #cbd5e1; padding:5px 8px; background:#f8fafc; font-weight:bold;">เลขที่ตำแหน่งปัจจุบัน</td>
+            <td style="border:1px solid #cbd5e1; padding:5px 8px; font-family:Consolas, monospace;">${esc(d.position_no)}</td>
+          </tr>
+          <tr>
+            <td style="border:1px solid #cbd5e1; padding:5px 8px; background:#f8fafc; font-weight:bold;">วันที่ย้าย/บรรจุ อบจ.</td>
+            <td style="border:1px solid #cbd5e1; padding:5px 8px;">${esc(formatThaiFullDateForPdf(d.transfer_date))}</td>
+            <td style="border:1px solid #cbd5e1; padding:5px 8px; background:#f8fafc; font-weight:bold;">เลขที่บัญชีธนาคาร</td>
+            <td style="border:1px solid #cbd5e1; padding:5px 8px; font-family:Consolas, monospace;">${esc(d.bank_account)}</td>
+          </tr>
+          <tr>
+            <td style="border:1px solid #cbd5e1; padding:5px 8px; background:#f8fafc; font-weight:bold;">วุฒิการศึกษา</td>
+            <td style="border:1px solid #cbd5e1; padding:5px 8px;">${esc(d.edu_degree)}</td>
+            <td style="border:1px solid #cbd5e1; padding:5px 8px; background:#f8fafc; font-weight:bold;">ชื่อวุฒิ / สาขา</td>
+            <td style="border:1px solid #cbd5e1; padding:5px 8px;">${esc(d.edu_major)}</td>
+          </tr>
+          <tr>
+            <td style="border:1px solid #cbd5e1; padding:5px 8px; background:#f8fafc; font-weight:bold;">หมายเลขโทรศัพท์</td>
+            <td style="border:1px solid #cbd5e1; padding:5px 8px; font-family:Consolas, monospace;">${esc(d.phone)}</td>
+            <td style="border:1px solid #cbd5e1; padding:5px 8px; background:#f8fafc; font-weight:bold;">อีเมล</td>
+            <td style="border:1px solid #cbd5e1; padding:5px 8px;">${esc(d.email)}</td>
+          </tr>
+        </tbody>
+      </table>
+
+      <!-- ส่วนที่ 2: เงินเดือน รายได้ และสวัสดิการ -->
+      <div style="background:#f0fdf4; border-left:4px solid #16a34a; padding:5px 10px; font-weight:bold; color:#166534; font-size:13.5px; margin-bottom:6px;">
+        2. ข้อมูลเงินเดือน ค่าตอบแทน และสวัสดิการ
+      </div>
+      <table style="width:100%; border-collapse:collapse; font-size:12.5px; margin-bottom:8px;">
+        <tbody>
+          <tr>
+            <td style="border:1px solid #cbd5e1; padding:5px 8px; background:#f8fafc; font-weight:bold; width:27%;">เงินเดือนปัจจุบัน</td>
+            <td style="border:1px solid #cbd5e1; padding:5px 8px; text-align:right; font-weight:bold; width:23%;">${fmtMoney(d.salary)} บาท</td>
+            <td style="border:1px solid #cbd5e1; padding:5px 8px; background:#f8fafc; font-weight:bold; width:27%;">ค่าตอบแทน</td>
+            <td style="border:1px solid #cbd5e1; padding:5px 8px; text-align:right; width:23%;">${fmtMoney(d.allowance)} บาท</td>
+          </tr>
+          <tr>
+            <td style="border:1px solid #cbd5e1; padding:5px 8px; background:#f8fafc; font-weight:bold;">เงินประจำตำแหน่ง</td>
+            <td style="border:1px solid #cbd5e1; padding:5px 8px; text-align:right;">${fmtMoney(d.position_allowance)} บาท</td>
+            <td style="border:1px solid #cbd5e1; padding:5px 8px; background:#f8fafc; font-weight:bold;">พ.ต.ส.</td>
+            <td style="border:1px solid #cbd5e1; padding:5px 8px; text-align:right;">${fmtMoney(d.pts_allowance)} บาท</td>
+          </tr>
+          <tr>
+            <td style="border:1px solid #cbd5e1; padding:5px 8px; background:#f8fafc; font-weight:bold;">พ.ส.ร.</td>
+            <td style="border:1px solid #cbd5e1; padding:5px 8px; text-align:right;">${fmtMoney(d.psr_allowance)} บาท</td>
+            <td style="border:1px solid #cbd5e1; padding:5px 8px; background:#f8fafc; font-weight:bold;">ค่าเช่าบ้าน</td>
+            <td style="border:1px solid #cbd5e1; padding:5px 8px; text-align:right;">${fmtMoney(d.house_rent)} บาท</td>
+          </tr>
+          <tr>
+            <td style="border:1px solid #cbd5e1; padding:5px 8px; background:#f8fafc; font-weight:bold;">เงิน ฉ.11</td>
+            <td style="border:1px solid #cbd5e1; padding:5px 8px; text-align:right;">${fmtMoney(d.ch11_allowance)} บาท</td>
+            <td style="border:1px solid #cbd5e1; padding:5px 8px; background:#f8fafc; font-weight:bold;">ค่าเล่าเรียนบุตร (รวม 1–3)</td>
+            <td style="border:1px solid #cbd5e1; padding:5px 8px; text-align:right; font-weight:bold; color:#0f766e;">${fmtMoney(d.child_tuition)} บาท</td>
+          </tr>
+          <tr>
+            <td style="border:1px solid #cbd5e1; padding:5px 8px; background:#f8fafc; font-weight:bold;">สมาชิก กบข. (${esc(d.gpf_member)})</td>
+            <td style="border:1px solid #cbd5e1; padding:5px 8px; text-align:right;">${fmtMoney(d.gpf_amount)} บาท</td>
+            <td style="border:1px solid #cbd5e1; padding:5px 8px; background:#f8fafc; font-weight:bold;">สมาชิกสหกรณ์ออมทรัพย์</td>
+            <td style="border:1px solid #cbd5e1; padding:5px 8px;">${esc(d.coop_member)}</td>
+          </tr>
+          <tr style="background:#dcfce7;">
+            <td colspan="2" style="border:1px solid #86efac; padding:6px 10px; font-weight:bold; color:#14532d; font-size:13.5px;">รวมรายรับทั้งสิ้นตามฐานข้อมูล data70</td>
+            <td colspan="2" style="border:1px solid #86efac; padding:6px 10px; text-align:right; font-weight:bold; color:#15803d; font-size:15px;">${fmtMoney(d.total_income)} บาท</td>
+          </tr>
+        </tbody>
+      </table>
+      <div style="margin-bottom:12px;">
+        <div style="font-size:12px; font-weight:bold; color:#0f766e;">🎓 รายละเอียดค่าเล่าเรียนบุตร (คนที่ 1 – 3):</div>
+        ${childrenHtml}
+      </div>
+
+      <!-- ส่วนที่ 3: การบรรจุรับราชการครั้งแรก -->
+      <div style="background:#fffbeb; border-left:4px solid #d97706; padding:5px 10px; font-weight:bold; color:#92400e; font-size:13.5px; margin-bottom:6px;">
+        3. ประวัติการบรรจุรับราชการครั้งแรก
+      </div>
+      <table style="width:100%; border-collapse:collapse; font-size:12.5px; margin-bottom:12px;">
+        <tbody>
+          <tr>
+            <td style="border:1px solid #cbd5e1; padding:5px 8px; background:#f8fafc; font-weight:bold; width:24%;">วันเดือนปีบรรจุครั้งแรก</td>
+            <td style="border:1px solid #cbd5e1; padding:5px 8px; width:30%;">${esc(formatThaiFullDateForPdf(d.first_appoint_date))}</td>
+            <td style="border:1px solid #cbd5e1; padding:5px 8px; background:#f8fafc; font-weight:bold; width:18%;">อายุราชการ</td>
+            <td style="border:1px solid #cbd5e1; padding:5px 8px; font-weight:bold;">${esc(serviceAgeText)}</td>
+          </tr>
+          <tr>
+            <td style="border:1px solid #cbd5e1; padding:5px 8px; background:#f8fafc; font-weight:bold;">ตำแหน่งแรกบรรจุ</td>
+            <td style="border:1px solid #cbd5e1; padding:5px 8px;">${esc(d.first_position)}</td>
+            <td style="border:1px solid #cbd5e1; padding:5px 8px; background:#f8fafc; font-weight:bold;">ระดับแรกบรรจุ</td>
+            <td style="border:1px solid #cbd5e1; padding:5px 8px;">${esc(d.first_level)}</td>
+          </tr>
+        </tbody>
+      </table>
+
+      <!-- ส่วนที่ 4: ประวัติการเปลี่ยนตำแหน่งและระดับ (1-14) -->
+      <div style="background:#fdf2f8; border-left:4px solid #be185d; padding:5px 10px; font-weight:bold; color:#9d174d; font-size:13.5px; margin-bottom:6px;">
+        4. ประวัติการเปลี่ยนตำแหน่งและระดับ (แสดงรายการที่บันทึกไว้ ${d.history.length} ครั้ง)
+      </div>
+      <table style="width:100%; border-collapse:collapse; font-size:12px; margin-bottom:18px;">
+        <thead>
+          <tr style="background:#f1f5f9;">
+            <th style="border:1px solid #cbd5e1; padding:5px 6px; width:80px;">ลำดับ</th>
+            <th style="border:1px solid #cbd5e1; padding:5px 6px; width:215px;">วันเดือนปี (พ.ศ.)</th>
+            <th style="border:1px solid #cbd5e1; padding:5px 8px; text-align:left;">ตำแหน่งที่ปรับเปลี่ยน</th>
+            <th style="border:1px solid #cbd5e1; padding:5px 8px; width:130px;">ระดับ</th>
+          </tr>
+        </thead>
+        <tbody>
+          ${historyRowsHtml}
+        </tbody>
+      </table>
+
+      <!-- ส่วนลงชื่อรับรองข้อมูล -->
+      <div style="display:flex; justify-content:flex-end; margin-top:16px; page-break-inside:avoid;">
+        <div style="width:300px; text-align:center; font-size:12.5px; line-height:1.8;">
+          <div>ขอรับรองว่าข้อมูลข้างต้นเป็นความจริงทุกประการ</div>
+          <div style="margin-top:22px;">ลงชื่อ ..................................................................</div>
+          <div>( ${esc(d.fullname)} )</div>
+          <div>ตำแหน่ง ${esc(d.current_position)} ${d.current_level && d.current_level !== '-' ? esc(d.current_level) : ''}</div>
+          <div>วันที่ ......... / .................. / ...............</div>
+        </div>
+      </div>
+    </div>
+  `;
+}
+
+function openPersonalData70PdfReport() {
+  const modal = document.getElementById('personalPdfPreviewModal');
+  const contentEl = document.getElementById('personalPdfSheetContent');
+  if (!modal || !contentEl) return;
+
+  const data = collectCurrentData70FormForPdf();
+  const safeName = String(data.fullname || data.cid || 'บุคลากร').replace(/[\\/:*?"<>|]/g, '').trim();
+  lastPersonalPdfReportTitle = `รายงานสรุปข้อมูลส่วนบุคคล_${safeName}_${data.cid || ''}`.replace(/_+$/, '');
+
+  contentEl.innerHTML = buildPersonalData70PdfHtml(data);
+  modal.style.display = 'flex';
+}
+
+function closePersonalData70PdfReport() {
+  const modal = document.getElementById('personalPdfPreviewModal');
+  if (modal) modal.style.display = 'none';
+}
+
+function printPersonalData70PdfReport() {
+  const contentEl = document.getElementById('personalPdfSheetContent');
+  if (!contentEl || !contentEl.innerHTML.trim()) return;
+
+  const w = window.open('', '_blank', 'width=920,height=780');
+  if (!w) {
+    // Fallback กรณีมือถือ/เบราว์เซอร์บล็อก Pop-up: ใช้ iframe ซ่อนเพื่อสั่งพิมพ์เป็น PDF ทันที
+    const iframe = document.createElement('iframe');
+    iframe.style.position = 'fixed';
+    iframe.style.right = '0';
+    iframe.style.bottom = '0';
+    iframe.style.width = '0';
+    iframe.style.height = '0';
+    iframe.style.border = '0';
+    document.body.appendChild(iframe);
+    const doc = iframe.contentWindow.document;
+    doc.open();
+    doc.write(`<!DOCTYPE html><html lang="th"><head><meta charset="utf-8"><title>${escapeHtml(lastPersonalPdfReportTitle)}</title>
+      <style>
+        @page { size: A4 portrait; margin: 12mm; }
+        body { margin: 0; padding: 0; font-family: 'TH Sarabun New', Tahoma, sans-serif; color: #0f172a; -webkit-print-color-adjust: exact; print-color-adjust: exact; }
+        table { page-break-inside: auto; }
+        tr { page-break-inside: avoid; }
+      </style></head><body>${contentEl.innerHTML}</body></html>`);
+    doc.close();
+    setTimeout(() => {
+      iframe.contentWindow.focus();
+      iframe.contentWindow.print();
+      setTimeout(() => document.body.removeChild(iframe), 1500);
+    }, 250);
+    return;
+  }
+
+  w.document.write(`<!DOCTYPE html>
+    <html lang="th">
+    <head>
+      <meta charset="utf-8">
+      <title>${escapeHtml(lastPersonalPdfReportTitle)}</title>
+      <style>
+        @page { size: A4 portrait; margin: 12mm; }
+        body { margin: 0; padding: 14px; background: #e2e8f0; font-family: 'TH Sarabun New', Tahoma, sans-serif; color: #0f172a; -webkit-print-color-adjust: exact; print-color-adjust: exact; }
+        .print-toolbar { max-width: 794px; margin: 0 auto 12px auto; display: flex; justify-content: space-between; align-items: center; background: #1e3a8a; color: #fff; padding: 10px 14px; border-radius: 6px; font-family: Tahoma, sans-serif; font-size: 13px; }
+        .print-page { max-width: 794px; margin: 0 auto; background: #fff; padding: 24px 28px; box-shadow: 0 4px 16px rgba(0,0,0,0.2); }
+        table { page-break-inside: auto; }
+        tr { page-break-inside: avoid; }
+        @media print {
+          body { background: #fff; padding: 0; }
+          .print-toolbar { display: none !important; }
+          .print-page { max-width: none; padding: 0; box-shadow: none; }
+        }
+      </style>
+    </head>
+    <body>
+      <div class="print-toolbar">
+        <span>📄 <b>${escapeHtml(lastPersonalPdfReportTitle)}.pdf</b> (เลือกปลายทาง: บันทึกเป็น PDF / Save as PDF)</span>
+        <button onclick="window.print()" style="background:#16a34a; color:#fff; border:none; padding:7px 14px; border-radius:5px; font-weight:bold; cursor:pointer; font-size:13px;">🖨️ พิมพ์ / บันทึกเป็น PDF</button>
+      </div>
+      <div class="print-page">${contentEl.innerHTML}</div>
+      <script>window.addEventListener('load', function() { setTimeout(function(){ window.print(); }, 300); });</script>
+    </body>
+    </html>`);
+  w.document.close();
 }

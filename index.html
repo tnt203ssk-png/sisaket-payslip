@@ -1052,7 +1052,12 @@
           <strong style="color:#1e40af; font-size:16px;">👤 บันทึกและแก้ไขข้อมูลส่วนบุคคล / ประวัติรับราชการ (โครงสร้างชีต data70)</strong>
           <div id="d70StatusBadge" style="display:inline-block; font-size:11.5px; padding:2px 8px; border-radius:10px; background:#dcfce7; color:#166534; margin-left:6px; font-weight:bold;">พร้อมบันทึกข้อมูล</div>
         </div>
-        <button type="button" onclick="closeData70Modal()" style="border:none; background:#f1f5f9; padding:5px 12px; border-radius:4px; cursor:pointer; font-weight:bold; font-size:14px;">✕</button>
+        <div style="display:flex; align-items:center; gap:6px;">
+          <button type="button" id="btnOpenPersonalPdfTop" onclick="openPersonalData70PdfReport()" style="background:#be185d; color:#fff; border:none; padding:6px 12px; border-radius:5px; font-weight:bold; font-size:12.5px; cursor:pointer; box-shadow:0 2px 5px rgba(190,24,93,0.28);">
+            📄 รายงานสรุปส่วนบุคคล (PDF)
+          </button>
+          <button type="button" onclick="closeData70Modal()" style="border:none; background:#f1f5f9; padding:5px 12px; border-radius:4px; cursor:pointer; font-weight:bold; font-size:14px;">✕</button>
+        </div>
       </div>
 
       <!-- แถบเมนู 4 แท็บ -->
@@ -1363,7 +1368,10 @@
           <div style="font-size:12px; color:#475569;">
             * เมื่อกดบันทึก ระบบจะตรวจสอบชื่อ-สกุลและเลขตำแหน่งไม่ให้ซ้ำคนอื่น บันทึกข้อมูลทั้ง 83 คอลัมน์ (รวมค่าเล่าเรียนบุตร 1–3) ลง <code>personnel_data70</code> และซิงก์เบอร์โทร/อีเมลกลับไปยัง <code>tbmain</code>
           </div>
-          <div style="display:flex; gap:8px;">
+          <div style="display:flex; gap:8px; flex-wrap:wrap;">
+            <button type="button" onclick="openPersonalData70PdfReport()" style="padding:10px 16px; background:#be185d; color:#fff; border:none; border-radius:6px; font-weight:bold; font-size:13.5px; cursor:pointer; box-shadow:0 2px 6px rgba(190,24,93,0.28);">
+              📄 รายงานสรุปส่วนบุคคล (PDF)
+            </button>
             <button type="submit" id="btnSaveData70" style="padding:10px 20px; background:#16a34a; color:#fff; border:none; border-radius:6px; font-weight:bold; font-size:14px; cursor:pointer; box-shadow:0 2px 6px rgba(22,163,74,0.3);">
               💾 บันทึกข้อมูลส่วนบุคคล (data70)
             </button>
@@ -2378,6 +2386,31 @@
     </div>
   </div>
 
+  <!-- MODAL: 📄 พรีวิวรายงานสรุปข้อมูลส่วนบุคคลและประวัติรับราชการ (PDF A4) -->
+  <div id="personalPdfPreviewModal" onclick="if(event.target===this) closePersonalData70PdfReport();" style="display:none; position:fixed; top:0; left:0; width:100%; height:100%; background:rgba(15,23,42,0.72); z-index:10090; align-items:flex-start; justify-content:center; overflow-y:auto; padding:16px 10px; box-sizing:border-box;">
+    <div style="background:#ffffff; width:100%; max-width:900px; border-radius:10px; box-shadow:0 20px 50px rgba(0,0,0,0.45); overflow:hidden; font-family:Tahoma, 'Segoe UI', sans-serif;">
+      <!-- แถบเครื่องมือด้านบน -->
+      <div style="background:linear-gradient(135deg, #831843, #be185d); color:#fff; padding:12px 16px; display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:8px;">
+        <div>
+          <strong style="font-size:15.5px;">📄 รายงานสรุปข้อมูลส่วนบุคคลและประวัติรับราชการ (แบบฟอร์ม A4 / PDF)</strong>
+          <div style="font-size:11.5px; color:#fce7f3; margin-top:2px;">ตรวจสอบข้อมูลด้านล่างแล้วกดปุ่ม "พิมพ์ / บันทึกเป็นไฟล์ PDF" (เลือกปลายทาง: บันทึกเป็น PDF / Save as PDF)</div>
+        </div>
+        <div style="display:flex; gap:8px; align-items:center; flex-wrap:wrap;">
+          <button type="button" onclick="printPersonalData70PdfReport()" style="background:#16a34a; color:#fff; border:none; padding:8px 15px; border-radius:6px; font-weight:bold; font-size:13px; cursor:pointer; box-shadow:0 2px 6px rgba(0,0,0,0.25);">
+            🖨️ พิมพ์ / บันทึกเป็นไฟล์ PDF
+          </button>
+          <button type="button" onclick="closePersonalData70PdfReport()" style="background:rgba(255,255,255,0.2); color:#fff; border:none; padding:7px 12px; border-radius:6px; font-weight:bold; font-size:13px; cursor:pointer;">
+            ✕ ปิด
+          </button>
+        </div>
+      </div>
+      <!-- พื้นที่เอกสาร A4 -->
+      <div style="background:#e2e8f0; padding:16px; max-height:80vh; overflow-y:auto;">
+        <div id="personalPdfSheetContent" style="background:#ffffff; max-width:794px; margin:0 auto; padding:24px 28px; box-shadow:0 4px 18px rgba(15,23,42,0.2); border-radius:4px; color:#0f172a;"></div>
+      </div>
+    </div>
+  </div>
+
   <!-- ปฏิทินภาษาไทย พ.ศ. (Thai Buddhist Era Calendar Picker) ป้องกันการกรอกวันที่ผิดพลาด -->
   <div id="thaiBeCalendarOverlay" onclick="if(event.target===this) closeThaiBeCalendar();" style="display:none; position:fixed; top:0; left:0; width:100%; height:100%; background:rgba(15,23,42,0.55); z-index:10095; align-items:center; justify-content:center; padding:14px; box-sizing:border-box;">
     <div style="background:#ffffff; width:100%; max-width:410px; border-radius:12px; border:2px solid #1d4ed8; box-shadow:0 20px 50px rgba(15,23,42,0.45); overflow:hidden; font-family:Tahoma, 'Segoe UI', sans-serif;">
@@ -2443,6 +2476,6 @@
 
   <script src="app.js?v=20261130j"></script>
   <script src="manpower_plan2570.js?v=20261130j"></script>
-  <script src="data70.js?v=20261203c"></script>
+  <script src="data70.js?v=20261203d"></script>
 </BODY>
 </HTML>
