@@ -1106,7 +1106,10 @@
               </div>
               <div>
                 <label for="d70_transfer_date" style="font-size:12px; font-weight:bold; display:block; margin-bottom:3px;">วันที่ย้ายมาสังกัด/บรรจุที่ อบจ.ศรีสะเกษ (พ.ศ. YYYY-MM-DD):</label>
-                <input type="text" id="d70_transfer_date" maxlength="20" placeholder="เช่น 2565-10-02" onblur="onD70DateInputBlur(this, false)" oninput="onD70DateInputLive(this, false)" style="width:100%; padding:6px; font-size:13px; border:1px solid #94a3b8; border-radius:4px; box-sizing:border-box;">
+                <div style="display:flex; gap:4px; align-items:stretch;">
+                  <input type="text" id="d70_transfer_date" maxlength="20" placeholder="เช่น 2565-10-02" onclick="openThaiBeCalendar('d70_transfer_date', 'วันที่ย้ายมาสังกัด/บรรจุที่ อบจ.ศรีสะเกษ', false)" onblur="onD70DateInputBlur(this, false)" oninput="onD70DateInputLive(this, false)" style="flex:1; min-width:0; padding:6px; font-size:13px; border:1px solid #94a3b8; border-radius:4px; box-sizing:border-box;">
+                  <button type="button" onclick="openThaiBeCalendar('d70_transfer_date', 'วันที่ย้ายมาสังกัด/บรรจุที่ อบจ.ศรีสะเกษ', false)" title="เปิดปฏิทิน พ.ศ." style="background:#eff6ff; color:#1d4ed8; border:1px solid #93c5fd; border-radius:4px; padding:0 10px; font-size:15px; cursor:pointer; flex-shrink:0;">📅</button>
+                </div>
                 <div id="d70_transfer_date_err" style="display:none; margin-top:3px; color:#dc2626; font-size:11.5px; font-weight:bold; line-height:1.35;"></div>
               </div>
             </div>
@@ -1125,7 +1128,10 @@
             </div>
             <div>
               <label for="d70_birth_date" style="font-size:12.5px; font-weight:bold; display:block; margin-bottom:3px;">วันเดือนปีเกิด (พ.ศ. YYYY-MM-DD):</label>
-              <input type="text" id="d70_birth_date" maxlength="20" placeholder="เช่น 2518-03-11" onblur="onD70DateInputBlur(this, false)" oninput="onD70DateInputLive(this, false)" style="width:100%; padding:7px; font-size:13.5px; border:1px solid #94a3b8; border-radius:4px; box-sizing:border-box;">
+              <div style="display:flex; gap:4px; align-items:stretch;">
+                <input type="text" id="d70_birth_date" maxlength="20" placeholder="เช่น 2518-03-11" onclick="openThaiBeCalendar('d70_birth_date', 'วันเดือนปีเกิด', false)" onblur="onD70DateInputBlur(this, false)" oninput="onD70DateInputLive(this, false)" style="flex:1; min-width:0; padding:7px; font-size:13.5px; border:1px solid #94a3b8; border-radius:4px; box-sizing:border-box;">
+                <button type="button" onclick="openThaiBeCalendar('d70_birth_date', 'วันเดือนปีเกิด', false)" title="เปิดปฏิทิน พ.ศ." style="background:#eff6ff; color:#1d4ed8; border:1px solid #93c5fd; border-radius:4px; padding:0 10px; font-size:15px; cursor:pointer; flex-shrink:0;">📅</button>
+              </div>
               <div id="d70_birth_date_err" style="display:none; margin-top:3px; color:#dc2626; font-size:11.5px; font-weight:bold; line-height:1.35;"></div>
             </div>
             <div>
@@ -1306,7 +1312,10 @@
             <div style="display:grid; grid-template-columns:repeat(auto-fit, minmax(220px, 1fr)); gap:12px;">
               <div>
                 <label for="d70_first_appoint_date" style="font-size:12.5px; font-weight:bold; display:block; margin-bottom:4px;">วันเดือนปีที่บรรจุรับราชการครั้งแรก (พ.ศ. YYYY-MM-DD):</label>
-                <input type="text" id="d70_first_appoint_date" maxlength="20" placeholder="เช่น 2538-06-01" onblur="onD70DateInputBlur(this, false)" oninput="onD70DateInputLive(this, false)" style="width:100%; padding:8px; font-size:13.5px; border:1px solid #94a3b8; border-radius:4px; box-sizing:border-box;">
+                <div style="display:flex; gap:4px; align-items:stretch;">
+                  <input type="text" id="d70_first_appoint_date" maxlength="20" placeholder="เช่น 2538-06-01" onclick="openThaiBeCalendar('d70_first_appoint_date', 'วันเดือนปีที่บรรจุรับราชการครั้งแรก', false)" onblur="onD70DateInputBlur(this, false)" oninput="onD70DateInputLive(this, false)" style="flex:1; min-width:0; padding:8px; font-size:13.5px; border:1px solid #94a3b8; border-radius:4px; box-sizing:border-box;">
+                  <button type="button" onclick="openThaiBeCalendar('d70_first_appoint_date', 'วันเดือนปีที่บรรจุรับราชการครั้งแรก', false)" title="เปิดปฏิทิน พ.ศ." style="background:#eff6ff; color:#1d4ed8; border:1px solid #93c5fd; border-radius:4px; padding:0 11px; font-size:16px; cursor:pointer; flex-shrink:0;">📅</button>
+                </div>
                 <div id="d70_first_appoint_date_err" style="display:none; margin-top:3px; color:#dc2626; font-size:11.5px; font-weight:bold; line-height:1.35;"></div>
               </div>
               <div>
@@ -2369,6 +2378,55 @@
     </div>
   </div>
 
+  <!-- ปฏิทินภาษาไทย พ.ศ. (Thai Buddhist Era Calendar Picker) ป้องกันการกรอกวันที่ผิดพลาด -->
+  <div id="thaiBeCalendarOverlay" onclick="if(event.target===this) closeThaiBeCalendar();" style="display:none; position:fixed; top:0; left:0; width:100%; height:100%; background:rgba(15,23,42,0.55); z-index:10095; align-items:center; justify-content:center; padding:14px; box-sizing:border-box;">
+    <div style="background:#ffffff; width:100%; max-width:410px; border-radius:12px; border:2px solid #1d4ed8; box-shadow:0 20px 50px rgba(15,23,42,0.45); overflow:hidden; font-family:Tahoma, 'Segoe UI', sans-serif;">
+      <!-- หัวปฏิทิน -->
+      <div style="background:linear-gradient(135deg, #1e3a8a, #2563eb); color:#fff; padding:11px 14px; display:flex; justify-content:space-between; align-items:center; gap:8px;">
+        <div style="min-width:0;">
+          <div style="font-weight:bold; font-size:14px;">📅 เลือกวันที่ (ปฏิทิน พ.ศ.)</div>
+          <div id="thaiBeCalFieldTitle" style="font-size:11.5px; color:#dbeafe; white-space:nowrap; overflow:hidden; text-overflow:ellipsis;">-</div>
+        </div>
+        <button type="button" onclick="closeThaiBeCalendar()" style="border:none; background:rgba(255,255,255,0.2); color:#fff; width:28px; height:28px; border-radius:6px; cursor:pointer; font-weight:bold; font-size:14px; flex-shrink:0;">✕</button>
+      </div>
+
+      <!-- แถบเลือกเดือน/ปี พ.ศ. -->
+      <div style="padding:10px 12px 6px 12px; background:#f8fafc; border-bottom:1px solid #e2e8f0;">
+        <div style="display:flex; align-items:center; gap:6px; margin-bottom:6px;">
+          <button type="button" onclick="stepThaiBeCalMonth(-1)" title="เดือนก่อนหน้า" style="background:#fff; color:#1e3a8a; border:1px solid #93c5fd; border-radius:6px; width:32px; height:32px; cursor:pointer; font-weight:bold; font-size:14px; flex-shrink:0;">◀</button>
+          <select id="thaiBeCalMonthSelect" onchange="onThaiBeCalDropdownChange()" style="flex:1.1; padding:6px 6px; font-size:13px; font-weight:bold; color:#0f172a; border:1px solid #93c5fd; border-radius:6px; background:#fff;"></select>
+          <select id="thaiBeCalYearSelect" onchange="onThaiBeCalDropdownChange()" style="flex:1; padding:6px 6px; font-size:13px; font-weight:bold; color:#1e3a8a; border:1px solid #93c5fd; border-radius:6px; background:#fff;"></select>
+          <button type="button" onclick="stepThaiBeCalMonth(1)" title="เดือนถัดไป" style="background:#fff; color:#1e3a8a; border:1px solid #93c5fd; border-radius:6px; width:32px; height:32px; cursor:pointer; font-weight:bold; font-size:14px; flex-shrink:0;">▶</button>
+        </div>
+        <div id="thaiBeCalMonthBanner" style="text-align:center; font-size:15px; font-weight:bold; color:#1e3a8a;">มกราคม 2568 / January 2025</div>
+      </div>
+
+      <!-- ตารางวัน อาทิตย์–เสาร์ -->
+      <div style="padding:10px 12px 8px 12px;">
+        <div style="display:grid; grid-template-columns:repeat(7, 1fr); gap:4px; text-align:center; font-size:11.5px; font-weight:bold; padding:5px 0; background:#e2e8f0; border-radius:6px; margin-bottom:6px;">
+          <div style="color:#b91c1c;">อาทิตย์</div>
+          <div style="color:#334155;">จันทร์</div>
+          <div style="color:#334155;">อังคาร</div>
+          <div style="color:#334155;">พุธ</div>
+          <div style="color:#334155;">พฤหัสฯ</div>
+          <div style="color:#334155;">ศุกร์</div>
+          <div style="color:#1e40af;">เสาร์</div>
+        </div>
+        <div id="thaiBeCalGrid" style="display:grid; grid-template-columns:repeat(7, 1fr); gap:4px;"></div>
+      </div>
+
+      <!-- ท้ายปฏิทิน -->
+      <div style="padding:9px 12px; background:#f8fafc; border-top:1px solid #e2e8f0; display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:6px;">
+        <div id="thaiBeCalCurrentValue" style="font-size:11.5px; color:#475569; font-weight:bold;">-</div>
+        <div style="display:flex; gap:6px;">
+          <button type="button" onclick="selectThaiBeCalToday()" style="background:#dbeafe; color:#1e40af; border:1px solid #93c5fd; padding:5px 10px; border-radius:5px; font-size:12px; font-weight:bold; cursor:pointer;">📍 วันนี้</button>
+          <button type="button" onclick="clearThaiBeCalDate()" style="background:#fee2e2; color:#b91c1c; border:1px solid #fca5a5; padding:5px 10px; border-radius:5px; font-size:12px; font-weight:bold; cursor:pointer;">🗑️ ล้างวันที่</button>
+          <button type="button" onclick="closeThaiBeCalendar()" style="background:#e2e8f0; color:#334155; border:none; padding:5px 10px; border-radius:5px; font-size:12px; font-weight:bold; cursor:pointer;">ปิด</button>
+        </div>
+      </div>
+    </div>
+  </div>
+
   <!-- แถบจำลองข้อความ SMS แจ้งเตือนเข้าหมายเลขโทรศัพท์ -->
   <div id="smsPushBanner" style="display:none; position:fixed; top:14px; right:14px; z-index:99999; max-width:390px; background:#0f172a; color:#f8fafc; border-left:5px solid #22c55e; border-radius:8px; padding:12px 14px; box-shadow:0 10px 25px rgba(0,0,0,0.4); font-family:Tahoma, sans-serif; font-size:13px; line-height:1.5;">
     <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:4px;">
@@ -2385,6 +2443,6 @@
 
   <script src="app.js?v=20261130j"></script>
   <script src="manpower_plan2570.js?v=20261130j"></script>
-  <script src="data70.js?v=20261203b"></script>
+  <script src="data70.js?v=20261203c"></script>
 </BODY>
 </HTML>

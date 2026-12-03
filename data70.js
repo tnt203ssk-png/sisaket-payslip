@@ -828,7 +828,10 @@ function initData70UI() {
           <div style="display:grid; grid-template-columns:repeat(auto-fit, minmax(185px, 1fr)); gap:8px;">
             <div>
               <label for="d70_change_date_${i}" style="font-size:12px; font-weight:bold; color:#334155; display:block; margin-bottom:2px;">วันเดือนปีที่เปลี่ยนตำแหน่งและระดับครั้งที่ ${i} (พ.ศ. YYYY-MM-DD):</label>
-              <input type="text" id="d70_change_date_${i}" maxlength="20" placeholder="เช่น 2568-01-02" onblur="onD70DateInputBlur(this, true)" oninput="onD70DateInputLive(this, true)" style="width:100%; padding:6px; font-size:13px; border:1px solid #94a3b8; border-radius:4px; box-sizing:border-box;">
+              <div style="display:flex; gap:4px; align-items:stretch;">
+                <input type="text" id="d70_change_date_${i}" maxlength="20" placeholder="เช่น 2568-01-02" onclick="openThaiBeCalendar('d70_change_date_${i}', 'วันเดือนปีที่เปลี่ยนตำแหน่งและระดับครั้งที่ ${i}', true)" onblur="onD70DateInputBlur(this, true)" oninput="onD70DateInputLive(this, true)" style="flex:1; min-width:0; padding:6px; font-size:13px; border:1px solid #94a3b8; border-radius:4px; box-sizing:border-box;">
+                <button type="button" onclick="openThaiBeCalendar('d70_change_date_${i}', 'วันเดือนปีที่เปลี่ยนตำแหน่งและระดับครั้งที่ ${i}', true)" title="เปิดปฏิทิน พ.ศ." style="background:#eff6ff; color:#1d4ed8; border:1px solid #93c5fd; border-radius:4px; padding:0 9px; font-size:14.5px; cursor:pointer; flex-shrink:0;">📅</button>
+              </div>
               <div id="d70_change_date_${i}_err" style="display:none; margin-top:3px; color:#dc2626; font-size:11.5px; font-weight:bold; line-height:1.35;"></div>
             </div>
             <div>
@@ -8335,4 +8338,237 @@ async function executePersonManagerImport() {
       btn.textContent = '🚀 ยืนยันนำเข้าจากไฟล์ลง tbmain';
     }
   }
+}
+
+// ============================================================================
+// ปฏิทินภาษาไทย พ.ศ. (Thai Buddhist Era Calendar Picker)
+// รองรับการเลือกวันที่แบบ พ.ศ. (YYYY-MM-DD) เพื่อป้องกันการกรอกวันที่ผิดรูปแบบ
+// ============================================================================
+const THAI_BE_CAL_MONTHS_TH = [
+  'มกราคม', 'กุมภาพันธ์', 'มีนาคม', 'เมษายน', 'พฤษภาคม', 'มิถุนายน',
+  'กรกฎาคม', 'สิงหาคม', 'กันยายน', 'ตุลาคม', 'พฤศจิกายน', 'ธันวาคม'
+];
+const THAI_BE_CAL_MONTHS_EN = [
+  'January', 'February', 'March', 'April', 'May', 'June',
+  'July', 'August', 'September', 'October', 'November', 'December'
+];
+const THAI_BE_CAL_MONTHS_SHORT = [
+  'ม.ค.', 'ก.พ.', 'มี.ค.', 'เม.ย.', 'พ.ค.', 'มิ.ย.',
+  'ก.ค.', 'ส.ค.', 'ก.ย.', 'ต.ค.', 'พ.ย.', 'ธ.ค.'
+];
+
+let thaiBeCalState = {
+  targetInputId: '',
+  allowEmpty: true,
+  viewBeYear: 2569,
+  viewMonth: 1, // 1..12
+  selectedBeYear: 0,
+  selectedMonth: 0,
+  selectedDay: 0
+};
+
+function initThaiBeCalendarDropdowns() {
+  const mSel = document.getElementById('thaiBeCalMonthSelect');
+  if (mSel && mSel.options.length < 12) {
+    mSel.innerHTML = THAI_BE_CAL_MONTHS_TH.map((m, idx) =>
+      `<option value="${idx + 1}">${m} (${String(idx + 1).padStart(2, '0')})</option>`
+    ).join('');
+  }
+  const ySel = document.getElementById('thaiBeCalYearSelect');
+  if (ySel && ySel.options.length < 50) {
+    const opts = [];
+    for (let y = 2580; y >= 2490; y--) {
+      opts.push(`<option value="${y}">พ.ศ. ${y} (${y - 543})</option>`);
+    }
+    ySel.innerHTML = opts.join('');
+  }
+}
+
+function openThaiBeCalendar(inputId, fieldLabel, allowEmpty = true) {
+  const overlay = document.getElementById('thaiBeCalendarOverlay');
+  const inputEl = document.getElementById(inputId);
+  if (!overlay || !inputEl) return;
+
+  initThaiBeCalendarDropdowns();
+
+  const thNow = new Date(Date.now() + (7 * 60 * 60 * 1000));
+  const todayBeYear = thNow.getUTCFullYear() + 543;
+  const todayMonth = thNow.getUTCMonth() + 1;
+
+  // ค่าเริ่มต้นของปี/เดือนกรณีช่องยังว่าง ให้เปิดใกล้เคียงบริบทของช่องนั้น
+  let viewY = todayBeYear;
+  let viewM = todayMonth;
+  if (inputId === 'd70_birth_date') {
+    viewY = 2530;
+    viewM = 1;
+  } else if (inputId === 'd70_transfer_date') {
+    viewY = 2565;
+    viewM = 10;
+  } else if (inputId === 'd70_first_appoint_date') {
+    viewY = 2555;
+    viewM = 1;
+  }
+
+  let selY = 0, selM = 0, selD = 0;
+  const formatted = formatThaiDateISO(inputEl.value || '');
+  const m = String(formatted || '').match(/^(\d{4})-(\d{2})-(\d{2})$/);
+  if (m) {
+    const py = parseInt(m[1], 10);
+    const pm = parseInt(m[2], 10);
+    const pd = parseInt(m[3], 10);
+    if (py >= 2490 && py <= 2580 && pm >= 1 && pm <= 12 && pd >= 1 && pd <= 31) {
+      viewY = py;
+      viewM = pm;
+      selY = py;
+      selM = pm;
+      selD = pd;
+    }
+  }
+
+  thaiBeCalState = {
+    targetInputId: inputId,
+    allowEmpty: Boolean(allowEmpty),
+    viewBeYear: viewY,
+    viewMonth: viewM,
+    selectedBeYear: selY,
+    selectedMonth: selM,
+    selectedDay: selD
+  };
+
+  const titleEl = document.getElementById('thaiBeCalFieldTitle');
+  if (titleEl) titleEl.textContent = fieldLabel || inputId;
+
+  renderThaiBeCalendar();
+  overlay.style.display = 'flex';
+}
+
+function closeThaiBeCalendar() {
+  const overlay = document.getElementById('thaiBeCalendarOverlay');
+  if (overlay) overlay.style.display = 'none';
+}
+
+function stepThaiBeCalMonth(delta) {
+  let y = thaiBeCalState.viewBeYear;
+  let m = thaiBeCalState.viewMonth + Number(delta || 0);
+  if (m < 1) { m = 12; y--; }
+  if (m > 12) { m = 1; y++; }
+  if (y < 2490) { y = 2490; m = 1; }
+  if (y > 2580) { y = 2580; m = 12; }
+  thaiBeCalState.viewBeYear = y;
+  thaiBeCalState.viewMonth = m;
+  renderThaiBeCalendar();
+}
+
+function onThaiBeCalDropdownChange() {
+  const mSel = document.getElementById('thaiBeCalMonthSelect');
+  const ySel = document.getElementById('thaiBeCalYearSelect');
+  if (mSel) thaiBeCalState.viewMonth = Number(mSel.value) || 1;
+  if (ySel) thaiBeCalState.viewBeYear = Number(ySel.value) || 2569;
+  renderThaiBeCalendar();
+}
+
+function renderThaiBeCalendar() {
+  const y = thaiBeCalState.viewBeYear;
+  const m = thaiBeCalState.viewMonth;
+  const ceYear = y - 543;
+
+  const mSel = document.getElementById('thaiBeCalMonthSelect');
+  const ySel = document.getElementById('thaiBeCalYearSelect');
+  const bannerEl = document.getElementById('thaiBeCalMonthBanner');
+  const gridEl = document.getElementById('thaiBeCalGrid');
+  const curEl = document.getElementById('thaiBeCalCurrentValue');
+
+  if (mSel) mSel.value = String(m);
+  if (ySel) ySel.value = String(y);
+  if (bannerEl) {
+    bannerEl.textContent = `${THAI_BE_CAL_MONTHS_TH[m - 1]} ${y} / ${THAI_BE_CAL_MONTHS_EN[m - 1]} ${ceYear}`;
+  }
+  if (curEl) {
+    if (thaiBeCalState.selectedBeYear > 0) {
+      const sy = thaiBeCalState.selectedBeYear;
+      const sm = thaiBeCalState.selectedMonth;
+      const sd = thaiBeCalState.selectedDay;
+      curEl.textContent = `เลือก: ${sy}-${String(sm).padStart(2, '0')}-${String(sd).padStart(2, '0')} (${sd} ${THAI_BE_CAL_MONTHS_SHORT[sm - 1]} ${sy})`;
+    } else {
+      curEl.textContent = 'ยังไม่ได้เลือกวันที่';
+    }
+  }
+
+  if (!gridEl) return;
+
+  const firstDow = new Date(Date.UTC(ceYear, m - 1, 1)).getUTCDay(); // 0=Sun..6=Sat
+  const daysInMonth = new Date(Date.UTC(ceYear, m, 0)).getUTCDate();
+
+  const thNow = new Date(Date.now() + (7 * 60 * 60 * 1000));
+  const todayY = thNow.getUTCFullYear() + 543;
+  const todayM = thNow.getUTCMonth() + 1;
+  const todayD = thNow.getUTCDate();
+
+  const cells = [];
+  for (let i = 0; i < firstDow; i++) {
+    cells.push('<div></div>');
+  }
+  for (let d = 1; d <= daysInMonth; d++) {
+    const dow = (firstDow + d - 1) % 7;
+    const isSelected = (y === thaiBeCalState.selectedBeYear && m === thaiBeCalState.selectedMonth && d === thaiBeCalState.selectedDay);
+    const isToday = (y === todayY && m === todayM && d === todayD);
+    let bg = '#ffffff';
+    let color = dow === 0 ? '#b91c1c' : (dow === 6 ? '#1e40af' : '#0f172a');
+    let border = '1px solid #e2e8f0';
+    let fw = 'normal';
+    if (isSelected) {
+      bg = '#1d4ed8';
+      color = '#ffffff';
+      border = '2px solid #1e3a8a';
+      fw = 'bold';
+    } else if (isToday) {
+      bg = '#fef3c7';
+      border = '2px solid #f59e0b';
+      fw = 'bold';
+    }
+    cells.push(
+      `<button type="button" onclick="pickThaiBeCalDay(${d})" style="height:38px; border-radius:6px; background:${bg}; color:${color}; border:${border}; font-size:14px; font-weight:${fw}; cursor:pointer; display:flex; align-items:center; justify-content:center;">${d}</button>`
+    );
+  }
+  gridEl.innerHTML = cells.join('');
+}
+
+function pickThaiBeCalDay(day) {
+  const inputEl = document.getElementById(thaiBeCalState.targetInputId);
+  if (!inputEl) return;
+  const isoBe = `${thaiBeCalState.viewBeYear}-${String(thaiBeCalState.viewMonth).padStart(2, '0')}-${String(day).padStart(2, '0')}`;
+  inputEl.value = isoBe;
+  if (typeof onD70DateInputBlur === 'function') {
+    onD70DateInputBlur(inputEl, thaiBeCalState.allowEmpty);
+  }
+  closeThaiBeCalendar();
+}
+
+function selectThaiBeCalToday() {
+  const thNow = new Date(Date.now() + (7 * 60 * 60 * 1000));
+  thaiBeCalState.viewBeYear = thNow.getUTCFullYear() + 543;
+  thaiBeCalState.viewMonth = thNow.getUTCMonth() + 1;
+  pickThaiBeCalDay(thNow.getUTCDate());
+}
+
+function clearThaiBeCalDate() {
+  const inputEl = document.getElementById(thaiBeCalState.targetInputId);
+  if (inputEl) {
+    inputEl.value = '';
+    if (typeof onD70DateInputBlur === 'function') {
+      onD70DateInputBlur(inputEl, thaiBeCalState.allowEmpty);
+    }
+  }
+  closeThaiBeCalendar();
+}
+
+if (typeof document !== 'undefined') {
+  document.addEventListener('keydown', (ev) => {
+    if (ev.key === 'Escape') {
+      const overlay = document.getElementById('thaiBeCalendarOverlay');
+      if (overlay && overlay.style.display === 'flex') {
+        closeThaiBeCalendar();
+      }
+    }
+  });
 }
