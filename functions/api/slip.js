@@ -1212,9 +1212,26 @@ const DATA70_ALLOWED_CURRENT_POSITIONS = [
 ];
 const DATA70_ALLOWED_CURRENT_POS_SET = new Set(DATA70_ALLOWED_CURRENT_POSITIONS);
 
+const DATA70_ALLOWED_CURRENT_LEVELS = [
+  'ปฏิบัติการ',
+  'ปฏิบัติงาน',
+  'ชำนาญการ',
+  'ชำนาญงาน',
+  'ชำนาญการพิเศษ',
+  'อาวุโส',
+  'เชี่ยวชาญ'
+];
+const DATA70_ALLOWED_CURRENT_LVL_SET = new Set(DATA70_ALLOWED_CURRENT_LEVELS);
+
+function sanitizeData70CurrentLevel(rawLevel) {
+  const lvl = normalizeSpaces(rawLevel || '').replace(/ปฎิบัติ/g, 'ปฏิบัติ');
+  if (!lvl) return '';
+  return DATA70_ALLOWED_CURRENT_LVL_SET.has(lvl) ? lvl : '';
+}
+
 function sanitizeData70CurrentPosition(rawPos, rawLevel) {
   let pos = normalizeSpaces(rawPos || '');
-  let lvl = normalizeSpaces(rawLevel || '');
+  let lvl = sanitizeData70CurrentLevel(rawLevel || '');
   if (!pos) return { pos: '', level: lvl };
   if (DATA70_ALLOWED_CURRENT_POS_SET.has(pos)) {
     return { pos, level: lvl };
@@ -1227,7 +1244,7 @@ function sanitizeData70CurrentPosition(rawPos, rawLevel) {
     if (pos.endsWith(lp)) {
       const base = pos.slice(0, pos.length - lp.length).trim();
       if (DATA70_ALLOWED_CURRENT_POS_SET.has(base)) {
-        const cleanLvl = lp.replace(/ปฏิบัติ/g, 'ปฎิบัติ');
+        const cleanLvl = sanitizeData70CurrentLevel(lp);
         return { pos: base, level: lvl || cleanLvl };
       }
     }
@@ -1400,6 +1417,17 @@ async function ensureData70Table(db) {
       WHERE cid = ${sqlEsc(invRow.cid)};
     `);
   }
+
+  // ตรวจสอบระดับปัจจุบัน (current_level) ให้ตรงตาม 7 ระดับที่อนุญาตเท่านั้น (ปรับ ปฎิบัติ -> ปฏิบัติ และปรับค่าที่อยู่นอกรายการเป็นค่าว่าง)
+  await db.query("UPDATE personnel_data70 SET current_level = 'ปฏิบัติการ' WHERE TRIM(current_level) = 'ปฎิบัติการ';");
+  await db.query("UPDATE personnel_data70 SET current_level = 'ปฏิบัติงาน' WHERE TRIM(current_level) = 'ปฎิบัติงาน';");
+  const allowedLvlInSql = DATA70_ALLOWED_CURRENT_LEVELS.map((l) => sqlEsc(l)).join(', ');
+  await db.query(`
+    UPDATE personnel_data70
+    SET current_level = ''
+    WHERE TRIM(COALESCE(current_level, '')) <> ''
+      AND TRIM(current_level) NOT IN (${allowedLvlInSql});
+  `);
 }
 
 // Helper กรองและจัดรูปแบบเบอร์โทรศัพท์ที่ใช้งานได้จริง (ปฏิเสธค่าว่าง, NULL, '0', '-', หรือตัวเลขน้อยกว่า 9 หลัก)

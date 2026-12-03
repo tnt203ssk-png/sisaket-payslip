@@ -182,7 +182,18 @@ const DATA70_POSITIONS = [
   "ยังไม่ได้ปรับเปลี่ยนตำแหน่ง"
 ];
 
-// 3. Master Data: รายการระดับ
+// 3. Master Data: รายการระดับปัจจุบันที่อนุญาต (เฉพาะ 7 ระดับนี้เท่านั้น)
+const DATA70_CURRENT_LEVELS = [
+  "ปฏิบัติการ",
+  "ปฏิบัติงาน",
+  "ชำนาญการ",
+  "ชำนาญงาน",
+  "ชำนาญการพิเศษ",
+  "อาวุโส",
+  "เชี่ยวชาญ"
+];
+
+// รายการระดับทั้งหมด (รวมระดับในอดีตสำหรับประวัติการบรรจุครั้งแรก / เปลี่ยนระดับ 1-14)
 const DATA70_LEVELS = [
   "ปฎิบัติงาน",
   "ชำนาญงาน",
@@ -782,9 +793,9 @@ function initData70UI() {
     admHospFilter.innerHTML = html;
   }
 
-  // เติม Dropdown ตำแหน่ง ระดับ กลุ่มงาน วุฒิ สหกรณ์ (ตำแหน่งปัจจุบันจำกัดเฉพาะ 15 ตำแหน่งที่กำหนดเท่านั้น)
+  // เติม Dropdown ตำแหน่ง ระดับ กลุ่มงาน วุฒิ สหกรณ์ (ตำแหน่งปัจจุบันจำกัดเฉพาะ 15 ตำแหน่ง และระดับปัจจุบันจำกัดเฉพาะ 7 ระดับที่กำหนดเท่านั้น)
   populateSelectOptions(document.getElementById('d70_current_position'), DATA70_CURRENT_POSITIONS, '-- เลือกตำแหน่งปัจจุบัน --');
-  populateSelectOptions(document.getElementById('d70_current_level'), DATA70_LEVELS, '-- เลือกระดับปัจจุบัน --');
+  populateSelectOptions(document.getElementById('d70_current_level'), DATA70_CURRENT_LEVELS, '-- เลือกระดับปัจจุบัน --');
   populateSelectOptions(document.getElementById('d70_work_group'), DATA70_WORK_GROUPS, '-- เลือกกลุ่มงาน --');
   populateSelectOptions(document.getElementById('d70_edu_degree'), DATA70_EDU_DEGREES, '-- เลือกวุฒิการศึกษา --');
   populateSelectOptions(document.getElementById('d70_edu_major'), DATA70_EDU_MAJORS, '-- เลือกชื่อวุฒิการศึกษา --');
@@ -1597,7 +1608,7 @@ function populateData70Form(r) {
     }
   }
   if (curLvl) {
-    curLvl = curLvl.replace(/ปฏิบัติ/g, 'ปฎิบัติ');
+    curLvl = curLvl.replace(/ปฎิบัติ/g, 'ปฏิบัติ');
   }
 
   // ตำแหน่งปัจจุบันอนุญาตเฉพาะ 15 ตำแหน่งใน DATA70_CURRENT_POSITIONS เท่านั้น หากไม่ถูกต้องให้ปรับเป็นค่าว่างเพื่อรอสมาชิกแก้ไข
@@ -1606,7 +1617,12 @@ function populateData70Form(r) {
     populateSelectOptions(curPosSel, DATA70_CURRENT_POSITIONS, '-- เลือกตำแหน่งปัจจุบัน --');
     curPosSel.value = DATA70_CURRENT_POSITIONS.includes(curPos) ? curPos : '';
   }
-  setSelectOrAddOption('d70_current_level', curLvl);
+  // ระดับปัจจุบันอนุญาตเฉพาะ 7 ระดับใน DATA70_CURRENT_LEVELS เท่านั้น หากไม่ถูกต้องให้ปรับเป็นค่าว่างเพื่อรอสมาชิกแก้ไข
+  const curLvlSel = document.getElementById('d70_current_level');
+  if (curLvlSel) {
+    populateSelectOptions(curLvlSel, DATA70_CURRENT_LEVELS, '-- เลือกระดับปัจจุบัน --');
+    curLvlSel.value = DATA70_CURRENT_LEVELS.includes(curLvl) ? curLvl : '';
+  }
   setSelectOrAddOption('d70_work_group', r.work_group || '');
   setSelectOrAddOption('d70_edu_degree', r.edu_degree || '');
   setSelectOrAddOption('d70_edu_major', r.edu_major || '');
