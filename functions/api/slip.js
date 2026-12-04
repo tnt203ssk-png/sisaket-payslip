@@ -1226,6 +1226,50 @@ const DATA70_ALLOWED_CURRENT_LEVELS = [
 ];
 const DATA70_ALLOWED_CURRENT_LVL_SET = new Set(DATA70_ALLOWED_CURRENT_LEVELS);
 
+const DATA70_ALLOWED_FIRST_POSITIONS = [
+  'เจ้าพนักงานการเงินและบัญชี',
+  'เจ้าพนักงานทันตสาธารณสุข',
+  'เจ้าพนักงานธุรการ',
+  'เจ้าพนักงานเภสัชกรรม',
+  'เจ้าพนักงานสาธารณสุขชุมชน',
+  'เจ้าพนักงานสาธารณสุข',
+  'นักกายภาพบำบัด',
+  'นักวิชาการสาธารณสุข',
+  'นักสาธารณสุข',
+  'พยาบาลวิชาชีพ',
+  'แพทย์แผนไทย',
+  'เภสัชกร',
+  'แพทย์',
+  'ทันตแพทย์',
+  'พยาบาลเทคนิค',
+  'ลูกจ้างประจำ'
+];
+const DATA70_ALLOWED_FIRST_POS_SET = new Set(DATA70_ALLOWED_FIRST_POSITIONS);
+
+const DATA70_ALLOWED_FIRST_LEVELS = [
+  'ปฏิบัติการ',
+  'ปฏิบัติงาน',
+  'ชำนาญการ',
+  'ชำนาญงาน',
+  '2',
+  '3',
+  '4',
+  'ไม่มี'
+];
+const DATA70_ALLOWED_FIRST_LVL_SET = new Set(DATA70_ALLOWED_FIRST_LEVELS);
+
+function sanitizeData70FirstPosition(rawPos) {
+  const pos = normalizeSpaces(rawPos || '');
+  if (!pos) return '';
+  return DATA70_ALLOWED_FIRST_POS_SET.has(pos) ? pos : '';
+}
+
+function sanitizeData70FirstLevel(rawLevel) {
+  const lvl = normalizeSpaces(rawLevel || '').replace(/ปฎิบัติ/g, 'ปฏิบัติ');
+  if (!lvl) return '';
+  return DATA70_ALLOWED_FIRST_LVL_SET.has(lvl) ? lvl : '';
+}
+
 function sanitizeData70CurrentLevel(rawLevel) {
   const lvl = normalizeSpaces(rawLevel || '').replace(/ปฎิบัติ/g, 'ปฏิบัติ');
   if (!lvl) return '';
@@ -1430,6 +1474,25 @@ async function ensureData70Table(db) {
     SET current_level = ''
     WHERE TRIM(COALESCE(current_level, '')) <> ''
       AND TRIM(current_level) NOT IN (${allowedLvlInSql});
+  `);
+
+  // ตรวจสอบตำแหน่งและระดับที่บรรจุรับราชการครั้งแรก (first_position / first_level) ให้ตรงตามตัวเลือกที่กำหนดเท่านั้น
+  // ปรับ ปฎิบัติ -> ปฏิบัติ และปรับค่าที่อยู่นอกรายการเป็นค่าว่างรอสมาชิกแก้ไข
+  await db.query("UPDATE personnel_data70 SET first_level = 'ปฏิบัติการ' WHERE TRIM(first_level) = 'ปฎิบัติการ';");
+  await db.query("UPDATE personnel_data70 SET first_level = 'ปฏิบัติงาน' WHERE TRIM(first_level) = 'ปฎิบัติงาน';");
+  const allowedFirstPosSql = DATA70_ALLOWED_FIRST_POSITIONS.map((p) => sqlEsc(p)).join(', ');
+  await db.query(`
+    UPDATE personnel_data70
+    SET first_position = ''
+    WHERE TRIM(COALESCE(first_position, '')) <> ''
+      AND TRIM(first_position) NOT IN (${allowedFirstPosSql});
+  `);
+  const allowedFirstLvlSql = DATA70_ALLOWED_FIRST_LEVELS.map((l) => sqlEsc(l)).join(', ');
+  await db.query(`
+    UPDATE personnel_data70
+    SET first_level = ''
+    WHERE TRIM(COALESCE(first_level, '')) <> ''
+      AND TRIM(first_level) NOT IN (${allowedFirstLvlSql});
   `);
 }
 
@@ -3063,6 +3126,8 @@ export async function onRequest(context) {
       const sanitizedCurPos = sanitizeData70CurrentPosition(rec.current_position, rec.current_level);
       rec.current_position = sanitizedCurPos.pos;
       rec.current_level = sanitizedCurPos.level;
+      rec.first_position = sanitizeData70FirstPosition(rec.first_position);
+      rec.first_level = sanitizeData70FirstLevel(rec.first_level);
 
       // สถานะการดำรงตำแหน่งรายบุคคล (รองรับ เสียชีวิต / ย้ายไปต่างจังหวัด / เกษียณอายุ / ย้ายไปหน่วยงานอื่น หรือค่าว่าง=ปฏิบัติงานปกติ)
       const ALLOWED_EMP_STATUSES = new Set(['เสียชีวิต', 'ย้ายไปต่างจังหวัด', 'เกษียณอายุ', 'ย้ายไปหน่วยงานอื่น']);
@@ -3612,6 +3677,8 @@ export async function onRequest(context) {
         const sanitizedCurPos = sanitizeData70CurrentPosition(rec.current_position, rec.current_level);
       rec.current_position = sanitizedCurPos.pos;
       rec.current_level = sanitizedCurPos.level;
+      rec.first_position = sanitizeData70FirstPosition(rec.first_position);
+      rec.first_level = sanitizeData70FirstLevel(rec.first_level);
 
       const stdBirthDate = formatThaiDateISO(rec.birth_date || '');
         const stdTransferDate = formatThaiDateISO(rec.transfer_date || '');

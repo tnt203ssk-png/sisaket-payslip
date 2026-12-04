@@ -159,6 +159,26 @@ const DATA70_CURRENT_POSITIONS = [
   "ลูกจ้างประจำ"
 ];
 
+// รายการตำแหน่งที่บรรจุรับราชการครั้งแรกที่อนุญาต (เฉพาะ 16 ตำแหน่งนี้เท่านั้น)
+const DATA70_FIRST_POSITIONS = [
+  "เจ้าพนักงานการเงินและบัญชี",
+  "เจ้าพนักงานทันตสาธารณสุข",
+  "เจ้าพนักงานธุรการ",
+  "เจ้าพนักงานเภสัชกรรม",
+  "เจ้าพนักงานสาธารณสุขชุมชน",
+  "เจ้าพนักงานสาธารณสุข",
+  "นักกายภาพบำบัด",
+  "นักวิชาการสาธารณสุข",
+  "นักสาธารณสุข",
+  "พยาบาลวิชาชีพ",
+  "แพทย์แผนไทย",
+  "เภสัชกร",
+  "แพทย์",
+  "ทันตแพทย์",
+  "พยาบาลเทคนิค",
+  "ลูกจ้างประจำ"
+];
+
 // รายการตำแหน่งทั้งหมด (รวมตำแหน่งในอดีตสำหรับประวัติการบรรจุครั้งแรก / เปลี่ยนตำแหน่ง 1-14)
 const DATA70_POSITIONS = [
   "เจ้าพนักงานสาธารณสุขชุมชน",
@@ -191,6 +211,18 @@ const DATA70_CURRENT_LEVELS = [
   "ชำนาญการพิเศษ",
   "อาวุโส",
   "เชี่ยวชาญ"
+];
+
+// รายการระดับที่บรรจุรับราชการครั้งแรกที่อนุญาต (เฉพาะ 8 ตัวเลือกนี้เท่านั้น)
+const DATA70_FIRST_LEVELS = [
+  "ปฏิบัติการ",
+  "ปฏิบัติงาน",
+  "ชำนาญการ",
+  "ชำนาญงาน",
+  "2",
+  "3",
+  "4",
+  "ไม่มี"
 ];
 
 // รายการระดับทั้งหมด (รวมระดับในอดีตสำหรับประวัติการบรรจุครั้งแรก / เปลี่ยนระดับ 1-14)
@@ -800,8 +832,8 @@ function initData70UI() {
   populateSelectOptions(document.getElementById('d70_edu_degree'), DATA70_EDU_DEGREES, '-- เลือกวุฒิการศึกษา --');
   populateSelectOptions(document.getElementById('d70_edu_major'), DATA70_EDU_MAJORS, '-- เลือกชื่อวุฒิการศึกษา --');
   populateSelectOptions(document.getElementById('d70_coop_member'), DATA70_COOPS, '-- เลือกสหกรณ์ออมทรัพย์ --');
-  populateSelectOptions(document.getElementById('d70_first_position'), DATA70_POSITIONS, '-- เลือกตำแหน่งบรรจุครั้งแรก --');
-  populateSelectOptions(document.getElementById('d70_first_level'), DATA70_LEVELS, '-- เลือกระดับบรรจุครั้งแรก --');
+  populateSelectOptions(document.getElementById('d70_first_position'), DATA70_FIRST_POSITIONS, '-- เลือกตำแหน่งบรรจุครั้งแรก --');
+  populateSelectOptions(document.getElementById('d70_first_level'), DATA70_FIRST_LEVELS, '-- เลือกระดับบรรจุครั้งแรก --');
 
   // เติม Dropdown ค่าเล่าเรียนบุตร คนที่ 1 - 3
   for (let c = 1; c <= 3; c++) {
@@ -1729,8 +1761,19 @@ function populateData70Form(r) {
     const chkF = validateThaiDateISO(stdFirstAppoint, true);
     if (!chkF.valid) setD70DateErrorUI(document.getElementById('d70_first_appoint_date'), chkF.message);
   }
-  setSelectOrAddOption('d70_first_position', r.first_position || '');
-  setSelectOrAddOption('d70_first_level', r.first_level || '');
+  // ตำแหน่งและระดับที่บรรจุรับราชการครั้งแรกอนุญาตเฉพาะตัวเลือกที่กำหนดเท่านั้น หากไม่ถูกต้องให้ปรับเป็นค่าว่างเพื่อรอสมาชิกแก้ไข
+  const firstPosVal = String(r.first_position || '').trim();
+  const firstPosSel = document.getElementById('d70_first_position');
+  if (firstPosSel) {
+    populateSelectOptions(firstPosSel, DATA70_FIRST_POSITIONS, '-- เลือกตำแหน่งบรรจุครั้งแรก --');
+    firstPosSel.value = DATA70_FIRST_POSITIONS.includes(firstPosVal) ? firstPosVal : '';
+  }
+  const firstLvlVal = String(r.first_level || '').trim().replace(/ปฎิบัติ/g, 'ปฏิบัติ');
+  const firstLvlSel = document.getElementById('d70_first_level');
+  if (firstLvlSel) {
+    populateSelectOptions(firstLvlSel, DATA70_FIRST_LEVELS, '-- เลือกระดับบรรจุครั้งแรก --');
+    firstLvlSel.value = DATA70_FIRST_LEVELS.includes(firstLvlVal) ? firstLvlVal : '';
+  }
 
   let highestActiveStep = 7;
   for (let i = 1; i <= 14; i++) {
