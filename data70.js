@@ -1392,22 +1392,33 @@ async function openData70Modal(targetCid, isNewFromAdmin, forceAdminEditMode) {
   d70IsNewRecord = Boolean(isAdmin && isNewFromAdmin && cid.length !== 13);
   const cidInput = document.getElementById('d70_cid');
   const lockHint = document.getElementById('d70CidLockHint');
+  const cidNoticeBtn = document.getElementById('btnD70CidEditNotice');
+  const cidAdminHint = document.getElementById('d70CidAdminHint');
   if (cidInput) {
     cidInput.value = cid;
-    // ผู้ใช้ทั่วไปล็อกช่องเลข 13 หลักเป็นแบบอ่านอย่างเดียว (readOnly + disabled) เสมอ; แอดมินแก้ได้เฉพาะตอนสร้างใหม่
+    // ผู้ใช้ทั่วไปล็อกช่องเลข 13 หลักเป็นแบบอ่านอย่างเดียว (readOnly) เสมอ; แอดมินแก้ได้เฉพาะตอนสร้างใหม่
+    // ไม่ใช้ disabled เพื่อให้สมาชิกสามารถคลิกที่ช่องเพื่อเปิดหน้าต่างแจ้งเตือนให้แก้ไขผ่านแอดมินได้ทันที
     const isLocked = !isAdmin || (!isNewFromAdmin && cid.length === 13);
     cidInput.readOnly = isLocked;
-    cidInput.disabled = isLocked;
+    cidInput.disabled = false;
     cidInput.style.background = isLocked ? '#e2e8f0' : '#ffffff';
     cidInput.style.color = isLocked ? '#475569' : '#0f172a';
-    cidInput.style.cursor = isLocked ? 'not-allowed' : 'text';
+    cidInput.style.cursor = isLocked ? 'pointer' : 'text';
     cidInput.title = isLocked
-      ? (isAdminEdit ? 'โหมดผู้ดูแลระบบ: กำลังแก้ไขข้อมูลของเลขประจำตัวประชาชนนี้' : 'ล็อกเลขประจำตัวประชาชน 13 หลัก (ไม่สามารถแก้ไขเป็นของบุคคลอื่นได้)')
+      ? (isAdminEdit
+        ? 'โหมดผู้ดูแลระบบ: กำลังแก้ไขข้อมูลของเลขประจำตัวประชาชนนี้ (คลิกเพื่อดูคำแนะนำ)'
+        : 'ไม่สามารถแก้ไขเลขประจำตัวประชาชน 13 หลักด้วยตนเองได้ กรุณาคลิกหรือกดปุ่ม "⚠️ แจ้งแก้ไข" เพื่อติดต่อแอดมิน')
       : '';
     if (lockHint) {
       lockHint.textContent = isLocked
         ? (isAdminEdit ? '(🛡️ โหมดแอดมิน: แก้ไขข้อมูลบุคลากรนี้)' : '(🔒 ล็อกเฉพาะเลขของท่าน อ่านอย่างเดียว)')
         : '(กรอกเลข 13 หลัก - ห้ามซ้ำคนอื่น)';
+    }
+    if (cidNoticeBtn) {
+      cidNoticeBtn.style.display = isLocked ? 'inline-flex' : 'none';
+    }
+    if (cidAdminHint) {
+      cidAdminHint.style.display = isLocked ? 'block' : 'none';
     }
   }
 
@@ -9118,3 +9129,111 @@ function printPersonalData70PdfReport() {
     </html>`);
   w.document.close();
 }
+
+// ============================================================================
+// แจ้งเตือนกรณีสมาชิกต้องการแก้ไขเลขประจำตัวประชาชน 13 หลัก (ต้องแก้ไขผ่านแอดมิน)
+// ============================================================================
+function openD70CidAdminNoticeModal() {
+  const modal = document.getElementById('d70CidAdminNoticeModal');
+  if (!modal) {
+    alert('⚠️ สมาชิกไม่สามารถแก้ไขเลขประจำตัวประชาชน 13 หลักด้วยตนเองได้\nกรุณาติดต่อแอดมิน / ผู้ดูแลระบบ (กองสาธารณสุข อบจ.ศรีสะเกษ) เพื่อดำเนินการแก้ไขข้อมูลครับ');
+    return;
+  }
+
+  const cidEl = document.getElementById('d70_cid');
+  const nameEl = document.getElementById('d70_fullname');
+  const hnameEl = document.getElementById('d70_hname');
+
+  const curCid = ((cidEl && cidEl.value) || d70OriginalCid || '').trim() || '-';
+  const curName = ((nameEl && nameEl.value) || '').trim() || '-';
+  let curHname = '-';
+  if (hnameEl && hnameEl.value) {
+    curHname = hnameEl.value.trim();
+  } else if (hnameEl && hnameEl.selectedIndex > 0 && hnameEl.options[hnameEl.selectedIndex]) {
+    curHname = hnameEl.options[hnameEl.selectedIndex].text.trim();
+  }
+
+  const cidSpan = document.getElementById('d70CidNoticeCurrentCid');
+  const nameSpan = document.getElementById('d70CidNoticeFullname');
+  const hnameSpan = document.getElementById('d70CidNoticeHname');
+  const copyStatus = document.getElementById('d70CidNoticeCopyStatus');
+
+  if (cidSpan) cidSpan.textContent = curCid;
+  if (nameSpan) nameSpan.textContent = curName;
+  if (hnameSpan) hnameSpan.textContent = curHname;
+  if (copyStatus) {
+    copyStatus.style.display = 'none';
+    copyStatus.textContent = '';
+  }
+
+  modal.style.display = 'flex';
+}
+
+function closeD70CidAdminNoticeModal() {
+  const modal = document.getElementById('d70CidAdminNoticeModal');
+  if (modal) modal.style.display = 'none';
+}
+
+async function copyD70CidAdminRequestText() {
+  const curCid = (document.getElementById('d70CidNoticeCurrentCid')?.textContent || '-').trim();
+  const curName = (document.getElementById('d70CidNoticeFullname')?.textContent || '-').trim();
+  const curHname = (document.getElementById('d70CidNoticeHname')?.textContent || '-').trim();
+
+  const text = [
+    'ขอแจ้งแก้ไขเลขประจำตัวประชาชน 13 หลัก (ระบบสลิปเงินเดือน/ข้อมูลบุคลากร data70 อบจ.ศรีสะเกษ)',
+    `ชื่อ-สกุล: ${curName}`,
+    `สังกัด รพ.สต.: ${curHname}`,
+    `เลขประจำตัวประชาชนเดิมในระบบ: ${curCid}`,
+    'เลขประจำตัวประชาชนที่ถูกต้อง: (กรุณาระบุเลข 13 หลักที่ถูกต้อง)'
+  ].join('\n');
+
+  let copied = false;
+  try {
+    if (navigator.clipboard && typeof navigator.clipboard.writeText === 'function') {
+      await navigator.clipboard.writeText(text);
+      copied = true;
+    }
+  } catch (e) {
+    copied = false;
+  }
+
+  if (!copied) {
+    try {
+      const ta = document.createElement('textarea');
+      ta.value = text;
+      ta.style.position = 'fixed';
+      ta.style.opacity = '0';
+      document.body.appendChild(ta);
+      ta.select();
+      copied = document.execCommand('copy');
+      document.body.removeChild(ta);
+    } catch (e) {
+      copied = false;
+    }
+  }
+
+  const copyStatus = document.getElementById('d70CidNoticeCopyStatus');
+  if (copyStatus) {
+    copyStatus.style.display = 'block';
+    if (copied) {
+      copyStatus.style.background = '#f0fdf4';
+      copyStatus.style.borderColor = '#86efac';
+      copyStatus.style.color = '#15803d';
+      copyStatus.textContent = '✅ คัดลอกข้อความเรียบร้อยแล้ว! สามารถนำไปวางส่งให้แอดมิน (LINE/แชท) และระบุเลข 13 หลักที่ถูกต้องได้เลยครับ';
+    } else {
+      copyStatus.style.background = '#fefce8';
+      copyStatus.style.borderColor = '#fde047';
+      copyStatus.style.color = '#854d0e';
+      copyStatus.textContent = '⚠️ ไม่สามารถคัดลอกอัตโนมัติได้ กรุณาจดข้อมูลข้างต้นส่งให้แอดมินเพื่อดำเนินการแก้ไขครับ';
+    }
+  }
+}
+
+document.addEventListener('keydown', function (e) {
+  if (e.key === 'Escape') {
+    const noticeModal = document.getElementById('d70CidAdminNoticeModal');
+    if (noticeModal && noticeModal.style.display === 'flex') {
+      closeD70CidAdminNoticeModal();
+    }
+  }
+});
