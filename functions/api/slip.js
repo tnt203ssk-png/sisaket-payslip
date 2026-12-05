@@ -1270,6 +1270,50 @@ function sanitizeData70FirstLevel(rawLevel) {
   return DATA70_ALLOWED_FIRST_LVL_SET.has(lvl) ? lvl : '';
 }
 
+const DATA70_ALLOWED_EDU_MAJORS = [
+  'ทันตแพทยศาสตรบัณฑิต (ท.บ.)',
+  'เทคโนโลยีบัณฑิต (เทคโนโลยีสารสนเทศธรกิจ) (ทล.บ.)',
+  'บัญชีบัณฑิต (บช.บ.)',
+  'บริหารธุรกิจบัณฑิต (บธ.บ.)',
+  'ประกาศนียบัตรพนักงานอนามัย',
+  'ประกาศนียบัตรวิชาพยาบาลศาสตร์และผดุงครรภ์ชั้นสูง (ป.พ.ส.)',
+  'ประกาศนียบัตรวิชาพยาบาลศาสตร์ (ป.พย.)',
+  'ประกาศนียบัตรทันตาภิบาล',
+  'ประกาศนียบัตรครูเทคนิคขั้นสูง (ปท.ส.)',
+  'พยาบาลศาสตรบัณฑิต (พย.บ.)',
+  'แพทยศาสตรบัณฑิต (พ.บ.)',
+  'แพทย์แผนไทยประยุกต์บัณฑิต',
+  'การแพทย์แผนไทยบัณฑิต',
+  'เภสัชศาสตรบัณฑิต (ภ.บ.)',
+  'รัฐประศาสนศาสตรบัณฑิต (รป.บ.)',
+  'รัฐศาสตรบัณฑิต (ร.บ.)',
+  'วิทยาศาสตรบัณฑิต (วท.บ.)',
+  'วิทยาศาสตรบัณฑิต (พยาบาลสาธารณสุข)',
+  'วิทยาศาสตรบัณฑิต (พยาบาลและผดุงครรภ์)',
+  'วิทยาศาสตรบัณฑิต (การสาธารณสุข)',
+  'สัตวแพทยศาสตรบัณฑิต (สพ.บ.)',
+  'สาธารณสุขศาสตรบัณฑิต (ส.บ.)',
+  'สาธารณสุขศาสตรมหาบัณฑิต',
+  'การศึกษาบัณฑิต (กศ.บ.)',
+  'ครุศาสตรบัณฑิต (ค.บ.)',
+  'ครุศาสตรบัณฑิต (พยาบาลศึกษา)',
+  'นิติศาสตรบัณฑิต (น.บ.)',
+  'ศิลปศาสตรบัณฑิต (ศศ.บ.)',
+  'ศิลปศาสตรบัณฑิต (พยาบาล)',
+  'ศิลปศาสตรบัณฑิต (รัฐศาสตร์)',
+  'ศึกษาศาสตรบัณฑิต (ศษ.บ.)',
+  'เศรษฐศาสตรบัณฑิต (ศ.บ.)',
+  'สังคมสงเคราะห์ศาสตรบัณฑิต (สส.บ.)',
+  'วุฒิอื่น นอกเหนือจากนี้'
+];
+const DATA70_ALLOWED_EDU_MAJOR_SET = new Set(DATA70_ALLOWED_EDU_MAJORS);
+
+function sanitizeData70EduMajor(rawMajor) {
+  const maj = normalizeSpaces(rawMajor || '');
+  if (!maj) return '';
+  return DATA70_ALLOWED_EDU_MAJOR_SET.has(maj) ? maj : '';
+}
+
 function sanitizeData70CurrentLevel(rawLevel) {
   const lvl = normalizeSpaces(rawLevel || '').replace(/ปฎิบัติ/g, 'ปฏิบัติ');
   if (!lvl) return '';
@@ -1493,6 +1537,15 @@ async function ensureData70Table(db) {
     SET first_level = ''
     WHERE TRIM(COALESCE(first_level, '')) <> ''
       AND TRIM(first_level) NOT IN (${allowedFirstLvlSql});
+  `);
+
+  // ตรวจสอบชื่อวุฒิการศึกษาปัจจุบัน / สาขา (edu_major) ให้ตรงตาม 34 รายการที่กำหนดเท่านั้น หากไม่ถูกต้องให้ปรับเป็นค่าว่างรอสมาชิกแก้ไข
+  const allowedEduMajorSql = DATA70_ALLOWED_EDU_MAJORS.map((m) => sqlEsc(m)).join(', ');
+  await db.query(`
+    UPDATE personnel_data70
+    SET edu_major = ''
+    WHERE TRIM(COALESCE(edu_major, '')) <> ''
+      AND TRIM(edu_major) NOT IN (${allowedEduMajorSql});
   `);
 }
 
@@ -3128,6 +3181,7 @@ export async function onRequest(context) {
       rec.current_level = sanitizedCurPos.level;
       rec.first_position = sanitizeData70FirstPosition(rec.first_position);
       rec.first_level = sanitizeData70FirstLevel(rec.first_level);
+      rec.edu_major = sanitizeData70EduMajor(rec.edu_major);
 
       // สถานะการดำรงตำแหน่งรายบุคคล (รองรับ เสียชีวิต / ย้ายไปต่างจังหวัด / เกษียณอายุ / ย้ายไปหน่วยงานอื่น หรือค่าว่าง=ปฏิบัติงานปกติ)
       const ALLOWED_EMP_STATUSES = new Set(['เสียชีวิต', 'ย้ายไปต่างจังหวัด', 'เกษียณอายุ', 'ย้ายไปหน่วยงานอื่น']);
@@ -3679,6 +3733,7 @@ export async function onRequest(context) {
       rec.current_level = sanitizedCurPos.level;
       rec.first_position = sanitizeData70FirstPosition(rec.first_position);
       rec.first_level = sanitizeData70FirstLevel(rec.first_level);
+      rec.edu_major = sanitizeData70EduMajor(rec.edu_major);
 
       const stdBirthDate = formatThaiDateISO(rec.birth_date || '');
         const stdTransferDate = formatThaiDateISO(rec.transfer_date || '');
