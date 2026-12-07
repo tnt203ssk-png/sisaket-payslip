@@ -225,6 +225,44 @@ const DATA70_FIRST_LEVELS = [
   "ไม่มี"
 ];
 
+// รายการตำแหน่งที่เปลี่ยนครั้งที่ 1-7 ที่อนุญาต (เฉพาะ 16 ตำแหน่งนี้เท่านั้น)
+const DATA70_CHANGE_POSITIONS_1_7 = [
+  "เจ้าพนักงานการเงินและบัญชี",
+  "เจ้าพนักงานทันตสาธารณสุข",
+  "เจ้าพนักงานธุรการ",
+  "เจ้าพนักงานเภสัชกรรม",
+  "เจ้าพนักงานสาธารณสุขชุมชน",
+  "เจ้าพนักงานสาธารณสุข",
+  "นักกายภาพบำบัด",
+  "นักวิชาการสาธารณสุข",
+  "นักสาธารณสุข",
+  "พยาบาลวิชาชีพ",
+  "แพทย์แผนไทย",
+  "เภสัชกร",
+  "แพทย์",
+  "ทันตแพทย์",
+  "พยาบาลเทคนิค",
+  "ลูกจ้างประจำ"
+];
+
+// รายการระดับที่เปลี่ยนครั้งที่ 1-7 ที่อนุญาต (เฉพาะ 14 ระดับนี้เท่านั้น)
+const DATA70_CHANGE_LEVELS_1_7 = [
+  "ปฏิบัติการ",
+  "ปฏิบัติงาน",
+  "ชำนาญการ",
+  "ชำนาญงาน",
+  "ชำนาญการพิเศษ",
+  "อาวุโส",
+  "เชี่ยวชาญ",
+  "2",
+  "3",
+  "4",
+  "5",
+  "6",
+  "7",
+  "ไม่มี"
+];
+
 // รายการระดับทั้งหมด (รวมระดับในอดีตสำหรับประวัติการบรรจุครั้งแรก / เปลี่ยนระดับ 1-14)
 const DATA70_LEVELS = [
   "ปฎิบัติงาน",
@@ -829,16 +867,24 @@ function initData70UI() {
   const container = document.getElementById('d70HistoryContainer');
   if (container) {
     let cardsHtml = '';
-    const posOpts = DATA70_POSITIONS.map(p => `<option value="${p}">${p}</option>`).join('');
-    const lvlOpts = DATA70_LEVELS.map(l => `<option value="${l}">${l}</option>`).join('');
+    const posOpts1To7 = '<option value="">-- เลือกตำแหน่ง --</option>' + DATA70_CHANGE_POSITIONS_1_7.map(p => `<option value="${p}">${p}</option>`).join('');
+    const lvlOpts1To7 = '<option value="">-- เลือกระดับ --</option>' + DATA70_CHANGE_LEVELS_1_7.map(l => `<option value="${l}">${l}</option>`).join('');
+    const posOpts8To14 = DATA70_POSITIONS.map(p => `<option value="${p}">${p}</option>`).join('');
+    const lvlOpts8To14 = DATA70_LEVELS.map(l => `<option value="${l}">${l}</option>`).join('');
 
     for (let i = 1; i <= 14; i++) {
+      const isRestrictedSlot = i <= 7;
+      const slotPosOpts = isRestrictedSlot ? posOpts1To7 : posOpts8To14;
+      const slotLvlOpts = isRestrictedSlot ? lvlOpts1To7 : lvlOpts8To14;
+      const clearBtnLabel = isRestrictedSlot
+        ? `🗑️ ล้างข้อมูลครั้งที่ ${i}`
+        : `🔄 ตั้งเป็น "ยังไม่ได้ปรับเปลี่ยนตำแหน่ง / ระดับ"`;
       cardsHtml += `
         <div id="d70HistCard_${i}" style="border:1px solid #cbd5e1; border-radius:6px; background:#f8fafc; padding:10px; margin-bottom:8px; display:${i <= 7 ? 'block' : 'none'};">
           <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:6px; flex-wrap:wrap; gap:4px;">
             <strong style="color:#1e3a8a; font-size:13px;">📌 ครั้งที่ ${i}: ประวัติการเปลี่ยนตำแหน่งและระดับ</strong>
             <button type="button" onclick="setD70StepUnchanged(${i})" style="background:#e2e8f0; color:#334155; border:1px solid #cbd5e1; padding:2px 8px; border-radius:4px; font-size:11.5px; cursor:pointer; font-weight:bold;">
-              🔄 ตั้งเป็น "ยังไม่ได้ปรับเปลี่ยนตำแหน่ง / ระดับ"
+              ${clearBtnLabel}
             </button>
           </div>
           <div style="display:grid; grid-template-columns:repeat(auto-fit, minmax(185px, 1fr)); gap:8px;">
@@ -853,13 +899,13 @@ function initData70UI() {
             <div>
               <label style="font-size:12px; font-weight:bold; color:#334155; display:block; margin-bottom:2px;">ตำแหน่งที่เปลี่ยนครั้งที่ ${i}:</label>
               <select id="d70_change_pos_${i}" style="width:100%; padding:6px; font-size:13px; border:1px solid #94a3b8; border-radius:4px; box-sizing:border-box;">
-                ${posOpts}
+                ${slotPosOpts}
               </select>
             </div>
             <div>
               <label style="font-size:12px; font-weight:bold; color:#334155; display:block; margin-bottom:2px;">ระดับที่เปลี่ยนครั้งที่ ${i}:</label>
               <select id="d70_change_level_${i}" style="width:100%; padding:6px; font-size:13px; border:1px solid #94a3b8; border-radius:4px; box-sizing:border-box;">
-                ${lvlOpts}
+                ${slotLvlOpts}
               </select>
             </div>
           </div>
@@ -963,8 +1009,13 @@ function setD70StepUnchanged(stepIdx) {
     dEl.value = '';
     setD70DateErrorUI(dEl, '');
   }
-  if (pEl) pEl.value = 'ยังไม่ได้ปรับเปลี่ยนตำแหน่ง';
-  if (lEl) lEl.value = 'ยังไม่ได้ปรับระดับ';
+  if (stepIdx <= 7) {
+    if (pEl) pEl.value = '';
+    if (lEl) lEl.value = '';
+  } else {
+    if (pEl) pEl.value = 'ยังไม่ได้ปรับเปลี่ยนตำแหน่ง';
+    if (lEl) lEl.value = 'ยังไม่ได้ปรับระดับ';
+  }
 }
 
 function fillRemainingD70Unchanged() {
@@ -973,8 +1024,13 @@ function fillRemainingD70Unchanged() {
     const pEl = document.getElementById(`d70_change_pos_${i}`);
     const lEl = document.getElementById(`d70_change_level_${i}`);
     if (dEl && !dEl.value.trim()) {
-      if (pEl) pEl.value = 'ยังไม่ได้ปรับเปลี่ยนตำแหน่ง';
-      if (lEl) lEl.value = 'ยังไม่ได้ปรับระดับ';
+      if (i <= 7) {
+        if (pEl) pEl.value = '';
+        if (lEl) lEl.value = '';
+      } else {
+        if (pEl) pEl.value = 'ยังไม่ได้ปรับเปลี่ยนตำแหน่ง';
+        if (lEl) lEl.value = 'ยังไม่ได้ปรับระดับ';
+      }
     }
   }
 }
@@ -1526,8 +1582,8 @@ async function openData70Modal(targetCid, isNewFromAdmin, forceAdminEditMode) {
       };
       for (let i = 1; i <= 14; i++) {
         autoRec[`change_date_${i}`] = '';
-        autoRec[`change_pos_${i}`] = 'ยังไม่ได้ปรับเปลี่ยนตำแหน่ง';
-        autoRec[`change_level_${i}`] = 'ยังไม่ได้ปรับระดับ';
+        autoRec[`change_pos_${i}`] = i <= 7 ? '' : 'ยังไม่ได้ปรับเปลี่ยนตำแหน่ง';
+        autoRec[`change_level_${i}`] = i <= 7 ? '' : 'ยังไม่ได้ปรับระดับ';
       }
       populateData70Form(autoRec);
       if (badgeEl) {
@@ -1589,8 +1645,8 @@ function resetData70FormFields(cid) {
   };
   for (let i = 1; i <= 14; i++) {
     emptyRec[`change_date_${i}`] = '';
-    emptyRec[`change_pos_${i}`] = 'ยังไม่ได้ปรับเปลี่ยนตำแหน่ง';
-    emptyRec[`change_level_${i}`] = 'ยังไม่ได้ปรับระดับ';
+    emptyRec[`change_pos_${i}`] = i <= 7 ? '' : 'ยังไม่ได้ปรับเปลี่ยนตำแหน่ง';
+    emptyRec[`change_level_${i}`] = i <= 7 ? '' : 'ยังไม่ได้ปรับระดับ';
   }
   populateData70Form(emptyRec);
 }
@@ -1779,9 +1835,6 @@ function populateData70Form(r) {
   let highestActiveStep = 7;
   for (let i = 1; i <= 14; i++) {
     const cDate = formatThaiDateISO(r[`change_date_${i}`] || '');
-    const cPos = r[`change_pos_${i}`] || 'ยังไม่ได้ปรับเปลี่ยนตำแหน่ง';
-    const cLvl = r[`change_level_${i}`] || 'ยังไม่ได้ปรับระดับ';
-
     const dEl = document.getElementById(`d70_change_date_${i}`);
     if (dEl) {
       dEl.value = cDate;
@@ -1790,8 +1843,31 @@ function populateData70Form(r) {
         if (!chkC.valid) setD70DateErrorUI(dEl, chkC.message);
       }
     }
-    setSelectOrAddOption(`d70_change_pos_${i}`, cPos);
-    setSelectOrAddOption(`d70_change_level_${i}`, cLvl);
+
+    let cPos = '';
+    if (i <= 7) {
+      // ครั้งที่ 1-7: จำกัดเฉพาะ 16 ตำแหน่ง และ 14 ระดับที่กำหนดเท่านั้น หากไม่ถูกต้องปรับเป็นค่าว่างรอสมาชิกแก้ไข
+      const rawPos = String(r[`change_pos_${i}`] || '').trim();
+      const rawLvl = String(r[`change_level_${i}`] || '').trim().replace(/ปฎิบัติ/g, 'ปฏิบัติ');
+      cPos = DATA70_CHANGE_POSITIONS_1_7.includes(rawPos) ? rawPos : '';
+      const cLvl = DATA70_CHANGE_LEVELS_1_7.includes(rawLvl) ? rawLvl : '';
+
+      const pSel = document.getElementById(`d70_change_pos_${i}`);
+      if (pSel) {
+        populateSelectOptions(pSel, DATA70_CHANGE_POSITIONS_1_7, '-- เลือกตำแหน่ง --');
+        pSel.value = cPos;
+      }
+      const lSel = document.getElementById(`d70_change_level_${i}`);
+      if (lSel) {
+        populateSelectOptions(lSel, DATA70_CHANGE_LEVELS_1_7, '-- เลือกระดับ --');
+        lSel.value = cLvl;
+      }
+    } else {
+      cPos = r[`change_pos_${i}`] || 'ยังไม่ได้ปรับเปลี่ยนตำแหน่ง';
+      const cLvl = r[`change_level_${i}`] || 'ยังไม่ได้ปรับระดับ';
+      setSelectOrAddOption(`d70_change_pos_${i}`, cPos);
+      setSelectOrAddOption(`d70_change_level_${i}`, cLvl);
+    }
 
     if (cDate || (cPos && cPos !== 'ยังไม่ได้ปรับเปลี่ยนตำแหน่ง')) {
       highestActiveStep = Math.max(highestActiveStep, i);
@@ -1898,8 +1974,15 @@ function collectData70FormRecord() {
     const stdChgDate = dEl ? formatThaiDateISO(dEl.value) : '';
     if (dEl) dEl.value = stdChgDate;
     rec[`change_date_${i}`] = stdChgDate;
-    rec[`change_pos_${i}`] = (pEl && pEl.value.trim()) ? pEl.value.trim() : 'ยังไม่ได้ปรับเปลี่ยนตำแหน่ง';
-    rec[`change_level_${i}`] = (lEl && lEl.value.trim()) ? lEl.value.trim() : 'ยังไม่ได้ปรับระดับ';
+    if (i <= 7) {
+      const rawP = pEl ? pEl.value.trim() : '';
+      const rawL = lEl ? lEl.value.trim().replace(/ปฎิบัติ/g, 'ปฏิบัติ') : '';
+      rec[`change_pos_${i}`] = DATA70_CHANGE_POSITIONS_1_7.includes(rawP) ? rawP : '';
+      rec[`change_level_${i}`] = DATA70_CHANGE_LEVELS_1_7.includes(rawL) ? rawL : '';
+    } else {
+      rec[`change_pos_${i}`] = (pEl && pEl.value.trim()) ? pEl.value.trim() : 'ยังไม่ได้ปรับเปลี่ยนตำแหน่ง';
+      rec[`change_level_${i}`] = (lEl && lEl.value.trim()) ? lEl.value.trim() : 'ยังไม่ได้ปรับระดับ';
+    }
   }
   return rec;
 }

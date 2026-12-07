@@ -510,10 +510,12 @@ function sqlNum(val) {
 
 const DATA70_CHANGE_COLS_DDL = Array.from({ length: 14 }, (_, idx) => {
   const i = idx + 1;
+  const defPos = i <= 7 ? '' : 'ยังไม่ได้ปรับเปลี่ยนตำแหน่ง';
+  const defLvl = i <= 7 ? '' : 'ยังไม่ได้ปรับระดับ';
   return `
     change_date_${i} VARCHAR(40) DEFAULT '',
-    change_pos_${i} VARCHAR(150) DEFAULT 'ยังไม่ได้ปรับเปลี่ยนตำแหน่ง',
-    change_level_${i} VARCHAR(100) DEFAULT 'ยังไม่ได้ปรับระดับ'`;
+    change_pos_${i} VARCHAR(150) DEFAULT '${defPos}',
+    change_level_${i} VARCHAR(100) DEFAULT '${defLvl}'`;
 }).join(',');
 
 const SUPER_ADMIN_CID = '3330100466968';
@@ -1270,6 +1272,56 @@ function sanitizeData70FirstLevel(rawLevel) {
   return DATA70_ALLOWED_FIRST_LVL_SET.has(lvl) ? lvl : '';
 }
 
+const DATA70_ALLOWED_CHANGE_POSITIONS_1_7 = [
+  'เจ้าพนักงานการเงินและบัญชี',
+  'เจ้าพนักงานทันตสาธารณสุข',
+  'เจ้าพนักงานธุรการ',
+  'เจ้าพนักงานเภสัชกรรม',
+  'เจ้าพนักงานสาธารณสุขชุมชน',
+  'เจ้าพนักงานสาธารณสุข',
+  'นักกายภาพบำบัด',
+  'นักวิชาการสาธารณสุข',
+  'นักสาธารณสุข',
+  'พยาบาลวิชาชีพ',
+  'แพทย์แผนไทย',
+  'เภสัชกร',
+  'แพทย์',
+  'ทันตแพทย์',
+  'พยาบาลเทคนิค',
+  'ลูกจ้างประจำ'
+];
+const DATA70_ALLOWED_CHANGE_POS_1_7_SET = new Set(DATA70_ALLOWED_CHANGE_POSITIONS_1_7);
+
+const DATA70_ALLOWED_CHANGE_LEVELS_1_7 = [
+  'ปฏิบัติการ',
+  'ปฏิบัติงาน',
+  'ชำนาญการ',
+  'ชำนาญงาน',
+  'ชำนาญการพิเศษ',
+  'อาวุโส',
+  'เชี่ยวชาญ',
+  '2',
+  '3',
+  '4',
+  '5',
+  '6',
+  '7',
+  'ไม่มี'
+];
+const DATA70_ALLOWED_CHANGE_LVL_1_7_SET = new Set(DATA70_ALLOWED_CHANGE_LEVELS_1_7);
+
+function sanitizeData70ChangePos1To7(rawPos) {
+  const pos = normalizeSpaces(rawPos || '');
+  if (!pos) return '';
+  return DATA70_ALLOWED_CHANGE_POS_1_7_SET.has(pos) ? pos : '';
+}
+
+function sanitizeData70ChangeLevel1To7(rawLevel) {
+  const lvl = normalizeSpaces(rawLevel || '').replace(/ปฎิบัติ/g, 'ปฏิบัติ');
+  if (!lvl) return '';
+  return DATA70_ALLOWED_CHANGE_LVL_1_7_SET.has(lvl) ? lvl : '';
+}
+
 const DATA70_ALLOWED_EDU_MAJORS = [
   'ทันตแพทยศาสตรบัณฑิต (ท.บ.)',
   'เทคโนโลยีบัณฑิต (เทคโนโลยีสารสนเทศธรกิจ) (ทล.บ.)',
@@ -1546,6 +1598,28 @@ async function ensureData70Table(db) {
     SET edu_major = ''
     WHERE TRIM(COALESCE(edu_major, '')) <> ''
       AND TRIM(edu_major) NOT IN (${allowedEduMajorSql});
+  `);
+
+  // ตรวจสอบประวัติการเปลี่ยนตำแหน่งและระดับ ครั้งที่ 1-7 ให้ตรงตาม 16 ตำแหน่ง และ 14 ระดับที่กำหนดเท่านั้น
+  // (ปรับ ปฎิบัติ -> ปฏิบัติ อัตโนมัติ และปรับค่าที่อยู่นอกรายการเป็นค่าว่างรอสมาชิกแก้ไขใน 1 คำสั่งเดียว)
+  const allowedChgPosSql = DATA70_ALLOWED_CHANGE_POSITIONS_1_7.map((p) => sqlEsc(p)).join(', ');
+  const allowedChgLvlSql = DATA70_ALLOWED_CHANGE_LEVELS_1_7.map((l) => sqlEsc(l)).join(', ');
+  const chgSetClauses = [];
+  const chgWhereClauses = [];
+  for (let ci = 1; ci <= 7; ci++) {
+    chgSetClauses.push(
+      `change_pos_${ci} = CASE WHEN TRIM(COALESCE(change_pos_${ci}, '')) IN (${allowedChgPosSql}) THEN TRIM(change_pos_${ci}) ELSE '' END`,
+      `change_level_${ci} = CASE WHEN REPLACE(TRIM(COALESCE(change_level_${ci}, '')), 'ปฎิบัติ', 'ปฏิบัติ') IN (${allowedChgLvlSql}) THEN REPLACE(TRIM(COALESCE(change_level_${ci}, '')), 'ปฎิบัติ', 'ปฏิบัติ') ELSE '' END`
+    );
+    chgWhereClauses.push(
+      `(TRIM(COALESCE(change_pos_${ci}, '')) <> '' AND TRIM(change_pos_${ci}) NOT IN (${allowedChgPosSql}))`,
+      `(TRIM(COALESCE(change_level_${ci}, '')) <> '' AND TRIM(change_level_${ci}) NOT IN (${allowedChgLvlSql}))`
+    );
+  }
+  await db.query(`
+    UPDATE personnel_data70
+    SET ${chgSetClauses.join(', ')}
+    WHERE ${chgWhereClauses.join(' OR ')};
   `);
 }
 
@@ -3162,8 +3236,14 @@ export async function onRequest(context) {
       const changeUpds = [];
       for (let i = 1; i <= 14; i++) {
         const cDate = formatThaiDateISO(rec[`change_date_${i}`] || '');
-        const cPos = String(rec[`change_pos_${i}`] || 'ยังไม่ได้ปรับเปลี่ยนตำแหน่ง').trim() || 'ยังไม่ได้ปรับเปลี่ยนตำแหน่ง';
-        const cLvl = String(rec[`change_level_${i}`] || 'ยังไม่ได้ปรับระดับ').trim() || 'ยังไม่ได้ปรับระดับ';
+        const cPos = i <= 7
+          ? sanitizeData70ChangePos1To7(rec[`change_pos_${i}`])
+          : (String(rec[`change_pos_${i}`] || 'ยังไม่ได้ปรับเปลี่ยนตำแหน่ง').trim() || 'ยังไม่ได้ปรับเปลี่ยนตำแหน่ง');
+        const cLvl = i <= 7
+          ? sanitizeData70ChangeLevel1To7(rec[`change_level_${i}`])
+          : (String(rec[`change_level_${i}`] || 'ยังไม่ได้ปรับระดับ').trim() || 'ยังไม่ได้ปรับระดับ');
+        rec[`change_pos_${i}`] = cPos;
+        rec[`change_level_${i}`] = cLvl;
         changeCols.push(`change_date_${i}`, `change_pos_${i}`, `change_level_${i}`);
         changeVals.push(sqlEsc(cDate), sqlEsc(cPos), sqlEsc(cLvl));
         changeUpds.push(
@@ -3196,12 +3276,12 @@ export async function onRequest(context) {
         ? normalizeSpaces(rec.employment_status_note !== undefined ? rec.employment_status_note : (prevData70Row ? prevData70Row.employment_status_note : '')).slice(0, 255)
         : '';
 
-      // หากเปลี่ยนเป็นสถานะพ้นจากตำแหน่ง (เสียชีวิต / ย้ายไปต่างจังหวัด / เกษียณอายุ) ให้บันทึกประวัติใน change_date_X ช่องว่างถัดไปอัตโนมัติ
+      // หากเปลี่ยนเป็นสถานะพ้นจากตำแหน่ง (เสียชีวิต / ย้ายไปต่างจังหวัด / เกษียณอายุ) ให้บันทึกประวัติใน change_date_8..14 ช่องว่างถัดไปอัตโนมัติ (ไม่ทับครั้งที่ 1-7 ที่จำกัดเฉพาะ 16 ตำแหน่ง)
       const prevEmpStatus = normalizeSpaces(prevData70Row ? prevData70Row.employment_status : '');
       let autoHistSlotUsed = 0;
       if (empStatus && empStatus !== prevEmpStatus) {
         const histLabel = `พ้นจากตำแหน่ง: ${empStatus}${empStatusNote ? ' (' + empStatusNote + ')' : ''}`.slice(0, 150);
-        for (let i = 1; i <= 14; i++) {
+        for (let i = 8; i <= 14; i++) {
           const curCd = formatThaiDateISO(rec[`change_date_${i}`] || '');
           const curCp = String(rec[`change_pos_${i}`] || '').trim();
           if (!curCd && (!curCp || curCp === 'ยังไม่ได้ปรับเปลี่ยนตำแหน่ง')) {
@@ -3714,8 +3794,12 @@ export async function onRequest(context) {
         const changeUpds = [];
         for (let i = 1; i <= 14; i++) {
           const cDate = formatThaiDateISO(rec[`change_date_${i}`] || '');
-          const cPos = String(rec[`change_pos_${i}`] || 'ยังไม่ได้ปรับเปลี่ยนตำแหน่ง').trim() || 'ยังไม่ได้ปรับเปลี่ยนตำแหน่ง';
-          const cLvl = String(rec[`change_level_${i}`] || 'ยังไม่ได้ปรับระดับ').trim() || 'ยังไม่ได้ปรับระดับ';
+          const cPos = i <= 7
+            ? sanitizeData70ChangePos1To7(rec[`change_pos_${i}`])
+            : (String(rec[`change_pos_${i}`] || 'ยังไม่ได้ปรับเปลี่ยนตำแหน่ง').trim() || 'ยังไม่ได้ปรับเปลี่ยนตำแหน่ง');
+          const cLvl = i <= 7
+            ? sanitizeData70ChangeLevel1To7(rec[`change_level_${i}`])
+            : (String(rec[`change_level_${i}`] || 'ยังไม่ได้ปรับระดับ').trim() || 'ยังไม่ได้ปรับระดับ');
           changeCols.push(`change_date_${i}`, `change_pos_${i}`, `change_level_${i}`);
           changeVals.push(sqlEsc(cDate), sqlEsc(cPos), sqlEsc(cLvl));
           changeUpds.push(
@@ -5358,7 +5442,8 @@ export async function onRequest(context) {
       let syncedData70 = false;
       let histSlotUsed = 0;
       if (syncToData70 && pRow) {
-        for (let hIdx = 1; hIdx <= 14; hIdx++) {
+        // บันทึกประวัติย้าย/พ้นจากตำแหน่งลงช่องครั้งที่ 8-14 เพื่อไม่ทับครั้งที่ 1-7 ที่จำกัดเฉพาะ 16 ตำแหน่งมาตรฐาน
+        for (let hIdx = 8; hIdx <= 14; hIdx++) {
           const hd = String(pRow[`change_date_${hIdx}`] || '').trim();
           const hp = String(pRow[`change_pos_${hIdx}`] || '').trim();
           if (!hd && (!hp || hp === 'ยังไม่ได้ปรับเปลี่ยนตำแหน่ง')) {
