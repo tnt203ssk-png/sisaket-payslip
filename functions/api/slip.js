@@ -1374,6 +1374,7 @@ const DATA70_ALLOWED_EDU_MAJORS = [
   'ประกาศนียบัตรทันตาภิบาล',
   'ประกาศนียบัตรครูเทคนิคขั้นสูง (ปท.ส.)',
   'พยาบาลศาสตรบัณฑิต (พย.บ.)',
+  'พยาบาลศาสตรมหาบัณฑิต',
   'แพทยศาสตรบัณฑิต (พ.บ.)',
   'แพทย์แผนไทยประยุกต์บัณฑิต',
   'การแพทย์แผนไทยบัณฑิต',
@@ -1384,6 +1385,7 @@ const DATA70_ALLOWED_EDU_MAJORS = [
   'วิทยาศาสตรบัณฑิต (พยาบาลสาธารณสุข)',
   'วิทยาศาสตรบัณฑิต (พยาบาลและผดุงครรภ์)',
   'วิทยาศาสตรบัณฑิต (การสาธารณสุข)',
+  'วิทยาศาสตรมหาบัณฑิต',
   'สัตวแพทยศาสตรบัณฑิต (สพ.บ.)',
   'สาธารณสุขศาสตรบัณฑิต (ส.บ.)',
   'สาธารณสุขศาสตรมหาบัณฑิต',
@@ -1402,7 +1404,7 @@ const DATA70_ALLOWED_EDU_MAJORS = [
 const DATA70_ALLOWED_EDU_MAJOR_SET = new Set(DATA70_ALLOWED_EDU_MAJORS);
 
 function sanitizeData70EduMajor(rawMajor) {
-  const maj = normalizeSpaces(rawMajor || '');
+  const maj = normalizeSpaces(rawMajor || '').replace(/ศาตรมหาบัณฑิต/g, 'ศาสตรมหาบัณฑิต');
   if (!maj) return '';
   return DATA70_ALLOWED_EDU_MAJOR_SET.has(maj) ? maj : '';
 }
