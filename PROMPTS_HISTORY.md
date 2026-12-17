@@ -93,5 +93,30 @@
   - ตรวจสอบโครงสร้าง OpenXML ของไฟล์ `.xlsx` ทั้ง 2 ไฟล์ (มีครบ 2 ชีต, `numFmtId="49"` Text `@`, แถวตัวอย่าง + แถบเตือนสีแดง, Zero IP leaks)
   - Commit & Push ขึ้น GitHub (`origin/main`) และตรวจสอบการดาวน์โหลดไฟล์จริงทั้ง 2 ไฟล์ผ่าน HTTPS บน `https://sisaket-payslip.pages.dev/templates/` (HTTP 200)
 
+---
+
+## #005 — อัปเกรดไฟล์ต้นแบบ `Template_Import_TBMain_Person.xlsx` เพิ่มชีต `ข้อมูลอ้างอิง_Dropdown` จากฐานข้อมูลจริง + Dropdown List 6 คอลัมน์ + สูตร Auto-Fill แถว 6–500 และรองรับ Calculated Value
+- **วันที่และเวลา:** 2026-12-17 20:19 (UTC+7)
+- **สรุปคำสั่ง / วัตถุประสงค์:**
+  1. เพิ่มชีตที่ 3 ชื่อ `ข้อมูลอ้างอิง_Dropdown` ใน `templates/Template_Import_TBMain_Person.xlsx` โดยดึงข้อมูลจริงตั้งต้นจากฐานข้อมูล (`tbmain`, `person` และบัญชี 133 รพ.สต.) แบ่งเป็น 3 ตารางอ้างอิง:
+     - ตาราง 1: รายชื่อตำแหน่งจริงที่ไม่ซ้ำ (`DISTINCT nposit` ที่ทำความสะอาดคำสะกดผิดแล้ว + ตำแหน่งมาตรฐาน รพ.สต./อบจ., 67 รายการ เรียงตามตัวอักษร)
+     - ตาราง 2: รายชื่อ รพ.สต. 133 แห่ง + หน่วยงานส่วนกลาง (`กองสาธารณสุข`, `อบจ.ศรีสะเกษ`) พร้อม `hoscode` 5 หลัก (Text `@`), `ntambon`, `namphur`, `nprovince` เรียงตามรหัสหน่วยบริการ
+     - ตาราง 3: รายชื่อตำบลไม่ซ้ำ (112 แห่ง), อำเภอไม่ซ้ำ (ครบ 22 อำเภอ จ.ศรีสะเกษ), และจังหวัดไม่ซ้ำ (21 จังหวัด โดย `จ.ศรีสะเกษ` อยู่ลำดับแรก)
+  2. ผูก Excel Data Validation Dropdown ทั้ง 6 คอลัมน์ (`D`, `J`, `K`, `L`, `M`, `N`) ตั้งแต่แถวที่ 3–500 และใส่สูตร `IF($J6="","",IFERROR(INDEX(...,MATCH(...)),""))` ในคอลัมน์ `K–N` แถวที่ 6–500 เพื่อให้เติมตำบล/อำเภอ/จังหวัด/รหัส 5 หลักให้อัตโนมัติเมื่อเลือก รพ.สต. (ยังคงรูปแบบ Text `@` และเลือกเปลี่ยนจาก Dropdown เองได้) พร้อมเพิ่ม Dropdown บน `Template_Import_Manpower_133.xlsx` ด้วย
+  3. ตรวจสอบและเสริมโค้ด Import (`data70.js` + `functions/api/slip.js`) ให้รองรับการอ่านค่าที่คำนวณจากสูตร Excel (Calculated Value) และเติมข้อมูลอ้างอิงอัตโนมัติกรณีโปรแกรมแก้ไขไม่แคชผลสูตร
+
+- **ไฟล์ที่สร้าง / แก้ไข:**
+  - `templates/Template_Import_TBMain_Person.xlsx` — อัปเกรดเป็น 3 ชีต (`ข้อมูลบุคลากร_นำเข้า`, `คู่มือการกรอกข้อมูล`, `ข้อมูลอ้างอิง_Dropdown`), 6 Named Ranges, 6 Data Validation Dropdowns (`3:500`), สูตร Auto-Fill `K6:N500`, `calcPr fullCalcOnLoad="1"`, และรูปแบบ Text (`@`)
+  - `templates/Template_Import_Manpower_133.xlsx` — อัปเดตการจับคู่รหัส 5 หลักแบบตรวจสอบอำเภอตรงกัน 100% (`129/133` ไม่ซ้ำ) และเพิ่ม 7 Dropdown List (`A3:E250`, `I3:J250`)
+  - `data70.js` — อัปเดต `XLSX.read(..., { cellFormula: false, cellText: true })` + `sheet_to_json(..., { raw: false })` เพื่ออ่าน Calculated Value และคงเลข 0 นำหน้า, เพิ่ม `sanitizeExcelCalculatedCell()` ป้องกันข้อความสูตรหรือ Error Token (`#N/A`, `#REF!` ฯลฯ), เพิ่ม `lookupHospitalMetaForPersonImport()` เป็น Fallback อัตโนมัติ, และอัปเดต `MF_HOSCODE_TO_SML_SEQ` / `MF_SML_SEQ_TO_HOSCODE`
+  - `functions/api/slip.js` — เพิ่ม `cleanCalc()` กรองข้อความสูตร/Excel Error และเติมเลข 0 นำหน้ารหัส `hoscode` 4 หลักใน `tbmain_person_import_batch`
+  - `index.html` — อัปเดต Cache-Buster เป็น `data70.js?v=20261217c`
+  - `PROMPTS_HISTORY.md` — บันทึกรายการ `#005`
+
+- **ผลการตรวจสอบ (Verification):**
+  - ตรวจสอบ OpenXML ทุกไฟล์ใน `.xlsx` ผ่าน Strict XML Parse, ลำดับ Tag ถูกต้องตามมาตรฐาน OOXML (`mergeCells -> dataValidations`), ความยาว `promptTitle`/`errorTitle` ≤ 24 ตัวอักษร (ปลอดภัยตามข้อจำกัด Excel 32 ตัวอักษร), สูตร `K6:N500` ครบถ้วน และไม่พบ IP Address หลุด (`IP hits = 0`)
+  - Commit & Push ขึ้น GitHub (`origin/main`) และตรวจสอบไฟล์ดาวน์โหลดจริงบน `https://sisaket-payslip.pages.dev/templates/` (HTTP 200)
+
+
 
 

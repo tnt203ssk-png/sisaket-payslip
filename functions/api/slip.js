@@ -6345,11 +6345,17 @@ export async function onRequest(context) {
         const chnInt = parseInt(String(item.chn || '0').trim(), 10);
         const chn = Number.isFinite(chnInt) ? chnInt : 0;
         const email = String(item.email || '').trim();
-        const hosp1 = normalizeSpaces(item.hosp1 || '');
-        const tam1 = normalizeSpaces(item.tam1 || '');
-        const amp1 = normalizeSpaces(item.amp1 || '');
-        const provine1 = normalizeSpaces(item.provine1 || '') || 'จ.ศรีสะเกษ';
-        const hoscode = String(item.hoscode || '').replace(/[^0-9]/g, '').trim();
+        const cleanCalc = (v) => {
+          const s = normalizeSpaces(v || '');
+          if (!s || s.startsWith('=') || /^#(N\/A|REF!|VALUE!|NAME\?|DIV\/0!|NUM!|NULL!)$/i.test(s)) return '';
+          return s;
+        };
+        const hosp1 = cleanCalc(item.hosp1);
+        const tam1 = cleanCalc(item.tam1);
+        const amp1 = cleanCalc(item.amp1);
+        const provine1 = cleanCalc(item.provine1) || 'จ.ศรีสะเกษ';
+        let hoscode = String(item.hoscode || '').replace(/[^0-9]/g, '').trim();
+        if (hoscode.length === 4) hoscode = '0' + hoscode;
 
         const qEx = await db.query(`SELECT noman FROM tbmain WHERE TRIM(idno) COLLATE utf8_general_ci = ${sqlEsc(idno)} COLLATE utf8_general_ci LIMIT 1;`);
         const existingNoman = (qEx.rows && qEx.rows[0] && qEx.rows[0].noman) ? Number(qEx.rows[0].noman) : 0;

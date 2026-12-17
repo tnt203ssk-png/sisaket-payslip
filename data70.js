@@ -5862,7 +5862,8 @@ async function saveManpowerFramework(syncToData70) {
   }
 }
 
-const MF_HOSCODE_TO_SML_SEQ = {"03283":1,"03313":2,"03338":3,"03344":4,"03352":5,"03353":6,"03379":7,"03382":8,"03386":9,"03389":10,"03393":11,"03341":12,"03287":13,"03277":14,"03278":15,"03279":16,"03280":17,"03281":18,"03282":19,"03285":20,"03286":21,"03288":22,"03289":23,"03290":24,"03291":25,"03292":26,"03293":27,"03303":28,"03304":29,"03305":30,"03306":31,"03307":32,"03308":33,"03309":34,"03310":35,"03311":36,"03312":37,"03314":38,"03315":39,"03316":40,"03317":41,"03318":42,"03319":43,"03320":44,"03294":45,"03295":46,"03297":47,"03298":48,"03300":49,"03301":50,"03296":51,"03321":52,"03323":53,"03324":54,"03325":55,"03326":56,"03327":57,"03328":58,"03329":59,"03335":60,"03336":61,"03367":62,"03368":63,"03372":64,"03373":65,"03364":66,"03358":67,"03383":68,"03334":69,"03385":70,"03387":71,"03388":72,"03390":73,"03391":74,"03392":75,"03330":76,"03331":77,"03332":78,"03333":79,"03380":80,"03381":81,"03374":82,"03375":83,"03376":84,"03377":85,"03378":86,"03365":87,"03366":88,"03339":89,"03340":90,"03359":91,"03360":92,"03361":93,"03362":94,"03363":95,"03342":96,"03343":97,"03345":98,"03346":99,"03347":100,"03348":101,"03349":102,"03350":103,"03351":104,"03354":105,"03355":106,"03357":107,"03284":108,"03299":109,"03302":110,"03322":111,"03337":112,"03356":113,"03369":114,"03370":115,"03371":116,"03384":117,"03463":118,"03464":119,"03466":120,"03467":121,"03502":122,"03470":124,"03400":125,"03416":127,"03404":130,"03402":131,"03476":132,"03398":133};
+const MF_HOSCODE_TO_SML_SEQ = {"03283":1,"03313":2,"03338":3,"03344":4,"03352":5,"03353":6,"03379":7,"03382":8,"03386":9,"03389":10,"03393":11,"03341":12,"03287":13,"03277":14,"03278":15,"03279":16,"03280":17,"03281":18,"03282":19,"03285":20,"03286":21,"03288":22,"03289":23,"03290":24,"03291":25,"03292":26,"03293":27,"03303":28,"03304":29,"03305":30,"03306":31,"03307":32,"03308":33,"03309":34,"03310":35,"03311":36,"03312":37,"03314":38,"03315":39,"03316":40,"03317":41,"03318":42,"03319":43,"03320":44,"03294":45,"03295":46,"03297":47,"03298":48,"03300":49,"03301":50,"03296":51,"03323":53,"03324":54,"03325":55,"03326":56,"03328":58,"03329":59,"03335":60,"03367":62,"03368":63,"03372":64,"03373":65,"03364":66,"03358":67,"03383":68,"03334":69,"03385":70,"03387":71,"03388":72,"03390":73,"03391":74,"03392":75,"03330":76,"03331":77,"03332":78,"03333":79,"03380":80,"03381":81,"03374":82,"03375":83,"03376":84,"03377":85,"03378":86,"03365":87,"03366":88,"03339":89,"03340":90,"03359":91,"03360":92,"03361":93,"03362":94,"03363":95,"03342":96,"03343":97,"03345":98,"03346":99,"03347":100,"03348":101,"03349":102,"03350":103,"03351":104,"03354":105,"03355":106,"03357":107,"03284":108,"03299":109,"03302":110,"03322":111,"03337":112,"03356":113,"03369":114,"03370":115,"03371":116,"03384":117,"03463":118,"03464":119,"03466":120,"03467":121,"03502":122,"03336":124,"03400":125,"03470":126,"03416":127,"03321":128,"03327":129,"03404":130,"03402":131,"03476":132,"03398":133};
+const MF_SML_SEQ_TO_HOSCODE = Object.fromEntries(Object.entries(MF_HOSCODE_TO_SML_SEQ).map(([hc, seq]) => [seq, hc]));
 
 function resolveMfHospitalFromImport(seqRaw, hoscodeRaw, hnameRaw, fallbackHosp) {
   const seqNum = Number(String(seqRaw || '').replace(/[^0-9]/g, ''));
@@ -8468,6 +8469,44 @@ function openData70FormFromPersonManager() {
   openData70Modal(idno, true, true);
 }
 
+function sanitizeExcelCalculatedCell(val) {
+  const s = String(val ?? '').trim();
+  if (!s) return '';
+  // ป้องกันกรณีส่งออก CSV/ไฟล์ที่ไม่คำนวณสูตรแล้วติดข้อความสูตร (=IF...) หรือ Error Token ของ Excel
+  if (s.startsWith('=') || /^#(N\/A|REF!|VALUE!|NAME\?|DIV\/0!|NUM!|NULL!)$/i.test(s)) return '';
+  return s;
+}
+
+function lookupHospitalMetaForPersonImport(hosp1, hoscode) {
+  const cleanHc = String(hoscode || '').replace(/[^0-9]/g, '');
+  const padHc = (cleanHc.length >= 4 && cleanHc.length <= 5) ? cleanHc.padStart(5, '0') : '';
+  if (padHc && Object.prototype.hasOwnProperty.call(MF_HOSCODE_TO_SML_SEQ, padHc)) {
+    const h = DATA70_HOSPITALS.find((x) => x.sml_seq === MF_HOSCODE_TO_SML_SEQ[padHc]);
+    if (h) return { hosp1: h.short_name, tam1: h.tam, amp1: h.amp, provine1: 'จ.ศรีสะเกษ', hoscode: padHc };
+  }
+  const hn = String(hosp1 || '').replace(/\s+/g, ' ').trim();
+  if (hn) {
+    const h = DATA70_HOSPITALS.find((x) =>
+      x.short_name === hn ||
+      x.hname === hn ||
+      (x.short_name + ' ' + x.tam) === hn
+    );
+    if (h) {
+      return {
+        hosp1: h.short_name,
+        tam1: h.tam,
+        amp1: h.amp,
+        provine1: 'จ.ศรีสะเกษ',
+        hoscode: MF_SML_SEQ_TO_HOSCODE[h.sml_seq] || ''
+      };
+    }
+    if (hn === 'กองสาธารณสุข' || hn === 'อบจ.ศรีสะเกษ' || hn === 'กองสาธารณสุข อบจ.ศรีสะเกษ' || hn === 'องค์การบริหารส่วนจังหวัดศรีสะเกษ') {
+      return { hosp1: hn, tam1: 'ต.เมืองเหนือ', amp1: 'อ.เมืองศรีสะเกษ', provine1: 'จ.ศรีสะเกษ', hoscode: '' };
+    }
+  }
+  return null;
+}
+
 function mapTbmainImportRow(rowArr, colMap) {
   const hasHeaderMap = colMap && Object.keys(colMap).length > 0;
   const colKeys = hasHeaderMap ? Object.keys(colMap) : [];
@@ -8478,22 +8517,22 @@ function mapTbmainImportRow(rowArr, colMap) {
         const k = nm.toLowerCase();
         if (Object.prototype.hasOwnProperty.call(colMap, k)) {
           const i = colMap[k];
-          if (i >= 0 && i < rowArr.length) return String(rowArr[i] ?? '').trim();
+          if (i >= 0 && i < rowArr.length) return sanitizeExcelCalculatedCell(rowArr[i]);
         }
       }
-      // 2. Partial/bilingual header match e.g. "เลขบัตร 13 หลัก (idno)" or "รหัสสถานพยาบาล 5 หลัก (hoscode)"
+      // 2. Partial/bilingual header match e.g. "เลขบัตร 13 หลัก (idno)" or "ตำแหน่ง (nposit) ▼"
       for (const nm of names) {
         const k = nm.toLowerCase();
         const hitKey = colKeys.find((ck) => ck.includes(`(${k})`) || ck.includes(k));
         if (hitKey) {
           const i = colMap[hitKey];
-          if (i >= 0 && i < rowArr.length) return String(rowArr[i] ?? '').trim();
+          if (i >= 0 && i < rowArr.length) return sanitizeExcelCalculatedCell(rowArr[i]);
         }
       }
       return '';
     }
     if (fallbackIdx >= 0 && fallbackIdx < rowArr.length) {
-      return String(rowArr[fallbackIdx] ?? '').trim();
+      return sanitizeExcelCalculatedCell(rowArr[fallbackIdx]);
     }
     return '';
   };
@@ -8539,11 +8578,25 @@ function mapTbmainImportRow(rowArr, colMap) {
       if (s.includes('@') && s.includes('.')) { email = s; break; }
     }
   }
-  const hosp1 = getCol(['hosp1', 'รพ.สต. / สถานพยาบาล', 'รพ.สต.', 'สถานพยาบาล', 'hopital', 'hospital'], 12).replace(/\s+/g, ' ').trim();
-  const tam1 = getCol(['ntambon', 'tam1', 'tambol', 'ตำบล'], 13).replace(/\s+/g, ' ').trim();
-  const amp1 = getCol(['namphur', 'amp1', 'amp', 'อำเภอ'], 14).replace(/\s+/g, ' ').trim();
-  const provine1 = getCol(['nprovince', 'provine1', 'province', 'จังหวัด'], 15).replace(/\s+/g, ' ').trim() || 'จ.ศรีสะเกษ';
-  const hoscode = getCol(['hoscode', 'รหัสสถานพยาบาล 5 หลัก', 'รหัสสถานพยาบาล'], -1).replace(/[^0-9]/g, '').trim();
+  let hosp1 = getCol(['hosp1', 'รพ.สต. / สถานพยาบาล', 'รพ.สต.', 'สถานพยาบาล', 'hopital', 'hospital'], 12).replace(/\s+/g, ' ').trim();
+  let tam1 = getCol(['ntambon', 'tam1', 'tambol', 'ตำบล'], 13).replace(/\s+/g, ' ').trim();
+  let amp1 = getCol(['namphur', 'amp1', 'amp', 'อำเภอ'], 14).replace(/\s+/g, ' ').trim();
+  let provine1 = getCol(['nprovince', 'provine1', 'province', 'จังหวัด'], 15).replace(/\s+/g, ' ').trim();
+  let hoscode = getCol(['hoscode', 'รหัสสถานพยาบาล 5 หลัก', 'รหัสสถานพยาบาล'], -1).replace(/[^0-9]/g, '').trim();
+  if (hoscode.length === 4) hoscode = '0' + hoscode;
+
+  // Fallback อัตโนมัติกรณีโปรแกรมแก้ไขไฟล์ไม่ได้บันทึกค่าที่คำนวณจากสูตร Excel (Calculated Value) ไว้ในเซลล์ K–N
+  if (hosp1 || hoscode) {
+    const meta = lookupHospitalMetaForPersonImport(hosp1, hoscode);
+    if (meta) {
+      if (!hosp1 && meta.hosp1) hosp1 = meta.hosp1;
+      if (!tam1 && meta.tam1) tam1 = meta.tam1;
+      if (!amp1 && meta.amp1) amp1 = meta.amp1;
+      if (!provine1 && meta.provine1) provine1 = meta.provine1;
+      if (!hoscode && meta.hoscode) hoscode = meta.hoscode;
+    }
+  }
+  if (!provine1) provine1 = 'จ.ศรีสะเกษ';
 
   return { idno, nname, nobank, nposit, noffice, passc, cbank, mbphone, chn, email, hosp1, tam1, amp1, provine1, hoscode };
 }
@@ -8560,9 +8613,10 @@ function handlePersonManagerImportFile(e) {
   reader.onload = (ev) => {
     try {
       const data = new Uint8Array(ev.target.result);
-      const wb = XLSX.read(data, { type: 'array' });
+      const wb = XLSX.read(data, { type: 'array', cellFormula: false, cellText: true });
       const ws = wb.Sheets[wb.SheetNames[0]];
-      const rawRows = XLSX.utils.sheet_to_json(ws, { header: 1, defval: '' });
+      // raw: false เพื่อดึง Calculated Value (ผลลัพธ์จากสูตร INDEX/MATCH) และรักษาเลข 0 นำหน้าในคอลัมน์ Text (@)
+      const rawRows = XLSX.utils.sheet_to_json(ws, { header: 1, defval: '', raw: false });
       if (!rawRows || rawRows.length === 0) {
         alert('ไม่พบข้อมูลในไฟล์ที่เลือก');
         return;
