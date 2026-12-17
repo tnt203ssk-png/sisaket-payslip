@@ -139,6 +139,33 @@
   - ตรวจสอบ OpenXML ของ `Template_Import_Manpower_133.xlsx` ผ่าน Strict XML Parse, รหัส 5 หลักครบ **133/133** (ยืนยัน `#123=03334`, `#126=03470`, `#128=03321`, `#129=03327`), ลำดับ Tag ถูกต้องตาม OOXML (`mergeCells -> conditionalFormatting -> dataValidations`), `M3:M1800` มี `showErrorMessage="0"`, ไม่พบ IP Address หลุด (`IP hits = 0`)
   - Commit & Push ขึ้น GitHub (`origin/main`) และตรวจสอบการดาวน์โหลดไฟล์จริงบน `https://sisaket-payslip.pages.dev/templates/` (HTTP 200)
 
+---
+
+## #007 — สร้างปุ่มและฟังก์ชัน "📤 ส่งออกข้อมูลปัจจุบันเป็นไฟล์แก้ไข (.xlsx)" (3 ชีต + Dropdown + สูตร + Conditional Formatting ถึงแถว 2,000) และอัปเกรดระบบ Import แบบ Upsert ภายใต้ Database Transaction พร้อมหน้าต่างสรุปผลก่อนบันทึก
+- **วันที่และเวลา:** 2026-12-17 20:56 (UTC+7)
+- **สรุปคำสั่ง / วัตถุประสงค์:**
+  1. เพิ่มปุ่มสีเขียวมรกต `📤 ส่งออกข้อมูลปัจจุบันเป็นไฟล์แก้ไข (.xlsx)` พร้อมตัวเลือกขอบเขต (ทั้งหมด 133 รพ.สต. / เฉพาะ รพ.สต. ที่ดูอยู่ / เฉพาะโซนของ รพ.สต. นี้) ข้างปุ่มนำเข้าและโหลดไฟล์ต้นแบบในหน้าต่างกรอบอัตรากำลัง 133 รพ.สต. ตั้งชื่อไฟล์อัตโนมัติ `Export_Manpower_133_yyyyMMdd_HHmm.xlsx`
+  2. สร้างตัวสร้างไฟล์ Native OpenXML `.xlsx` ฝั่งเบราว์เซอร์ที่สร้างโครงสร้าง 3 ชีตเหมือน `Template_Import_Manpower_133.xlsx` 100% (`กรอบอัตรากำลัง_นำเข้า` พร้อมแถบคำแนะนำสีเขียวอ่อนและข้อมูลจริงปัจจุบันจากฐานข้อมูล + เผื่อแถวใหม่ถึงแถว 2,000, `รหัสอ้างอิง_133_รพ.สต.` ครบ 133/133 รหัส 5 หลัก, `ข้อมูลอ้างอิง_Dropdown` 6 ตารางพร้อมรายชื่อบุคลากรจริงทั้งหมดจาก `tbmain`+`person`+`personnel_data70`), ผูก Dropdown List 8 คอลัมน์ (`M` ตั้ง `showErrorMessage="0"`), สูตร Auto-Fill อัปเดตเลข 13 หลักใน `K` อัตโนมัติทันทีที่เปลี่ยนชื่อใน `L` (และเติม `B`/`C`/`D` ในแถวใหม่), Text (`@`) และ Conditional Formatting สีแดงเตือนชื่อ/เลข 13 หลักซ้ำใน `K`/`L` (ไม่รวม `M`)
+  3. ปรับปรุงระบบนำเข้า (`import_manpower_framework_batch`) ให้รองรับ **Dry-Run Preview** แสดงหน้าต่างสรุปผลก่อนบันทึกจริง (จำนวน รพ.สต., อัปเดตตำแหน่งเดิม, เพิ่มตำแหน่งใหม่, อัตราว่าง, มีผู้ครอง, รักษาการ) และบันทึกแบบ **Safe Upsert** (จับคู่ตาม `position_no` / `slot_order` เพื่อไม่ให้เกิดรายการตำแหน่งซ้ำซ้อน) ภายใต้ **Database Transaction (`START TRANSACTION` / `COMMIT` / `ROLLBACK`)**
+
+- **ไฟล์ที่สร้าง / แก้ไข:**
+  - `functions/api/slip.js`
+    - เพิ่ม Admin Endpoint `action === 'export_manpower_editable_dataset'` (ตรวจสิทธิ์ `requireAdminAuth` ฝั่ง Server ทุกครั้ง) ดึงข้อมูลกรอบอัตรากำลังจริงในตาราง `manpower_framework` ตามตัวกรอง (`sml_seq` / `sml_seqs` / ทั้งหมด) พร้อมรายชื่อบุคลากรจริงจาก `tbmain` + `person` + `personnel_data70` (ไม่เปิดเผยรหัสผ่าน/เลขบัญชี/เบอร์โทร/IP) และรายการอ้างอิงจริงจากฐานข้อมูล
+    - อัปเกรด `action === 'import_manpower_framework_batch'` รองรับ `dry_run: true` สำหรับคำนวณสรุปผลก่อนบันทึกจริง และเปลี่ยนจากการลบทั้ง รพ.สต. เป็น **Safe Upsert** ภายใต้ **`START TRANSACTION` / `COMMIT` / `ROLLBACK`** พร้อมป้องกันการครองตำแหน่งหลักซ้ำข้าม รพ.สต. และบันทึก Audit Log ครบถ้วน
+  - `index.html`
+    - เพิ่มตัวเลือกขอบเขต `#mfEditableExportScope` และปุ่มสีเขียวมรกต `#btnMfExportEditable` (`📤 ส่งออกข้อมูลปัจจุบันเป็นไฟล์แก้ไข (.xlsx)`) ในแถบเครื่องมือ `#manpowerFrameworkModal`
+    - เพิ่มหน้าต่างสรุปผลการนำเข้าก่อนบันทึกจริง `#mfImportPreviewModal` แสดงการ์ดตัวเลข (จำนวน รพ.สต., อัปเดตตำแหน่งเดิม, เพิ่มตำแหน่งใหม่, อัตราว่าง) และรายการคำเตือน
+    - อัปเดต Cache-Buster เป็น `data70.js?v=20261217e`
+  - `data70.js`
+    - เพิ่ม Native OpenXML `.xlsx` Builder (`buildOoxmlZipBlob`, `buildEditableManpowerStylesXml`, `buildEditableRefSheetXml`, `exportCurrentManpowerToEditableXlsx`) สร้างไฟล์ `.xlsx` 3 ชีตพร้อม Dropdown, สูตร Auto-Fill ถึงแถว 2,000, Text `@` และ Conditional Formatting ครบถ้วน
+    - อัปเกรด `handleManpowerExcelImport` ให้ข้ามแถบสีเขียว `ℹ️` อัตโนมัติ เรียก Dry-Run Preview แสดง `#mfImportPreviewModal` และเพิ่ม `closeMfImportPreviewModal()` / `confirmManpowerImportCommit()`
+  - `PROMPTS_HISTORY.md` — บันทึกรายการ `#007`
+
+- **ผลการตรวจสอบ (Verification):**
+  - ตรวจสอบความยาว `promptTitle` / `errorTitle` ทุกคอลัมน์ (≤ 27 ตัวอักษร ปลอดภัยตามข้อจำกัด Excel 32 ตัวอักษร), ตรวจสอบ `START TRANSACTION` / `ROLLBACK`, ตรวจสอบฟังก์ชัน `escapeHtml`, และสแกนไฟล์หน้าบ้านทุกไฟล์ไม่พบ IP Address หลุด (`IP hits = 0`)
+  - Commit & Push ขึ้น GitHub (`origin/main`) และตรวจสอบการ Deploy หน้าเว็บจริง `https://sisaket-payslip.pages.dev/` (ยืนยันปุ่มส่งออกใหม่, Modal Preview, `data70.js?v=20261217e`, และ `Has IP = False`)
+
+
 
 
 

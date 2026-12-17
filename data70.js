@@ -5914,11 +5914,11 @@ async function handleManpowerExcelImport(e) {
       let activeHname = currentHosp.hname;
       let activeGroup = 'ผอ.รพ.สต.';
 
-      // ค้นหาแถวหัวตารางอัตโนมัติ (ข้ามแถวหมายเหตุสีแดงด้านบนของไฟล์ต้นแบบ)
+      // ค้นหาแถวหัวตารางอัตโนมัติ (ข้ามแถวหมายเหตุสีแดงของไฟล์ต้นแบบ และแถบคำแนะนำสีเขียวของไฟล์ส่งออกแก้ไข)
       let headerIdx = -1;
       for (let i = 0; i < Math.min(rows.length, 15); i++) {
         const joined = rows[i].map((c) => String(c || '').trim()).join(' ');
-        if (joined.startsWith('⚠️') || joined.includes('กรุณาลบแถวตัวอย่าง')) continue;
+        if (joined.startsWith('⚠️') || joined.startsWith('ℹ️') || joined.includes('กรุณาลบแถวตัวอย่าง') || joined.includes('ข้อมูลกรอบอัตรากำลังจริงที่ส่งออกจากระบบ')) continue;
         if (joined.includes('เลขที่ตำแหน่ง') || joined.includes('ชื่อ-สกุล') || joined.includes('ชื่อ - สกุล') || joined.includes('work_group') || joined.includes('framework_position')) {
           headerIdx = i;
           break;
@@ -5970,7 +5970,7 @@ async function handleManpowerExcelImport(e) {
         const nonEmpty = row.filter(Boolean);
         if (nonEmpty.length === 0) continue;
         const lineText = nonEmpty.join(' ');
-        if (lineText.startsWith('⚠️') || lineText.includes('กรุณาลบแถวตัวอย่าง')) continue;
+        if (lineText.startsWith('⚠️') || lineText.startsWith('ℹ️') || lineText.includes('กรุณาลบแถวตัวอย่าง') || lineText.includes('ข้อมูลกรอบอัตรากำลังจริงที่ส่งออกจากระบบ')) continue;
         if (lineText.includes('เลขที่ตำแหน่ง') && lineText.includes('ระดับ')) continue;
 
         // ตรวจจับแถวหัว รพ.สต. เช่น "26. โรงพยาบาลส่งเสริมสุขภาพตำบลบ้านก้านเหลือง..." (เฉพาะไฟล์รูปแบบบัญชี ๑๑ หรือไฟล์ที่ไม่มีหัวคอลัมน์มาตรฐาน)
@@ -6081,28 +6081,66 @@ async function handleManpowerExcelImport(e) {
       if (duplicateCidRows.length > 0) {
         warnLines.push(`⚠️ พบเลขบัตร 13 หลักซ้ำในไฟล์ ${duplicateCidRows.length} แถว (ระบบจะตัดผู้ครองตำแหน่งซ้ำออกอัตโนมัติ): ${duplicateCidRows.slice(0, 3).join(', ')}`);
       }
-      const warnText = warnLines.length > 0 ? '\n\n' + warnLines.join('\n') : '';
 
-      if (!confirm(`พบข้อมูลกรอบอัตรากำลังในไฟล์ "${file.name}" จำนวน ${parsedItems.length} ตำแหน่ง${warnText}\n\nยืนยันนำเข้าลงตารางกรอบอัตรากำลังหรือไม่?`)) {
-        return;
-      }
-
+      // ส่ง Dry-Run ไปคำนวณสรุปผลจริงกับฐานข้อมูลก่อนบันทึก (อัปเดตเดิม / เพิ่มใหม่ / อัตราว่าง)
       const actorCid = getActiveActorCid();
-      const res = await apiPost({
+      const previewRes = await apiPost({
         action: 'import_manpower_framework_batch',
         requester_cid: actorCid,
         admin_cid: actorCid,
         file_name: file.name,
+        dry_run: true,
         items: parsedItems
       });
 
-      if (!res || !res.success) {
-        alert((res && res.message) || 'นำเข้ากรอบอัตรากำลังไม่สำเร็จ');
+      if (!previewRes || !previewRes.success) {
+        alert((previewRes && previewRes.message) || 'ไม่สามารถตรวจสอบข้อมูลก่อนนำเข้าได้');
         return;
       }
 
-      alert('✅ ' + res.message);
-      await loadManpowerFramework(mfState.currentSmlSeq, false);
+      if (previewRes.duplicate_cids_skipped > 0) {
+        warnLines.push(`⚠️ ระบบพบเลขบัตร 13 หลักซ้ำในชุดข้อมูล ${previewRes.duplicate_cids_skipped} รายการ (จะตัดผู้ครองซ้ำออกอัตโนมัติ)`);
+      }
+      if (previewRes.deduped_slots > 0) {
+        warnLines.push(`ℹ️ พบแถวตำแหน่งซ้ำกันในไฟล์ ${previewRes.deduped_slots} แถว (ระบบจะยึดข้อมูลแถวล่าสุดโดยไม่สร้างรายการซ้ำ)`);
+      }
+
+      mfState.pendingImportPayload = {
+        fileName: file.name,
+        items: parsedItems
+      };
+
+      const modal = document.getElementById('mfImportPreviewModal');
+      if (modal) {
+        const fileEl = document.getElementById('mfImportPreviewFileInfo');
+        const hEl = document.getElementById('mfPrevHospCount');
+        const uEl = document.getElementById('mfPrevUpdateCount');
+        const iEl = document.getElementById('mfPrevInsertCount');
+        const vEl = document.getElementById('mfPrevVacantCount');
+        const sEl = document.getElementById('mfImportPreviewSubStats');
+        const wEl = document.getElementById('mfImportPreviewWarnings');
+        if (fileEl) fileEl.innerHTML = `<b>📄 ไฟล์ที่เลือก:</b> ${escapeHtml(file.name)} &nbsp;|&nbsp; <b>รวมตำแหน่งที่พร้อมนำเข้า:</b> ${(previewRes.total_slots || parsedItems.length).toLocaleString('th-TH')} อัตรา`;
+        if (hEl) hEl.textContent = (previewRes.hospitals_count || 0).toLocaleString('th-TH');
+        if (uEl) uEl.textContent = (previewRes.update_count || 0).toLocaleString('th-TH');
+        if (iEl) iEl.textContent = (previewRes.insert_count || 0).toLocaleString('th-TH');
+        if (vEl) vEl.textContent = (previewRes.vacant_count || 0).toLocaleString('th-TH');
+        if (sEl) sEl.innerHTML = `✅ มีผู้ครองตำแหน่ง: <b>${(previewRes.occupied_count || 0).toLocaleString('th-TH')} คน</b> &nbsp;|&nbsp; ⭕ อัตราว่าง: <b>${(previewRes.vacant_count || 0).toLocaleString('th-TH')} อัตรา</b> &nbsp;|&nbsp; ⭐ รักษาการ: <b>${(previewRes.acting_count || 0).toLocaleString('th-TH')} รายการ</b>`;
+        if (wEl) {
+          if (warnLines.length > 0) {
+            wEl.innerHTML = warnLines.map((ln) => `<div>${escapeHtml(ln)}</div>`).join('');
+            wEl.style.display = 'block';
+          } else {
+            wEl.innerHTML = '';
+            wEl.style.display = 'none';
+          }
+        }
+        modal.style.display = 'flex';
+      } else {
+        const warnText = warnLines.length > 0 ? '\n\n' + warnLines.join('\n') : '';
+        if (confirm(`ไฟล์ "${file.name}" — ${previewRes.hospitals_count} รพ.สต. (อัปเดต ${previewRes.update_count}, เพิ่มใหม่ ${previewRes.insert_count}, อัตราว่าง ${previewRes.vacant_count})${warnText}\n\nยืนยันนำเข้าลงฐานข้อมูลหรือไม่?`)) {
+          await confirmManpowerImportCommit();
+        }
+      }
     } catch (err) {
       alert('ไม่สามารถอ่านไฟล์ Excel กรอบอัตรากำลังได้: ' + err.message);
     } finally {
@@ -6110,6 +6148,742 @@ async function handleManpowerExcelImport(e) {
     }
   };
   reader.readAsArrayBuffer(file);
+}
+
+function closeMfImportPreviewModal() {
+  const modal = document.getElementById('mfImportPreviewModal');
+  if (modal) modal.style.display = 'none';
+  mfState.pendingImportPayload = null;
+}
+
+async function confirmManpowerImportCommit() {
+  const payload = mfState.pendingImportPayload;
+  if (!payload || !Array.isArray(payload.items) || payload.items.length === 0) {
+    closeMfImportPreviewModal();
+    return;
+  }
+  const btn = document.getElementById('btnMfConfirmImportCommit');
+  const origText = btn ? btn.textContent : '';
+  if (btn) { btn.disabled = true; btn.textContent = '⏳ กำลังบันทึกภายใต้ Transaction...'; }
+  try {
+    const actorCid = getActiveActorCid();
+    const res = await apiPost({
+      action: 'import_manpower_framework_batch',
+      requester_cid: actorCid,
+      admin_cid: actorCid,
+      file_name: payload.fileName,
+      dry_run: false,
+      items: payload.items
+    });
+    if (!res || !res.success) {
+      alert((res && res.message) || 'นำเข้ากรอบอัตรากำลังไม่สำเร็จ');
+      return;
+    }
+    closeMfImportPreviewModal();
+    alert('✅ ' + res.message);
+    await loadManpowerFramework(mfState.currentSmlSeq, false);
+  } catch (err) {
+    alert('เกิดข้อผิดพลาดในการบันทึกข้อมูล: ' + err.message);
+  } finally {
+    if (btn) { btn.disabled = false; btn.textContent = origText || '✅ ยืนยันนำเข้าลงฐานข้อมูล'; }
+  }
+}
+
+// ============================================================================
+// NATIVE OPENXML (.XLSX) BUILDER — ส่งออกข้อมูลกรอบอัตรากำลังจริงเป็นไฟล์แก้ไขได้
+// (โครงสร้าง 3 ชีตเหมือน Template_Import_Manpower_133.xlsx 100% พร้อม Dropdown,
+// สูตร Auto-Fill ถึงแถว 2,000, Text @ และ Conditional Formatting สีแดงเตือนซ้ำ)
+// ============================================================================
+function ooxmlEsc(s) {
+  return String(s ?? '')
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;')
+    .replace(/"/g, '&quot;');
+}
+
+function ooxmlColLetter(idx0) {
+  let res = '';
+  let n = idx0 + 1;
+  while (n > 0) {
+    const rem = (n - 1) % 26;
+    res = String.fromCharCode(65 + rem) + res;
+    n = Math.floor((n - 1) / 26);
+  }
+  return res;
+}
+
+const OOXML_CRC32_TABLE = (() => {
+  const tbl = new Uint32Array(256);
+  for (let i = 0; i < 256; i++) {
+    let c = i;
+    for (let k = 0; k < 8; k++) c = (c & 1) ? (0xEDB88320 ^ (c >>> 1)) : (c >>> 1);
+    tbl[i] = c >>> 0;
+  }
+  return tbl;
+})();
+
+function ooxmlCrc32(bytes) {
+  let crc = 0xFFFFFFFF;
+  for (let i = 0; i < bytes.length; i++) {
+    crc = OOXML_CRC32_TABLE[(crc ^ bytes[i]) & 0xFF] ^ (crc >>> 8);
+  }
+  return (crc ^ 0xFFFFFFFF) >>> 0;
+}
+
+async function ooxmlDeflateRaw(bytes) {
+  if (typeof CompressionStream === 'undefined') return null;
+  try {
+    const cs = new CompressionStream('deflate-raw');
+    const writer = cs.writable.getWriter();
+    writer.write(bytes);
+    writer.close();
+    const chunks = [];
+    const reader = cs.readable.getReader();
+    let total = 0;
+    while (true) {
+      const { value, done } = await reader.read();
+      if (done) break;
+      chunks.push(value);
+      total += value.length;
+    }
+    const out = new Uint8Array(total);
+    let offset = 0;
+    for (const ch of chunks) { out.set(ch, offset); offset += ch.length; }
+    return out;
+  } catch (_) {
+    return null;
+  }
+}
+
+async function buildOoxmlZipBlob(entries) {
+  const encoder = new TextEncoder();
+  const localParts = [];
+  const centralParts = [];
+  let offset = 0;
+  const now = new Date();
+  const dosTime = ((now.getHours() << 11) | (now.getMinutes() << 5) | (now.getSeconds() >> 1)) & 0xFFFF;
+  const dosDate = (((Math.max(1980, now.getFullYear()) - 1980) << 9) | ((now.getMonth() + 1) << 5) | now.getDate()) & 0xFFFF;
+
+  for (const item of entries) {
+    const nameBytes = encoder.encode(item.name);
+    const rawBytes = encoder.encode(item.content);
+    const crc = ooxmlCrc32(rawBytes);
+    const deflated = await ooxmlDeflateRaw(rawBytes);
+    const useDeflate = deflated !== null && deflated.length < rawBytes.length;
+    const bodyBytes = useDeflate ? deflated : rawBytes;
+    const method = useDeflate ? 8 : 0;
+
+    // Local File Header (30 bytes + name)
+    const lh = new Uint8Array(30 + nameBytes.length);
+    const lv = new DataView(lh.buffer);
+    lv.setUint32(0, 0x04034b50, true);
+    lv.setUint16(4, 20, true);
+    lv.setUint16(6, 0x0800, true); // UTF-8 filename flag
+    lv.setUint16(8, method, true);
+    lv.setUint16(10, dosTime, true);
+    lv.setUint16(12, dosDate, true);
+    lv.setUint32(14, crc, true);
+    lv.setUint32(18, bodyBytes.length, true);
+    lv.setUint32(22, rawBytes.length, true);
+    lv.setUint16(26, nameBytes.length, true);
+    lv.setUint16(28, 0, true);
+    lh.set(nameBytes, 30);
+
+    localParts.push(lh, bodyBytes);
+
+    // Central Directory Header (46 bytes + name)
+    const ch = new Uint8Array(46 + nameBytes.length);
+    const cv = new DataView(ch.buffer);
+    cv.setUint32(0, 0x02014b50, true);
+    cv.setUint16(4, 20, true);
+    cv.setUint16(6, 20, true);
+    cv.setUint16(8, 0x0800, true);
+    cv.setUint16(10, method, true);
+    cv.setUint16(12, dosTime, true);
+    cv.setUint16(14, dosDate, true);
+    cv.setUint32(16, crc, true);
+    cv.setUint32(20, bodyBytes.length, true);
+    cv.setUint32(24, rawBytes.length, true);
+    cv.setUint16(28, nameBytes.length, true);
+    cv.setUint16(30, 0, true);
+    cv.setUint16(32, 0, true);
+    cv.setUint16(34, 0, true);
+    cv.setUint16(36, 0, true);
+    cv.setUint32(38, 0, true);
+    cv.setUint32(42, offset, true);
+    ch.set(nameBytes, 46);
+    centralParts.push(ch);
+
+    offset += lh.length + bodyBytes.length;
+  }
+
+  let cdSize = 0;
+  for (const cp of centralParts) cdSize += cp.length;
+
+  const eocd = new Uint8Array(22);
+  const ev = new DataView(eocd.buffer);
+  ev.setUint32(0, 0x06054b50, true);
+  ev.setUint16(4, 0, true);
+  ev.setUint16(6, 0, true);
+  ev.setUint16(8, entries.length, true);
+  ev.setUint16(10, entries.length, true);
+  ev.setUint32(12, cdSize, true);
+  ev.setUint32(16, offset, true);
+  ev.setUint16(20, 0, true);
+
+  return new Blob([...localParts, ...centralParts, eocd], {
+    type: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet'
+  });
+}
+
+function buildEditableManpowerStylesXml() {
+  // Style 1: Light-Green Info Banner (#DCFCE7 fill, #166534 bold text)
+  // Style 2: Navy Header | Style 11: Sky-Blue Dropdown Header
+  // Style 5/6: White Entry Row (General / Text @)
+  // Style 13/14: Soft-Blue Auto-Fill Formula Cell (General / Text @)
+  // Style 15: Center Numeric | Style 10: Center Text (@)
+  // dxfs[0]: Red Duplicate Alert (#FECACA fill, #991B1B bold text)
+  return `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
+<styleSheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main">
+  <fonts count="5">
+    <font><sz val="11"/><name val="Tahoma"/></font>
+    <font><b/><sz val="11"/><color rgb="FF166534"/><name val="Tahoma"/></font>
+    <font><b/><sz val="11"/><color rgb="FFFFFFFF"/><name val="Tahoma"/></font>
+    <font><b/><sz val="11"/><color rgb="FF1E3A8A"/><name val="Tahoma"/></font>
+    <font><sz val="11"/><color rgb="FF0F172A"/><name val="Tahoma"/></font>
+  </fonts>
+  <fills count="10">
+    <fill><patternFill patternType="none"/></fill>
+    <fill><patternFill patternType="gray125"/></fill>
+    <fill><patternFill patternType="solid"><fgColor rgb="FFDCFCE7"/><bgColor indexed="64"/></patternFill></fill>
+    <fill><patternFill patternType="solid"><fgColor rgb="FF1E3A8A"/><bgColor indexed="64"/></patternFill></fill>
+    <fill><patternFill patternType="solid"><fgColor rgb="FFFEF9C3"/><bgColor indexed="64"/></patternFill></fill>
+    <fill><patternFill patternType="solid"><fgColor rgb="FF0F766E"/><bgColor indexed="64"/></patternFill></fill>
+    <fill><patternFill patternType="solid"><fgColor rgb="FFEFF6FF"/><bgColor indexed="64"/></patternFill></fill>
+    <fill><patternFill patternType="solid"><fgColor rgb="FF0369A1"/><bgColor indexed="64"/></patternFill></fill>
+    <fill><patternFill patternType="solid"><fgColor rgb="FFF1F5F9"/><bgColor indexed="64"/></patternFill></fill>
+    <fill><patternFill patternType="solid"><fgColor rgb="FFF0F9FF"/><bgColor indexed="64"/></patternFill></fill>
+  </fills>
+  <borders count="2">
+    <border><left/><right/><top/><bottom/><diagonal/></border>
+    <border>
+      <left style="thin"><color rgb="FFCBD5E1"/></left>
+      <right style="thin"><color rgb="FFCBD5E1"/></right>
+      <top style="thin"><color rgb="FFCBD5E1"/></top>
+      <bottom style="thin"><color rgb="FFCBD5E1"/></bottom>
+      <diagonal/>
+    </border>
+  </borders>
+  <cellStyleXfs count="1">
+    <xf numFmtId="0" fontId="0" fillId="0" borderId="0"/>
+  </cellStyleXfs>
+  <cellXfs count="16">
+    <xf numFmtId="0" fontId="0" fillId="0" borderId="0" xfId="0"/>
+    <xf numFmtId="0" fontId="1" fillId="2" borderId="1" xfId="0" applyFont="1" applyFill="1" applyBorder="1" applyAlignment="1"><alignment horizontal="left" vertical="center" wrapText="1"/></xf>
+    <xf numFmtId="0" fontId="2" fillId="3" borderId="1" xfId="0" applyFont="1" applyFill="1" applyBorder="1" applyAlignment="1"><alignment horizontal="center" vertical="center" wrapText="1"/></xf>
+    <xf numFmtId="0" fontId="4" fillId="4" borderId="1" xfId="0" applyFont="1" applyFill="1" applyBorder="1" applyAlignment="1"><alignment vertical="center"/></xf>
+    <xf numFmtId="49" fontId="4" fillId="4" borderId="1" xfId="0" applyNumberFormat="1" applyFont="1" applyFill="1" applyBorder="1" applyAlignment="1"><alignment vertical="center"/></xf>
+    <xf numFmtId="0" fontId="4" fillId="0" borderId="1" xfId="0" applyFont="1" applyBorder="1" applyAlignment="1"><alignment vertical="center"/></xf>
+    <xf numFmtId="49" fontId="4" fillId="0" borderId="1" xfId="0" applyNumberFormat="1" applyFont="1" applyBorder="1" applyAlignment="1"><alignment vertical="center"/></xf>
+    <xf numFmtId="0" fontId="2" fillId="5" borderId="1" xfId="0" applyFont="1" applyFill="1" applyBorder="1" applyAlignment="1"><alignment horizontal="center" vertical="center" wrapText="1"/></xf>
+    <xf numFmtId="0" fontId="4" fillId="0" borderId="1" xfId="0" applyFont="1" applyBorder="1" applyAlignment="1"><alignment vertical="top" wrapText="1"/></xf>
+    <xf numFmtId="0" fontId="3" fillId="6" borderId="1" xfId="0" applyFont="1" applyFill="1" applyBorder="1" applyAlignment="1"><alignment vertical="top" wrapText="1"/></xf>
+    <xf numFmtId="49" fontId="4" fillId="0" borderId="1" xfId="0" applyNumberFormat="1" applyFont="1" applyFill="1" applyBorder="1" applyAlignment="1"><alignment horizontal="center" vertical="center"/></xf>
+    <xf numFmtId="0" fontId="2" fillId="7" borderId="1" xfId="0" applyFont="1" applyFill="1" applyBorder="1" applyAlignment="1"><alignment horizontal="center" vertical="center" wrapText="1"/></xf>
+    <xf numFmtId="0" fontId="0" fillId="8" borderId="0" xfId="0" applyFill="1"/>
+    <xf numFmtId="0" fontId="4" fillId="9" borderId="1" xfId="0" applyFont="1" applyFill="1" applyBorder="1" applyAlignment="1"><alignment vertical="center"/></xf>
+    <xf numFmtId="49" fontId="4" fillId="9" borderId="1" xfId="0" applyNumberFormat="1" applyFont="1" applyFill="1" applyBorder="1" applyAlignment="1"><alignment vertical="center"/></xf>
+    <xf numFmtId="0" fontId="4" fillId="0" borderId="1" xfId="0" applyFont="1" applyBorder="1" applyAlignment="1"><alignment horizontal="center" vertical="center"/></xf>
+  </cellXfs>
+  <dxfs count="1">
+    <dxf>
+      <font><b/><color rgb="FF991B1B"/></font>
+      <fill><patternFill patternType="solid"><bgColor rgb="FFFECACA"/></patternFill></fill>
+    </dxf>
+  </dxfs>
+</styleSheet>`;
+}
+
+function buildEditableRefSheetXml(headers, colWidths, rows, centerTextCols, numericCols, separatorCols) {
+  const parts = [
+    '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>',
+    '<worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main">',
+    '<sheetViews><sheetView workbookViewId="0"><pane ySplit="1" topLeftCell="A2" activePane="bottomLeft" state="frozen"/></sheetView></sheetViews>',
+    '<cols>'
+  ];
+  for (let c = 0; c < colWidths.length; c++) {
+    parts.push(`<col min="${c + 1}" max="${c + 1}" width="${colWidths[c]}" customWidth="1"/>`);
+  }
+  parts.push('</cols><sheetData><row r="1" ht="30" customHeight="1">');
+  for (let c = 0; c < headers.length; c++) {
+    const col = ooxmlColLetter(c);
+    if (separatorCols && separatorCols.has(c)) {
+      parts.push(`<c r="${col}1" s="12"/>`);
+    } else {
+      parts.push(`<c r="${col}1" s="7" t="inlineStr"><is><t>${ooxmlEsc(headers[c])}</t></is></c>`);
+    }
+  }
+  parts.push('</row>');
+
+  for (let i = 0; i < rows.length; i++) {
+    const rNum = i + 2;
+    const row = rows[i];
+    parts.push(`<row r="${rNum}">`);
+    for (let c = 0; c < headers.length; c++) {
+      const col = ooxmlColLetter(c);
+      if (separatorCols && separatorCols.has(c)) {
+        parts.push(`<c r="${col}${rNum}" s="12"/>`);
+        continue;
+      }
+      const val = c < row.length ? String(row[c] ?? '') : '';
+      if (!val) continue;
+      if (numericCols && numericCols.has(c) && /^\d+$/.test(val)) {
+        parts.push(`<c r="${col}${rNum}" s="15"><v>${val}</v></c>`);
+      } else {
+        const sIdx = (centerTextCols && centerTextCols.has(c)) ? 10 : 8;
+        parts.push(`<c r="${col}${rNum}" s="${sIdx}" t="inlineStr"><is><t xml:space="preserve">${ooxmlEsc(val)}</t></is></c>`);
+      }
+    }
+    parts.push('</row>');
+  }
+  parts.push('</sheetData></worksheet>');
+  return parts.join('');
+}
+
+async function exportCurrentManpowerToEditableXlsx() {
+  if (!hasData70AdminPermission()) {
+    alert('⛔ ไม่มีสิทธิ์เข้าถึงเมนูนี้ เฉพาะผู้ดูแลระบบเท่านั้น');
+    return;
+  }
+
+  const btn = document.getElementById('btnMfExportEditable');
+  const scopeSel = document.getElementById('mfEditableExportScope');
+  const scope = (scopeSel && scopeSel.value) ? scopeSel.value : 'all';
+  const curHosp = getMfHospitalBySmlSeq(mfState.currentSmlSeq);
+  const origLabel = btn ? btn.textContent : '';
+  if (btn) { btn.disabled = true; btn.textContent = '⏳ กำลังสร้างไฟล์แก้ไข (.xlsx)...'; }
+
+  try {
+    let targetHospitals = DATA70_HOSPITALS.slice();
+    let scopeLabel = 'ทั้งหมด 133 รพ.สต.';
+    let fileTag = '133';
+    const reqBody = {
+      action: 'export_manpower_editable_dataset',
+      requester_cid: getActiveActorCid(),
+      admin_cid: getActiveActorCid()
+    };
+
+    if (scope === 'current') {
+      targetHospitals = [curHosp];
+      scopeLabel = `ลำดับที่ ${curHosp.sml_seq} ${curHosp.short_name}`;
+      fileTag = `Seq${String(curHosp.sml_seq).padStart(3, '0')}`;
+      reqBody.sml_seq = curHosp.sml_seq;
+    } else if (scope === 'zone') {
+      targetHospitals = DATA70_HOSPITALS.filter((h) => h.zone === curHosp.zone);
+      scopeLabel = `${curHosp.zone} (${targetHospitals.length} รพ.สต.)`;
+      fileTag = (curHosp.zone || 'Zone').replace(/\s+/g, '');
+      reqBody.sml_seqs = targetHospitals.map((h) => h.sml_seq);
+    }
+
+    const res = await apiPost(reqBody);
+    if (!res || !res.success) {
+      alert((res && res.message) || 'ไม่สามารถดึงข้อมูลกรอบอัตรากำลังจากฐานข้อมูลได้');
+      return;
+    }
+
+    const dbRows = Array.isArray(res.rows) ? res.rows : [];
+    const dbBySeq = new Map();
+    for (const r of dbRows) {
+      if (!dbBySeq.has(r.sml_seq)) dbBySeq.set(r.sml_seq, []);
+      dbBySeq.get(r.sml_seq).push(r);
+    }
+
+    // รวมข้อมูลจริงจาก manpower_framework เป็นหลัก (สำหรับ รพ.สต. ที่ยังไม่เคยบันทึกลงตาราง ใช้ข้อมูลฐานแผนอัตรากำลัง 2570)
+    const plan2570BySeq = new Map();
+    const planGroups = (window.MANPOWER_PLAN_2570_GROUPS && Array.isArray(window.MANPOWER_PLAN_2570_GROUPS))
+      ? window.MANPOWER_PLAN_2570_GROUPS
+      : ['ผอ.รพ.สต.', 'กลุ่มบริหารสาธารณสุข', 'กลุ่มส่งเสริมป้องกันควบคุมโรค', 'กลุ่มเวชปฏิบัติครอบครัว'];
+    if (Array.isArray(window.MANPOWER_PLAN_2570_HOSPITALS)) {
+      for (const ph of window.MANPOWER_PLAN_2570_HOSPITALS) {
+        plan2570BySeq.set(Number(ph.seq), ph);
+      }
+    }
+
+    // เตรียมรายชื่อบุคลากรจริงจาก DB (tbmain + person + personnel_data70) สำหรับชีตที่ 3
+    const staffByName = new Map();
+    const staffList = [];
+    for (const st of (res.staff || [])) {
+      const fn = String(st.fullname || '').replace(/\s+/g, ' ').trim();
+      const cid = String(st.cid || '').replace(/[^0-9]/g, '');
+      if (!fn || cid.length !== 13 || staffByName.has(fn)) continue;
+      staffByName.set(fn, cid);
+      const pos = String(st.nposit || '').trim();
+      const hp = String(st.hosp1 || '').trim();
+      const suffix = pos && hp ? ` (${pos} / ${hp})` : (pos ? ` (${pos})` : (hp ? ` (${hp})` : ''));
+      staffList.push({
+        display: fn + suffix,
+        fullname: fn,
+        position: pos,
+        cid
+      });
+    }
+
+    const exportDataRows = [];
+    let dbHospCount = 0;
+    let planFallbackHospCount = 0;
+
+    for (const hosp of targetHospitals) {
+      const hc5 = MF_SML_SEQ_TO_HOSCODE[hosp.sml_seq] || '';
+      if (dbBySeq.has(hosp.sml_seq) && dbBySeq.get(hosp.sml_seq).length > 0) {
+        dbHospCount++;
+        const sorted = dbBySeq.get(hosp.sml_seq).slice().sort((a, b) => (a.slot_order || 0) - (b.slot_order || 0));
+        for (let idx = 0; idx < sorted.length; idx++) {
+          const r = sorted[idx];
+          const cid = String(r.assigned_cid || '').replace(/[^0-9]/g, '');
+          const fn = String(r.fullname || '').replace(/\s+/g, ' ').trim();
+          if (fn && cid.length === 13 && !staffByName.has(fn)) {
+            staffByName.set(fn, cid);
+            staffList.push({ display: `${fn} (${hosp.short_name})`, fullname: fn, position: r.framework_position || '', cid });
+          }
+          exportDataRows.push({
+            sml_seq: hosp.sml_seq,
+            hoscode: hc5,
+            hname: hosp.hname,
+            size: hosp.sml_size,
+            work_group: r.work_group || 'กลุ่มบริหารสาธารณสุข',
+            slot_order: r.slot_order || (idx + 1),
+            old_position_no: r.old_position_no || '',
+            new_position_no: r.new_position_no || r.old_position_no || '',
+            framework_position: r.framework_position || '',
+            framework_level: r.framework_level || '',
+            assigned_cid: cid.length === 13 ? cid : '',
+            fullname: fn,
+            acting_note: r.acting_note || '',
+            remark: r.remark || ''
+          });
+        }
+      } else if (plan2570BySeq.has(hosp.sml_seq)) {
+        planFallbackHospCount++;
+        const ph = plan2570BySeq.get(hosp.sml_seq);
+        const slots = Array.isArray(ph.slots) ? ph.slots : [];
+        for (let idx = 0; idx < slots.length; idx++) {
+          const sl = slots[idx];
+          const wg = planGroups[Number(sl[0])] || 'กลุ่มบริหารสาธารณสุข';
+          const fPos = String(sl[2] || '').trim();
+          const fLvl = String(sl[3] || '').trim();
+          const fn = String(sl[6] || '').replace(/\s+/g, ' ').trim();
+          const posNo = String(sl[7] || '').trim();
+          const acting = String(sl[9] || '').trim();
+          const cid = String(sl[10] || '').replace(/[^0-9]/g, '');
+          if (fn && cid.length === 13 && !staffByName.has(fn)) {
+            staffByName.set(fn, cid);
+            staffList.push({ display: `${fn} (${hosp.short_name})`, fullname: fn, position: fPos, cid });
+          }
+          exportDataRows.push({
+            sml_seq: hosp.sml_seq,
+            hoscode: hc5,
+            hname: hosp.hname,
+            size: hosp.sml_size,
+            work_group: wg,
+            slot_order: idx + 1,
+            old_position_no: posNo.replace('(ถ)', '(อ)'),
+            new_position_no: posNo,
+            framework_position: fPos,
+            framework_level: fLvl,
+            assigned_cid: cid.length === 13 ? cid : '',
+            fullname: fn,
+            acting_note: acting,
+            remark: ''
+          });
+        }
+      }
+    }
+
+    staffList.sort((a, b) => a.fullname.localeCompare(b.fullname, 'th'));
+
+    // สร้างข้อมูลชีตที่ 3: ข้อมูลอ้างอิง_Dropdown (6 ตารางครบชุด)
+    const refSheet2A = 'รหัสอ้างอิง_133_รพ.สต.';
+    const refSheet2B = 'ข้อมูลอ้างอิง_Dropdown';
+    const mfSizes = ['S', 'M', 'L'];
+    const wgSet = new Set(['ผอ.รพ.สต.', 'กลุ่มบริหารสาธารณสุข', 'กลุ่มส่งเสริมป้องกันควบคุมโรค', 'กลุ่มเวชปฏิบัติครอบครัว']);
+    for (const v of (res.ref_work_groups || [])) if (v) wgSet.add(v);
+    const mfWorkGroups = Array.from(wgSet);
+
+    const posSet = new Set([
+      'ผู้อำนวยการโรงพยาบาลส่งเสริมสุขภาพตำบล',
+      'ผู้อำนวยการโรงพยาบาลส่งเสริมสุขภาพตำบล (นักสาธารณสุข)',
+      'ผู้อำนวยการโรงพยาบาลส่งเสริมสุขภาพตำบล (นักวิชาการสาธารณสุข)',
+      'ผู้อำนวยการโรงพยาบาลส่งเสริมสุขภาพตำบล (พยาบาลวิชาชีพ)',
+      'ผู้อำนวยการโรงพยาบาลส่งเสริมสุขภาพตำบล (เจ้าพนักงานสาธารณสุข)',
+      'นักสาธารณสุข', 'นักวิชาการสาธารณสุข', 'พยาบาลวิชาชีพ', 'แพทย์แผนไทย',
+      'เจ้าพนักงานสาธารณสุข', 'เจ้าพนักงานทันตสาธารณสุข', 'เจ้าพนักงานเภสัชกรรม',
+      'เจ้าพนักงานการเงินและบัญชี', 'เจ้าพนักงานธุรการ',
+      'นักกายภาพบำบัด', 'เภสัชกร', 'ทันตแพทย์', 'แพทย์', 'พยาบาลเทคนิค', 'ลูกจ้างประจำ'
+    ]);
+    for (const v of (res.ref_positions || [])) if (v) posSet.add(v);
+    const mfPositions = Array.from(posSet).sort((a, b) => a.localeCompare(b, 'th'));
+
+    const lvlSet = new Set(['ปก./ชก.', 'ปง./ชง.', 'ปฏิบัติการ', 'ชำนาญการ', 'ชำนาญการพิเศษ', 'เชี่ยวชาญ', 'ปฏิบัติงาน', 'ชำนาญงาน', 'อาวุโส']);
+    for (const v of (res.ref_levels || [])) if (v) lvlSet.add(v.replace(/ปฎิบัติ/g, 'ปฏิบัติ'));
+    const mfLevels = Array.from(lvlSet);
+
+    // 1. สร้าง Sheet 1: กรอบอัตรากำลัง_นำเข้า (ถึงอย่างน้อยแถว 2,000)
+    const targetLastRow = Math.max(2000, exportDataRows.length + 100);
+    const staffEndRow = Math.max(2, staffList.length + 1);
+    const now = new Date();
+    const pad2 = (n) => String(n).padStart(2, '0');
+    const thDateStr = `${pad2(now.getDate())}/${pad2(now.getMonth() + 1)}/${now.getFullYear() + 543} เวลา ${pad2(now.getHours())}:${pad2(now.getMinutes())} น.`;
+    const fileTs = `${now.getFullYear()}${pad2(now.getMonth() + 1)}${pad2(now.getDate())}_${pad2(now.getHours())}${pad2(now.getMinutes())}`;
+
+    const bannerText = `ℹ️ ข้อมูลกรอบอัตรากำลังจริง (${scopeLabel} | ${exportDataRows.length.toLocaleString('th-TH')} อัตรา) ส่งออกจากระบบ ณ วันที่ ${thDateStr} — แก้ไข/เปลี่ยนผู้ครองตำแหน่ง/เพิ่มแถวใหม่ได้ถึงแถวที่ ${targetLastRow.toLocaleString('th-TH')} แล้วนำเข้ากลับผ่านปุ่ม "📥 นำเข้ากรอบอัตรากำลังจาก Excel" ได้ทันที (แถบสีแดงใน K/L = ซ้ำ)`;
+    const headers = [
+      'ลำดับ รพ.สต. (sml_seq) ▼',
+      'รหัสสถานพยาบาล 5 หลัก (hoscode)',
+      'ชื่อ รพ.สต. (hname) ▼',
+      'ขนาด รพ.สต. (S/M/L) ▼',
+      'กลุ่มงาน/สายงาน (work_group) ▼',
+      'ลำดับที่ (slot_order)',
+      'เลขที่ตำแหน่งเดิม (old_position_no)',
+      'เลขที่ตำแหน่งใหม่ (new_position_no)',
+      'ชื่อตำแหน่งตามกรอบใหม่ (framework_position) ▼',
+      'ระดับตำแหน่ง (framework_level) ▼',
+      'เลขบัตร 13 หลักผู้ครองตำแหน่ง (assigned_cid)',
+      'ชื่อ-สกุลผู้ครองตำแหน่ง (fullname) ▼',
+      'รักษาการในตำแหน่ง (acting_note) ▼',
+      'หมายเหตุ (remark)'
+    ];
+    const widths = [16, 20, 38, 14, 30, 11, 22, 22, 36, 18, 24, 28, 34, 22];
+    const dropdownHdrCols = new Set([0, 2, 3, 4, 8, 9, 11, 12]);
+
+    const s1 = [
+      '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>',
+      '<worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main">',
+      '<sheetViews><sheetView workbookViewId="0"><pane ySplit="2" topLeftCell="A3" activePane="bottomLeft" state="frozen"/></sheetView></sheetViews>',
+      '<cols>'
+    ];
+    for (let c = 0; c < widths.length; c++) s1.push(`<col min="${c + 1}" max="${c + 1}" width="${widths[c]}" customWidth="1"/>`);
+    s1.push('</cols><sheetData>');
+
+    // Row 1: Light-Green Info Banner
+    s1.push('<row r="1" ht="36" customHeight="1">');
+    for (let c = 0; c < headers.length; c++) {
+      const ref = ooxmlColLetter(c) + '1';
+      if (c === 0) s1.push(`<c r="${ref}" s="1" t="inlineStr"><is><t>${ooxmlEsc(bannerText)}</t></is></c>`);
+      else s1.push(`<c r="${ref}" s="1"/>`);
+    }
+    s1.push('</row>');
+
+    // Row 2: Headers
+    s1.push('<row r="2" ht="34" customHeight="1">');
+    for (let c = 0; c < headers.length; c++) {
+      const ref = ooxmlColLetter(c) + '2';
+      const stIdx = dropdownHdrCols.has(c) ? 11 : 2;
+      s1.push(`<c r="${ref}" s="${stIdx}" t="inlineStr"><is><t>${ooxmlEsc(headers[c])}</t></is></c>`);
+    }
+    s1.push('</row>');
+
+    // Rows 3 .. 2 + exportDataRows.length (Real Data + Live Formulas on B & K with Pre-Cached Values!)
+    const fHoscode = (r) => `IF($C${r}<>"",IFERROR(INDEX('${refSheet2B}'!$B$2:$B$134,MATCH($C${r},'${refSheet2B}'!$C$2:$C$134,0)),""),IF($A${r}<>"",IFERROR(INDEX('${refSheet2B}'!$B$2:$B$134,MATCH($A${r}*1,'${refSheet2B}'!$A$2:$A$134,0)),""),""))`;
+    const fHname = (r) => `IF($A${r}="","",IFERROR(INDEX('${refSheet2B}'!$C$2:$C$134,MATCH($A${r}*1,'${refSheet2B}'!$A$2:$A$134,0)),""))`;
+    const fSize = (r) => `IF($C${r}<>"",IFERROR(INDEX('${refSheet2B}'!$D$2:$D$134,MATCH($C${r},'${refSheet2B}'!$C$2:$C$134,0)),""),IF($A${r}<>"",IFERROR(INDEX('${refSheet2B}'!$D$2:$D$134,MATCH($A${r}*1,'${refSheet2B}'!$A$2:$A$134,0)),""),""))`;
+    const fCid = (r) => `IF($L${r}="","",IFERROR(INDEX('${refSheet2B}'!$O$2:$O$${staffEndRow},MATCH($L${r},'${refSheet2B}'!$M$2:$M$${staffEndRow},0)),""))`;
+
+    const strCell = (col, r, sIdx, val) => val
+      ? `<c r="${col}${r}" s="${sIdx}" t="inlineStr"><is><t xml:space="preserve">${ooxmlEsc(val)}</t></is></c>`
+      : `<c r="${col}${r}" s="${sIdx}"/>`;
+
+    for (let i = 0; i < exportDataRows.length; i++) {
+      const r = i + 3;
+      const d = exportDataRows[i];
+      s1.push(`<row r="${r}">`);
+      s1.push(`<c r="A${r}" s="15"><v>${d.sml_seq}</v></c>`);
+      s1.push(`<c r="B${r}" s="14" t="str"><f>${ooxmlEsc(fHoscode(r))}</f><v>${ooxmlEsc(d.hoscode)}</v></c>`);
+      s1.push(strCell('C', r, 5, d.hname));
+      s1.push(strCell('D', r, 5, d.size));
+      s1.push(strCell('E', r, 5, d.work_group));
+      s1.push(`<c r="F${r}" s="15"><v>${d.slot_order}</v></c>`);
+      s1.push(strCell('G', r, 6, d.old_position_no));
+      s1.push(strCell('H', r, 6, d.new_position_no));
+      s1.push(strCell('I', r, 5, d.framework_position));
+      s1.push(strCell('J', r, 5, d.framework_level));
+      // K: live auto-fill formula from L (with pre-cached exact 13-digit CID!)
+      s1.push(`<c r="K${r}" s="14" t="str"><f>${ooxmlEsc(fCid(r))}</f><v>${ooxmlEsc(d.assigned_cid)}</v></c>`);
+      s1.push(strCell('L', r, 5, d.fullname));
+      s1.push(strCell('M', r, 5, d.acting_note));
+      s1.push(strCell('N', r, 5, d.remark));
+      s1.push('</row>');
+    }
+
+    // Extra Blank Editable Rows up to targetLastRow (2,000+) with full Auto-Fill Formulas on B, C, D, K
+    for (let r = exportDataRows.length + 3; r <= targetLastRow; r++) {
+      s1.push(`<row r="${r}">`);
+      s1.push(`<c r="A${r}" s="5"/>`);
+      s1.push(`<c r="B${r}" s="14" t="str"><f>${ooxmlEsc(fHoscode(r))}</f><v></v></c>`);
+      s1.push(`<c r="C${r}" s="13" t="str"><f>${ooxmlEsc(fHname(r))}</f><v></v></c>`);
+      s1.push(`<c r="D${r}" s="13" t="str"><f>${ooxmlEsc(fSize(r))}</f><v></v></c>`);
+      s1.push(`<c r="E${r}" s="5"/><c r="F${r}" s="5"/><c r="G${r}" s="6"/><c r="H${r}" s="6"/><c r="I${r}" s="5"/><c r="J${r}" s="5"/>`);
+      s1.push(`<c r="K${r}" s="14" t="str"><f>${ooxmlEsc(fCid(r))}</f><v></v></c>`);
+      s1.push(`<c r="L${r}" s="5"/><c r="M${r}" s="5"/><c r="N${r}" s="5"/>`);
+      s1.push('</row>');
+    }
+
+    s1.push('</sheetData>');
+    s1.push('<mergeCells count="1"><mergeCell ref="A1:N1"/></mergeCells>');
+    // Conditional Formatting (strictly before dataValidations; K & L only, excluding M)
+    s1.push(`<conditionalFormatting sqref="K3:K${targetLastRow}"><cfRule type="expression" dxfId="0" priority="1"><formula>AND(K3&lt;&gt;&quot;&quot;,COUNTIF($K$3:$K$${targetLastRow},K3)&gt;1)</formula></cfRule></conditionalFormatting>`);
+    s1.push(`<conditionalFormatting sqref="L3:L${targetLastRow}"><cfRule type="expression" dxfId="0" priority="2"><formula>AND(L3&lt;&gt;&quot;&quot;,COUNTIF($L$3:$L$${targetLastRow},L3)&gt;1)</formula></cfRule></conditionalFormatting>`);
+
+    // Data Validations (8 columns across Rows 3..targetLastRow; M has showErrorMessage="0")
+    s1.push('<dataValidations count="8">');
+    s1.push(`<dataValidation type="list" errorStyle="warning" allowBlank="1" showInputMessage="1" showErrorMessage="1" promptTitle="เลือกลำดับ รพ.สต. (1–133)" prompt="เลือกลำดับ รพ.สต. 1–133 ระบบเติม B/C/D อัตโนมัติ" errorTitle="ลำดับไม่ถูกต้อง" error="กรุณาเลือกลำดับ รพ.สต. 1–133 จากดรอปดาวน์" sqref="A3:A${targetLastRow}"><formula1>MF_SmlSeq</formula1></dataValidation>`);
+    s1.push(`<dataValidation type="list" errorStyle="warning" allowBlank="1" showInputMessage="1" showErrorMessage="1" promptTitle="เลือกชื่อ รพ.สต. (133 แห่ง)" prompt="เลือกชื่อ รพ.สต. โดยตรง ระบบเติมรหัส 5 หลักและขนาดอัตโนมัติ" errorTitle="ไม่พบชื่อ รพ.สต." error="กรุณาเลือกชื่อ รพ.สต. จากดรอปดาวน์" sqref="C3:C${targetLastRow}"><formula1>MF_Hname</formula1></dataValidation>`);
+    s1.push(`<dataValidation type="list" errorStyle="warning" allowBlank="1" showInputMessage="1" showErrorMessage="1" promptTitle="เลือกขนาด รพ.สต. (S/M/L)" prompt="เลือก S, M หรือ L" errorTitle="ขนาดไม่ถูกต้อง" error="กรุณาเลือก S, M หรือ L" sqref="D3:D${targetLastRow}"><formula1>MF_Size</formula1></dataValidation>`);
+    s1.push(`<dataValidation type="list" errorStyle="warning" allowBlank="1" showInputMessage="1" showErrorMessage="1" promptTitle="เลือกกลุ่มงาน/สายงาน" prompt="เลือก 1 ใน 4 กลุ่มงานมาตรฐาน" errorTitle="กลุ่มงานไม่ตรงมาตรฐาน" error="กรุณาเลือกกลุ่มงานจากดรอปดาวน์" sqref="E3:E${targetLastRow}"><formula1>MF_WorkGroup</formula1></dataValidation>`);
+    s1.push(`<dataValidation type="list" errorStyle="warning" allowBlank="1" showInputMessage="1" showErrorMessage="1" promptTitle="เลือกชื่อตำแหน่งตามกรอบใหม่" prompt="เลือกชื่อตำแหน่งมาตรฐานจากฐานข้อมูลจริง" errorTitle="ชื่อตำแหน่งไม่ตรงรายการ" error="กรุณาเลือกชื่อตำแหน่งจากดรอปดาวน์" sqref="I3:I${targetLastRow}"><formula1>MF_Position</formula1></dataValidation>`);
+    s1.push(`<dataValidation type="list" errorStyle="warning" allowBlank="1" showInputMessage="1" showErrorMessage="1" promptTitle="เลือกระดับตำแหน่ง" prompt="เลือกระดับตำแหน่งมาตรฐาน" errorTitle="ระดับไม่ตรงรายการ" error="กรุณาเลือกระดับตำแหน่งจากดรอปดาวน์" sqref="J3:J${targetLastRow}"><formula1>MF_Level</formula1></dataValidation>`);
+    s1.push(`<dataValidation type="list" errorStyle="warning" allowBlank="1" showInputMessage="1" showErrorMessage="1" promptTitle="เลือกผู้ครองตำแหน่ง" prompt="เปลี่ยนชื่อผู้ครองตำแหน่ง ช่อง K จะอัปเดตเลข 13 หลักอัตโนมัติ (ลบชื่อออก=อัตราว่าง)" errorTitle="ไม่พบชื่อในระบบฐานข้อมูล" error="กรุณาตรวจสอบตัวสะกดหรือกด 'ใช่ (Yes)' หากเป็นบุคลากรใหม่" sqref="L3:L${targetLastRow}"><formula1>MF_StaffName</formula1></dataValidation>`);
+    s1.push(`<dataValidation type="list" allowBlank="1" showInputMessage="1" showErrorMessage="0" promptTitle="ผู้รักษาการในตำแหน่ง" prompt="เลือกชื่อจากดรอปดาวน์แล้วพิมพ์รายละเอียดรักษาการต่อท้ายได้ทันที" sqref="M3:M${targetLastRow}"><formula1>MF_StaffName</formula1></dataValidation>`);
+    s1.push('</dataValidations></worksheet>');
+
+    // 2. สร้าง Sheet 2: รหัสอ้างอิง_133_รพ.สต. (ครบ 133/133 รหัส 5 หลัก)
+    const ref2ARows = DATA70_HOSPITALS.map((h) => [
+      String(h.sml_seq),
+      MF_SML_SEQ_TO_HOSCODE[h.sml_seq] || '',
+      h.hname,
+      h.sml_size,
+      h.tam,
+      h.amp,
+      h.zone,
+      h.sml_size === 'S' ? '7' : (h.sml_size === 'L' ? '14' : '12')
+    ]);
+    const sheet2Xml = buildEditableRefSheetXml(
+      ['ลำดับ รพ.สต. (sml_seq)', 'รหัสสถานพยาบาล 5 หลัก (hoscode)', 'ชื่อ รพ.สต. (hname)', 'ขนาด (S/M/L)', 'ตำบล', 'อำเภอ', 'โซน', 'กรอบมาตรฐาน (อัตรา)'],
+      [18, 22, 46, 14, 18, 20, 12, 18],
+      ref2ARows,
+      new Set([1, 3, 6]),
+      new Set([0, 7]),
+      null
+    );
+
+    // 3. สร้าง Sheet 3: ข้อมูลอ้างอิง_Dropdown (6 ตารางครบชุด)
+    const maxRefRows = Math.max(DATA70_HOSPITALS.length, staffList.length, mfPositions.length, mfLevels.length);
+    const ref2BRows = [];
+    for (let i = 0; i < maxRefRows; i++) {
+      const r = new Array(15).fill('');
+      if (i < DATA70_HOSPITALS.length) {
+        const h = DATA70_HOSPITALS[i];
+        r[0] = String(h.sml_seq);
+        r[1] = MF_SML_SEQ_TO_HOSCODE[h.sml_seq] || '';
+        r[2] = h.hname;
+        r[3] = h.sml_size;
+      }
+      if (i < mfSizes.length) r[5] = mfSizes[i];
+      if (i < mfWorkGroups.length) r[6] = mfWorkGroups[i];
+      if (i < mfPositions.length) r[8] = mfPositions[i];
+      if (i < mfLevels.length) r[9] = mfLevels[i];
+      if (i < staffList.length) {
+        r[11] = staffList[i].display;
+        r[12] = staffList[i].fullname;
+        r[13] = staffList[i].position;
+        r[14] = staffList[i].cid;
+      }
+      ref2BRows.push(r);
+    }
+    const sheet3Xml = buildEditableRefSheetXml(
+      [
+        'ตาราง 1: ลำดับ (1–133)', 'รหัส 5 หลัก (hoscode)', 'ชื่อ รพ.สต. (hname)', 'ขนาด (S/M/L)', '',
+        'ตาราง 2: ขนาด', 'ตาราง 3: กลุ่มงาน/สายงาน', '',
+        'ตาราง 4: ตำแหน่งตามกรอบใหม่', 'ตาราง 5: ระดับตำแหน่ง', '',
+        'ตาราง 6: บุคลากร (ชื่อ-ตำแหน่ง/สังกัด)', 'ชื่อ-สกุลล้วน (fullname)', 'ตำแหน่งปัจจุบัน', 'เลขบัตร 13 หลัก (cid)'
+      ],
+      [16, 18, 44, 13, 2.5, 13, 30, 2.5, 44, 18, 2.5, 52, 28, 32, 20],
+      ref2BRows,
+      new Set([1, 3, 5, 14]),
+      new Set([0]),
+      new Set([4, 7, 10])
+    );
+
+    const workbookXml = `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
+<workbook xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships">
+  <sheets>
+    <sheet name="กรอบอัตรากำลัง_นำเข้า" sheetId="1" r:id="rId1"/>
+    <sheet name="${ooxmlEsc(refSheet2A)}" sheetId="2" r:id="rId2"/>
+    <sheet name="${ooxmlEsc(refSheet2B)}" sheetId="3" r:id="rId3"/>
+  </sheets>
+  <definedNames>
+    <definedName name="MF_SmlSeq">'${ooxmlEsc(refSheet2B)}'!$A$2:$A$134</definedName>
+    <definedName name="MF_Hoscode">'${ooxmlEsc(refSheet2B)}'!$B$2:$B$134</definedName>
+    <definedName name="MF_Hname">'${ooxmlEsc(refSheet2B)}'!$C$2:$C$134</definedName>
+    <definedName name="MF_Size">'${ooxmlEsc(refSheet2B)}'!$F$2:$F$${mfSizes.length + 1}</definedName>
+    <definedName name="MF_WorkGroup">'${ooxmlEsc(refSheet2B)}'!$G$2:$G$${mfWorkGroups.length + 1}</definedName>
+    <definedName name="MF_Position">'${ooxmlEsc(refSheet2B)}'!$I$2:$I$${mfPositions.length + 1}</definedName>
+    <definedName name="MF_Level">'${ooxmlEsc(refSheet2B)}'!$J$2:$J$${mfLevels.length + 1}</definedName>
+    <definedName name="MF_StaffName">'${ooxmlEsc(refSheet2B)}'!$M$2:$M$${staffEndRow}</definedName>
+  </definedNames>
+  <calcPr calcId="191029" fullCalcOnLoad="1"/>
+</workbook>`;
+
+    const contentTypesXml = `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
+<Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types">
+  <Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/>
+  <Default Extension="xml" ContentType="application/xml"/>
+  <Override PartName="/xl/workbook.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet.main+xml"/>
+  <Override PartName="/xl/styles.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.styles+xml"/>
+  <Override PartName="/xl/worksheets/sheet1.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.worksheet+xml"/>
+  <Override PartName="/xl/worksheets/sheet2.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.worksheet+xml"/>
+  <Override PartName="/xl/worksheets/sheet3.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.worksheet+xml"/>
+</Types>`;
+
+    const rootRelsXml = `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
+<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">
+  <Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/officeDocument" Target="xl/workbook.xml"/>
+</Relationships>`;
+
+    const wbRelsXml = `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
+<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">
+  <Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/worksheet" Target="worksheets/sheet1.xml"/>
+  <Relationship Id="rId2" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/worksheet" Target="worksheets/sheet2.xml"/>
+  <Relationship Id="rId3" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/worksheet" Target="worksheets/sheet3.xml"/>
+  <Relationship Id="rId4" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/styles" Target="styles.xml"/>
+</Relationships>`;
+
+    const blob = await buildOoxmlZipBlob([
+      { name: '[Content_Types].xml', content: contentTypesXml },
+      { name: '_rels/.rels', content: rootRelsXml },
+      { name: 'xl/workbook.xml', content: workbookXml },
+      { name: 'xl/_rels/workbook.xml.rels', content: wbRelsXml },
+      { name: 'xl/styles.xml', content: buildEditableManpowerStylesXml() },
+      { name: 'xl/worksheets/sheet1.xml', content: s1.join('') },
+      { name: 'xl/worksheets/sheet2.xml', content: sheet2Xml },
+      { name: 'xl/worksheets/sheet3.xml', content: sheet3Xml }
+    ]);
+
+    const outName = `Export_Manpower_${fileTag}_${fileTs}.xlsx`;
+    const urlObj = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = urlObj;
+    a.download = outName;
+    document.body.appendChild(a);
+    a.click();
+    setTimeout(() => {
+      document.body.removeChild(a);
+      URL.revokeObjectURL(urlObj);
+    }, 1000);
+
+    alert(
+      `✅ ส่งออกไฟล์แก้ไขสำเร็จ: ${outName}\n` +
+      `• ขอบเขต: ${scopeLabel} (รวม ${exportDataRows.length.toLocaleString('th-TH')} อัตรา)\n` +
+      `• ข้อมูลจากตารางกรอบฯ จริง: ${dbHospCount} แห่ง` +
+      (planFallbackHospCount > 0 ? ` | ข้อมูลฐานแผนฯ 2570: ${planFallbackHospCount} แห่ง` : '') +
+      `\n• รายชื่อบุคลากรใน Dropdown: ${staffList.length.toLocaleString('th-TH')} คน (เผื่อเพิ่มแถวถึงแถวที่ ${targetLastRow.toLocaleString('th-TH')})\n` +
+      `• เมื่อแก้ไขใน Excel เสร็จแล้ว สามารถกดปุ่ม "📥 นำเข้ากรอบอัตรากำลังจาก Excel" เพื่ออัปเดตกลับเข้าสู่ระบบได้ทันที`
+    );
+  } catch (err) {
+    alert('ส่งออกไฟล์แก้ไข (.xlsx) ไม่สำเร็จ: ' + err.message);
+  } finally {
+    if (btn) { btn.disabled = false; btn.textContent = origLabel || '📤 ส่งออกข้อมูลปัจจุบันเป็นไฟล์แก้ไข (.xlsx)'; }
+  }
 }
 
 async function exportManpowerFrameworkExcel(scope = 'current') {
