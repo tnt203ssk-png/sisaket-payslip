@@ -117,6 +117,29 @@
   - ตรวจสอบ OpenXML ทุกไฟล์ใน `.xlsx` ผ่าน Strict XML Parse, ลำดับ Tag ถูกต้องตามมาตรฐาน OOXML (`mergeCells -> dataValidations`), ความยาว `promptTitle`/`errorTitle` ≤ 24 ตัวอักษร (ปลอดภัยตามข้อจำกัด Excel 32 ตัวอักษร), สูตร `K6:N500` ครบถ้วน และไม่พบ IP Address หลุด (`IP hits = 0`)
   - Commit & Push ขึ้น GitHub (`origin/main`) และตรวจสอบไฟล์ดาวน์โหลดจริงบน `https://sisaket-payslip.pages.dev/templates/` (HTTP 200)
 
+---
+
+## #006 — อัปเกรดไฟล์ต้นแบบ `Template_Import_Manpower_133.xlsx` เติมรหัส 5 หลักครบ 133/133 แห่ง + ชีต `ข้อมูลอ้างอิง_Dropdown` (6 ตาราง + รายชื่อบุคลากรจริง 754 คน) + สูตร Auto-Fill แถว 10–1,800 + Conditional Formatting เตือนชื่อ/เลข 13 หลักซ้ำ
+- **วันที่และเวลา:** 2026-12-17 20:32 (UTC+7)
+- **สรุปคำสั่ง / วัตถุประสงค์:**
+  1. เติมรหัสสถานพยาบาล 5 หลัก (`hoscode` เป็น Text `@` 5 หลัก) ให้ครบทั้ง **133/133 แห่ง** ทั้งในชีต `รหัสอ้างอิง_133_รพ.สต.`, ชีต `ข้อมูลอ้างอิง_Dropdown`, ไฟล์ `Template_Import_TBMain_Person.xlsx` และแผนที่อ้างอิงใน `data70.js` โดยเติมครบ 4 แห่งที่เคยว่างตาม HCODE มาตรฐาน สธ. (`#123=03334`, `#126=03470`, `#128=03321`, `#129=03327` หลังตรวจสอบเทียบกับฐานข้อมูลเว็บแล้ว)
+  2. เพิ่มชีตที่ 3 ชื่อ `ข้อมูลอ้างอิง_Dropdown` ใน `Template_Import_Manpower_133.xlsx` ครบ 6 ตารางอ้างอิงจากฐานข้อมูลจริง (133 รพ.สต. ครบชุด, ขนาด S/M/L, กลุ่มงาน 4 กลุ่ม, ชื่อตำแหน่งกรอบใหม่ 20 ตำแหน่ง, ระดับตำแหน่ง 9 ระดับ, และรายชื่อบุคลากรจริงจาก `tbmain` + `person` จำนวน **754 คน** พร้อมเลขบัตร 13 หลัก Text `@`)
+  3. ผูก Dropdown List ครบ 8 คอลัมน์ (`A`, `C`, `D`, `E`, `I`, `J`, `L`, `M`) แถวที่ 3–1,800 โดยตั้ง `showErrorMessage="0"` ในคอลัมน์ `M` (รักษาการในตำแหน่ง) เพื่อเลือกชื่อแล้วพิมพ์ต่อท้ายได้ทันที, ใส่สูตร Auto-Fill แถวที่ 10–1,800 (`B`, `C`, `D` เติมจาก `A` หรือ `C` โดยไม่เกิด Circular Reference และ `K` ดึงเลข 13 หลัก Text `@` จาก `L`), และใส่ Conditional Formatting ไฮไลต์สีแดงเตือนเฉพาะค่าซ้ำใน `K3:K1800` และ `L3:L1800` (ไม่รวมคอลัมน์ `M`)
+  4. ตรวจสอบและเสริมโค้ด Import (`data70.js` + `functions/api/slip.js`) ให้รองรับการอ่าน Calculated Value จากสูตร Excel และการจับคู่ชื่อ-สกุล → เลข 13 หลักจาก `personnel_data70` + `tbmain` + `person`
+
+- **ไฟล์ที่สร้าง / แก้ไข:**
+  - `templates/Template_Import_Manpower_133.xlsx` — อัปเกรดเป็น 3 ชีต (`กรอบอัตรากำลัง_นำเข้า` 1,800 แถว, `รหัสอ้างอิง_133_รพ.สต.` ครบ 133/133 รหัส 5 หลัก, `ข้อมูลอ้างอิง_Dropdown` 6 ตาราง + บุคลากรจริง 754 คน), 8 Named Ranges, 8 Data Validation Dropdowns, สูตร Auto-Fill `B/C/D/K` แถว 10–1,800, Conditional Formatting สีแดงเตือนซ้ำ `K3:K1800` & `L3:L1800` และ `calcPr fullCalcOnLoad="1"`
+  - `templates/Template_Import_TBMain_Person.xlsx` — อัปเดตตารางอ้างอิงให้มีรหัส 5 หลักครบ 133/133 แห่งตรงกัน
+  - `data70.js` — อัปเดต `MF_SML_SEQ_TO_HOSCODE` ครบ 133 แห่ง, จัดลำดับ `resolveMfHospitalFromImport` ให้ตรวจ `sml_seq` → `hname` → `hoscode`, ปรับ `handleManpowerExcelImport` ให้ใช้ `XLSX.read(..., { cellFormula: false, cellText: true })` + `sheet_to_json(..., { raw: false })` และ `sanitizeExcelCalculatedCell()` เพื่อรองรับ Calculated Value 100%
+  - `functions/api/slip.js` (`import_manpower_framework_batch`) — เพิ่ม `cleanMfCalc()` กรองข้อความสูตร/Excel Error และขยายแผนที่ `nameToCid` ให้ดึงจาก `personnel_data70` + `tbmain` + `person` เพื่อเป็น Fallback ครบทั้ง 754 คน
+  - `index.html` — อัปเดต Cache-Buster เป็น `data70.js?v=20261217d`
+  - `PROMPTS_HISTORY.md` — บันทึกรายการ `#006`
+
+- **ผลการตรวจสอบ (Verification):**
+  - ตรวจสอบ OpenXML ของ `Template_Import_Manpower_133.xlsx` ผ่าน Strict XML Parse, รหัส 5 หลักครบ **133/133** (ยืนยัน `#123=03334`, `#126=03470`, `#128=03321`, `#129=03327`), ลำดับ Tag ถูกต้องตาม OOXML (`mergeCells -> conditionalFormatting -> dataValidations`), `M3:M1800` มี `showErrorMessage="0"`, ไม่พบ IP Address หลุด (`IP hits = 0`)
+  - Commit & Push ขึ้น GitHub (`origin/main`) และตรวจสอบการดาวน์โหลดไฟล์จริงบน `https://sisaket-payslip.pages.dev/templates/` (HTTP 200)
+
+
 
 
 

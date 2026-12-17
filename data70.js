@@ -5862,8 +5862,8 @@ async function saveManpowerFramework(syncToData70) {
   }
 }
 
-const MF_HOSCODE_TO_SML_SEQ = {"03283":1,"03313":2,"03338":3,"03344":4,"03352":5,"03353":6,"03379":7,"03382":8,"03386":9,"03389":10,"03393":11,"03341":12,"03287":13,"03277":14,"03278":15,"03279":16,"03280":17,"03281":18,"03282":19,"03285":20,"03286":21,"03288":22,"03289":23,"03290":24,"03291":25,"03292":26,"03293":27,"03303":28,"03304":29,"03305":30,"03306":31,"03307":32,"03308":33,"03309":34,"03310":35,"03311":36,"03312":37,"03314":38,"03315":39,"03316":40,"03317":41,"03318":42,"03319":43,"03320":44,"03294":45,"03295":46,"03297":47,"03298":48,"03300":49,"03301":50,"03296":51,"03323":53,"03324":54,"03325":55,"03326":56,"03328":58,"03329":59,"03335":60,"03367":62,"03368":63,"03372":64,"03373":65,"03364":66,"03358":67,"03383":68,"03334":69,"03385":70,"03387":71,"03388":72,"03390":73,"03391":74,"03392":75,"03330":76,"03331":77,"03332":78,"03333":79,"03380":80,"03381":81,"03374":82,"03375":83,"03376":84,"03377":85,"03378":86,"03365":87,"03366":88,"03339":89,"03340":90,"03359":91,"03360":92,"03361":93,"03362":94,"03363":95,"03342":96,"03343":97,"03345":98,"03346":99,"03347":100,"03348":101,"03349":102,"03350":103,"03351":104,"03354":105,"03355":106,"03357":107,"03284":108,"03299":109,"03302":110,"03322":111,"03337":112,"03356":113,"03369":114,"03370":115,"03371":116,"03384":117,"03463":118,"03464":119,"03466":120,"03467":121,"03502":122,"03336":124,"03400":125,"03470":126,"03416":127,"03321":128,"03327":129,"03404":130,"03402":131,"03476":132,"03398":133};
-const MF_SML_SEQ_TO_HOSCODE = Object.fromEntries(Object.entries(MF_HOSCODE_TO_SML_SEQ).map(([hc, seq]) => [seq, hc]));
+const MF_SML_SEQ_TO_HOSCODE = {1:"03283",2:"03313",3:"03338",4:"03344",5:"03352",6:"03353",7:"03379",8:"03382",9:"03386",10:"03389",11:"03393",12:"03341",13:"03287",14:"03277",15:"03278",16:"03279",17:"03280",18:"03281",19:"03282",20:"03285",21:"03286",22:"03288",23:"03289",24:"03290",25:"03291",26:"03292",27:"03293",28:"03303",29:"03304",30:"03305",31:"03306",32:"03307",33:"03308",34:"03309",35:"03310",36:"03311",37:"03312",38:"03314",39:"03315",40:"03316",41:"03317",42:"03318",43:"03319",44:"03320",45:"03294",46:"03295",47:"03297",48:"03298",49:"03300",50:"03301",51:"03296",52:"03321",53:"03323",54:"03324",55:"03325",56:"03326",57:"03327",58:"03328",59:"03329",60:"03335",61:"03336",62:"03367",63:"03368",64:"03372",65:"03373",66:"03364",67:"03358",68:"03383",69:"03334",70:"03385",71:"03387",72:"03388",73:"03390",74:"03391",75:"03392",76:"03330",77:"03331",78:"03332",79:"03333",80:"03380",81:"03381",82:"03374",83:"03375",84:"03376",85:"03377",86:"03378",87:"03365",88:"03366",89:"03339",90:"03340",91:"03359",92:"03360",93:"03361",94:"03362",95:"03363",96:"03342",97:"03343",98:"03345",99:"03346",100:"03347",101:"03348",102:"03349",103:"03350",104:"03351",105:"03354",106:"03355",107:"03357",108:"03284",109:"03299",110:"03302",111:"03322",112:"03337",113:"03356",114:"03369",115:"03370",116:"03371",117:"03384",118:"03463",119:"03464",120:"03466",121:"03467",122:"03502",123:"03334",124:"03336",125:"03400",126:"03470",127:"03416",128:"03321",129:"03327",130:"03404",131:"03402",132:"03476",133:"03398"};
+const MF_HOSCODE_TO_SML_SEQ = Object.fromEntries(Object.entries(MF_SML_SEQ_TO_HOSCODE).map(([seq, hc]) => [hc, Number(seq)]));
 
 function resolveMfHospitalFromImport(seqRaw, hoscodeRaw, hnameRaw, fallbackHosp) {
   const seqNum = Number(String(seqRaw || '').replace(/[^0-9]/g, ''));
@@ -5871,16 +5871,18 @@ function resolveMfHospitalFromImport(seqRaw, hoscodeRaw, hnameRaw, fallbackHosp)
     const bySeq = DATA70_HOSPITALS.find((h) => h.sml_seq === seqNum);
     if (bySeq) return bySeq;
   }
+  const hn = String(hnameRaw || '').replace(/\s+/g, ' ').trim();
+  if (hn) {
+    const byExact = DATA70_HOSPITALS.find((h) => h.hname === hn || h.short_name === hn);
+    if (byExact) return byExact;
+    const bySub = DATA70_HOSPITALS.find((h) => h.short_name && hn.includes(h.short_name));
+    if (bySub) return bySub;
+  }
   const hcDigits = String(hoscodeRaw || '').replace(/[^0-9]/g, '');
   const hc = hcDigits ? hcDigits.padStart(5, '0') : '';
   if (hc.length === 5 && Object.prototype.hasOwnProperty.call(MF_HOSCODE_TO_SML_SEQ, hc)) {
     const byHc = DATA70_HOSPITALS.find((h) => h.sml_seq === MF_HOSCODE_TO_SML_SEQ[hc]);
     if (byHc) return byHc;
-  }
-  const hn = String(hnameRaw || '').replace(/\s+/g, ' ').trim();
-  if (hn) {
-    const byName = DATA70_HOSPITALS.find((h) => h.hname === hn || (h.short_name && hn.includes(h.short_name)));
-    if (byName) return byName;
   }
   return fallbackHosp;
 }
@@ -5897,9 +5899,10 @@ async function handleManpowerExcelImport(e) {
   reader.onload = async (ev) => {
     try {
       const data = new Uint8Array(ev.target.result);
-      const wb = XLSX.read(data, { type: 'array' });
+      const wb = XLSX.read(data, { type: 'array', cellFormula: false, cellText: true });
       const ws = wb.Sheets[wb.SheetNames[0]];
-      const rows = XLSX.utils.sheet_to_json(ws, { header: 1, defval: '' });
+      // raw: false เพื่ออ่าน Calculated Value จากสูตร Excel (B/C/D/K) และรักษาเลข 0 นำหน้าในรหัส 5 หลักและเลข 13 หลัก
+      const rows = XLSX.utils.sheet_to_json(ws, { header: 1, defval: '', raw: false });
 
       const currentHosp = getMfHospitalBySmlSeq(mfState.currentSmlSeq);
       const parsedItems = [];
@@ -5960,7 +5963,7 @@ async function handleManpowerExcelImport(e) {
         smlSeq: 0, hoscode: -1, hname: 1, workGroup: 2, slotOrder: 3,
         oldPosNo: 4, newPosNo: 5, fwPos: 6, fwLvl: 7, assignedCid: 8, fullname: 9, actingNote: 10, remark: 11
       };
-      const cellVal = (row, idx) => (idx >= 0 && idx < row.length) ? String(row[idx] ?? '').trim() : '';
+      const cellVal = (row, idx) => (idx >= 0 && idx < row.length) ? sanitizeExcelCalculatedCell(row[idx]) : '';
 
       for (let r = startRow; r < rows.length; r++) {
         const row = rows[r].map((c) => String(c ?? '').trim());

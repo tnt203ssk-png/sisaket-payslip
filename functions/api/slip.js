@@ -5690,13 +5690,35 @@ export async function onRequest(context) {
         return new Response(JSON.stringify({ success: false, message: 'ไม่พบรายการกรอบอัตรากำลังสำหรับนำเข้า' }), { headers: corsHeaders });
       }
 
-      // โหลดแผนที่ชื่อ-สกุล -> cid เพื่อจับคู่กรณีไฟล์นำเข้าใส่ชื่อ-สกุลโดยไม่ได้ใส่เลข 13 หลัก
-      const qAllP = await db.query('SELECT cid, fullname FROM personnel_data70;');
+      // โหลดแผนที่ชื่อ-สกุล -> cid จาก personnel_data70 + tbmain + person (Fallback กรณีไฟล์ไม่ได้แคชค่าสูตร Excel ในช่อง K)
+      const cleanMfCalc = (v) => {
+        const s = normalizeSpaces(v || '');
+        if (!s || s.startsWith('=') || /^#(N\/A|REF!|VALUE!|NAME\?|DIV\/0!|NUM!|NULL!)$/i.test(s)) return '';
+        return s;
+      };
       const nameToCid = new Map();
+      const qAllP = await db.query('SELECT cid, fullname FROM personnel_data70;');
       for (const p of (qAllP.rows || [])) {
         const nm = normalizeSpaces(p.fullname || '');
-        if (nm) nameToCid.set(nm, cleanCid13(p.cid));
+        const c13 = cleanCid13(p.cid);
+        if (nm && c13.length === 13) nameToCid.set(nm, c13);
       }
+      try {
+        const qTb = await db.query('SELECT idno, nname FROM tbmain WHERE idno IS NOT NULL AND nname IS NOT NULL;');
+        for (const p of (qTb.rows || [])) {
+          const nm = normalizeSpaces(p.nname || '');
+          const c13 = cleanCid13(p.idno);
+          if (nm && c13.length === 13 && !nameToCid.has(nm)) nameToCid.set(nm, c13);
+        }
+      } catch (_) {}
+      try {
+        const qPs = await db.query('SELECT idno, nname FROM person WHERE idno IS NOT NULL AND nname IS NOT NULL;');
+        for (const p of (qPs.rows || [])) {
+          const nm = normalizeSpaces(p.nname || '');
+          const c13 = cleanCid13(p.idno);
+          if (nm && c13.length === 13 && !nameToCid.has(nm)) nameToCid.set(nm, c13);
+        }
+      } catch (_) {}
 
       // จัดกลุ่มตาม sml_seq
       const bySml = new Map();
@@ -5705,12 +5727,12 @@ export async function onRequest(context) {
 
       for (const raw of items) {
         const smlSeq = Number(raw.sml_seq || 0);
-        const hname = normalizeSpaces(raw.hname || '');
+        const hname = cleanMfCalc(raw.hname);
         if (!smlSeq || smlSeq < 1 || smlSeq > 133 || !hname) continue;
 
-        let cid = cleanCid13(raw.assigned_cid || '');
+        let cid = cleanCid13(cleanMfCalc(raw.assigned_cid));
         if (cid.length !== 13 && raw.fullname) {
-          const cleanNm = normalizeSpaces(raw.fullname);
+          const cleanNm = cleanMfCalc(raw.fullname);
           if (cleanNm && cleanNm !== 'ว่าง' && !cleanNm.includes('อัตราว่าง')) {
             cid = nameToCid.get(cleanNm) || '';
           }
@@ -5726,18 +5748,20 @@ export async function onRequest(context) {
 
         if (!bySml.has(smlSeq)) bySml.set(smlSeq, []);
         const list = bySml.get(smlSeq);
+        const oldPosNo = cleanMfCalc(raw.old_position_no);
+        const newPosNo = cleanMfCalc(raw.new_position_no) || oldPosNo;
         list.push({
           sml_seq: smlSeq,
           hname,
-          work_group: normalizeFrameworkWorkGroup(raw.work_group || ''),
+          work_group: normalizeFrameworkWorkGroup(cleanMfCalc(raw.work_group)),
           slot_order: Number(raw.slot_order || (list.length + 1)) || (list.length + 1),
-          old_position_no: normalizeSpaces(raw.old_position_no || ''),
-          new_position_no: normalizeSpaces(raw.new_position_no || raw.old_position_no || ''),
-          framework_position: normalizeSpaces(raw.framework_position || ''),
-          framework_level: normalizeSpaces(raw.framework_level || ''),
+          old_position_no: oldPosNo,
+          new_position_no: newPosNo,
+          framework_position: cleanMfCalc(raw.framework_position),
+          framework_level: cleanMfCalc(raw.framework_level),
           assigned_cid: cid,
-          acting_note: normalizeSpaces(raw.acting_note || ''),
-          remark: normalizeSpaces(raw.remark || '')
+          acting_note: cleanMfCalc(raw.acting_note),
+          remark: cleanMfCalc(raw.remark)
         });
       }
 
