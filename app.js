@@ -1,6 +1,6 @@
 // ============================================================================
 // ระบบแจ้งเงินเดือนออนไลน์ องค์การบริหารส่วนจังหวัดศรีสะเกษ (PaySlip Web App)
-// เชื่อมต่อฐานข้อมูล MySQL 183.88.214.9 (ฐานข้อมูล slip) ผ่าน /api/slip
+// เชื่อมต่อระบบฐานข้อมูลกลางผ่าน /api/slip
 // ============================================================================
 
 const API_ENDPOINT = '/api/slip';
@@ -102,21 +102,73 @@ const THAI_MONTHS = {
   9: 'กันยายน', 10: 'ตุลาคม', 11: 'พฤศจิกายน', 12: 'ธันวาคม'
 };
 
-// โหลดสถิติจำนวนผู้มีสิทธิ์จากฐานข้อมูล 183.88.214.9
+// โหลดสถิติจำนวนผู้มีสิทธิ์และสถิตินับการเข้าชมเว็บไซต์จากระบบฐานข้อมูลกลาง (ไม่เปิดเผย IP เซิร์ฟเวอร์บนหน้าสาธารณะ)
 async function loadLoginStats() {
   try {
-    const res = await fetch(`${API_ENDPOINT}?action=stats`);
+    let shouldCount = '1';
+    try {
+      if (sessionStorage.getItem('SISAKET_SLIP_VISITED') === '1') {
+        shouldCount = '0';
+      }
+    } catch {}
+
+    const res = await fetch(`${API_ENDPOINT}?action=stats&count_visit=${shouldCount}`);
     const data = await res.json();
     if (data && data.success) {
+      if (shouldCount === '1') {
+        try { sessionStorage.setItem('SISAKET_SLIP_VISITED', '1'); } catch {}
+      }
       document.getElementById('statTotal').textContent = data.total_members;
       document.getElementById('statChanged').textContent = data.changed_members;
       const badge = document.getElementById('dbStatusBadge');
       if (badge) {
-        badge.textContent = `🟢 เชื่อมต่อฐานข้อมูล 183.88.214.9 สำเร็จ (สมาชิกทั้งหมด ${data.total_members} คน)`;
+        badge.textContent = `🟢 เชื่อมต่อระบบฐานข้อมูลสำเร็จ (สมาชิกทั้งหมด ${data.total_members} คน)`;
+      }
+      if (data.visit_stats) {
+        const elToday = document.getElementById('visitToday');
+        const elMonth = document.getElementById('visitMonth');
+        const elTotal = document.getElementById('visitTotal');
+        if (elToday) elToday.textContent = Number(data.visit_stats.today || 0).toLocaleString('en-US');
+        if (elMonth) elMonth.textContent = Number(data.visit_stats.month || 0).toLocaleString('en-US');
+        if (elTotal) elTotal.textContent = Number(data.visit_stats.total || 0).toLocaleString('en-US');
       }
     }
   } catch (err) {
     console.warn('Stats fetch error:', err);
+  }
+}
+
+// ดึงแถบสถานะเทคนิคของเซิร์ฟเวอร์ (เฉพาะสิทธิ์ admin / super_admin ที่ผ่านการยืนยัน Token ฝั่ง Server แล้วเท่านั้น)
+async function loadAdminSystemStatus() {
+  const bar = document.getElementById('adminServerStatusBar');
+  if (!bar) return;
+
+  if (!isCurrentUserAdmin()) {
+    bar.innerHTML = '';
+    bar.style.display = 'none';
+    return;
+  }
+
+  try {
+    const data = await apiPost({ action: 'admin_system_status' });
+    if (data && data.success && (data.role === 'admin' || data.role === 'super_admin') && data.db_host) {
+      const roleTag = data.role === 'super_admin' ? '👑 Super Admin' : '🛡️ Admin';
+      const badgeEl = document.createElement('span');
+      badgeEl.className = 'db-badge';
+      badgeEl.style.background = '#fef3c7';
+      badgeEl.style.color = '#92400e';
+      badgeEl.style.borderColor = '#fcd34d';
+      badgeEl.textContent = `${roleTag} | เซิร์ฟเวอร์ฐานข้อมูล: ${data.db_host}:${data.db_port} (${data.db_name}) | สถานะ: 🟢 ปกติ (สมาชิก ${data.total_members} คน)`;
+      bar.innerHTML = '';
+      bar.appendChild(badgeEl);
+      bar.style.display = 'block';
+    } else {
+      bar.innerHTML = '';
+      bar.style.display = 'none';
+    }
+  } catch {
+    bar.innerHTML = '';
+    bar.style.display = 'none';
   }
 }
 
@@ -172,7 +224,7 @@ async function handleLogin(e) {
     renderMonthsTable();
     showView('view-months');
   } catch (err) {
-    errEl.textContent = 'ไม่สามารถเชื่อมต่อเซิร์ฟเวอร์ฐานข้อมูลได้: ' + err.message;
+    errEl.textContent = 'ไม่สามารถเชื่อมต่อระบบฐานข้อมูลได้ในขณะนี้ กรุณาลองใหม่อีกครั้ง';
     errEl.style.display = 'block';
   } finally {
     btn.disabled = false;
@@ -241,15 +293,22 @@ function populateMemberHeader() {
   const isSuper = isCurrentUserSuperAdmin();
 
   const admTop = document.getElementById('adminMenuTop');
+  const admStatusBar = document.getElementById('adminServerStatusBar');
   if (admTop) {
     if (isAdmin) {
       const roleLabel = isSuper ? '👑 Super Admin' : '🛡️ Admin';
       admTop.style.display = 'inline';
       admTop.innerHTML = `[ <span style="color:#b45309; font-weight:bold;">${roleLabel}</span> | <a href="javascript:void(0)" onclick="openAdminData70Modal()" style="color:#15803d; font-weight:bold;">🗂️ จัดการฐานข้อมูลบุคลากร (data70)</a> | <a href="javascript:void(0)" onclick="openOtpModal()" style="color:#1e40af; font-weight:bold;">🛡️ Admin: ค้นหา/ดูรหัส OTP</a> | <a href="javascript:void(0)" onclick="openUpdateContactsModal()" style="color:#1d4ed8;">📂 อัปเดตเบอร์โทร/อีเมล</a> | <a href="javascript:void(0)" onclick="openEmailConfigModal()" style="color:#0f766e;">⚙️ ตั้งค่าอีเมล OTP</a> ]`;
+      // ดึงแถบสถานะเทคนิคของเซิร์ฟเวอร์จาก Backend (ตรวจสอบสิทธิ์ Session Token ฝั่ง Server เฉพาะ admin / super_admin เท่านั้น)
+      loadAdminSystemStatus();
     } else {
-      // ผู้ใช้งานทั่วไป: ซ่อนเมนูจัดการฐานข้อมูลบุคลากร (data70) และเมนูแอดมินทั้งหมด
+      // ผู้ใช้งานทั่วไป: ซ่อนเมนูแอดมินและห้าม Render ข้อมูลสถานะเทคนิค/IP ลงใน DOM เด็ดขาด
       admTop.innerHTML = '';
       admTop.style.display = 'none';
+      if (admStatusBar) {
+        admStatusBar.innerHTML = '';
+        admStatusBar.style.display = 'none';
+      }
     }
   }
 
@@ -788,6 +847,11 @@ function handleLogout() {
   if (admTop) {
     admTop.innerHTML = '';
     admTop.style.display = 'none';
+  }
+  const admStatusBar = document.getElementById('adminServerStatusBar');
+  if (admStatusBar) {
+    admStatusBar.innerHTML = '';
+    admStatusBar.style.display = 'none';
   }
   const btnMainAdminD70 = document.getElementById('btnOpenAdminData70Main');
   if (btnMainAdminD70) btnMainAdminD70.style.display = 'none';

@@ -2264,15 +2264,86 @@ export async function onRequest(context) {
   try {
     await db.connect();
 
-    // 1. Public login page stats
+    // 1. Public login page stats + Website Visit Counter (ห้ามส่ง IP Address หรือชื่อฐานข้อมูลออกสู่สาธารณะ)
     if (action === 'stats') {
       const rTotal = await db.query("SELECT COUNT(*) AS cnt FROM tbmain;");
       const rChanged = await db.query("SELECT COUNT(*) AS cnt FROM tbmain WHERE chn > 0 OR passc <> '#123456#';");
+
+      // ระบบนับสถิติการเข้าชมเว็บไซต์ (1 แถวต่อวัน ตามเวลาประเทศไทย UTC+7)
+      let visitStats = { today: 0, month: 0, total: 0 };
+      try {
+        await db.query(`
+          CREATE TABLE IF NOT EXISTS tb_site_visits (
+            visit_date DATE NOT NULL,
+            visit_count INT UNSIGNED NOT NULL DEFAULT 0,
+            updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
+            PRIMARY KEY (visit_date)
+          ) ENGINE=InnoDB DEFAULT CHARSET=utf8;
+        `);
+        const countParam = String(body.count_visit ?? url.searchParams.get('count_visit') ?? '1').trim();
+        if (countParam !== '0' && countParam.toLowerCase() !== 'false') {
+          await db.query(`
+            INSERT INTO tb_site_visits (visit_date, visit_count)
+            VALUES (DATE(DATE_ADD(UTC_TIMESTAMP(), INTERVAL 7 HOUR)), 1)
+            ON DUPLICATE KEY UPDATE visit_count = visit_count + 1;
+          `);
+        }
+        const qVisits = await db.query(`
+          SELECT
+            COALESCE(SUM(CASE WHEN visit_date = DATE(DATE_ADD(UTC_TIMESTAMP(), INTERVAL 7 HOUR)) THEN visit_count ELSE 0 END), 0) AS today_visits,
+            COALESCE(SUM(CASE WHEN DATE_FORMAT(visit_date, '%Y-%m') = DATE_FORMAT(DATE_ADD(UTC_TIMESTAMP(), INTERVAL 7 HOUR), '%Y-%m') THEN visit_count ELSE 0 END), 0) AS month_visits,
+            COALESCE(SUM(visit_count), 0) AS total_visits
+          FROM tb_site_visits;
+        `);
+        if (qVisits.rows && qVisits.rows.length > 0) {
+          visitStats = {
+            today: Number(qVisits.rows[0].today_visits || 0),
+            month: Number(qVisits.rows[0].month_visits || 0),
+            total: Number(qVisits.rows[0].total_visits || 0)
+          };
+        }
+      } catch (vErr) {
+        console.error('[api/slip] Visit counter error:', vErr?.message || String(vErr));
+      }
+
       db.close();
       return new Response(JSON.stringify({
         success: true,
         total_members: Number(rTotal.rows[0]?.cnt || 751),
-        changed_members: Number(rChanged.rows[0]?.cnt || 628)
+        changed_members: Number(rChanged.rows[0]?.cnt || 628),
+        visit_stats: visitStats
+      }), { headers: corsHeaders });
+    }
+
+    // 1.5 Admin-Only Technical Server Status (ตรวจสอบ Signed Session Token ฝั่ง Server เฉพาะระดับ admin / super_admin เท่านั้น)
+    if (action === 'admin_system_status') {
+      if (!bearerAuth || !bearerAuth.cid) {
+        db.close();
+        return new Response(JSON.stringify({
+          success: false,
+          code: 'UNAUTHORIZED',
+          message: '⛔ กรุณาเข้าสู่ระบบด้วยสิทธิ์ผู้ดูแลระบบก่อนเข้าถึงข้อมูลส่วนนี้'
+        }), { status: 401, headers: corsHeaders });
+      }
+      const adminStatus = await getAdminStatus(db, bearerAuth.cid);
+      const verifiedRole = String(adminStatus?.role || 'user').toLowerCase();
+      if (!adminStatus.isAdmin || (verifiedRole !== 'admin' && verifiedRole !== 'super_admin')) {
+        db.close();
+        return new Response(JSON.stringify({
+          success: false,
+          code: 'FORBIDDEN',
+          message: '⛔ ไม่มีสิทธิ์เข้าถึงข้อมูลเชิงเทคนิคของระบบ เฉพาะระดับ admin และ super_admin เท่านั้น'
+        }), { status: 403, headers: corsHeaders });
+      }
+      const rTotal = await db.query("SELECT COUNT(*) AS cnt FROM tbmain;");
+      db.close();
+      return new Response(JSON.stringify({
+        success: true,
+        role: verifiedRole,
+        db_host: db.host,
+        db_port: db.port,
+        db_name: db.database,
+        total_members: Number(rTotal.rows[0]?.cnt || 0)
       }), { headers: corsHeaders });
     }
 
@@ -6385,9 +6456,10 @@ export async function onRequest(context) {
     return new Response(JSON.stringify({ success: false, message: 'Unknown action: ' + action }), { headers: corsHeaders });
   } catch (err) {
     db.close();
+    console.error('[api/slip] Database/Server error:', err?.message || String(err));
     return new Response(JSON.stringify({
       success: false,
-      message: 'เกิดข้อผิดพลาดในการเชื่อมต่อฐานข้อมูล 183.88.214.9: ' + (err?.message || String(err))
+      message: 'เกิดข้อผิดพลาดในการเชื่อมต่อระบบฐานข้อมูล กรุณาลองใหม่อีกครั้งในภายหลัง'
     }), { status: 500, headers: corsHeaders });
   }
 }

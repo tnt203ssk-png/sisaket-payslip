@@ -1,0 +1,23 @@
+# Antigravity Project Standard Rules — ระบบแจ้งเงินเดือนออนไลน์ PaySlip (อบจ.ศรีสะเกษ)
+# กฎมาตรฐานบังคับสำหรับ Agent ทุกครั้งที่มีการแก้ไขหรือพัฒนาโปรเจกต์เว็บไซต์ sisaket-payslip
+
+## 1. Security & Privacy Rule (กฎความปลอดภัยและการปกปิดข้อมูลโครงสร้างภายใน)
+- **ห้ามเปิดเผยข้อมูลโครงสร้างภายในระบบสู่สาธารณะเด็ดขาด** บนหน้า Login (ก่อนเข้าสู่ระบบ), หน้าสำหรับสมาชิกทั่วไป (role = `user`), HTML Source Code, HTML Comments, JavaScript ฝั่งหน้าบ้าน (`index.html`, `app.js`, `data70.js`, `manpower_plan2570.js` และไฟล์ public ทั้งหมด) รวมถึง API Response สาธารณะ (`action=stats` หรือ Error Response):
+  - ห้ามแสดงหรือฝังหมายเลข **IP Address ของเครื่องเซิร์ฟเวอร์ฐานข้อมูล**
+  - ห้ามแสดง **ชื่อฐานข้อมูล (Database Name)**, **ชื่อตารางภายใน**, **Port**, **Username / Password / API Secret**
+  - ห้ามส่ง **SQL Error Message**, **MySQL Stack Trace**, หรือ **โครงสร้าง Path ไฟล์บนเซิร์ฟเวอร์** กลับไปยังผู้ใช้งานทั่วไป ให้เก็บรายละเอียด Error ไว้ใน Server Log (`console.error` / `error_log`) และตอบกลับผู้ใช้ด้วยข้อความกลางที่ปลอดภัยเท่านั้น
+- **การแสดงผลข้อมูลเชิงเทคนิคเฉพาะผู้ดูแลระบบ (Admin-Only Technical Status)**:
+  - ข้อมูลเชิงเทคนิค (เช่น แถบสถานะพร้อม IP เซิร์ฟเวอร์ฐานข้อมูล) อนุญาตให้แสดงได้ **เฉพาะผู้ใช้งานสิทธิ์ระดับ `admin` หรือ `super_admin` หลังผ่านการเข้าสู่ระบบและยืนยันตัวตนแล้วเท่านั้น**
+  - ต้อง **ตรวจสอบสิทธิ์ Session / Signed Bearer Token ฝั่ง Server ทุกครั้ง** (เช่น `verifyBearerFromRequest` + `getAdminStatus` ใน `functions/api/slip.js` หรือ `$_SESSION['role']` / `$_SESSION['level']` ใน PHP) ห้ามเชื่อถือค่าจาก Client หรือซ่อนไว้แค่ CSS
+  - หากเป็นสมาชิกทั่วไป (`user`) หรือยังไม่ได้เข้าสู่ระบบ **ห้ามส่งข้อมูล IP จาก API และห้าม Render โค้ดส่วนนี้ลงใน DOM / HTML เด็ดขาด** และต้องล้างข้อมูลออกจาก DOM ทันทีเมื่อออกจากระบบ (`handleLogout`)
+
+## 2. SQL Injection & Session Protection (กฎป้องกัน SQL Injection และการเข้าถึงโดยไม่ได้รับอนุญาต)
+- ทุกคำสั่ง SQL ที่รับค่าจากผู้ใช้ต้องใช้ **Prepared Statement / Parameterized Query** (เช่น `PDO` / `mysqli_prepare` สำหรับ PHP หรือการ validate + escape อย่างเคร่งครัดในกรณี wire driver ที่ไม่รองรับ placeholder) และตรวจสอบรูปแบบข้อมูลขาเข้า (Input Validation เช่น เลขบัตร 13 หลัก, ตัวเลข, enum) เสมอ
+- **ห้ามให้ผู้ใช้ทั่วไปเข้าถึงหน้าหรือ API ของผู้ดูแลระบบโดยตรง**:
+  - ทุก Endpoint และหน้าจัดการของ Admin (`admin_*`, `save_data70` สำหรับบุคคลอื่น, `import_*`, `delete_*`, `backup_*`, `manage_roles`, `update_contacts`, `email_config`) ต้องผ่านการตรวจสอบสิทธิ์ Session / Signed Token ฝั่ง Server (`requireAdminAuth` / `requireSuperAdminAuth`) และตอบกลับ HTTP `401`/`403` ทันทีหากไม่มีสิทธิ์
+  - ทุกการเปลี่ยนแปลงข้อมูลสำคัญโดย Admin ต้องบันทึก Audit Log ไว้ตรวจสอบย้อนหลัง
+
+## 3. Change Log & History Rule (กฎบันทึกประวัติคำสั่งและการเปลี่ยนแปลง)
+- ทุกครั้งที่มีการแก้ไขโค้ด เพิ่มฟีเจอร์ หรือปรับปรุงระบบในโปรเจกต์นี้ **ต้องบันทึกสรุปคำสั่งและรายละเอียดการแก้ไขลงในไฟล์ `PROMPTS_HISTORY.md`** ที่โฟลเดอร์หลักของโปรเจกต์
+- รูปแบบการบันทึกต้องเรียงลำดับหมายเลขต่อเนื่อง `#001`, `#002`, `#003`... พร้อมระบุ **วันที่และเวลา**, **สรุปคำสั่ง/วัตถุประสงค์**, **ไฟล์ที่แก้ไข**, **รายละเอียดการเปลี่ยนแปลง**, และ **ผลการตรวจสอบ (Verification)**
+- หลังดำเนินการเสร็จทุกครั้ง ต้องจัดทำ **สรุปผลการดำเนินงาน (Completion Summary)** ให้ผู้ใช้งานตรวจสอบอย่างชัดเจน
