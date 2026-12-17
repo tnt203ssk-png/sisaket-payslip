@@ -5862,6 +5862,28 @@ async function saveManpowerFramework(syncToData70) {
   }
 }
 
+const MF_HOSCODE_TO_SML_SEQ = {"03283":1,"03313":2,"03338":3,"03344":4,"03352":5,"03353":6,"03379":7,"03382":8,"03386":9,"03389":10,"03393":11,"03341":12,"03287":13,"03277":14,"03278":15,"03279":16,"03280":17,"03281":18,"03282":19,"03285":20,"03286":21,"03288":22,"03289":23,"03290":24,"03291":25,"03292":26,"03293":27,"03303":28,"03304":29,"03305":30,"03306":31,"03307":32,"03308":33,"03309":34,"03310":35,"03311":36,"03312":37,"03314":38,"03315":39,"03316":40,"03317":41,"03318":42,"03319":43,"03320":44,"03294":45,"03295":46,"03297":47,"03298":48,"03300":49,"03301":50,"03296":51,"03321":52,"03323":53,"03324":54,"03325":55,"03326":56,"03327":57,"03328":58,"03329":59,"03335":60,"03336":61,"03367":62,"03368":63,"03372":64,"03373":65,"03364":66,"03358":67,"03383":68,"03334":69,"03385":70,"03387":71,"03388":72,"03390":73,"03391":74,"03392":75,"03330":76,"03331":77,"03332":78,"03333":79,"03380":80,"03381":81,"03374":82,"03375":83,"03376":84,"03377":85,"03378":86,"03365":87,"03366":88,"03339":89,"03340":90,"03359":91,"03360":92,"03361":93,"03362":94,"03363":95,"03342":96,"03343":97,"03345":98,"03346":99,"03347":100,"03348":101,"03349":102,"03350":103,"03351":104,"03354":105,"03355":106,"03357":107,"03284":108,"03299":109,"03302":110,"03322":111,"03337":112,"03356":113,"03369":114,"03370":115,"03371":116,"03384":117,"03463":118,"03464":119,"03466":120,"03467":121,"03502":122,"03470":124,"03400":125,"03416":127,"03404":130,"03402":131,"03476":132,"03398":133};
+
+function resolveMfHospitalFromImport(seqRaw, hoscodeRaw, hnameRaw, fallbackHosp) {
+  const seqNum = Number(String(seqRaw || '').replace(/[^0-9]/g, ''));
+  if (seqNum >= 1 && seqNum <= 133) {
+    const bySeq = DATA70_HOSPITALS.find((h) => h.sml_seq === seqNum);
+    if (bySeq) return bySeq;
+  }
+  const hcDigits = String(hoscodeRaw || '').replace(/[^0-9]/g, '');
+  const hc = hcDigits ? hcDigits.padStart(5, '0') : '';
+  if (hc.length === 5 && Object.prototype.hasOwnProperty.call(MF_HOSCODE_TO_SML_SEQ, hc)) {
+    const byHc = DATA70_HOSPITALS.find((h) => h.sml_seq === MF_HOSCODE_TO_SML_SEQ[hc]);
+    if (byHc) return byHc;
+  }
+  const hn = String(hnameRaw || '').replace(/\s+/g, ' ').trim();
+  if (hn) {
+    const byName = DATA70_HOSPITALS.find((h) => h.hname === hn || (h.short_name && hn.includes(h.short_name)));
+    if (byName) return byName;
+  }
+  return fallbackHosp;
+}
+
 async function handleManpowerExcelImport(e) {
   const file = e && e.target && e.target.files ? e.target.files[0] : null;
   if (!file) return;
@@ -5880,15 +5902,20 @@ async function handleManpowerExcelImport(e) {
 
       const currentHosp = getMfHospitalBySmlSeq(mfState.currentSmlSeq);
       const parsedItems = [];
+      const seenCidSet = new Set();
+      const invalidCidRows = [];
+      const duplicateCidRows = [];
+      let sampleRowCount = 0;
       let activeSmlSeq = currentHosp.sml_seq;
       let activeHname = currentHosp.hname;
       let activeGroup = 'ผอ.รพ.สต.';
 
-      // ค้นหาแถวหัวตารางอัตโนมัติ (รองรับทั้งรูปแบบบัญชีจัดคนลงสู่ตำแหน่ง และตารางนำเข้ามาตรฐาน)
+      // ค้นหาแถวหัวตารางอัตโนมัติ (ข้ามแถวหมายเหตุสีแดงด้านบนของไฟล์ต้นแบบ)
       let headerIdx = -1;
       for (let i = 0; i < Math.min(rows.length, 15); i++) {
         const joined = rows[i].map((c) => String(c || '').trim()).join(' ');
-        if (joined.includes('เลขที่ตำแหน่ง') || joined.includes('ชื่อ-สกุล') || joined.includes('ชื่อ - สกุล') || joined.includes('work_group')) {
+        if (joined.startsWith('⚠️') || joined.includes('กรุณาลบแถวตัวอย่าง')) continue;
+        if (joined.includes('เลขที่ตำแหน่ง') || joined.includes('ชื่อ-สกุล') || joined.includes('ชื่อ - สกุล') || joined.includes('work_group') || joined.includes('framework_position')) {
           headerIdx = i;
           break;
         }
@@ -5899,23 +5926,61 @@ async function handleManpowerExcelImport(e) {
       const subHdrRow = (headerIdx >= 0 && rows[headerIdx + 1]) ? rows[headerIdx + 1].map((c) => String(c || '').trim().toLowerCase()) : [];
       const isOfficial11Format = hdrRow.some((h) => h.includes('กรอบอัตรา')) || subHdrRow.some((h) => h.includes('เลขที่ตำแหน่ง'));
 
+      // สร้างตัวแมปคอลัมน์แบบไดนามิก (รองรับทั้ง Template_Import_Manpower_133.xlsx 14 คอลัมน์ และไฟล์มาตรฐานเดิม 12 คอลัมน์)
+      const findHdrIdx = (keywords, fallbackIdx) => {
+        for (let c = 0; c < hdrRow.length; c++) {
+          const h = hdrRow[c];
+          if (!h) continue;
+          for (const kw of keywords) {
+            if (h.includes(kw)) return c;
+          }
+        }
+        return fallbackIdx;
+      };
+      const hasDynamicTemplateHeaders = !isOfficial11Format && hdrRow.some((h) =>
+        h.includes('sml_seq') || h.includes('hoscode') || h.includes('work_group') ||
+        h.includes('old_position_no') || h.includes('รหัสสถานพยาบาล') || h.includes('เลขที่ตำแหน่งเดิม')
+      );
+      const colIdx = hasDynamicTemplateHeaders ? {
+        smlSeq: findHdrIdx(['sml_seq', 'ลำดับ รพ.สต', 'ลำดับรพ.สต'], 0),
+        hoscode: findHdrIdx(['hoscode', 'รหัสสถานพยาบาล', 'รหัส 5 หลัก'], -1),
+        hname: findHdrIdx(['hname', 'ชื่อ รพ.สต', 'ชื่อรพ.สต'], 2),
+        workGroup: findHdrIdx(['work_group', 'กลุ่มงาน', 'สายงาน'], 4),
+        slotOrder: findHdrIdx(['slot_order', 'ลำดับที่'], 5),
+        oldPosNo: findHdrIdx(['old_position_no', 'เลขที่ตำแหน่งเดิม', 'เลขตำแหน่งเดิม'], 6),
+        newPosNo: findHdrIdx(['new_position_no', 'เลขที่ตำแหน่งใหม่', 'เลขตำแหน่งใหม่'], 7),
+        fwPos: findHdrIdx(['framework_position', 'ชื่อตำแหน่งตามกรอบใหม่', 'ชื่อตำแหน่ง'], 8),
+        fwLvl: findHdrIdx(['framework_level', 'ระดับตำแหน่ง', 'ระดับ'], 9),
+        assignedCid: findHdrIdx(['assigned_cid', 'เลขบัตร 13 หลัก', 'เลขบัตร13หลัก', 'เลข 13 หลัก', 'cid', 'idno'], 10),
+        fullname: findHdrIdx(['fullname', 'ชื่อ-สกุล', 'ชื่อสกุล'], 11),
+        actingNote: findHdrIdx(['acting_note', 'รักษาการ'], 12),
+        remark: findHdrIdx(['remark', 'หมายเหตุ'], 13)
+      } : {
+        smlSeq: 0, hoscode: -1, hname: 1, workGroup: 2, slotOrder: 3,
+        oldPosNo: 4, newPosNo: 5, fwPos: 6, fwLvl: 7, assignedCid: 8, fullname: 9, actingNote: 10, remark: 11
+      };
+      const cellVal = (row, idx) => (idx >= 0 && idx < row.length) ? String(row[idx] ?? '').trim() : '';
+
       for (let r = startRow; r < rows.length; r++) {
         const row = rows[r].map((c) => String(c ?? '').trim());
         const nonEmpty = row.filter(Boolean);
         if (nonEmpty.length === 0) continue;
         const lineText = nonEmpty.join(' ');
+        if (lineText.startsWith('⚠️') || lineText.includes('กรุณาลบแถวตัวอย่าง')) continue;
         if (lineText.includes('เลขที่ตำแหน่ง') && lineText.includes('ระดับ')) continue;
 
-        // ตรวจจับแถวหัว รพ.สต. เช่น "26. โรงพยาบาลส่งเสริมสุขภาพตำบลบ้านก้านเหลือง..."
-        const mHosp = lineText.match(/^(\d{1,3})\.\s*(รพ\.สต\.|โรงพยาบาลส่งเสริมสุขภาพตำบล|สอ\.)/);
-        if (mHosp) {
-          const seqNum = Number(mHosp[1]);
-          const matchedH = DATA70_HOSPITALS.find((h) => h.sml_seq === seqNum);
-          if (matchedH) {
-            activeSmlSeq = matchedH.sml_seq;
-            activeHname = matchedH.hname;
-            activeGroup = 'ผอ.รพ.สต.';
-            continue;
+        // ตรวจจับแถวหัว รพ.สต. เช่น "26. โรงพยาบาลส่งเสริมสุขภาพตำบลบ้านก้านเหลือง..." (เฉพาะไฟล์รูปแบบบัญชี ๑๑ หรือไฟล์ที่ไม่มีหัวคอลัมน์มาตรฐาน)
+        if (!hasDynamicTemplateHeaders && nonEmpty.length <= 3) {
+          const mHosp = lineText.match(/^(\d{1,3})\.\s*(รพ\.สต\.|โรงพยาบาลส่งเสริมสุขภาพตำบล|สอ\.)/);
+          if (mHosp) {
+            const seqNum = Number(mHosp[1]);
+            const matchedH = DATA70_HOSPITALS.find((h) => h.sml_seq === seqNum);
+            if (matchedH) {
+              activeSmlSeq = matchedH.sml_seq;
+              activeHname = matchedH.hname;
+              activeGroup = 'ผอ.รพ.สต.';
+              continue;
+            }
           }
         }
 
@@ -5926,9 +5991,8 @@ async function handleManpowerExcelImport(e) {
         }
 
         if (isOfficial11Format) {
-          // รูปแบบ "๑๑. บัญชีแสดงจัดคนลงสู่ตำแหน่ง" (คอลัมน์ A..M):
-          // 0:ที่, 1:ชื่อ-สกุล, 2:วุฒิ, 3:เลขตำแหน่งเดิม, 4:ตำแหน่งเดิม, 5:ระดับเดิม, 6:เลขตำแหน่งใหม่, 7:ตำแหน่งใหม่, 8:ระดับใหม่, 9-11:เงินเดือน/เพิ่ม, 12:หมายเหตุ
-          const fullname = row[1] || '';
+          // รูปแบบ "๑๑. บัญชีแสดงจัดคนลงสู่ตำแหน่ง" (คอลัมน์ A..M)
+          const fullname = (row[1] || '').replace(/\s+/g, ' ').trim();
           const oldPosNo = row[3] || '';
           const newPosNo = row[6] || oldPosNo;
           const fwPos = row[7] || row[4] || '';
@@ -5951,37 +6015,71 @@ async function handleManpowerExcelImport(e) {
             remark
           });
         } else {
-          // รูปแบบมาตรฐาน: [sml_seq, hname, work_group, slot_order, old_position_no, new_position_no, framework_position, framework_level, assigned_cid, fullname, acting_note, remark]
-          const seqVal = Number(row[0]) || activeSmlSeq;
-          const matchedH = DATA70_HOSPITALS.find((h) => h.sml_seq === seqVal) || currentHosp;
-          const wgVal = normalizeMfWorkGroupClient(row[2] || activeGroup);
-          const oldP = row[4] || '';
-          const newP = row[5] || oldP;
-          const fPos = row[6] || '';
+          const matchedH = resolveMfHospitalFromImport(
+            cellVal(row, colIdx.smlSeq),
+            cellVal(row, colIdx.hoscode),
+            cellVal(row, colIdx.hname),
+            currentHosp
+          );
+          const wgVal = normalizeMfWorkGroupClient(cellVal(row, colIdx.workGroup) || activeGroup);
+          const oldP = cellVal(row, colIdx.oldPosNo);
+          const newP = cellVal(row, colIdx.newPosNo) || oldP;
+          const fPos = cellVal(row, colIdx.fwPos);
           if (!oldP && !newP && !fPos) continue;
+
+          const rawCid = cellVal(row, colIdx.assignedCid);
+          const cleanFullname = cellVal(row, colIdx.fullname).replace(/\s+/g, ' ').trim();
+          let cleanCid = rawCid.replace(/[^0-9]/g, '');
+          if (cleanFullname.includes('ตัวอย่าง') || cleanCid.startsWith('110000000000')) {
+            sampleRowCount++;
+          }
+          if (rawCid && cleanCid.length !== 13) {
+            invalidCidRows.push(`แถวที่ ${r + 1}: "${rawCid}"`);
+            cleanCid = '';
+          } else if (cleanCid.length === 13) {
+            if (seenCidSet.has(cleanCid)) {
+              duplicateCidRows.push(`แถวที่ ${r + 1}: ${cleanCid}`);
+              cleanCid = '';
+            } else {
+              seenCidSet.add(cleanCid);
+            }
+          }
+
           parsedItems.push({
             sml_seq: matchedH.sml_seq,
-            hname: row[1] || matchedH.hname,
+            hname: cellVal(row, colIdx.hname) || matchedH.hname,
             work_group: wgVal,
-            slot_order: Number(row[3]) || (parsedItems.length + 1),
+            slot_order: Number(cellVal(row, colIdx.slotOrder)) || (parsedItems.length + 1),
             old_position_no: oldP,
             new_position_no: newP,
             framework_position: fPos,
-            framework_level: row[7] || 'ปก./ชก.',
-            assigned_cid: String(row[8] || '').replace(/[^0-9]/g, ''),
-            fullname: row[9] || '',
-            acting_note: row[10] || '',
-            remark: row[11] || ''
+            framework_level: cellVal(row, colIdx.fwLvl) || 'ปก./ชก.',
+            assigned_cid: cleanCid,
+            fullname: cleanFullname,
+            acting_note: cellVal(row, colIdx.actingNote),
+            remark: cellVal(row, colIdx.remark)
           });
         }
       }
 
       if (parsedItems.length === 0) {
-        alert('ไม่พบแถวข้อมูลกรอบอัตรากำลังในไฟล์ Excel/CSV ที่เลือก กรุณาตรวจสอบรูปแบบหัวคอลัมน์');
+        alert('ไม่พบแถวข้อมูลกรอบอัตรากำลังในไฟล์ Excel/CSV ที่เลือก กรุณาตรวจสอบรูปแบบหัวคอลัมน์ (สามารถกดปุ่ม "📥 โหลดไฟล์ต้นแบบกรอบอัตรากำลัง (.xlsx)" เพื่อดูรูปแบบที่ถูกต้อง)');
         return;
       }
 
-      if (!confirm(`พบข้อมูลกรอบอัตรากำลังในไฟล์ "${file.name}" จำนวน ${parsedItems.length} ตำแหน่ง\nยืนยันนำเข้าลงตาราง manpower_framework หรือไม่?`)) {
+      const warnLines = [];
+      if (sampleRowCount > 0) {
+        warnLines.push(`🚨 ตรวจพบแถวตัวอย่าง ${sampleRowCount} แถว (กรุณาลบแถวตัวอย่างออกก่อนนำเข้าข้อมูลจริง)`);
+      }
+      if (invalidCidRows.length > 0) {
+        warnLines.push(`⚠️ พบเลขบัตร 13 หลักไม่ครบ/ไม่ถูกต้อง ${invalidCidRows.length} แถว (จะถูกเว้นว่างเป็นอัตราว่าง): ${invalidCidRows.slice(0, 3).join(', ')}`);
+      }
+      if (duplicateCidRows.length > 0) {
+        warnLines.push(`⚠️ พบเลขบัตร 13 หลักซ้ำในไฟล์ ${duplicateCidRows.length} แถว (ระบบจะตัดผู้ครองตำแหน่งซ้ำออกอัตโนมัติ): ${duplicateCidRows.slice(0, 3).join(', ')}`);
+      }
+      const warnText = warnLines.length > 0 ? '\n\n' + warnLines.join('\n') : '';
+
+      if (!confirm(`พบข้อมูลกรอบอัตรากำลังในไฟล์ "${file.name}" จำนวน ${parsedItems.length} ตำแหน่ง${warnText}\n\nยืนยันนำเข้าลงตารางกรอบอัตรากำลังหรือไม่?`)) {
         return;
       }
 
@@ -8371,13 +8469,28 @@ function openData70FormFromPersonManager() {
 }
 
 function mapTbmainImportRow(rowArr, colMap) {
+  const hasHeaderMap = colMap && Object.keys(colMap).length > 0;
+  const colKeys = hasHeaderMap ? Object.keys(colMap) : [];
   const getCol = (names, fallbackIdx) => {
-    for (const nm of names) {
-      const k = nm.toLowerCase();
-      if (Object.prototype.hasOwnProperty.call(colMap, k)) {
-        const i = colMap[k];
-        if (i >= 0 && i < rowArr.length) return String(rowArr[i] ?? '').trim();
+    if (hasHeaderMap) {
+      // 1. Exact header match
+      for (const nm of names) {
+        const k = nm.toLowerCase();
+        if (Object.prototype.hasOwnProperty.call(colMap, k)) {
+          const i = colMap[k];
+          if (i >= 0 && i < rowArr.length) return String(rowArr[i] ?? '').trim();
+        }
       }
+      // 2. Partial/bilingual header match e.g. "เลขบัตร 13 หลัก (idno)" or "รหัสสถานพยาบาล 5 หลัก (hoscode)"
+      for (const nm of names) {
+        const k = nm.toLowerCase();
+        const hitKey = colKeys.find((ck) => ck.includes(`(${k})`) || ck.includes(k));
+        if (hitKey) {
+          const i = colMap[hitKey];
+          if (i >= 0 && i < rowArr.length) return String(rowArr[i] ?? '').trim();
+        }
+      }
+      return '';
     }
     if (fallbackIdx >= 0 && fallbackIdx < rowArr.length) {
       return String(rowArr[fallbackIdx] ?? '').trim();
@@ -8385,7 +8498,7 @@ function mapTbmainImportRow(rowArr, colMap) {
     return '';
   };
 
-  let idno = getCol(['idno', 'cid', 'เลขบัตร', 'เลขประจำตัวประชาชน', 'เลข13หลัก'], 3).replace(/[^0-9]/g, '');
+  let idno = getCol(['idno', 'cid', 'เลขบัตร 13 หลัก', 'เลขบัตร', 'เลขประจำตัวประชาชน', 'เลข13หลัก'], 3).replace(/[^0-9]/g, '');
   if (idno.length !== 13) {
     for (const cell of rowArr) {
       const d = String(cell ?? '').replace(/[^0-9]/g, '');
@@ -8394,16 +8507,18 @@ function mapTbmainImportRow(rowArr, colMap) {
   }
   if (idno.length !== 13) return null;
 
-  const nname = getCol(['nname', 'f2', 'fname', 'name', 'ชื่อ-สกุล', 'ชื่อ'], 1).replace(/\s+/g, ' ').trim();
-  const nobankRaw = getCol(['nobank', 'bank', 'เลขบัญชี', 'เลขที่บัญชี'], 2);
+  const nname = getCol(['nname', 'คำนำหน้า ชื่อ-สกุล', 'ชื่อ-สกุล', 'f2', 'fname', 'name', 'ชื่อ'], 1).replace(/\s+/g, ' ').trim();
+  const nobankRaw = getCol(['nobank', 'เลขที่บัญชี', 'เลขบัญชี', 'bank'], 2);
   const nobankDigits = nobankRaw.replace(/[^0-9]/g, '');
   const nobank = nobankDigits || nobankRaw;
-  const nposit = getCol(['nposit', 'f8', 'position', 'posi', 'ตำแหน่ง'], 4);
-  const noffice = getCol(['noffice', 'office', 'รหัสหน่วยงาน'], 5) || '21';
-  const passc = getCol(['passc', 'password', 'รหัสผ่าน'], 6) || 'a@123456@';
-  const cbank = getCol(['cbank', 'ธนาคาร'], 7) || '311';
+  const nposit = getCol(['nposit', 'ตำแหน่ง', 'f8', 'position', 'posi'], 4).replace(/\s+/g, ' ').trim();
+  const noffice = getCol(['noffice', 'รหัสหน่วยงาน', 'office'], 5).replace(/[^0-9]/g, '') || '21';
+  const passcRaw = getCol(['passc', 'รหัสผ่านเว็บ', 'รหัสผ่าน', 'password'], 6).trim();
+  const passc = passcRaw || idno.slice(-4);
+  const cbankRaw = getCol(['cbank', 'ธนาคาร'], 7).replace(/[^0-9]/g, '').trim();
+  const cbank = cbankRaw || '0311';
 
-  let mbphone = getCol(['mbphone', 'tel2', 'tel', 'tel1', 'phone', 'เบอร์โทร', 'เบอร์โทรศัพท์'], 8).replace(/[^0-9]/g, '');
+  let mbphone = getCol(['mbphone', 'เบอร์โทร', 'เบอร์โทรศัพท์', 'tel2', 'tel', 'tel1', 'phone'], 8).replace(/[^0-9]/g, '');
   if (!mbphone || mbphone === '0') {
     for (const cell of rowArr) {
       const d = String(cell ?? '').replace(/[^0-9]/g, '');
@@ -8416,20 +8531,21 @@ function mapTbmainImportRow(rowArr, colMap) {
   if (mbphone.length === 9 && !mbphone.startsWith('0')) mbphone = '0' + mbphone;
   if (mbphone.length > 10 && mbphone.startsWith('0')) mbphone = mbphone.slice(0, 10);
 
-  const chn = getCol(['chn'], 10) || '0';
-  let email = getCol(['email', 'อีเมล'], 11);
+  const chn = getCol(['chn', 'สถานะเปลี่ยนรหัส'], 10).replace(/[^0-9]/g, '') || '0';
+  let email = getCol(['email', 'อีเมล'], 11).trim();
   if (!email || !email.includes('@')) {
     for (const cell of rowArr) {
       const s = String(cell ?? '').trim();
       if (s.includes('@') && s.includes('.')) { email = s; break; }
     }
   }
-  const hosp1 = getCol(['hopital', 'hospital', 'hosp1', 'รพ.สต.', 'สถานพยาบาล'], 12);
-  const tam1 = getCol(['tambol', 'tam1', 'ntambon', 'ตำบล'], 13);
-  const amp1 = getCol(['amp', 'amp1', 'namphur', 'อำเภอ'], 14);
-  const provine1 = getCol(['province', 'provine1', 'nprovince', 'จังหวัด'], 15) || 'จ.ศรีสะเกษ';
+  const hosp1 = getCol(['hosp1', 'รพ.สต. / สถานพยาบาล', 'รพ.สต.', 'สถานพยาบาล', 'hopital', 'hospital'], 12).replace(/\s+/g, ' ').trim();
+  const tam1 = getCol(['ntambon', 'tam1', 'tambol', 'ตำบล'], 13).replace(/\s+/g, ' ').trim();
+  const amp1 = getCol(['namphur', 'amp1', 'amp', 'อำเภอ'], 14).replace(/\s+/g, ' ').trim();
+  const provine1 = getCol(['nprovince', 'provine1', 'province', 'จังหวัด'], 15).replace(/\s+/g, ' ').trim() || 'จ.ศรีสะเกษ';
+  const hoscode = getCol(['hoscode', 'รหัสสถานพยาบาล 5 หลัก', 'รหัสสถานพยาบาล'], -1).replace(/[^0-9]/g, '').trim();
 
-  return { idno, nname, nobank, nposit, noffice, passc, cbank, mbphone, chn, email, hosp1, tam1, amp1, provine1 };
+  return { idno, nname, nobank, nposit, noffice, passc, cbank, mbphone, chn, email, hosp1, tam1, amp1, provine1, hoscode };
 }
 
 function handlePersonManagerImportFile(e) {
@@ -8452,26 +8568,54 @@ function handlePersonManagerImportFile(e) {
         return;
       }
 
+      // สแกนหาแถวหัวตารางในช่วงแถว 1–6 (รองรับไฟล์ต้นแบบที่มีแถวหมายเหตุสีแดงอยู่แถวที่ 1)
       const colMap = {};
       let startRow = 0;
-      const firstRow = rawRows[0] || [];
-      const firstJoined = firstRow.map((c) => String(c || '').trim().toLowerCase()).join('|');
-      if (firstJoined.includes('idno') || firstJoined.includes('cid') || firstJoined.includes('nname') || firstJoined.includes('เลขบัตร') || firstJoined.includes('ชื่อ')) {
-        firstRow.forEach((h, idx) => {
-          const k = String(h || '').trim().toLowerCase();
-          if (k && !Object.prototype.hasOwnProperty.call(colMap, k)) colMap[k] = idx;
-        });
-        startRow = 1;
+      for (let r = 0; r < Math.min(rawRows.length, 6); r++) {
+        const candRow = rawRows[r] || [];
+        const candJoined = candRow.map((c) => String(c || '').trim().toLowerCase()).join('|');
+        if (candJoined.startsWith('⚠️') || candJoined.includes('กรุณาลบแถวตัวอย่าง')) continue;
+        if (candJoined.includes('idno') || candJoined.includes('cid') || candJoined.includes('nname') || candJoined.includes('เลขบัตร') || candJoined.includes('ชื่อ-สกุล')) {
+          candRow.forEach((h, idx) => {
+            const k = String(h || '').trim().toLowerCase();
+            if (k && !Object.prototype.hasOwnProperty.call(colMap, k)) colMap[k] = idx;
+          });
+          startRow = r + 1;
+          break;
+        }
       }
 
       const parsed = [];
+      const seenIdnos = new Set();
+      let duplicateCount = 0;
+      let invalidCidCount = 0;
+      let sampleRowCount = 0;
+
       for (let i = startRow; i < rawRows.length; i++) {
-        const m = mapTbmainImportRow(rawRows[i] || [], colMap);
-        if (m) parsed.push(m);
+        const row = rawRows[i] || [];
+        const nonEmpty = row.map((c) => String(c ?? '').trim()).filter(Boolean);
+        if (nonEmpty.length === 0) continue;
+        const joined = nonEmpty.join(' ');
+        if (joined.startsWith('⚠️') || joined.includes('กรุณาลบแถวตัวอย่าง')) continue;
+
+        const m = mapTbmainImportRow(row, colMap);
+        if (!m) {
+          invalidCidCount++;
+          continue;
+        }
+        if (seenIdnos.has(m.idno)) {
+          duplicateCount++;
+          continue;
+        }
+        if (m.nname.includes('ตัวอย่าง') || m.idno.startsWith('110000000000')) {
+          sampleRowCount++;
+        }
+        seenIdnos.add(m.idno);
+        parsed.push(m);
       }
 
       if (parsed.length === 0) {
-        alert('ไม่พบแถวที่มีเลขประจำตัวประชาชน 13 หลักในไฟล์ที่เลือก');
+        alert(`ไม่พบแถวที่มีเลขประจำตัวประชาชน 13 หลักที่ถูกต้องในไฟล์ที่เลือก${invalidCidCount > 0 ? ` (พบแถวที่เลข 13 หลักไม่ครบ ${invalidCidCount} แถว)` : ''}`);
         return;
       }
 
@@ -8482,7 +8626,14 @@ function handlePersonManagerImportFile(e) {
       if (titleEl) {
         titleEl.textContent = `📥 ไฟล์ "${file.name}" — พบข้อมูลบุคลากรพร้อมนำเข้า ${parsed.length.toLocaleString('th-TH')} รายการ (ชีต: ${wb.SheetNames[0]})`;
       }
-      if (progEl) progEl.textContent = '';
+      if (progEl) {
+        const notes = [];
+        if (invalidCidCount > 0) notes.push(`⚠️ ข้ามแถวเลข 13 หลักไม่ครบ ${invalidCidCount} แถว`);
+        if (duplicateCount > 0) notes.push(`⚠️ ตัดเลข 13 หลักซ้ำในไฟล์ออก ${duplicateCount} แถว`);
+        if (sampleRowCount > 0) notes.push(`🚨 ตรวจพบแถวตัวอย่าง ${sampleRowCount} แถว กรุณาลบแถวตัวอย่างก่อนนำเข้าจริง`);
+        progEl.textContent = notes.join(' | ');
+        progEl.style.color = notes.length > 0 ? '#b91c1c' : '#4c1d95';
+      }
       if (box) box.style.display = 'block';
     } catch (err) {
       alert('อ่านไฟล์ Excel/CSV ไม่สำเร็จ: ' + err.message);

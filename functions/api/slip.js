@@ -6339,8 +6339,8 @@ export async function onRequest(context) {
         const nposit = normalizeSpaces(item.nposit || '');
         const officeInt = parseInt(String(item.noffice || '21').trim(), 10);
         const noffice = Number.isFinite(officeInt) ? officeInt : 21;
-        const passc = String(item.passc || '').trim() || 'a@123456@';
-        const cbank = String(item.cbank || '311').trim() || '311';
+        const passc = String(item.passc || '').trim() || idno.slice(-4);
+        const cbank = String(item.cbank || '0311').trim() || '0311';
         const mbphone = String(item.mbphone || '').trim();
         const chnInt = parseInt(String(item.chn || '0').trim(), 10);
         const chn = Number.isFinite(chnInt) ? chnInt : 0;
@@ -6349,6 +6349,7 @@ export async function onRequest(context) {
         const tam1 = normalizeSpaces(item.tam1 || '');
         const amp1 = normalizeSpaces(item.amp1 || '');
         const provine1 = normalizeSpaces(item.provine1 || '') || 'จ.ศรีสะเกษ';
+        const hoscode = String(item.hoscode || '').replace(/[^0-9]/g, '').trim();
 
         const qEx = await db.query(`SELECT noman FROM tbmain WHERE TRIM(idno) COLLATE utf8_general_ci = ${sqlEsc(idno)} COLLATE utf8_general_ci LIMIT 1;`);
         const existingNoman = (qEx.rows && qEx.rows[0] && qEx.rows[0].noman) ? Number(qEx.rows[0].noman) : 0;
@@ -6410,17 +6411,18 @@ export async function onRequest(context) {
                 tam1 = CASE WHEN ${sqlEsc(tam1)} <> '' THEN ${sqlEsc(tam1)} ELSE tam1 END,
                 amp1 = CASE WHEN ${sqlEsc(amp1)} <> '' THEN ${sqlEsc(amp1)} ELSE amp1 END,
                 provine1 = CASE WHEN ${sqlEsc(provine1)} <> '' THEN ${sqlEsc(provine1)} ELSE provine1 END,
+                hoscode = CASE WHEN ${sqlEsc(hoscode)} <> '' THEN ${sqlEsc(hoscode)} ELSE hoscode END,
                 mbphone = CASE WHEN ${sqlEsc(mbphone)} <> '' THEN ${sqlEsc(mbphone)} ELSE mbphone END,
                 email = CASE WHEN ${sqlEsc(email)} <> '' THEN ${sqlEsc(email)} ELSE email END
               WHERE TRIM(idno) COLLATE utf8_general_ci = ${sqlEsc(idno)} COLLATE utf8_general_ci;
             `);
           } else if (!onlyPhoneEmail) {
             await db.query(`
-              INSERT INTO person (idno, nname, nobank, nposit, hosp1, tam1, amp1, provine1, mbphone, email)
+              INSERT INTO person (idno, nname, nobank, nposit, hosp1, tam1, amp1, provine1, hoscode, mbphone, email)
               VALUES (
                 ${sqlEsc(idno)}, ${sqlEsc(nname)}, ${sqlEsc(nobank)}, ${sqlEsc(nposit)},
                 ${sqlEsc(hosp1)}, ${sqlEsc(tam1)}, ${sqlEsc(amp1)}, ${sqlEsc(provine1)},
-                ${sqlEsc(mbphone)}, ${sqlEsc(email)}
+                ${sqlEsc(hoscode)}, ${sqlEsc(mbphone)}, ${sqlEsc(email)}
               );
             `);
           }
