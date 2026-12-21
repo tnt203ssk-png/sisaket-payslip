@@ -2460,6 +2460,10 @@ function cleanExcelTextValue(val) {
   if (s.startsWith('="') && s.endsWith('"')) {
     s = s.slice(2, -1);
   }
+  // กรองข้อความสูตรที่ไม่ได้คำนวณหรือ Error Token ของ Excel
+  if (s.startsWith('=') || /^#(N\/A|REF!|VALUE!|NAME\?|DIV\/0!|NUM!|NULL!)$/i.test(s)) {
+    return '';
+  }
   return s;
 }
 
@@ -2579,7 +2583,7 @@ function handleData70FileSelect(e) {
   reader.onload = function (evt) {
     try {
       const data = new Uint8Array(evt.target.result);
-      const wb = XLSX.read(data, { type: 'array', raw: false });
+      const wb = XLSX.read(data, { type: 'array', cellFormula: false, cellText: true, raw: false });
       // เลือกชีตชื่อ data70 ก่อน ถ้าไม่มีใช้ชีตแรก
       const sheetName = wb.SheetNames.find(n => n.toLowerCase().includes('data70')) || wb.SheetNames[0];
       const ws = wb.Sheets[sheetName];
@@ -2590,10 +2594,11 @@ function handleData70FileSelect(e) {
       let hasWorkGroupCol = true; // โครงสร้างใหม่มี "กลุ่มงาน" ที่คอลัมน์ index 11 (หลังระดับปัจจุบัน)
       let headerRowCells = [];
 
-      // ค้นหาแถว Header ที่มีคำว่า "13หลัก" หรือ "ชื่อ-สกุล" หรือ "ลำดับsml"
+      // ค้นหาแถว Header ที่มีคำว่า "13หลัก" หรือ "ชื่อ-สกุล" หรือ "ลำดับsml" (ข้ามแถวคำแนะนำสีแดง ⚠️ ด้านบน)
       for (let r = 0; r < Math.min(10, rows.length); r++) {
         const rowCells = (rows[r] || []).map(c => String(c || '').trim());
         const rowStr = rowCells.join(' ');
+        if (rowStr.startsWith('⚠️') || rowStr.includes('กรุณาลบแถวตัวอย่าง')) continue;
         if (rowStr.includes('13หลัก') || rowStr.includes('ลำดับsml') || rowStr.includes('ชื่อ-สกุล')) {
           startRow = r + 1;
           headerRowCells = rowCells;
@@ -2644,6 +2649,7 @@ function handleData70FileSelect(e) {
       }
 
       const duplicateWarnings = [];
+      let sampleData70Count = 0;
 
       for (let r = startRow; r < rows.length; r++) {
         const row = rows[r];
@@ -2652,6 +2658,10 @@ function handleData70FileSelect(e) {
         const rawCid = cleanExcelTextValue(row[4]);
         const cid = rawCid.replace(/[^0-9]/g, '');
         if (cid.length !== 13) continue;
+        const sampleCheckName = normalizeFullnameSpaces(cleanExcelTextValue(row[6]));
+        if (cid.startsWith('110000000000') || sampleCheckName.includes('ตัวอย่าง')) {
+          sampleData70Count++;
+        }
 
         const hname = cleanExcelTextValue(row[2]);
         const matchedHosp = DATA70_HOSPITALS.find(h => h.hname === hname);
@@ -2793,6 +2803,9 @@ function handleData70FileSelect(e) {
       if (infoEl) {
         infoEl.style.display = 'block';
         let html = `✅ อ่านไฟล์ <b>"${file.name}"</b> (ชีต <code>${sheetName}</code>) สำเร็จ: พบข้อมูลบุคลากรที่พร้อมนำเข้า จำนวน <b>${parsedImportData70Rows.length}</b> รายการ`;
+        if (sampleData70Count > 0) {
+          html += `<div style="margin-top:6px; padding:6px 9px; background:#fef2f2; border:1px solid #fca5a5; color:#b91c1c; border-radius:4px; font-weight:bold;">🚨 ตรวจพบแถวตัวอย่าง ${sampleData70Count} แถว — กรุณาลบแถวตัวอย่างออกจากไฟล์ก่อนนำเข้าข้อมูลจริง</div>`;
+        }
         if (duplicateWarnings.length > 0) {
           html += `<div style="margin-top:6px; padding:6px 8px; background:#fef2f2; border:1px solid #fca5a5; border-radius:4px; color:#dc2626; font-size:12px;">
             <b>⚠️ พบรายการที่มี ชื่อ-สกุล หรือ เลขตำแหน่งปัจจุบัน ซ้ำกับคนอื่น (${duplicateWarnings.length} รายการ ระบบได้ตัดออกจากการนำเข้า):</b><br>

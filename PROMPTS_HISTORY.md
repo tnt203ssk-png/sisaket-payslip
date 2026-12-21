@@ -217,6 +217,27 @@
   - สแกนไฟล์ฝั่งหน้าบ้านทั้งหมดยืนยันไม่พบ IP Address หลุด (`IP hits = 0`)
   - Commit & Push ขึ้น GitHub (`origin/main`) และตรวจสอบหน้าเว็บจริง `https://sisaket-payslip.pages.dev/` รวมถึงทดสอบยิง `director_portal_load`, `director_save_staff`, `director_save_hospital_profile` โดยไม่แนบ Token ยืนยันเซิร์ฟเวอร์ปฏิเสธด้วย **HTTP 401** ทุกจุด
 
+---
+
+## #010 — สร้างไฟล์ต้นแบบนำเข้าข้อมูลประวัติรับราชการ 83 คอลัมน์ (`Template_Import_Data70.xlsx` และ `.csv`) พร้อมปุ่มดาวน์โหลดในหน้าต่างจัดการ data70
+- **วันที่และเวลา:** 2026-12-21 16:48 (UTC+7)
+- **สรุปคำสั่ง / วัตถุประสงค์:**
+  1. สร้างไฟล์ต้นแบบ `templates/Template_Import_Data70.xlsx` (3 ชีต: `data70`, `คู่มือการกรอก_data70`, `ข้อมูลอ้างอิง_Dropdown`) ตรงตามโครงสร้าง 83 คอลัมน์ของ `DATA70_EXPORT_COLUMNS` 100% พร้อมจัดรูปแบบ Text (`@`) ป้องกันเลข 13 หลัก/เลขบัญชี/เบอร์โทร/วันที่ พ.ศ. เพี้ยน, ผูก Dropdown ครบ 17 ชุด (แถว 3–500), สูตร Auto-Fill `B` (`ลำดับsml`), `D` (`SML`), `V` (`ค่าเล่าเรียนบุตร`), `Z` (`รวมรายรับ`) ในแถว 5–500 และ Conditional Formatting สีแดงเตือนซ้ำบน `E` (13หลัก), `G` (ชื่อ-สกุล), `M` (เลขตำแหน่งปัจจุบัน)
+  2. สร้างไฟล์ต้นแบบ `templates/Template_Import_Data70.csv` (UTF-8 with BOM, 83 คอลัมน์ พร้อม `="..."` ป้องกันเลข 13 หลัก/เลขบัญชี/เบอร์โทร)
+  3. เพิ่มปุ่มดาวน์โหลดทั้ง `.xlsx` และ `.csv` ข้างช่องนำเข้าไฟล์ใน `#adminData70Modal` และเสริมตัวอ่าน `handleData70FileSelect` ให้รองรับ Calculated Value ข้ามแถวคำแนะนำสีแดง และเตือนหากมีแถวตัวอย่างหลงเหลือ
+
+- **ไฟล์ที่สร้าง / แก้ไข:**
+  - `templates/Template_Import_Data70.xlsx` (สร้างใหม่) — 3 ชีต, 83 คอลัมน์, 500 แถว, 16 Named Ranges, 17 Data Validations, 3 Conditional Formattings, สูตร Auto-Fill และ Text `@`
+  - `templates/Template_Import_Data70.csv` (สร้างใหม่) — UTF-8 with BOM ครบ 83 คอลัมน์ พร้อมแถวตัวอย่าง 2 แถว
+  - `index.html` — เพิ่มปุ่ม `📥 โหลดไฟล์ต้นแบบ data70 (.xlsx)` และ `📄 โหลดต้นแบบ (.csv)` ในส่วนนำเข้าไฟล์ของ `#adminData70Modal` และอัปเดต Cache-Buster เป็น `data70.js?v=20261221c`
+  - `data70.js` — ปรับปรุง `cleanExcelTextValue` และ `handleData70FileSelect` ให้รองรับ Calculated Value จากสูตร Excel ข้ามแถวเตือน `⚠️` และแจ้งเตือนหากมีแถวตัวอย่างหลงเหลือ
+  - `PROMPTS_HISTORY.md` — บันทึกรายการ `#010`
+
+- **ผลการตรวจสอบ (Verification):**
+  - ตรวจสอบ OpenXML ของ `Template_Import_Data70.xlsx` ผ่าน Strict XML Parse (3 ชีต, 83 คอลัมน์, 17 DataValidations, 3 ConditionalFormattings, `IP hits = 0`) และตรวจสอบ UTF-8 BOM ของ `Template_Import_Data70.csv`
+  - Commit & Push ขึ้น GitHub (`origin/main`) และตรวจสอบการดาวน์โหลดไฟล์จริงทั้ง `.xlsx` และ `.csv` บน `https://sisaket-payslip.pages.dev/templates/` (HTTP 200)
+
+
 
 
 
