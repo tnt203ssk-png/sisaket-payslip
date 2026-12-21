@@ -165,6 +165,35 @@
   - ตรวจสอบความยาว `promptTitle` / `errorTitle` ทุกคอลัมน์ (≤ 27 ตัวอักษร ปลอดภัยตามข้อจำกัด Excel 32 ตัวอักษร), ตรวจสอบ `START TRANSACTION` / `ROLLBACK`, ตรวจสอบฟังก์ชัน `escapeHtml`, และสแกนไฟล์หน้าบ้านทุกไฟล์ไม่พบ IP Address หลุด (`IP hits = 0`)
   - Commit & Push ขึ้น GitHub (`origin/main`) และตรวจสอบการ Deploy หน้าเว็บจริง `https://sisaket-payslip.pages.dev/` (ยืนยันปุ่มส่งออกใหม่, Modal Preview, `data70.js?v=20261217e`, และ `Has IP = False`)
 
+---
+
+## #008 — สร้างปุ่มและศูนย์แก้ไขข้อมูลหลัก (ชื่อ รพ.สต. / ตำบล / อำเภอ / ชื่อบุคคล / เลข 13 หลัก / บัญชีเงินฝาก) พร้อมซิงก์ทุกตารางที่เชื่อมโยง เฉพาะสิทธิ์ Admin และ Super Admin
+- **วันที่และเวลา:** 2026-12-21 14:06 (UTC+7)
+- **สรุปคำสั่ง / วัตถุประสงค์:**
+  1. สร้างปุ่มและหน้าต่างสำหรับแก้ไข **ชื่อ รพ.สต. / ตำบล / อำเภอ / ชื่อบุคคล / เลขบัตร 13 หลัก / เลขบัญชีเงินฝาก** โดยจำกัดสิทธิ์เฉพาะระดับ `admin` และ `super_admin` เท่านั้น (ตรวจสอบทั้งฝั่งหน้าบ้านและยืนยัน Signed Bearer Token + สิทธิ์จริงในฐานข้อมูลฝั่ง Server ทุกคำขอ)
+  2. เชื่อมโยงการอัปเดตแบบ Cascade Sync ไปยังทุกตารางที่เกี่ยวข้องพร้อมกันภายใต้ **Database Transaction (`START TRANSACTION` / `COMMIT` / `ROLLBACK`)** และให้มีขั้นตอน **Dry-Run Preview** ตรวจสอบจำนวนแถวที่ได้รับผลกระทบทุกตารางก่อนกดยืนยันบันทึกจริง พร้อมบันทึกประวัติลง `admin_audit_log`
+
+- **ไฟล์ที่สร้าง / แก้ไข:**
+  - `functions/api/slip.js`
+    - เพิ่ม 3 Admin Endpoints ใหม่ที่บังคับตรวจ `bearerAuth` (Signed Token) + `requireAdminAuth` (สิทธิ์ `admin` / `super_admin` ฝั่ง Server):
+      1. `master_cascade_list` — ดึงรายชื่อบุคลากรแบบรวมจาก `tbmain` + `person` + `personnel_data70` พร้อมสถิติจำนวนแถวเชื่อมโยงของหน่วยบริการใน `person`, `personnel_data70`, `manpower_framework`
+      2. `master_cascade_update_person` — แก้ไขเลขบัตร 13 หลัก (ตรวจสอบห้ามซ้ำและห้ามแก้เลข Super Admin หากไม่ใช่ Super Admin), ชื่อ-สกุล, บัญชีเงินฝาก, รพ.สต., ตำบล, อำเภอ, รหัส 5 หลัก พร้อม Dry-Run Preview และซิงก์ภายใต้ Transaction ครบทุกตารางที่เชื่อมโยง (`tbmain`, `person`, `personnel_data70`, `manpower_framework`, `tbdetail`, `admin_users`, `tb_otp`, `namelist`, `personslip`, `dataall` และตารางเงินเดือนรายเดือน `dataMMYYYY`)
+      3. `master_cascade_update_hospital` — แก้ไขชื่อ รพ.สต. / ตำบล / อำเภอ / รหัส 5 หลัก ในระดับหน่วยบริการ พร้อม Dry-Run Preview และซิงก์ภายใต้ Transaction ไปยัง `person`, `personnel_data70`, `manpower_framework` และ `namelist`
+  - `index.html`
+    - เพิ่มปุ่ม `#btnOpenMasterCascadeMain` (`🛠️ แก้ไข รพ.สต./ตำบล/อำเภอ/บุคคล/13หลัก/บัญชี (ซิงก์ทุกตาราง)`, ซ่อนไว้เป็นค่าเริ่มต้น `display:none`) ในหน้าหลัก และเพิ่มปุ่มทางลัดในหน้าต่าง `#adminData70Modal`
+    - เพิ่มหน้าต่าง `#masterCascadeEditModal` แบ่งเป็น 2 แท็บ (แท็บ 1: แก้ไขข้อมูลบุคลากร, แท็บ 2: แก้ไขชื่อ รพ.สต./ตำบล/อำเภอ ทั้งหน่วยบริการ) พร้อม Datalist ช่วยเลือก, กล่องแสดงผลกระทบ Dry-Run และปุ่มยืนยันบันทึก
+    - อัปเดต Cache-Buster เป็น `app.js?v=20261221a` และ `data70.js?v=20261221a`
+  - `app.js`
+    - ผูกการแสดง/ซ่อน `#btnOpenMasterCascadeMain`, ลิงก์ใน `#adminMenuTop` และการปิด `#masterCascadeEditModal` เฉพาะเมื่อเป็น `admin` / `super_admin` และซ่อนทันทีเมื่อเป็นผู้ใช้งานทั่วไปหรือออกจากระบบ
+  - `data70.js`
+    - เพิ่มชุดฟังก์ชันควบคุม Master Cascade Edit (`openMasterCascadeEditModal`, `loadMasterCascadeData`, `previewMasterCascadePerson`, `commitMasterCascadePerson`, `previewMasterCascadeHospital`, `commitMasterCascadeHospital` ฯลฯ)
+  - `PROMPTS_HISTORY.md` — บันทึกรายการ `#008`
+
+- **ผลการตรวจสอบ (Verification):**
+  - สแกนไฟล์ฝั่งหน้าบ้านทั้งหมดยืนยันไม่พบ IP Address หลุด (`IP hits = 0`)
+  - Commit & Push ขึ้น GitHub (`origin/main`) และตรวจสอบหน้าเว็บจริง `https://sisaket-payslip.pages.dev/` รวมถึงทดสอบยิง API ทั้ง 3 จุดโดยไม่แนบ Token ยืนยันเซิร์ฟเวอร์ปฏิเสธด้วย **HTTP 401** ทุกจุด
+
+
 
 
 

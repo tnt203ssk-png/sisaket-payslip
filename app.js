@@ -298,7 +298,7 @@ function populateMemberHeader() {
     if (isAdmin) {
       const roleLabel = isSuper ? '👑 Super Admin' : '🛡️ Admin';
       admTop.style.display = 'inline';
-      admTop.innerHTML = `[ <span style="color:#b45309; font-weight:bold;">${roleLabel}</span> | <a href="javascript:void(0)" onclick="openAdminData70Modal()" style="color:#15803d; font-weight:bold;">🗂️ จัดการฐานข้อมูลบุคลากร (data70)</a> | <a href="javascript:void(0)" onclick="openOtpModal()" style="color:#1e40af; font-weight:bold;">🛡️ Admin: ค้นหา/ดูรหัส OTP</a> | <a href="javascript:void(0)" onclick="openUpdateContactsModal()" style="color:#1d4ed8;">📂 อัปเดตเบอร์โทร/อีเมล</a> | <a href="javascript:void(0)" onclick="openEmailConfigModal()" style="color:#0f766e;">⚙️ ตั้งค่าอีเมล OTP</a> ]`;
+      admTop.innerHTML = `[ <span style="color:#b45309; font-weight:bold;">${roleLabel}</span> | <a href="javascript:void(0)" onclick="openAdminData70Modal()" style="color:#15803d; font-weight:bold;">🗂️ จัดการฐานข้อมูลบุคลากร (data70)</a> | <a href="javascript:void(0)" onclick="openMasterCascadeEditModal()" style="color:#b45309; font-weight:bold;">🛠️ แก้ไขข้อมูลหลัก &amp; ซิงก์ทุกตาราง</a> | <a href="javascript:void(0)" onclick="openOtpModal()" style="color:#1e40af; font-weight:bold;">🛡️ Admin: ค้นหา/ดูรหัส OTP</a> | <a href="javascript:void(0)" onclick="openUpdateContactsModal()" style="color:#1d4ed8;">📂 อัปเดตเบอร์โทร/อีเมล</a> | <a href="javascript:void(0)" onclick="openEmailConfigModal()" style="color:#0f766e;">⚙️ ตั้งค่าอีเมล OTP</a> ]`;
       // ดึงแถบสถานะเทคนิคของเซิร์ฟเวอร์จาก Backend (ตรวจสอบสิทธิ์ Session Token ฝั่ง Server เฉพาะ admin / super_admin เท่านั้น)
       loadAdminSystemStatus();
     } else {
@@ -312,10 +312,14 @@ function populateMemberHeader() {
     }
   }
 
-  // ปุ่ม "🗂️ จัดการฐานข้อมูลบุคลากร (data70)" ในหน้าหลัก: แสดงเฉพาะ Super Admin (3330100466968) และ Admin ที่ได้รับสิทธิ์
+  // ปุ่ม "🗂️ จัดการฐานข้อมูลบุคลากร (data70)" และ "🛠️ แก้ไขข้อมูลหลัก & ซิงก์ทุกตาราง" ในหน้าหลัก: แสดงเฉพาะ Super Admin และ Admin เท่านั้น
   const btnMainAdminD70 = document.getElementById('btnOpenAdminData70Main');
   if (btnMainAdminD70) {
     btnMainAdminD70.style.display = isAdmin ? 'inline-block' : 'none';
+  }
+  const btnMainMasterCascade = document.getElementById('btnOpenMasterCascadeMain');
+  if (btnMainMasterCascade) {
+    btnMainMasterCascade.style.display = isAdmin ? 'inline-block' : 'none';
   }
 
   // ปุ่ม "🔐 จัดการสิทธิ์แอดมิน" ภายในหน้าต่าง data70: แสดงเฉพาะ Super Admin (3330100466968) เท่านั้น
@@ -338,7 +342,7 @@ function populateMemberHeader() {
     if (admD70Body) admD70Body.innerHTML = '';
     const auditBody = document.getElementById('auditLogTableBody');
     if (auditBody) auditBody.innerHTML = '';
-    ['adminData70Modal', 'adminRolesModal', 'adminAuditLogModal', 'adminBackupModal', 'preActionBackupModal', 'manpowerFrameworkModal', 'personnelReportModal', 'updateContactsModal', 'emailConfigModal'].forEach((id) => {
+    ['adminData70Modal', 'adminRolesModal', 'adminAuditLogModal', 'adminBackupModal', 'preActionBackupModal', 'manpowerFrameworkModal', 'personnelReportModal', 'updateContactsModal', 'emailConfigModal', 'masterCascadeEditModal'].forEach((id) => {
       const el = document.getElementById(id);
       if (el) el.style.display = 'none';
     });
@@ -855,9 +859,11 @@ function handleLogout() {
   }
   const btnMainAdminD70 = document.getElementById('btnOpenAdminData70Main');
   if (btnMainAdminD70) btnMainAdminD70.style.display = 'none';
+  const btnMainMasterCascade = document.getElementById('btnOpenMasterCascadeMain');
+  if (btnMainMasterCascade) btnMainMasterCascade.style.display = 'none';
   const btnOpenRoles = document.getElementById('btnOpenAdminRolesModal');
   if (btnOpenRoles) btnOpenRoles.style.display = 'none';
-  ['data70Modal', 'adminData70Modal', 'adminRolesModal', 'adminAuditLogModal', 'adminBackupModal', 'preActionBackupModal', 'manpowerFrameworkModal', 'personnelReportModal', 'updateContactsModal', 'emailConfigModal'].forEach((id) => {
+  ['data70Modal', 'adminData70Modal', 'adminRolesModal', 'adminAuditLogModal', 'adminBackupModal', 'preActionBackupModal', 'manpowerFrameworkModal', 'personnelReportModal', 'updateContactsModal', 'emailConfigModal', 'masterCascadeEditModal'].forEach((id) => {
     const el = document.getElementById(id);
     if (el) el.style.display = 'none';
   });

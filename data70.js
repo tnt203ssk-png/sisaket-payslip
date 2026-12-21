@@ -10312,5 +10312,561 @@ document.addEventListener('keydown', function (e) {
     if (noticeModal && noticeModal.style.display === 'flex') {
       closeD70CidAdminNoticeModal();
     }
+    const mcModal = document.getElementById('masterCascadeEditModal');
+    if (mcModal && mcModal.style.display === 'flex') {
+      closeMasterCascadeEditModal();
+    }
   }
 });
+
+// ============================================================================
+// MASTER CASCADE EDIT & SYNC CONTROLLER (Admin / Super Admin Only)
+// แก้ไขชื่อ รพ.สต. / ตำบล / อำเภอ / ชื่อบุคคล / 13 หลัก / บัญชีเงินฝาก พร้อมซิงก์ทุกตาราง
+// ============================================================================
+const mcState = {
+  loaded: false,
+  activeTab: 'person',
+  personnel: [],
+  hospitals: [],
+  selectedPersonCid: '',
+  selectedHospKey: '',
+  personPreviewReady: false,
+  hospPreviewReady: false
+};
+
+function populateMasterCascadeDatalists() {
+  const hospDl = document.getElementById('mcHospDatalist');
+  const tamDl = document.getElementById('mcTamDatalist');
+  const ampDl = document.getElementById('mcAmpDatalist');
+  if (hospDl) {
+    const hNames = new Set(DATA70_HOSPITALS.map((h) => h.short_name));
+    hNames.add('กองสาธารณสุข');
+    hNames.add('อบจ.ศรีสะเกษ');
+    hospDl.innerHTML = Array.from(hNames).map((n) => `<option value="${escapeHtmlAttr(n)}"></option>`).join('');
+  }
+  if (tamDl) {
+    const tams = Array.from(new Set(DATA70_HOSPITALS.map((h) => h.tam).filter(Boolean))).sort((a, b) => a.localeCompare(b, 'th'));
+    tamDl.innerHTML = tams.map((t) => `<option value="${escapeHtmlAttr(t)}"></option>`).join('');
+  }
+  if (ampDl) {
+    const amps = [
+      'อ.เมืองศรีสะเกษ', 'อ.ยางชุมน้อย', 'อ.กันทรารมย์', 'อ.กันทรลักษ์', 'อ.ขุขันธ์',
+      'อ.ไพรบึง', 'อ.ปรางค์กู่', 'อ.ขุนหาญ', 'อ.ราษีไศล', 'อ.อุทุมพรพิสัย',
+      'อ.บึงบูรพ์', 'อ.ห้วยทับทัน', 'อ.โนนคูณ', 'อ.ศรีรัตนะ', 'อ.น้ำเกลี้ยง',
+      'อ.วังหิน', 'อ.ภูสิงห์', 'อ.เมืองจันทร์', 'อ.เบญจลักษ์', 'อ.พยุห์',
+      'อ.โพธิ์ศรีสุวรรณ', 'อ.ศิลาลาด'
+    ];
+    ampDl.innerHTML = amps.map((a) => `<option value="${escapeHtmlAttr(a)}"></option>`).join('');
+  }
+}
+
+async function openMasterCascadeEditModal(initialTab = 'person') {
+  if (!hasData70AdminPermission()) {
+    alert('⛔ ไม่มีสิทธิ์เข้าถึงเมนูนี้ เฉพาะผู้ดูแลระบบ (Admin / Super Admin) เท่านั้น');
+    return;
+  }
+  const modal = document.getElementById('masterCascadeEditModal');
+  if (!modal) return;
+  populateMasterCascadeDatalists();
+  modal.style.display = 'flex';
+  switchMasterCascadeTab(initialTab);
+  await loadMasterCascadeData(true);
+}
+
+function closeMasterCascadeEditModal() {
+  const modal = document.getElementById('masterCascadeEditModal');
+  if (modal) modal.style.display = 'none';
+}
+
+function switchMasterCascadeTab(tab) {
+  mcState.activeTab = tab === 'hospital' ? 'hospital' : 'person';
+  const pPanel = document.getElementById('mcPanelPerson');
+  const hPanel = document.getElementById('mcPanelHospital');
+  const pBtn = document.getElementById('btnMcTabPerson');
+  const hBtn = document.getElementById('btnMcTabHospital');
+  if (pPanel) pPanel.style.display = mcState.activeTab === 'person' ? 'flex' : 'none';
+  if (hPanel) hPanel.style.display = mcState.activeTab === 'hospital' ? 'flex' : 'none';
+  if (pBtn) {
+    pBtn.style.background = mcState.activeTab === 'person' ? '#b45309' : '#fff';
+    pBtn.style.color = mcState.activeTab === 'person' ? '#fff' : '#92400e';
+    pBtn.style.border = mcState.activeTab === 'person' ? 'none' : '1px solid #fcd34d';
+  }
+  if (hBtn) {
+    hBtn.style.background = mcState.activeTab === 'hospital' ? '#15803d' : '#fff';
+    hBtn.style.color = mcState.activeTab === 'hospital' ? '#fff' : '#166534';
+    hBtn.style.border = mcState.activeTab === 'hospital' ? 'none' : '1px solid #86efac';
+  }
+}
+
+async function loadMasterCascadeData(forceReload = false) {
+  if (!hasData70AdminPermission()) return;
+  if (mcState.loaded && !forceReload) return;
+
+  const pBody = document.getElementById('mcPersonTableBody');
+  const hBody = document.getElementById('mcHospTableBody');
+  if (pBody) pBody.innerHTML = '<tr><td colspan="4" align="center" style="padding:22px; color:#64748b;">⏳ กำลังโหลดข้อมูลจากฐานข้อมูล...</td></tr>';
+  if (hBody) hBody.innerHTML = '<tr><td colspan="4" align="center" style="padding:22px; color:#64748b;">⏳ กำลังโหลดข้อมูล 133 รพ.สต....</td></tr>';
+
+  try {
+    const actorCid = getActiveActorCid();
+    const res = await apiPost({
+      action: 'master_cascade_list',
+      requester_cid: actorCid,
+      admin_cid: actorCid
+    });
+    if (!res || !res.success) {
+      const msg = (res && res.message) || 'ไม่สามารถโหลดข้อมูลได้';
+      if (pBody) pBody.innerHTML = `<tr><td colspan="4" align="center" style="padding:20px; color:#b91c1c;">❌ ${escapeHtml(msg)}</td></tr>`;
+      return;
+    }
+
+    mcState.personnel = Array.isArray(res.personnel) ? res.personnel : [];
+
+    // รวมรายการ รพ.สต. 133 แห่ง + สถิติจำนวนคนจาก person / personnel_data70 / manpower_framework + หน่วยบริการอื่นใน DB
+    const pStatsByHosp = new Map();
+    for (const s of (res.hosp_stats_person || [])) pStatsByHosp.set(s.hosp1, s);
+    const d70BySeq = new Map();
+    for (const s of (res.hosp_stats_d70 || [])) {
+      if (s.sml_seq > 0) d70BySeq.set(s.sml_seq, (d70BySeq.get(s.sml_seq) || 0) + s.d70_count);
+    }
+    const mfBySeq = new Map();
+    for (const s of (res.hosp_stats_mf || [])) {
+      if (s.sml_seq > 0) mfBySeq.set(s.sml_seq, (mfBySeq.get(s.sml_seq) || 0) + s.mf_count);
+    }
+
+    const usedPersonHosp = new Set();
+    const combinedHosp = DATA70_HOSPITALS.map((h) => {
+      const ps = pStatsByHosp.get(h.short_name) || pStatsByHosp.get(h.hname) || null;
+      if (ps) usedPersonHosp.add(ps.hosp1);
+      return {
+        key: `sml:${h.sml_seq}`,
+        sml_seq: h.sml_seq,
+        hoscode: (ps && ps.hoscode) || MF_SML_SEQ_TO_HOSCODE[h.sml_seq] || '',
+        hosp1: (ps && ps.hosp1) || h.short_name,
+        tam1: (ps && ps.tam1) || h.tam,
+        amp1: (ps && ps.amp1) || h.amp,
+        hname: h.hname,
+        person_count: ps ? ps.person_count : 0,
+        d70_count: d70BySeq.get(h.sml_seq) || 0,
+        mf_count: mfBySeq.get(h.sml_seq) || 0
+      };
+    });
+
+    // เพิ่มหน่วยบริการอื่นๆ ที่อยู่ในตาราง person (เช่น กองสาธารณสุข, อบจ.ศรีสะเกษ หรือชื่อสะกดเก่า)
+    for (const ps of (res.hosp_stats_person || [])) {
+      if (usedPersonHosp.has(ps.hosp1)) continue;
+      combinedHosp.push({
+        key: `db:${ps.hosp1}`,
+        sml_seq: 0,
+        hoscode: ps.hoscode || '',
+        hosp1: ps.hosp1,
+        tam1: ps.tam1 || '',
+        amp1: ps.amp1 || '',
+        hname: [ps.hosp1, ps.tam1, ps.amp1].filter(Boolean).join(' '),
+        person_count: ps.person_count || 0,
+        d70_count: 0,
+        mf_count: 0
+      });
+    }
+
+    mcState.hospitals = combinedHosp;
+    mcState.loaded = true;
+    renderMasterCascadePersonList();
+    renderMasterCascadeHospitalList();
+  } catch (err) {
+    if (pBody) pBody.innerHTML = `<tr><td colspan="4" align="center" style="padding:20px; color:#b91c1c;">❌ โหลดข้อมูลไม่สำเร็จ: ${escapeHtml(err.message)}</td></tr>`;
+  }
+}
+
+function renderMasterCascadePersonList() {
+  const tbody = document.getElementById('mcPersonTableBody');
+  const badge = document.getElementById('mcPersonCountBadge');
+  const q = (document.getElementById('mcPersonSearch')?.value || '').trim().toLowerCase();
+  if (!tbody) return;
+
+  const filtered = q
+    ? mcState.personnel.filter((p) =>
+      (p.cid || '').includes(q) ||
+      (p.fullname || '').toLowerCase().includes(q) ||
+      (p.nobank || '').toLowerCase().includes(q) ||
+      (p.hosp1 || '').toLowerCase().includes(q) ||
+      (p.tam1 || '').toLowerCase().includes(q) ||
+      (p.amp1 || '').toLowerCase().includes(q) ||
+      (p.hname_d70 || '').toLowerCase().includes(q)
+    )
+    : mcState.personnel;
+
+  if (badge) badge.textContent = `${filtered.length.toLocaleString('th-TH')} คน`;
+  if (filtered.length === 0) {
+    tbody.innerHTML = '<tr><td colspan="4" align="center" style="padding:20px; color:#64748b;">ไม่พบข้อมูลบุคลากรที่ตรงกับคำค้นหา</td></tr>';
+    return;
+  }
+
+  const limitRows = filtered.slice(0, 300);
+  tbody.innerHTML = limitRows.map((p) => {
+    const isSel = p.cid === mcState.selectedPersonCid;
+    const locText = [p.hosp1 || p.hname_d70, p.tam1, p.amp1].filter(Boolean).join(' ');
+    return `<tr onclick="selectMasterCascadePerson('${escapeHtmlAttr(p.cid)}')" style="cursor:pointer; background:${isSel ? '#fef3c7' : '#fff'};">
+      <td style="font-family:Consolas,monospace; white-space:nowrap; font-weight:${isSel ? 'bold' : 'normal'};">${escapeHtml(p.cid)}</td>
+      <td>${escapeHtml(p.fullname || '-')}</td>
+      <td style="font-family:Consolas,monospace; white-space:nowrap;">${escapeHtml(p.nobank || '-')}</td>
+      <td style="font-size:11.5px; color:#334155;">${escapeHtml(locText || '-')}</td>
+    </tr>`;
+  }).join('') + (filtered.length > 300 ? `<tr><td colspan="4" align="center" style="padding:8px; color:#64748b; background:#f8fafc;">แสดง 300 รายการแรก จากทั้งหมด ${filtered.length.toLocaleString('th-TH')} รายการ — พิมพ์คำค้นหาเพื่อกรองให้แคบลง</td></tr>` : '');
+}
+
+function selectMasterCascadePerson(cid) {
+  const p = mcState.personnel.find((x) => x.cid === cid);
+  if (!p) return;
+  mcState.selectedPersonCid = p.cid;
+
+  // หาก person ยังไม่มี hosp1/tam1/amp1 แต่ data70 มี sml_seq ให้เติมค่าจาก DATA70_HOSPITALS เป็นค่าตั้งต้น
+  let hosp1 = p.hosp1 || '';
+  let tam1 = p.tam1 || '';
+  let amp1 = p.amp1 || '';
+  let hoscode = p.hoscode || '';
+  if (!hosp1 && p.sml_seq > 0) {
+    const dh = DATA70_HOSPITALS.find((h) => h.sml_seq === p.sml_seq);
+    if (dh) {
+      hosp1 = dh.short_name;
+      if (!tam1) tam1 = dh.tam;
+      if (!amp1) amp1 = dh.amp;
+      if (!hoscode) hoscode = MF_SML_SEQ_TO_HOSCODE[dh.sml_seq] || '';
+    }
+  }
+
+  document.getElementById('mcOldCid').value = p.cid;
+  document.getElementById('mcOldFullname').value = p.fullname || '';
+  document.getElementById('mcOldCidDisplay').value = p.cid;
+  document.getElementById('mcNewCid').value = p.cid;
+  document.getElementById('mcNewFullname').value = p.fullname || '';
+  document.getElementById('mcNewNobank').value = p.nobank || '';
+  document.getElementById('mcNewHosp1').value = hosp1;
+  document.getElementById('mcNewTam1').value = tam1;
+  document.getElementById('mcNewAmp1').value = amp1;
+  document.getElementById('mcNewHoscode').value = hoscode;
+
+  const banner = document.getElementById('mcPersonSelectedBanner');
+  if (banner) {
+    banner.innerHTML = `👤 กำลังแก้ไข: <b>${escapeHtml(p.fullname || p.cid)}</b> (พบในตาราง: <code>${escapeHtml((p.sources || []).join(', ') || '-')}</code>)`;
+  }
+  resetMasterCascadePersonPreview();
+  renderMasterCascadePersonList();
+}
+
+function onMcPersonHospInput() {
+  const val = (document.getElementById('mcNewHosp1')?.value || '').trim();
+  const dh = DATA70_HOSPITALS.find((h) => h.short_name === val || h.hname === val);
+  if (dh) {
+    const tamEl = document.getElementById('mcNewTam1');
+    const ampEl = document.getElementById('mcNewAmp1');
+    const hcEl = document.getElementById('mcNewHoscode');
+    if (tamEl) tamEl.value = dh.tam;
+    if (ampEl) ampEl.value = dh.amp;
+    if (hcEl) hcEl.value = MF_SML_SEQ_TO_HOSCODE[dh.sml_seq] || '';
+  }
+  resetMasterCascadePersonPreview();
+}
+
+function resetMasterCascadePersonPreview() {
+  mcState.personPreviewReady = false;
+  const box = document.getElementById('mcPersonImpactBox');
+  const btn = document.getElementById('btnMcPersonCommit');
+  if (box) box.style.display = 'none';
+  if (btn) { btn.disabled = true; btn.style.opacity = '0.5'; }
+}
+
+function collectMasterCascadePersonPayload(dryRun) {
+  const newHosp1 = (document.getElementById('mcNewHosp1')?.value || '').trim();
+  const newTam1 = (document.getElementById('mcNewTam1')?.value || '').trim();
+  const newAmp1 = (document.getElementById('mcNewAmp1')?.value || '').trim();
+  const matchedDh = DATA70_HOSPITALS.find((h) => h.short_name === newHosp1 || h.hname === newHosp1);
+  return {
+    action: 'master_cascade_update_person',
+    requester_cid: getActiveActorCid(),
+    admin_cid: getActiveActorCid(),
+    old_cid: (document.getElementById('mcOldCid')?.value || '').replace(/[^0-9]/g, ''),
+    new_cid: (document.getElementById('mcNewCid')?.value || '').replace(/[^0-9]/g, ''),
+    old_fullname: (document.getElementById('mcOldFullname')?.value || '').trim(),
+    new_fullname: (document.getElementById('mcNewFullname')?.value || '').trim(),
+    new_nobank: (document.getElementById('mcNewNobank')?.value || '').trim(),
+    new_hosp1: newHosp1,
+    new_tam1: newTam1,
+    new_amp1: newAmp1,
+    new_hoscode: (document.getElementById('mcNewHoscode')?.value || '').trim(),
+    new_sml_seq: matchedDh ? matchedDh.sml_seq : 0,
+    new_hname: matchedDh ? matchedDh.hname : [newHosp1, newTam1, newAmp1].filter(Boolean).join(' '),
+    sync_monthly_tables: Boolean(document.getElementById('mcSyncMonthlyChk')?.checked),
+    dry_run: Boolean(dryRun)
+  };
+}
+
+async function previewMasterCascadePerson() {
+  const payload = collectMasterCascadePersonPayload(true);
+  if (payload.old_cid.length !== 13) {
+    alert('กรุณาคลิกเลือกบุคลากรจากตารางด้านซ้ายก่อน');
+    return;
+  }
+  if (payload.new_cid.length !== 13) {
+    alert('กรุณากรอกเลขประจำตัวประชาชน 13 หลัก (ใหม่) ให้ครบ 13 หลัก');
+    return;
+  }
+  if (!payload.new_fullname) {
+    alert('กรุณากรอกคำนำหน้า ชื่อ-สกุล');
+    return;
+  }
+
+  const btn = document.getElementById('btnMcPersonPreview');
+  const orig = btn ? btn.textContent : '';
+  if (btn) { btn.disabled = true; btn.textContent = '⏳ กำลังตรวจสอบทุกตาราง...'; }
+  try {
+    const res = await apiPost(payload);
+    if (!res || !res.success) {
+      alert((res && res.message) || 'ตรวจสอบผลกระทบไม่สำเร็จ');
+      return;
+    }
+    const imp = res.impact || {};
+    const box = document.getElementById('mcPersonImpactBox');
+    if (box) {
+      box.innerHTML = `
+        <div style="font-weight:bold; color:#0f766e; margin-bottom:5px;">📊 สรุปตารางที่จะได้รับการซิงก์อัตโนมัติ (Dry-Run):</div>
+        ${res.cid_changed ? `<div style="color:#b91c1c; font-weight:bold; margin-bottom:4px;">⚠️ มีการเปลี่ยนเลข 13 หลัก: <code>${escapeHtml(res.old_cid)}</code> → <code>${escapeHtml(res.new_cid)}</code></div>` : ''}
+        <div style="display:grid; grid-template-columns:1fr 1fr; gap:3px 10px;">
+          <div>• <code>tbmain</code> (ผู้ใช้/สลิปหลัก): <b>${imp.tbmain || 0}</b> แถว</div>
+          <div>• <code>person</code> (รพ.สต./ตำบล/อำเภอ): <b>${imp.person || 0}</b> แถว</div>
+          <div>• <code>personnel_data70</code> (data70): <b>${imp.personnel_data70 || 0}</b> แถว</div>
+          <div>• <code>manpower_framework</code> (กรอบฯ): <b>${imp.manpower_framework || 0}</b> แถว</div>
+          <div>• <code>tbdetail</code> (สลิปเงินเดือนทุกงวด): <b>${imp.tbdetail || 0}</b> แถว</div>
+          <div>• <code>admin_users</code> (สิทธิ์แอดมิน): <b>${imp.admin_users || 0}</b> แถว</div>
+          <div>• <code>tb_otp</code> / <code>namelist</code>: <b>${(imp.tb_otp || 0) + (imp.namelist || 0)}</b> แถว</div>
+          <div>• <code>personslip</code> / <code>dataall</code>: <b>${(imp.personslip || 0) + (imp.dataall || 0)}</b> แถว</div>
+          <div style="grid-column:1 / -1;">• ตารางเงินเดือนรายเดือน (<code>dataMMYYYY</code>): <b>${imp.monthly_rows || 0}</b> แถว (${imp.monthly_tables_matched || 0} ตาราง)</div>
+        </div>
+        <div style="margin-top:6px; color:#15803d; font-weight:bold;">✅ ตรวจสอบผ่านแล้ว (ไม่พบเลข 13 หลักซ้ำ) — กดปุ่มสีเขียวเพื่อยืนยันบันทึกภายใต้ Transaction</div>
+      `;
+      box.style.display = 'block';
+    }
+    mcState.personPreviewReady = true;
+    const cBtn = document.getElementById('btnMcPersonCommit');
+    if (cBtn) { cBtn.disabled = false; cBtn.style.opacity = '1'; }
+  } catch (err) {
+    alert('ตรวจสอบไม่สำเร็จ: ' + err.message);
+  } finally {
+    if (btn) { btn.disabled = false; btn.textContent = orig; }
+  }
+}
+
+async function commitMasterCascadePerson() {
+  if (!mcState.personPreviewReady) {
+    alert('กรุณากดปุ่ม "🔍 1. ตรวจสอบผลกระทบทุกตาราง" ก่อนยืนยันบันทึก');
+    return;
+  }
+  const payload = collectMasterCascadePersonPayload(false);
+  const warnCid = payload.old_cid !== payload.new_cid
+    ? `\n⚠️ ยืนยันเปลี่ยนเลข 13 หลัก: ${payload.old_cid} → ${payload.new_cid}`
+    : '';
+  if (!confirm(`ยืนยันแก้ไขและซิงก์ข้อมูลของ "${payload.new_fullname}" ไปยังทุกตารางที่เชื่อมโยงภายใต้ Database Transaction หรือไม่?${warnCid}`)) {
+    return;
+  }
+
+  const btn = document.getElementById('btnMcPersonCommit');
+  const orig = btn ? btn.textContent : '';
+  if (btn) { btn.disabled = true; btn.textContent = '⏳ กำลังซิงก์ทุกตาราง...'; }
+  try {
+    const res = await apiPost(payload);
+    if (!res || !res.success) {
+      alert((res && res.message) || 'บันทึกไม่สำเร็จ');
+      return;
+    }
+    alert(res.message);
+    mcState.selectedPersonCid = res.new_cid || payload.new_cid;
+    await loadMasterCascadeData(true);
+    selectMasterCascadePerson(mcState.selectedPersonCid);
+  } catch (err) {
+    alert('เกิดข้อผิดพลาดระหว่างซิงก์ข้อมูล: ' + err.message);
+  } finally {
+    if (btn) { btn.textContent = orig; }
+  }
+}
+
+function renderMasterCascadeHospitalList() {
+  const tbody = document.getElementById('mcHospTableBody');
+  const badge = document.getElementById('mcHospCountBadge');
+  const q = (document.getElementById('mcHospSearch')?.value || '').trim().toLowerCase();
+  if (!tbody) return;
+
+  const filtered = q
+    ? mcState.hospitals.filter((h) =>
+      String(h.sml_seq || '').includes(q) ||
+      (h.hoscode || '').includes(q) ||
+      (h.hosp1 || '').toLowerCase().includes(q) ||
+      (h.hname || '').toLowerCase().includes(q) ||
+      (h.tam1 || '').toLowerCase().includes(q) ||
+      (h.amp1 || '').toLowerCase().includes(q)
+    )
+    : mcState.hospitals;
+
+  if (badge) badge.textContent = `${filtered.length} แห่ง`;
+  if (filtered.length === 0) {
+    tbody.innerHTML = '<tr><td colspan="4" align="center" style="padding:20px; color:#64748b;">ไม่พบ รพ.สต. ที่ตรงกับคำค้นหา</td></tr>';
+    return;
+  }
+
+  tbody.innerHTML = filtered.map((h) => {
+    const isSel = h.key === mcState.selectedHospKey;
+    return `<tr onclick="selectMasterCascadeHospital('${escapeHtmlAttr(h.key)}')" style="cursor:pointer; background:${isSel ? '#dcfce7' : '#fff'};">
+      <td align="center" style="font-weight:bold;">${h.sml_seq > 0 ? h.sml_seq : '-'}</td>
+      <td align="center" style="font-family:Consolas,monospace;">${escapeHtml(h.hoscode || '-')}</td>
+      <td>
+        <div style="font-weight:${isSel ? 'bold' : 'normal'}; color:#0f172a;">${escapeHtml(h.hosp1)}</div>
+        <div style="font-size:11px; color:#475569;">${escapeHtml([h.tam1, h.amp1].filter(Boolean).join(' '))}</div>
+      </td>
+      <td align="center" style="font-size:11px; white-space:nowrap;">
+        person: <b>${h.person_count}</b> | d70: <b>${h.d70_count}</b> | กรอบ: <b>${h.mf_count}</b>
+      </td>
+    </tr>`;
+  }).join('');
+}
+
+function selectMasterCascadeHospital(key) {
+  const h = mcState.hospitals.find((x) => x.key === key);
+  if (!h) return;
+  mcState.selectedHospKey = h.key;
+
+  document.getElementById('mcHospSmlSeq').value = String(h.sml_seq || 0);
+  document.getElementById('mcOldHosp1').value = h.hosp1 || '';
+  document.getElementById('mcOldHname').value = h.hname || '';
+  document.getElementById('mcOldHnameDisplay').value = h.hname || h.hosp1 || '';
+  document.getElementById('mcEditHosp1').value = h.hosp1 || '';
+  document.getElementById('mcEditTam1').value = h.tam1 || '';
+  document.getElementById('mcEditAmp1').value = h.amp1 || '';
+  document.getElementById('mcEditHnameFull').value = h.hname || [h.hosp1, h.tam1, h.amp1].filter(Boolean).join(' ');
+  document.getElementById('mcEditHoscode').value = h.hoscode || '';
+
+  const banner = document.getElementById('mcHospSelectedBanner');
+  if (banner) {
+    banner.innerHTML = `🏥 กำลังแก้ไขหน่วยบริการ: <b>${escapeHtml(h.hname || h.hosp1)}</b> ${h.sml_seq > 0 ? `(ลำดับที่ ${h.sml_seq})` : '(หน่วยบริการในตาราง person)'}`;
+  }
+  resetMasterCascadeHospPreview();
+  renderMasterCascadeHospitalList();
+}
+
+function updateMcHospComposedName() {
+  const h1 = (document.getElementById('mcEditHosp1')?.value || '').trim();
+  const t1 = (document.getElementById('mcEditTam1')?.value || '').trim();
+  const a1 = (document.getElementById('mcEditAmp1')?.value || '').trim();
+  const fullEl = document.getElementById('mcEditHnameFull');
+  if (fullEl) fullEl.value = [h1, t1, a1].filter(Boolean).join(' ');
+  resetMasterCascadeHospPreview();
+}
+
+function resetMasterCascadeHospPreview() {
+  mcState.hospPreviewReady = false;
+  const box = document.getElementById('mcHospImpactBox');
+  const btn = document.getElementById('btnMcHospCommit');
+  if (box) box.style.display = 'none';
+  if (btn) { btn.disabled = true; btn.style.opacity = '0.5'; }
+}
+
+function collectMasterCascadeHospitalPayload(dryRun) {
+  return {
+    action: 'master_cascade_update_hospital',
+    requester_cid: getActiveActorCid(),
+    admin_cid: getActiveActorCid(),
+    sml_seq: Number(document.getElementById('mcHospSmlSeq')?.value || 0) || 0,
+    old_hosp1: (document.getElementById('mcOldHosp1')?.value || '').trim(),
+    old_hname: (document.getElementById('mcOldHname')?.value || '').trim(),
+    new_hosp1: (document.getElementById('mcEditHosp1')?.value || '').trim(),
+    new_tam1: (document.getElementById('mcEditTam1')?.value || '').trim(),
+    new_amp1: (document.getElementById('mcEditAmp1')?.value || '').trim(),
+    new_hname: (document.getElementById('mcEditHnameFull')?.value || '').trim(),
+    new_hoscode: (document.getElementById('mcEditHoscode')?.value || '').trim(),
+    dry_run: Boolean(dryRun)
+  };
+}
+
+async function previewMasterCascadeHospital() {
+  const payload = collectMasterCascadeHospitalPayload(true);
+  if (!payload.old_hosp1 && !payload.old_hname && !payload.sml_seq) {
+    alert('กรุณาคลิกเลือก รพ.สต. จากตารางด้านซ้ายก่อน');
+    return;
+  }
+  if (!payload.new_hosp1) {
+    alert('กรุณากรอกชื่อ รพ.สต. (ใหม่)');
+    return;
+  }
+
+  const btn = document.getElementById('btnMcHospPreview');
+  const orig = btn ? btn.textContent : '';
+  if (btn) { btn.disabled = true; btn.textContent = '⏳ กำลังตรวจสอบทุกตาราง...'; }
+  try {
+    const res = await apiPost(payload);
+    if (!res || !res.success) {
+      alert((res && res.message) || 'ตรวจสอบผลกระทบไม่สำเร็จ');
+      return;
+    }
+    const imp = res.impact || {};
+    const box = document.getElementById('mcHospImpactBox');
+    if (box) {
+      box.innerHTML = `
+        <div style="font-weight:bold; color:#0f766e; margin-bottom:5px;">📊 สรุปรายการที่จะถูกอัปเดตและซิงก์อัตโนมัติ (Dry-Run):</div>
+        <div style="margin-bottom:5px;">ชื่อเต็มใหม่: <b>${escapeHtml(res.new_hname || payload.new_hosp1)}</b></div>
+        <div>• ตาราง <code>person</code> (ข้อมูล รพ.สต./ตำบล/อำเภอ บุคลากร): <b>${imp.person || 0}</b> คน</div>
+        <div>• ตาราง <code>personnel_data70</code> (ฐานข้อมูล data70): <b>${imp.personnel_data70 || 0}</b> คน</div>
+        <div>• ตาราง <code>manpower_framework</code> (กรอบอัตรากำลัง 133 รพ.สต.): <b>${imp.manpower_framework || 0}</b> อัตรา</div>
+        <div>• ตาราง <code>namelist</code> (รายชื่ออ้างอิง): <b>${imp.namelist || 0}</b> แถว</div>
+        <div style="margin-top:6px; color:#15803d; font-weight:bold;">✅ พร้อมบันทึกภายใต้ Database Transaction — กดปุ่มสีเขียวเพื่อยืนยัน</div>
+      `;
+      box.style.display = 'block';
+    }
+    mcState.hospPreviewReady = true;
+    const cBtn = document.getElementById('btnMcHospCommit');
+    if (cBtn) { cBtn.disabled = false; cBtn.style.opacity = '1'; }
+  } catch (err) {
+    alert('ตรวจสอบไม่สำเร็จ: ' + err.message);
+  } finally {
+    if (btn) { btn.disabled = false; btn.textContent = orig; }
+  }
+}
+
+async function commitMasterCascadeHospital() {
+  if (!mcState.hospPreviewReady) {
+    alert('กรุณากดปุ่ม "🔍 1. ตรวจสอบผลกระทบทุกตาราง" ก่อนยืนยันบันทึก');
+    return;
+  }
+  const payload = collectMasterCascadeHospitalPayload(false);
+  if (!confirm(`ยืนยันแก้ไขชื่อหน่วยบริการเป็น "${payload.new_hname || payload.new_hosp1}" และซิงก์ไปยังทุกตารางที่เชื่อมโยงภายใต้ Database Transaction หรือไม่?`)) {
+    return;
+  }
+
+  const btn = document.getElementById('btnMcHospCommit');
+  const orig = btn ? btn.textContent : '';
+  if (btn) { btn.disabled = true; btn.textContent = '⏳ กำลังซิงก์ทุกตาราง...'; }
+  try {
+    const res = await apiPost(payload);
+    if (!res || !res.success) {
+      alert((res && res.message) || 'บันทึกไม่สำเร็จ');
+      return;
+    }
+    // อัปเดต DATA70_HOSPITALS ในหน่วยความจำของหน้าเว็บทันทีให้สอดคล้องกับฐานข้อมูล
+    if (payload.sml_seq >= 1 && payload.sml_seq <= 133) {
+      const dh = DATA70_HOSPITALS.find((x) => x.sml_seq === payload.sml_seq);
+      if (dh) {
+        dh.short_name = payload.new_hosp1;
+        if (payload.new_tam1) dh.tam = payload.new_tam1;
+        if (payload.new_amp1) dh.amp = payload.new_amp1;
+        dh.hname = res.new_hname || payload.new_hname || dh.hname;
+      }
+      if (payload.new_hoscode && payload.new_hoscode.length === 5) {
+        MF_SML_SEQ_TO_HOSCODE[payload.sml_seq] = payload.new_hoscode;
+      }
+    }
+    alert(res.message);
+    await loadMasterCascadeData(true);
+    if (mcState.selectedHospKey) selectMasterCascadeHospital(mcState.selectedHospKey);
+  } catch (err) {
+    alert('เกิดข้อผิดพลาดระหว่างซิงก์ข้อมูล: ' + err.message);
+  } finally {
+    if (btn) { btn.textContent = orig; }
+  }
+}

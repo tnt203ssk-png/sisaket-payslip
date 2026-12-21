@@ -6746,6 +6746,591 @@ export async function onRequest(context) {
       }), { headers: corsHeaders });
     }
 
+    // =========================================================================
+    // MASTER CASCADE EDIT & SYNC (Admin / Super Admin Only)
+    // แก้ไขชื่อ รพ.สต. / ตำบล / อำเภอ / ชื่อบุคคล / เลข 13 หลัก / บัญชีเงินฝาก
+    // พร้อมลิ้งก์ซิงก์ข้อมูลอัตโนมัติไปยังทุกตารางที่เชื่อมกันภายใต้ Transaction
+    // =========================================================================
+    if (action === 'master_cascade_list' || action === 'master_cascade_update_person' || action === 'master_cascade_update_hospital') {
+      await ensureAdminUsersTable(db);
+      await ensureData70Table(db);
+      await ensureManpowerFrameworkTable(db);
+      await ensureAdminAuditLogTable(db);
+
+      if (!bearerAuth || !bearerAuth.cid) {
+        db.close();
+        return new Response(JSON.stringify({
+          success: false,
+          code: 'UNAUTHORIZED',
+          message: '⛔ กรุณาเข้าสู่ระบบด้วยสิทธิ์ผู้ดูแลระบบ (Admin / Super Admin) ก่อนใช้งาน'
+        }), { status: 401, headers: corsHeaders });
+      }
+      const auth = await requireAdminAuth(db, body, url, corsHeaders);
+      if (!auth.ok) {
+        db.close();
+        return auth.response;
+      }
+
+      const safeCountQuery = async (sql) => {
+        try {
+          const q = await db.query(sql);
+          return Number((q.rows && q.rows[0] && (q.rows[0].cnt ?? Object.values(q.rows[0])[0])) || 0);
+        } catch (_) {
+          return 0;
+        }
+      };
+
+      const getMonthlyDataTables = async () => {
+        const list = [];
+        try {
+          const q = await db.query("SHOW TABLES LIKE 'data%';");
+          for (const r of (q.rows || [])) {
+            const tbl = String(Object.values(r)[0] || '').trim();
+            if (/^data\d{5,6}$/.test(tbl)) list.push(tbl);
+          }
+        } catch (_) {}
+        return list.sort();
+      };
+
+      if (action === 'master_cascade_list') {
+        const personMap = new Map();
+        const ensureEntry = (cid) => {
+          if (!personMap.has(cid)) {
+            personMap.set(cid, {
+              cid,
+              fullname: '',
+              nobank: '',
+              nposit: '',
+              hosp1: '',
+              tam1: '',
+              amp1: '',
+              provine1: 'จ.ศรีสะเกษ',
+              hoscode: '',
+              hname_d70: '',
+              sml_seq: 0,
+              sources: []
+            });
+          }
+          return personMap.get(cid);
+        };
+
+        try {
+          const qTb = await db.query("SELECT TRIM(idno) AS idno, TRIM(IFNULL(nname,'')) AS nname, TRIM(IFNULL(nobank,'')) AS nobank, TRIM(IFNULL(nposit,'')) AS nposit FROM tbmain WHERE idno IS NOT NULL AND TRIM(idno) <> '';");
+          for (const r of (qTb.rows || [])) {
+            const cid = cleanCid13(r.idno);
+            if (cid.length !== 13) continue;
+            const e = ensureEntry(cid);
+            if (r.nname) e.fullname = normalizeSpaces(r.nname);
+            if (r.nobank) e.nobank = String(r.nobank).trim();
+            if (r.nposit) e.nposit = normalizeSpaces(r.nposit);
+            if (!e.sources.includes('tbmain')) e.sources.push('tbmain');
+          }
+        } catch (_) {}
+
+        try {
+          const qPs = await db.query("SELECT TRIM(idno) AS idno, TRIM(IFNULL(nname,'')) AS nname, TRIM(IFNULL(nobank,'')) AS nobank, TRIM(IFNULL(nposit,'')) AS nposit, TRIM(IFNULL(hosp1,'')) AS hosp1, TRIM(IFNULL(tam1,'')) AS tam1, TRIM(IFNULL(amp1,'')) AS amp1, TRIM(IFNULL(provine1,'')) AS provine1, TRIM(IFNULL(hoscode,'')) AS hoscode FROM person WHERE idno IS NOT NULL AND TRIM(idno) <> '';");
+          for (const r of (qPs.rows || [])) {
+            const cid = cleanCid13(r.idno);
+            if (cid.length !== 13) continue;
+            const e = ensureEntry(cid);
+            if (!e.fullname && r.nname) e.fullname = normalizeSpaces(r.nname);
+            if (!e.nobank && r.nobank) e.nobank = String(r.nobank).trim();
+            if (!e.nposit && r.nposit) e.nposit = normalizeSpaces(r.nposit);
+            if (r.hosp1) e.hosp1 = normalizeSpaces(r.hosp1);
+            if (r.tam1) e.tam1 = normalizeSpaces(r.tam1);
+            if (r.amp1) e.amp1 = normalizeSpaces(r.amp1);
+            if (r.provine1) e.provine1 = normalizeSpaces(r.provine1);
+            if (r.hoscode && r.hoscode !== '00000') e.hoscode = String(r.hoscode).trim();
+            if (!e.sources.includes('person')) e.sources.push('person');
+          }
+        } catch (_) {}
+
+        try {
+          const qD70 = await db.query("SELECT TRIM(cid) AS cid, TRIM(IFNULL(fullname,'')) AS fullname, TRIM(IFNULL(bank_account,'')) AS bank_account, sml_seq, TRIM(IFNULL(hname,'')) AS hname, TRIM(IFNULL(current_position,'')) AS cpos, TRIM(IFNULL(current_level,'')) AS clvl FROM personnel_data70 WHERE cid IS NOT NULL AND TRIM(cid) <> '';");
+          for (const r of (qD70.rows || [])) {
+            const cid = cleanCid13(r.cid);
+            if (cid.length !== 13) continue;
+            const e = ensureEntry(cid);
+            if (r.fullname) e.fullname = normalizeSpaces(r.fullname);
+            if (!e.nobank && r.bank_account) e.nobank = String(r.bank_account).trim();
+            if (r.hname) e.hname_d70 = normalizeSpaces(r.hname);
+            if (Number(r.sml_seq) > 0) e.sml_seq = Number(r.sml_seq);
+            if (!e.nposit && (r.cpos || r.clvl)) e.nposit = normalizeSpaces(`${r.cpos || ''}${r.clvl || ''}`);
+            if (!e.sources.includes('data70')) e.sources.push('data70');
+          }
+        } catch (_) {}
+
+        // รวบรวมสถิติหน่วยบริการจริงใน person / personnel_data70 / manpower_framework
+        const hospStatsPerson = [];
+        try {
+          const qHp = await db.query(`
+            SELECT TRIM(IFNULL(hosp1,'')) AS hosp1,
+                   MAX(TRIM(IFNULL(tam1,''))) AS tam1,
+                   MAX(TRIM(IFNULL(amp1,''))) AS amp1,
+                   MAX(TRIM(IFNULL(provine1,''))) AS provine1,
+                   MAX(CASE WHEN TRIM(IFNULL(hoscode,'')) NOT IN ('','00000') THEN TRIM(hoscode) ELSE '' END) AS hoscode,
+                   COUNT(*) AS cnt
+            FROM person
+            WHERE hosp1 IS NOT NULL AND TRIM(hosp1) <> ''
+            GROUP BY TRIM(hosp1)
+            ORDER BY TRIM(hosp1) ASC;
+          `);
+          for (const r of (qHp.rows || [])) {
+            hospStatsPerson.push({
+              hosp1: normalizeSpaces(r.hosp1 || ''),
+              tam1: normalizeSpaces(r.tam1 || ''),
+              amp1: normalizeSpaces(r.amp1 || ''),
+              provine1: normalizeSpaces(r.provine1 || '') || 'จ.ศรีสะเกษ',
+              hoscode: String(r.hoscode || '').trim(),
+              person_count: Number(r.cnt || 0)
+            });
+          }
+        } catch (_) {}
+
+        const hospStatsD70 = [];
+        try {
+          const qHd = await db.query(`
+            SELECT sml_seq, TRIM(IFNULL(hname,'')) AS hname, COUNT(*) AS cnt
+            FROM personnel_data70
+            WHERE hname IS NOT NULL AND TRIM(hname) <> ''
+            GROUP BY sml_seq, TRIM(hname)
+            ORDER BY sml_seq ASC;
+          `);
+          for (const r of (qHd.rows || [])) {
+            hospStatsD70.push({
+              sml_seq: Number(r.sml_seq || 0),
+              hname: normalizeSpaces(r.hname || ''),
+              d70_count: Number(r.cnt || 0)
+            });
+          }
+        } catch (_) {}
+
+        const hospStatsMf = [];
+        try {
+          const qHm = await db.query(`
+            SELECT sml_seq, TRIM(IFNULL(hname,'')) AS hname, COUNT(*) AS cnt
+            FROM manpower_framework
+            WHERE hname IS NOT NULL AND TRIM(hname) <> ''
+            GROUP BY sml_seq, TRIM(hname)
+            ORDER BY sml_seq ASC;
+          `);
+          for (const r of (qHm.rows || [])) {
+            hospStatsMf.push({
+              sml_seq: Number(r.sml_seq || 0),
+              hname: normalizeSpaces(r.hname || ''),
+              mf_count: Number(r.cnt || 0)
+            });
+          }
+        } catch (_) {}
+
+        const personnel = Array.from(personMap.values()).sort((a, b) => (a.fullname || a.cid).localeCompare(b.fullname || b.cid, 'th'));
+        db.close();
+        return new Response(JSON.stringify({
+          success: true,
+          role: auth.status?.role || 'admin',
+          personnel,
+          hosp_stats_person: hospStatsPerson,
+          hosp_stats_d70: hospStatsD70,
+          hosp_stats_mf: hospStatsMf
+        }), { headers: corsHeaders });
+      }
+
+      if (action === 'master_cascade_update_person') {
+        const oldCid = cleanCid13(body.old_cid || '');
+        const newCid = cleanCid13(body.new_cid || oldCid);
+        const oldFullname = normalizeSpaces(body.old_fullname || '');
+        const newFullname = normalizeSpaces(body.new_fullname || '');
+        const newNobank = String(body.new_nobank || '').replace(/[^0-9A-Za-z-]/g, '').trim();
+        const newHosp1 = normalizeSpaces(body.new_hosp1 || '');
+        const newTam1 = normalizeSpaces(body.new_tam1 || '');
+        const newAmp1 = normalizeSpaces(body.new_amp1 || '');
+        const newProv1 = normalizeSpaces(body.new_prov1 || '') || 'จ.ศรีสะเกษ';
+        let newHoscode = String(body.new_hoscode || '').replace(/[^0-9]/g, '').trim();
+        if (newHoscode.length === 4) newHoscode = '0' + newHoscode;
+        const newSmlSeq = Number(body.new_sml_seq || 0) || 0;
+        const explicitHname = normalizeSpaces(body.new_hname || '');
+        const composedHname = explicitHname || (newHosp1 ? normalizeSpaces([newHosp1, newTam1, newAmp1].filter(Boolean).join(' ')) : '');
+        const syncMonthly = body.sync_monthly_tables !== false;
+        const isDryRun = Boolean(body.dry_run === true || body.dry_run === '1' || body.dry_run === 1);
+
+        if (oldCid.length !== 13 || newCid.length !== 13) {
+          db.close();
+          return new Response(JSON.stringify({ success: false, message: 'กรุณาระบุเลขประจำตัวประชาชน 13 หลัก (เดิมและใหม่) ให้ครบถ้วนถูกต้อง' }), { headers: corsHeaders });
+        }
+        if (!newFullname) {
+          db.close();
+          return new Response(JSON.stringify({ success: false, message: 'กรุณาระบุคำนำหน้า ชื่อ-สกุล บุคลากร' }), { headers: corsHeaders });
+        }
+        if (oldCid !== newCid && oldCid === SUPER_ADMIN_CID && !auth.status?.isSuperAdmin) {
+          db.close();
+          return new Response(JSON.stringify({ success: false, message: '⛔ เฉพาะ Super Admin เท่านั้นที่สามารถแก้ไขเลข 13 หลักของบัญชี Super Admin ได้' }), { status: 403, headers: corsHeaders });
+        }
+
+        // หากมีการเปลี่ยนเลข 13 หลัก ตรวจสอบว่าเลขใหม่ไม่ซ้ำกับบุคคลอื่นในระบบ
+        if (oldCid !== newCid) {
+          const qDupTb = await db.query(`SELECT nname FROM tbmain WHERE TRIM(idno) COLLATE utf8_general_ci = ${sqlEsc(newCid)} COLLATE utf8_general_ci LIMIT 1;`);
+          const qDupD70 = await db.query(`SELECT fullname FROM personnel_data70 WHERE TRIM(cid) COLLATE utf8_general_ci = ${sqlEsc(newCid)} COLLATE utf8_general_ci LIMIT 1;`);
+          const qDupPs = await db.query(`SELECT nname FROM person WHERE TRIM(idno) COLLATE utf8_general_ci = ${sqlEsc(newCid)} COLLATE utf8_general_ci LIMIT 1;`);
+          const dupName = (qDupTb.rows?.[0]?.nname) || (qDupD70.rows?.[0]?.fullname) || (qDupPs.rows?.[0]?.nname) || '';
+          if ((qDupTb.rows && qDupTb.rows.length > 0) || (qDupD70.rows && qDupD70.rows.length > 0) || (qDupPs.rows && qDupPs.rows.length > 0)) {
+            db.close();
+            return new Response(JSON.stringify({
+              success: false,
+              message: `❌ ไม่สามารถเปลี่ยนเป็นเลข 13 หลัก ${newCid} ได้ เนื่องจากมีอยู่ในฐานข้อมูลแล้ว (${dupName || 'ไม่ระบุชื่อ'})`
+            }), { headers: corsHeaders });
+          }
+        }
+
+        const monthlyTables = syncMonthly ? await getMonthlyDataTables() : [];
+
+        // นับผลกระทบในทุกตารางที่เชื่อมโยงกัน
+        const impact = {
+          tbmain: await safeCountQuery(`SELECT COUNT(*) AS cnt FROM tbmain WHERE TRIM(idno) COLLATE utf8_general_ci = ${sqlEsc(oldCid)} COLLATE utf8_general_ci;`),
+          person: await safeCountQuery(`SELECT COUNT(*) AS cnt FROM person WHERE TRIM(idno) COLLATE utf8_general_ci = ${sqlEsc(oldCid)} COLLATE utf8_general_ci;`),
+          personnel_data70: await safeCountQuery(`SELECT COUNT(*) AS cnt FROM personnel_data70 WHERE TRIM(cid) COLLATE utf8_general_ci = ${sqlEsc(oldCid)} COLLATE utf8_general_ci;`),
+          manpower_framework: await safeCountQuery(`SELECT COUNT(*) AS cnt FROM manpower_framework WHERE TRIM(assigned_cid) COLLATE utf8_general_ci = ${sqlEsc(oldCid)} COLLATE utf8_general_ci;`),
+          tbdetail: (oldCid !== newCid || newNobank) ? await safeCountQuery(`SELECT COUNT(*) AS cnt FROM tbdetail WHERE TRIM(idno) COLLATE utf8_general_ci = ${sqlEsc(oldCid)} COLLATE utf8_general_ci;`) : 0,
+          admin_users: await safeCountQuery(`SELECT COUNT(*) AS cnt FROM admin_users WHERE TRIM(cid) COLLATE utf8_general_ci = ${sqlEsc(oldCid)} COLLATE utf8_general_ci;`),
+          tb_otp: (oldCid !== newCid) ? await safeCountQuery(`SELECT COUNT(*) AS cnt FROM tb_otp WHERE TRIM(idno) COLLATE utf8_general_ci = ${sqlEsc(oldCid)} COLLATE utf8_general_ci;`) : 0,
+          namelist: await safeCountQuery(`SELECT COUNT(*) AS cnt FROM namelist WHERE TRIM(cid13) COLLATE utf8_general_ci = ${sqlEsc(oldCid)} COLLATE utf8_general_ci;`),
+          personslip: await safeCountQuery(`SELECT COUNT(*) AS cnt FROM personslip WHERE TRIM(idno) COLLATE utf8_general_ci = ${sqlEsc(oldCid)} COLLATE utf8_general_ci;`),
+          dataall: await safeCountQuery(`SELECT COUNT(*) AS cnt FROM dataall WHERE TRIM(idno) COLLATE utf8_general_ci = ${sqlEsc(oldCid)} COLLATE utf8_general_ci;`),
+          monthly_tables_matched: 0,
+          monthly_rows: 0
+        };
+
+        const matchedMonthly = [];
+        for (const tbl of monthlyTables) {
+          const c = await safeCountQuery(`SELECT COUNT(*) AS cnt FROM \`${tbl}\` WHERE TRIM(idno) COLLATE utf8_general_ci = ${sqlEsc(oldCid)} COLLATE utf8_general_ci;`);
+          if (c > 0) {
+            matchedMonthly.push({ table: tbl, count: c });
+            impact.monthly_tables_matched++;
+            impact.monthly_rows += c;
+          }
+        }
+
+        if (isDryRun) {
+          db.close();
+          return new Response(JSON.stringify({
+            success: true,
+            dry_run: true,
+            old_cid: oldCid,
+            new_cid: newCid,
+            cid_changed: oldCid !== newCid,
+            composed_hname: composedHname,
+            impact
+          }), { headers: corsHeaders });
+        }
+
+        // ดำเนินการ Cascade Update ทุกตารางภายใต้ Transaction เดียวกัน
+        await db.query('START TRANSACTION;');
+        try {
+          // 1. tbmain
+          if (impact.tbmain > 0) {
+            await db.query(`
+              UPDATE tbmain SET
+                idno = ${sqlEsc(newCid)},
+                nname = ${sqlEsc(newFullname)},
+                nobank = CASE WHEN ${sqlEsc(newNobank)} <> '' THEN ${sqlEsc(newNobank)} ELSE nobank END
+              WHERE TRIM(idno) COLLATE utf8_general_ci = ${sqlEsc(oldCid)} COLLATE utf8_general_ci;
+            `);
+          }
+
+          // 2. person (อัปเดต หรือเพิ่มใหม่หากยังไม่มีแถวใน person แต่มีการกรอกข้อมูล รพ.สต./ตำบล/อำเภอ)
+          if (impact.person > 0) {
+            await db.query(`
+              UPDATE person SET
+                idno = ${sqlEsc(newCid)},
+                nname = ${sqlEsc(newFullname)},
+                nobank = CASE WHEN ${sqlEsc(newNobank)} <> '' THEN ${sqlEsc(newNobank)} ELSE nobank END,
+                hosp1 = CASE WHEN ${sqlEsc(newHosp1)} <> '' THEN ${sqlEsc(newHosp1)} ELSE hosp1 END,
+                tam1 = CASE WHEN ${sqlEsc(newTam1)} <> '' THEN ${sqlEsc(newTam1)} ELSE tam1 END,
+                amp1 = CASE WHEN ${sqlEsc(newAmp1)} <> '' THEN ${sqlEsc(newAmp1)} ELSE amp1 END,
+                provine1 = CASE WHEN ${sqlEsc(newProv1)} <> '' THEN ${sqlEsc(newProv1)} ELSE provine1 END,
+                hoscode = CASE WHEN ${sqlEsc(newHoscode)} <> '' THEN ${sqlEsc(newHoscode)} ELSE hoscode END
+              WHERE TRIM(idno) COLLATE utf8_general_ci = ${sqlEsc(oldCid)} COLLATE utf8_general_ci;
+            `);
+          } else if (newHosp1 || newTam1 || newAmp1) {
+            await db.query(`
+              INSERT INTO person (idno, nname, nobank, hosp1, tam1, amp1, provine1, hoscode)
+              VALUES (${sqlEsc(newCid)}, ${sqlEsc(newFullname)}, ${sqlEsc(newNobank)}, ${sqlEsc(newHosp1)}, ${sqlEsc(newTam1)}, ${sqlEsc(newAmp1)}, ${sqlEsc(newProv1)}, ${sqlEsc(newHoscode)});
+            `);
+            impact.person = 1;
+          }
+
+          // 3. personnel_data70
+          if (impact.personnel_data70 > 0) {
+            await db.query(`
+              UPDATE personnel_data70 SET
+                cid = ${sqlEsc(newCid)},
+                fullname = ${sqlEsc(newFullname)},
+                bank_account = CASE WHEN ${sqlEsc(newNobank)} <> '' THEN ${sqlEsc(newNobank)} ELSE bank_account END,
+                hname = CASE WHEN ${sqlEsc(composedHname)} <> '' THEN ${sqlEsc(composedHname)} ELSE hname END
+                ${newSmlSeq >= 1 && newSmlSeq <= 133 ? `, sml_seq = ${newSmlSeq}` : ''}
+              WHERE TRIM(cid) COLLATE utf8_general_ci = ${sqlEsc(oldCid)} COLLATE utf8_general_ci;
+            `);
+          }
+
+          // 4. manpower_framework
+          if (impact.manpower_framework > 0 && oldCid !== newCid) {
+            await db.query(`
+              UPDATE manpower_framework SET
+                assigned_cid = ${sqlEsc(newCid)}
+              WHERE TRIM(assigned_cid) COLLATE utf8_general_ci = ${sqlEsc(oldCid)} COLLATE utf8_general_ci;
+            `);
+          }
+          if (oldFullname && newFullname && oldFullname !== newFullname) {
+            try {
+              await db.query(`
+                UPDATE manpower_framework
+                SET acting_note = REPLACE(acting_note, ${sqlEsc(oldFullname)}, ${sqlEsc(newFullname)})
+                WHERE acting_note LIKE ${sqlEsc('%' + oldFullname + '%')};
+              `);
+            } catch (_) {}
+          }
+
+          // 5. tbdetail (ตารางรายละเอียดสลิปเงินเดือนทุกงวด)
+          if (impact.tbdetail > 0) {
+            await db.query(`
+              UPDATE tbdetail SET
+                idno = ${sqlEsc(newCid)},
+                nobank = CASE WHEN ${sqlEsc(newNobank)} <> '' THEN ${sqlEsc(newNobank)} ELSE nobank END
+              WHERE TRIM(idno) COLLATE utf8_general_ci = ${sqlEsc(oldCid)} COLLATE utf8_general_ci;
+            `);
+          }
+
+          // 6. admin_users
+          if (impact.admin_users > 0) {
+            await db.query(`
+              UPDATE admin_users SET
+                cid = ${sqlEsc(newCid)},
+                fullname = ${sqlEsc(newFullname)}
+              WHERE TRIM(cid) COLLATE utf8_general_ci = ${sqlEsc(oldCid)} COLLATE utf8_general_ci;
+            `);
+          }
+
+          // 7. tb_otp
+          if (impact.tb_otp > 0 && oldCid !== newCid) {
+            await db.query(`
+              UPDATE tb_otp SET
+                idno = ${sqlEsc(newCid)}
+              WHERE TRIM(idno) COLLATE utf8_general_ci = ${sqlEsc(oldCid)} COLLATE utf8_general_ci;
+            `);
+          }
+
+          // 8. namelist
+          if (impact.namelist > 0) {
+            await db.query(`
+              UPDATE namelist SET
+                cid13 = ${sqlEsc(newCid)},
+                namefull = ${sqlEsc(newFullname)},
+                accno = CASE WHEN ${sqlEsc(newNobank)} <> '' THEN ${sqlEsc(newNobank)} ELSE accno END,
+                hospital = CASE WHEN ${sqlEsc(newHosp1)} <> '' THEN ${sqlEsc(newHosp1)} ELSE hospital END
+              WHERE TRIM(cid13) COLLATE utf8_general_ci = ${sqlEsc(oldCid)} COLLATE utf8_general_ci;
+            `);
+          }
+
+          // 9. personslip
+          if (impact.personslip > 0) {
+            await db.query(`
+              UPDATE personslip SET
+                idno = ${sqlEsc(newCid)},
+                nname = ${sqlEsc(newFullname)},
+                nobank = CASE WHEN ${sqlEsc(newNobank)} <> '' THEN ${sqlEsc(newNobank)} ELSE nobank END
+              WHERE TRIM(idno) COLLATE utf8_general_ci = ${sqlEsc(oldCid)} COLLATE utf8_general_ci;
+            `);
+          }
+
+          // 10. dataall
+          if (impact.dataall > 0) {
+            await db.query(`
+              UPDATE dataall SET
+                idno = ${sqlEsc(newCid)},
+                fname = ${sqlEsc(newFullname)},
+                nobank = CASE WHEN ${sqlEsc(newNobank)} <> '' THEN ${sqlEsc(newNobank)} ELSE nobank END
+              WHERE TRIM(idno) COLLATE utf8_general_ci = ${sqlEsc(oldCid)} COLLATE utf8_general_ci;
+            `);
+          }
+
+          // 11. Monthly dataMMYYYY tables
+          for (const mt of matchedMonthly) {
+            await db.query(`
+              UPDATE \`${mt.table}\` SET
+                idno = ${sqlEsc(newCid)},
+                fname = ${sqlEsc(newFullname)},
+                nobank = CASE WHEN ${sqlEsc(newNobank)} <> '' THEN ${sqlEsc(newNobank)} ELSE nobank END
+              WHERE TRIM(idno) COLLATE utf8_general_ci = ${sqlEsc(oldCid)} COLLATE utf8_general_ci;
+            `);
+          }
+
+          await db.query('COMMIT;');
+        } catch (txErr) {
+          try { await db.query('ROLLBACK;'); } catch (_) {}
+          console.error('[master_cascade_update_person] Transaction failed:', txErr);
+          db.close();
+          return new Response(JSON.stringify({
+            success: false,
+            message: 'เกิดข้อผิดพลาดระหว่างซิงก์ข้อมูลทุกตาราง ระบบได้ยกเลิกการเปลี่ยนแปลงทั้งหมด (Rollback) เพื่อความปลอดภัยแล้ว'
+          }), { status: 500, headers: corsHeaders });
+        }
+
+        const actorDisplayName = auth.status?.fullname || await resolvePersonNameByCid(db, auth.adminCid, auth.adminCid);
+        const summaryText = `CID: ${oldCid}→${newCid} | ชื่อ: ${newFullname} | บัญชี: ${newNobank || '-'} | รพ.สต.: ${newHosp1 || '-'} ${newTam1 || ''} ${newAmp1 || ''} | ซิงก์: tbmain(${impact.tbmain}), person(${impact.person}), data70(${impact.personnel_data70}), manpower(${impact.manpower_framework}), tbdetail(${impact.tbdetail}), admin(${impact.admin_users}), monthly(${impact.monthly_rows} แถว/${impact.monthly_tables_matched} ตาราง)`;
+        await writeAuditLog(db, {
+          actorCid: auth.adminCid,
+          actorName: actorDisplayName,
+          actorRole: auth.status?.role || 'admin',
+          actionType: 'MASTER_CASCADE_PERSON',
+          targetCid: newCid,
+          targetName: newFullname,
+          changedFields: summaryText,
+          ipAddress: clientIp
+        });
+
+        db.close();
+        return new Response(JSON.stringify({
+          success: true,
+          old_cid: oldCid,
+          new_cid: newCid,
+          impact,
+          message: `✅ แก้ไขและซิงก์ข้อมูลบุคลากร "${newFullname}" ไปยังทุกตารางที่เชื่อมโยงสำเร็จ (tbmain: ${impact.tbmain}, person: ${impact.person}, data70: ${impact.personnel_data70}, manpower: ${impact.manpower_framework}, tbdetail: ${impact.tbdetail}, รายเดือน: ${impact.monthly_rows} แถว)`
+        }), { headers: corsHeaders });
+      }
+
+      if (action === 'master_cascade_update_hospital') {
+        const smlSeq = Number(body.sml_seq || 0) || 0;
+        const oldHosp1 = normalizeSpaces(body.old_hosp1 || '');
+        const oldHname = normalizeSpaces(body.old_hname || '');
+        const newHosp1 = normalizeSpaces(body.new_hosp1 || '');
+        const newTam1 = normalizeSpaces(body.new_tam1 || '');
+        const newAmp1 = normalizeSpaces(body.new_amp1 || '');
+        const newProv1 = normalizeSpaces(body.new_prov1 || '') || 'จ.ศรีสะเกษ';
+        let newHoscode = String(body.new_hoscode || '').replace(/[^0-9]/g, '').trim();
+        if (newHoscode.length === 4) newHoscode = '0' + newHoscode;
+        const newHname = normalizeSpaces(body.new_hname || '') || normalizeSpaces([newHosp1, newTam1, newAmp1].filter(Boolean).join(' '));
+        const isDryRun = Boolean(body.dry_run === true || body.dry_run === '1' || body.dry_run === 1);
+
+        if (!newHosp1) {
+          db.close();
+          return new Response(JSON.stringify({ success: false, message: 'กรุณาระบุชื่อ รพ.สต. / สถานพยาบาล ใหม่' }), { headers: corsHeaders });
+        }
+        if (!oldHosp1 && !oldHname && !(smlSeq >= 1 && smlSeq <= 133)) {
+          db.close();
+          return new Response(JSON.stringify({ success: false, message: 'กรุณาเลือก รพ.สต. ต้นทางที่ต้องการแก้ไขก่อน' }), { headers: corsHeaders });
+        }
+
+        // สร้างเงื่อนไข WHERE ที่ปลอดภัยสำหรับแต่ละตาราง
+        const personConds = [];
+        if (oldHosp1) personConds.push(`TRIM(hosp1) COLLATE utf8_general_ci = ${sqlEsc(oldHosp1)} COLLATE utf8_general_ci`);
+        if (oldHname && oldHname !== oldHosp1) personConds.push(`TRIM(hosp1) COLLATE utf8_general_ci = ${sqlEsc(oldHname)} COLLATE utf8_general_ci`);
+        if (smlSeq >= 1 && smlSeq <= 133) {
+          personConds.push(`TRIM(idno) COLLATE utf8_general_ci IN (SELECT TRIM(cid) COLLATE utf8_general_ci FROM personnel_data70 WHERE sml_seq = ${smlSeq})`);
+        }
+        const wherePerson = personConds.length > 0 ? personConds.join(' OR ') : '1=0';
+
+        const d70Conds = [];
+        if (smlSeq >= 1 && smlSeq <= 133) d70Conds.push(`sml_seq = ${smlSeq}`);
+        if (oldHname) d70Conds.push(`TRIM(hname) COLLATE utf8_general_ci = ${sqlEsc(oldHname)} COLLATE utf8_general_ci`);
+        if (oldHosp1 && oldHosp1 !== oldHname) d70Conds.push(`TRIM(hname) COLLATE utf8_general_ci = ${sqlEsc(oldHosp1)} COLLATE utf8_general_ci`);
+        const whereD70 = d70Conds.length > 0 ? d70Conds.join(' OR ') : '1=0';
+
+        const nlConds = [];
+        if (oldHosp1) nlConds.push(`TRIM(hospital) COLLATE utf8_general_ci = ${sqlEsc(oldHosp1)} COLLATE utf8_general_ci`);
+        if (oldHname && oldHname !== oldHosp1) nlConds.push(`TRIM(hospital) COLLATE utf8_general_ci = ${sqlEsc(oldHname)} COLLATE utf8_general_ci`);
+        const whereNamelist = nlConds.length > 0 ? nlConds.join(' OR ') : '1=0';
+
+        const impact = {
+          person: await safeCountQuery(`SELECT COUNT(*) AS cnt FROM person WHERE ${wherePerson};`),
+          personnel_data70: await safeCountQuery(`SELECT COUNT(*) AS cnt FROM personnel_data70 WHERE ${whereD70};`),
+          manpower_framework: await safeCountQuery(`SELECT COUNT(*) AS cnt FROM manpower_framework WHERE ${whereD70};`),
+          namelist: await safeCountQuery(`SELECT COUNT(*) AS cnt FROM namelist WHERE ${whereNamelist};`)
+        };
+
+        if (isDryRun) {
+          db.close();
+          return new Response(JSON.stringify({
+            success: true,
+            dry_run: true,
+            sml_seq: smlSeq,
+            new_hosp1: newHosp1,
+            new_tam1: newTam1,
+            new_amp1: newAmp1,
+            new_hname: newHname,
+            impact
+          }), { headers: corsHeaders });
+        }
+
+        await db.query('START TRANSACTION;');
+        try {
+          if (impact.person > 0) {
+            await db.query(`
+              UPDATE person SET
+                hosp1 = ${sqlEsc(newHosp1)},
+                tam1 = CASE WHEN ${sqlEsc(newTam1)} <> '' THEN ${sqlEsc(newTam1)} ELSE tam1 END,
+                amp1 = CASE WHEN ${sqlEsc(newAmp1)} <> '' THEN ${sqlEsc(newAmp1)} ELSE amp1 END,
+                provine1 = CASE WHEN ${sqlEsc(newProv1)} <> '' THEN ${sqlEsc(newProv1)} ELSE provine1 END,
+                hoscode = CASE WHEN ${sqlEsc(newHoscode)} <> '' THEN ${sqlEsc(newHoscode)} ELSE hoscode END
+              WHERE ${wherePerson};
+            `);
+          }
+          if (impact.personnel_data70 > 0) {
+            await db.query(`
+              UPDATE personnel_data70 SET
+                hname = ${sqlEsc(newHname)}
+              WHERE ${whereD70};
+            `);
+          }
+          if (impact.manpower_framework > 0) {
+            await db.query(`
+              UPDATE manpower_framework SET
+                hname = ${sqlEsc(newHname)}
+              WHERE ${whereD70};
+            `);
+          }
+          if (impact.namelist > 0) {
+            await db.query(`
+              UPDATE namelist SET
+                hospital = ${sqlEsc(newHosp1)}
+              WHERE ${whereNamelist};
+            `);
+          }
+          await db.query('COMMIT;');
+        } catch (txErr) {
+          try { await db.query('ROLLBACK;'); } catch (_) {}
+          console.error('[master_cascade_update_hospital] Transaction failed:', txErr);
+          db.close();
+          return new Response(JSON.stringify({
+            success: false,
+            message: 'เกิดข้อผิดพลาดระหว่างอัปเดตชื่อหน่วยบริการทุกตาราง ระบบได้ยกเลิกการเปลี่ยนแปลงทั้งหมด (Rollback) แล้ว'
+          }), { status: 500, headers: corsHeaders });
+        }
+
+        const actorDisplayName = auth.status?.fullname || await resolvePersonNameByCid(db, auth.adminCid, auth.adminCid);
+        await writeAuditLog(db, {
+          actorCid: auth.adminCid,
+          actorName: actorDisplayName,
+          actorRole: auth.status?.role || 'admin',
+          actionType: 'MASTER_CASCADE_HOSPITAL',
+          targetCid: smlSeq > 0 ? `SML-${smlSeq}` : 'HOSPITAL',
+          targetName: newHname,
+          changedFields: `เปลี่ยนหน่วยบริการ: "${oldHname || oldHosp1}" → "${newHname}" (hosp1=${newHosp1}, tam=${newTam1}, amp=${newAmp1}, hoscode=${newHoscode || '-'}) | ซิงก์: person(${impact.person}), data70(${impact.personnel_data70}), manpower(${impact.manpower_framework}), namelist(${impact.namelist})`,
+          ipAddress: clientIp
+        });
+
+        db.close();
+        return new Response(JSON.stringify({
+          success: true,
+          sml_seq: smlSeq,
+          new_hosp1: newHosp1,
+          new_tam1: newTam1,
+          new_amp1: newAmp1,
+          new_hname: newHname,
+          impact,
+          message: `✅ แก้ไขและซิงก์ข้อมูล "${newHname}" ทุกตารางสำเร็จ (person: ${impact.person}, data70: ${impact.personnel_data70}, manpower: ${impact.manpower_framework}, namelist: ${impact.namelist})`
+        }), { headers: corsHeaders });
+      }
+    }
+
     db.close();
     return new Response(JSON.stringify({ success: false, message: 'Unknown action: ' + action }), { headers: corsHeaders });
   } catch (err) {
