@@ -862,6 +862,247 @@ async function requireSuperAdminAuth(db, body, url, corsHeaders, customMessage) 
 }
 
 // ============================================================================
+// ระบบตรวจสอบสิทธิ์ ผอ.รพ.สต. / รักษาการ ผอ.รพ.สต. และตารางข้อมูลทั่วไป รพ.สต.
+// ============================================================================
+async function ensureHospitalProfileTable(db) {
+  await db.query(`
+    CREATE TABLE IF NOT EXISTS tb_hospital_profile (
+      sml_seq INT NOT NULL PRIMARY KEY,
+      hoscode VARCHAR(10) DEFAULT '',
+      hosp_short_name VARCHAR(255) DEFAULT '',
+      hname VARCHAR(255) DEFAULT '',
+      sml_size VARCHAR(10) DEFAULT '',
+      address_no VARCHAR(255) DEFAULT '',
+      tam1 VARCHAR(120) DEFAULT '',
+      amp1 VARCHAR(120) DEFAULT '',
+      provine1 VARCHAR(120) DEFAULT 'จ.ศรีสะเกษ',
+      zipcode VARCHAR(10) DEFAULT '',
+      phone VARCHAR(80) DEFAULT '',
+      email VARCHAR(150) DEFAULT '',
+      line_or_facebook VARCHAR(255) DEFAULT '',
+      director_name VARCHAR(255) DEFAULT '',
+      director_phone VARCHAR(60) DEFAULT '',
+      service_hours VARCHAR(255) DEFAULT 'จันทร์–ศุกร์ 08.30–16.30 น.',
+      population_served INT DEFAULT 0,
+      villages_count INT DEFAULT 0,
+      latitude VARCHAR(40) DEFAULT '',
+      longitude VARCHAR(40) DEFAULT '',
+      remark TEXT,
+      updated_by_cid VARCHAR(13) DEFAULT '',
+      updated_by_name VARCHAR(255) DEFAULT '',
+      updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP
+    ) ENGINE=InnoDB DEFAULT CHARSET=utf8 COLLATE=utf8_general_ci;
+  `);
+}
+
+function isDirectorTitleText(str) {
+  const s = String(str || '').trim();
+  if (!s) return false;
+  return /ผอ\.?\s*รพ\.?\s*สต|ผู้อำนวยการโรงพยาบาลส่งเสริม|รักษาการ.*ผอ|รักษาการ.*ผู้อำนวยการ/i.test(s);
+}
+
+async function getDirectorScope(db, rawCid) {
+  const cid = cleanCid13(rawCid || '');
+  const empty = {
+    isDirector: false,
+    isActing: false,
+    roleLabel: '',
+    smlSeq: 0,
+    hname: '',
+    hosp1: '',
+    tam1: '',
+    amp1: '',
+    provine1: 'จ.ศรีสะเกษ',
+    hoscode: '',
+    source: ''
+  };
+  if (cid.length !== 13) return empty;
+
+  let isDirector = false;
+  let isActing = false;
+  let smlSeq = 0;
+  let hname = '';
+  let hosp1 = '';
+  let tam1 = '';
+  let amp1 = '';
+  let provine1 = 'จ.ศรีสะเกษ';
+  let hoscode = '';
+  let source = '';
+  let personFullname = '';
+
+  // 1. ตรวจสอบจาก personnel_data70 (มี work_group = 'ผอ.รพ.สต.' และ sml_seq ชัดเจน)
+  try {
+    const qD70 = await db.query(`
+      SELECT sml_seq, TRIM(IFNULL(hname,'')) AS hname, TRIM(IFNULL(fullname,'')) AS fullname,
+             TRIM(IFNULL(work_group,'')) AS wg, TRIM(IFNULL(current_position,'')) AS cpos,
+             TRIM(IFNULL(employment_status_note,'')) AS note
+      FROM personnel_data70
+      WHERE TRIM(cid) COLLATE utf8_general_ci = ${sqlEsc(cid)} COLLATE utf8_general_ci
+      LIMIT 1;
+    `);
+    const r = qD70.rows && qD70.rows[0];
+    if (r) {
+      if (Number(r.sml_seq) > 0) smlSeq = Number(r.sml_seq);
+      if (r.hname) hname = normalizeSpaces(r.hname);
+      if (r.fullname) personFullname = normalizeSpaces(r.fullname);
+      if (isDirectorTitleText(r.wg) || isDirectorTitleText(r.cpos) || isDirectorTitleText(r.note)) {
+        isDirector = true;
+        source = 'personnel_data70';
+        if (/รักษาการ/.test(`${r.wg} ${r.cpos} ${r.note}`)) isActing = true;
+      }
+    }
+  } catch (_) {}
+
+  // 2. ตรวจสอบจาก manpower_framework (ตำแหน่ง ผอ.รพ.สต. ที่ครองโดยตรง หรือ รักษาการใน acting_note)
+  try {
+    const qMf = await db.query(`
+      SELECT sml_seq, TRIM(IFNULL(hname,'')) AS hname, TRIM(IFNULL(work_group,'')) AS wg,
+             TRIM(IFNULL(framework_position,'')) AS fpos, TRIM(IFNULL(assigned_cid,'')) AS acid,
+             TRIM(IFNULL(acting_note,'')) AS acting_note
+      FROM manpower_framework
+      WHERE (work_group LIKE '%ผอ%' OR framework_position LIKE '%ผู้อำนวยการ%')
+        AND (
+          TRIM(assigned_cid) COLLATE utf8_general_ci = ${sqlEsc(cid)} COLLATE utf8_general_ci
+          ${personFullname ? `OR acting_note LIKE ${sqlEsc('%' + personFullname + '%')}` : ''}
+        )
+      LIMIT 1;
+    `);
+    const m = qMf.rows && qMf.rows[0];
+    if (m) {
+      isDirector = true;
+      if (Number(m.sml_seq) > 0) smlSeq = Number(m.sml_seq);
+      if (m.hname) hname = normalizeSpaces(m.hname);
+      if (/รักษาการ/.test(m.acting_note || '') || cleanCid13(m.acid) !== cid) isActing = true;
+      source = source || 'manpower_framework';
+    }
+  } catch (_) {}
+
+  // 3. ตรวจสอบจากตาราง person (nposit ที่มี ผอ.รพ.สต. / รักษาการ ผอ.รพ.สต. และดึง hosp1/tam1/amp1/hoscode)
+  try {
+    const qPs = await db.query(`
+      SELECT TRIM(IFNULL(nname,'')) AS nname, TRIM(IFNULL(nposit,'')) AS nposit,
+             TRIM(IFNULL(hosp1,'')) AS hosp1, TRIM(IFNULL(tam1,'')) AS tam1,
+             TRIM(IFNULL(amp1,'')) AS amp1, TRIM(IFNULL(provine1,'')) AS provine1,
+             TRIM(IFNULL(hoscode,'')) AS hoscode
+      FROM person
+      WHERE TRIM(idno) COLLATE utf8_general_ci = ${sqlEsc(cid)} COLLATE utf8_general_ci
+      LIMIT 1;
+    `);
+    const p = qPs.rows && qPs.rows[0];
+    if (p) {
+      if (!personFullname && p.nname) personFullname = normalizeSpaces(p.nname);
+      if (p.hosp1) hosp1 = normalizeSpaces(p.hosp1);
+      if (p.tam1) tam1 = normalizeSpaces(p.tam1);
+      if (p.amp1) amp1 = normalizeSpaces(p.amp1);
+      if (p.provine1) provine1 = normalizeSpaces(p.provine1);
+      if (p.hoscode && p.hoscode !== '00000') hoscode = String(p.hoscode).trim();
+      if (isDirectorTitleText(p.nposit)) {
+        isDirector = true;
+        if (/รักษาการ/.test(p.nposit)) isActing = true;
+        source = source || 'person';
+      }
+    }
+  } catch (_) {}
+
+  // 4. ตรวจสอบจากตาราง tbmain (nposit ที่มี ผอ.รพ.สต. / ผู้อำนวยการ / รักษาการ ผอ.)
+  try {
+    const qTb = await db.query(`
+      SELECT TRIM(IFNULL(nname,'')) AS nname, TRIM(IFNULL(nposit,'')) AS nposit
+      FROM tbmain
+      WHERE TRIM(idno) COLLATE utf8_general_ci = ${sqlEsc(cid)} COLLATE utf8_general_ci
+      LIMIT 1;
+    `);
+    const t = qTb.rows && qTb.rows[0];
+    if (t && isDirectorTitleText(t.nposit)) {
+      isDirector = true;
+      if (/รักษาการ/.test(t.nposit)) isActing = true;
+      source = source || 'tbmain';
+    }
+  } catch (_) {}
+
+  if (!isDirector) return empty;
+
+  // หากยังไม่มี smlSeq แต่มี hosp1 ลองหาจาก personnel_data70 ที่ชื่อ รพ.สต. ตรงกัน
+  if (!smlSeq && hosp1) {
+    try {
+      const qFindSeq = await db.query(`
+        SELECT sml_seq, TRIM(IFNULL(hname,'')) AS hname
+        FROM personnel_data70
+        WHERE sml_seq > 0 AND hname LIKE ${sqlEsc('%' + hosp1 + '%')}
+        LIMIT 1;
+      `);
+      const fs = qFindSeq.rows && qFindSeq.rows[0];
+      if (fs && Number(fs.sml_seq) > 0) {
+        smlSeq = Number(fs.sml_seq);
+        if (!hname && fs.hname) hname = normalizeSpaces(fs.hname);
+      }
+    } catch (_) {}
+  }
+
+  // หากยังไม่มี hosp1 แต่มี smlSeq ลองดึงจาก person ที่เชื่อมผ่าน personnel_data70
+  if (!hosp1 && smlSeq > 0) {
+    try {
+      const qH = await db.query(`
+        SELECT TRIM(IFNULL(p.hosp1,'')) AS hosp1, TRIM(IFNULL(p.tam1,'')) AS tam1,
+               TRIM(IFNULL(p.amp1,'')) AS amp1, TRIM(IFNULL(p.provine1,'')) AS provine1,
+               TRIM(IFNULL(p.hoscode,'')) AS hoscode
+        FROM personnel_data70 d
+        INNER JOIN person p ON TRIM(d.cid) COLLATE utf8_general_ci = TRIM(p.idno) COLLATE utf8_general_ci
+        WHERE d.sml_seq = ${smlSeq} AND p.hosp1 IS NOT NULL AND TRIM(p.hosp1) <> ''
+        LIMIT 1;
+      `);
+      const hr = qH.rows && qH.rows[0];
+      if (hr) {
+        hosp1 = normalizeSpaces(hr.hosp1 || '');
+        if (!tam1 && hr.tam1) tam1 = normalizeSpaces(hr.tam1);
+        if (!amp1 && hr.amp1) amp1 = normalizeSpaces(hr.amp1);
+        if (hr.provine1) provine1 = normalizeSpaces(hr.provine1);
+        if (!hoscode && hr.hoscode && hr.hoscode !== '00000') hoscode = String(hr.hoscode).trim();
+      }
+    } catch (_) {}
+  }
+
+  if (!hname && hosp1) hname = normalizeSpaces([hosp1, tam1, amp1].filter(Boolean).join(' '));
+  if (!smlSeq && !hosp1) return empty; // ไม่ทราบหน่วยบริการสังกัด -> ไม่อนุญาตเพื่อความปลอดภัย
+
+  return {
+    isDirector: true,
+    isActing,
+    roleLabel: isActing ? 'รักษาการ ผอ.รพ.สต.' : 'ผอ.รพ.สต.',
+    smlSeq,
+    hname,
+    hosp1,
+    tam1,
+    amp1,
+    provine1: provine1 || 'จ.ศรีสะเกษ',
+    hoscode,
+    source
+  };
+}
+
+async function isStaffInDirectorScope(db, rawTargetCid, scope) {
+  const targetCid = cleanCid13(rawTargetCid || '');
+  if (targetCid.length !== 13 || !scope || !scope.isDirector) return false;
+  if (scope.smlSeq > 0) {
+    try {
+      const q1 = await db.query(`SELECT 1 FROM personnel_data70 WHERE TRIM(cid) COLLATE utf8_general_ci = ${sqlEsc(targetCid)} COLLATE utf8_general_ci AND sml_seq = ${scope.smlSeq} LIMIT 1;`);
+      if (q1.rows && q1.rows.length > 0) return true;
+    } catch (_) {}
+    try {
+      const q2 = await db.query(`SELECT 1 FROM manpower_framework WHERE TRIM(assigned_cid) COLLATE utf8_general_ci = ${sqlEsc(targetCid)} COLLATE utf8_general_ci AND sml_seq = ${scope.smlSeq} LIMIT 1;`);
+      if (q2.rows && q2.rows.length > 0) return true;
+    } catch (_) {}
+  }
+  if (scope.hosp1) {
+    try {
+      const q3 = await db.query(`SELECT 1 FROM person WHERE TRIM(idno) COLLATE utf8_general_ci = ${sqlEsc(targetCid)} COLLATE utf8_general_ci AND (TRIM(hosp1) COLLATE utf8_general_ci = ${sqlEsc(scope.hosp1)} COLLATE utf8_general_ci ${scope.hname ? `OR TRIM(hosp1) COLLATE utf8_general_ci = ${sqlEsc(scope.hname)} COLLATE utf8_general_ci` : ''}) LIMIT 1;`);
+      if (q3.rows && q3.rows.length > 0) return true;
+    } catch (_) {}
+  }
+  return false;
+}
+
+// ============================================================================
 // ระบบบันทึกประวัติการใช้งานแอดมิน (Admin Audit Log - Append-Only)
 // ============================================================================
 async function ensureAdminAuditLogTable(db) {
@@ -2453,6 +2694,18 @@ export async function onRequest(context) {
       member.is_admin = Boolean(member.is_super_admin || adminStatus.isAdmin);
       member.admin_role = member.is_super_admin ? 'super_admin' : (member.is_admin ? 'admin' : 'user');
       member.role = member.admin_role;
+      const directorScope = await getDirectorScope(db, member.cid);
+      member.is_director = Boolean(directorScope.isDirector);
+      member.is_acting_director = Boolean(directorScope.isActing);
+      member.director_role_label = directorScope.roleLabel || '';
+      member.director_scope = directorScope.isDirector ? {
+        is_director: true,
+        is_acting: directorScope.isActing,
+        role_label: directorScope.roleLabel,
+        sml_seq: directorScope.smlSeq,
+        hname: directorScope.hname,
+        hosp1: directorScope.hosp1
+      } : null;
       const authToken = await createAuthToken(member.cid, member.role, context.env);
       member.token = authToken;
 
@@ -3129,19 +3382,26 @@ export async function onRequest(context) {
       }
 
       const actorStatus = await getAdminStatus(db, requesterCid);
-      // Strict Ownership Enforcement: ผู้ใช้ทั่วไปดูได้เฉพาะ WHERE cid = requester_cid เท่านั้น ห้ามดูของคนอื่น
-      if (!actorStatus.isAdmin) {
-        if (requestedCid && requestedCid !== requesterCid) {
+      // Strict Ownership Enforcement: ผู้ใช้ทั่วไปดูได้เฉพาะตนเอง / ผอ.รพ.สต.หรือรักษาการ ดูได้เฉพาะบุคลากรใน รพ.สต. ที่ตนสังกัด
+      let allowedDirectorGet = false;
+      if (!actorStatus.isAdmin && requestedCid && requestedCid !== requesterCid) {
+        if (bearerAuth && bearerAuth.cid === requesterCid) {
+          const dirScope = await getDirectorScope(db, requesterCid);
+          if (dirScope.isDirector && await isStaffInDirectorScope(db, requestedCid, dirScope)) {
+            allowedDirectorGet = true;
+          }
+        }
+        if (!allowedDirectorGet) {
           db.close();
           return new Response(JSON.stringify({
             success: false,
             code: 'FORBIDDEN',
-            message: '⛔ ไม่มีสิทธิ์เข้าถึงข้อมูลของบุคคลอื่น สามารถดูและแก้ไขได้เฉพาะข้อมูลของตนเองเท่านั้น'
+            message: '⛔ ไม่มีสิทธิ์เข้าถึงข้อมูลของบุคคลอื่น สามารถดูและแก้ไขได้เฉพาะข้อมูลของตนเองหรือบุคลากรใน รพ.สต. ที่ตนเองสังกัดเท่านั้น'
           }), { status: 403, headers: corsHeaders });
         }
       }
 
-      const cid = actorStatus.isAdmin ? (requestedCid || requesterCid) : requesterCid;
+      const cid = (actorStatus.isAdmin || allowedDirectorGet) ? (requestedCid || requesterCid) : requesterCid;
       if (cid.length !== 13) {
         db.close();
         return new Response(JSON.stringify({ success: false, message: 'กรุณาระบุเลขประจำตัวประชาชน 13 หลักให้ถูกต้อง' }), { headers: corsHeaders });
@@ -3249,15 +3509,28 @@ export async function onRequest(context) {
       }
 
       const actorStatus = await getAdminStatus(db, requesterCid);
-      // Strict Ownership Enforcement: ผู้ใช้ทั่วไปบันทึก/แก้ไขได้เฉพาะ cid = requester_cid ของตนเองเท่านั้น
+      // Strict Ownership Enforcement: ผู้ใช้ทั่วไปแก้ได้เฉพาะตนเอง / ผอ.รพ.สต.หรือรักษาการ แก้ได้เฉพาะบุคลากรใน รพ.สต. ตนเอง (ห้ามเปลี่ยนเลข 13 หลัก)
       if (!actorStatus.isAdmin) {
-        if ((targetCid && targetCid !== requesterCid) || (rawOriginalCid && rawOriginalCid !== requesterCid)) {
-          db.close();
-          return new Response(JSON.stringify({
-            success: false,
-            code: 'FORBIDDEN',
-            message: '⛔ ไม่มีสิทธิ์เพิ่มหรือแก้ไขข้อมูลของบุคคลอื่น สามารถแก้ไขได้เฉพาะข้อมูลของตนเองเท่านั้น'
-          }), { status: 403, headers: corsHeaders });
+        const isEditingOther = Boolean((targetCid && targetCid !== requesterCid) || (rawOriginalCid && rawOriginalCid !== requesterCid));
+        if (isEditingOther) {
+          let allowedDirectorSave = false;
+          if (bearerAuth && bearerAuth.cid === requesterCid && targetCid && targetCid === rawOriginalCid) {
+            const dirScope = await getDirectorScope(db, requesterCid);
+            if (dirScope.isDirector && await isStaffInDirectorScope(db, targetCid, dirScope)) {
+              allowedDirectorSave = true;
+              // ล็อกหน่วยบริการให้คงอยู่ใน รพ.สต. ของ ผอ. เสมอ ป้องกันย้ายข้าม รพ.สต. โดยไม่มีสิทธิ์แอดมิน
+              if (dirScope.smlSeq > 0) rec.sml_seq = dirScope.smlSeq;
+              if (dirScope.hname) rec.hname = dirScope.hname;
+            }
+          }
+          if (!allowedDirectorSave) {
+            db.close();
+            return new Response(JSON.stringify({
+              success: false,
+              code: 'FORBIDDEN',
+              message: '⛔ ไม่มีสิทธิ์เพิ่มหรือแก้ไขข้อมูลของบุคคลอื่น สามารถแก้ไขได้เฉพาะข้อมูลของตนเองหรือบุคลากรใน รพ.สต. ที่ตนเองสังกัดเท่านั้น'
+            }), { status: 403, headers: corsHeaders });
+          }
         }
         // ยืนยันว่า requester_cid เป็นสมาชิกจริงในระบบ (tbmain หรือ personnel_data70)
         const qValidMember = await db.query(`
@@ -7327,6 +7600,513 @@ export async function onRequest(context) {
           new_hname: newHname,
           impact,
           message: `✅ แก้ไขและซิงก์ข้อมูล "${newHname}" ทุกตารางสำเร็จ (person: ${impact.person}, data70: ${impact.personnel_data70}, manpower: ${impact.manpower_framework}, namelist: ${impact.namelist})`
+        }), { headers: corsHeaders });
+      }
+    }
+
+    // =========================================================================
+    // DIRECTOR PORTAL (สิทธิ์ ผอ.รพ.สต. / รักษาการ ผอ.รพ.สต. — จำกัดขอบเขตเฉพาะ รพ.สต. สังกัดตน)
+    // =========================================================================
+    if (action === 'director_portal_load' || action === 'director_save_staff' || action === 'director_save_hospital_profile') {
+      await ensureAdminUsersTable(db);
+      await ensureData70Table(db);
+      await ensureManpowerFrameworkTable(db);
+      await ensureHospitalProfileTable(db);
+      await ensureAdminAuditLogTable(db);
+
+      if (!bearerAuth || !bearerAuth.cid) {
+        db.close();
+        return new Response(JSON.stringify({
+          success: false,
+          code: 'UNAUTHORIZED',
+          message: '⛔ กรุณาเข้าสู่ระบบก่อนใช้งานเมนูสำหรับ ผอ.รพ.สต. / รักษาการ ผอ.รพ.สต.'
+        }), { status: 401, headers: corsHeaders });
+      }
+
+      const actorCid = cleanCid13(bearerAuth.cid);
+      const adminStatus = await getAdminStatus(db, actorCid);
+      const ownScope = await getDirectorScope(db, actorCid);
+
+      if (!ownScope.isDirector && !adminStatus.isAdmin) {
+        db.close();
+        return new Response(JSON.stringify({
+          success: false,
+          code: 'FORBIDDEN',
+          message: '⛔ สิทธิ์นี้สงวนไว้เฉพาะ ผอ.รพ.สต., รักษาการ ผอ.รพ.สต. หรือผู้ดูแลระบบเท่านั้น'
+        }), { status: 403, headers: corsHeaders });
+      }
+
+      // กำหนดขอบเขต รพ.สต. อย่างเข้มงวด: ผอ./รักษาการ ถูกบังคับล็อกเฉพาะ รพ.สต. สังกัดตนเองเท่านั้น
+      let activeScope = { ...ownScope };
+      const requestedSeq = Number(body.sml_seq || 0) || 0;
+      if (adminStatus.isAdmin && requestedSeq >= 1 && requestedSeq <= 133) {
+        activeScope = {
+          isDirector: true,
+          isActing: false,
+          roleLabel: adminStatus.isSuperAdmin ? 'Super Admin' : 'Admin',
+          smlSeq: requestedSeq,
+          hname: normalizeSpaces(body.hname || ''),
+          hosp1: normalizeSpaces(body.hosp1 || ''),
+          tam1: '',
+          amp1: '',
+          provine1: 'จ.ศรีสะเกษ',
+          hoscode: '',
+          source: 'admin_override'
+        };
+        try {
+          const qH = await db.query(`
+            SELECT TRIM(IFNULL(d.hname,'')) AS hname, TRIM(IFNULL(p.hosp1,'')) AS hosp1,
+                   TRIM(IFNULL(p.tam1,'')) AS tam1, TRIM(IFNULL(p.amp1,'')) AS amp1,
+                   TRIM(IFNULL(p.provine1,'')) AS provine1, TRIM(IFNULL(p.hoscode,'')) AS hoscode
+            FROM personnel_data70 d
+            LEFT JOIN person p ON TRIM(d.cid) COLLATE utf8_general_ci = TRIM(p.idno) COLLATE utf8_general_ci
+            WHERE d.sml_seq = ${requestedSeq}
+            LIMIT 1;
+          `);
+          const hr = qH.rows && qH.rows[0];
+          if (hr) {
+            if (!activeScope.hname && hr.hname) activeScope.hname = normalizeSpaces(hr.hname);
+            if (!activeScope.hosp1 && hr.hosp1) activeScope.hosp1 = normalizeSpaces(hr.hosp1);
+            if (hr.tam1) activeScope.tam1 = normalizeSpaces(hr.tam1);
+            if (hr.amp1) activeScope.amp1 = normalizeSpaces(hr.amp1);
+            if (hr.provine1) activeScope.provine1 = normalizeSpaces(hr.provine1);
+            if (hr.hoscode && hr.hoscode !== '00000') activeScope.hoscode = String(hr.hoscode).trim();
+          }
+        } catch (_) {}
+      }
+
+      if (!activeScope.smlSeq && !activeScope.hosp1) {
+        db.close();
+        return new Response(JSON.stringify({
+          success: false,
+          message: 'ไม่พบข้อมูล รพ.สต. ที่สังกัดของบัญชีนี้ กรุณาติดต่อผู้ดูแลระบบเพื่อตรวจสอบข้อมูลสังกัด'
+        }), { headers: corsHeaders });
+      }
+
+      if (action === 'director_portal_load') {
+        // 1. ดึงข้อมูลทั่วไปของ รพ.สต. จาก tb_hospital_profile
+        let profile = null;
+        if (activeScope.smlSeq > 0) {
+          const qProf = await db.query(`SELECT * FROM tb_hospital_profile WHERE sml_seq = ${activeScope.smlSeq} LIMIT 1;`);
+          if (qProf.rows && qProf.rows[0]) profile = qProf.rows[0];
+        }
+        if (!profile) {
+          profile = {
+            sml_seq: activeScope.smlSeq,
+            hoscode: activeScope.hoscode || '',
+            hosp_short_name: activeScope.hosp1 || activeScope.hname || '',
+            hname: activeScope.hname || activeScope.hosp1 || '',
+            sml_size: '',
+            address_no: '',
+            tam1: activeScope.tam1 || '',
+            amp1: activeScope.amp1 || '',
+            provine1: activeScope.provine1 || 'จ.ศรีสะเกษ',
+            zipcode: '',
+            phone: '',
+            email: '',
+            line_or_facebook: '',
+            director_name: '',
+            director_phone: '',
+            service_hours: 'จันทร์–ศุกร์ 08.30–16.30 น.',
+            population_served: 0,
+            villages_count: 0,
+            latitude: '',
+            longitude: '',
+            remark: ''
+          };
+        }
+
+        // 2. ดึงบุคลากรทั้งหมดเฉพาะใน รพ.สต. นี้เท่านั้น (รวม personnel_data70 + person + tbmain)
+        const staffMap = new Map();
+        const ensureStaff = (cid) => {
+          if (!staffMap.has(cid)) {
+            staffMap.set(cid, {
+              cid,
+              fullname: '',
+              nposit: '',
+              current_position: '',
+              current_level: '',
+              work_group: '',
+              position_no: '',
+              nobank: '',
+              mbphone: '',
+              email: '',
+              hosp1: activeScope.hosp1 || '',
+              tam1: activeScope.tam1 || '',
+              amp1: activeScope.amp1 || '',
+              employment_status: 'ปฏิบัติงานปกติ'
+            });
+          }
+          return staffMap.get(cid);
+        };
+
+        if (activeScope.smlSeq > 0) {
+          const qD = await db.query(`
+            SELECT TRIM(cid) AS cid, TRIM(IFNULL(fullname,'')) AS fullname,
+                   TRIM(IFNULL(current_position,'')) AS current_position,
+                   TRIM(IFNULL(current_level,'')) AS current_level,
+                   TRIM(IFNULL(work_group,'')) AS work_group,
+                   TRIM(IFNULL(position_no,'')) AS position_no,
+                   TRIM(IFNULL(bank_account,'')) AS bank_account,
+                   TRIM(IFNULL(phone,'')) AS phone,
+                   TRIM(IFNULL(email,'')) AS email,
+                   TRIM(IFNULL(employment_status,'')) AS employment_status
+            FROM personnel_data70
+            WHERE sml_seq = ${activeScope.smlSeq};
+          `);
+          for (const r of (qD.rows || [])) {
+            const c = cleanCid13(r.cid);
+            if (c.length !== 13) continue;
+            const s = ensureStaff(c);
+            if (r.fullname) s.fullname = normalizeSpaces(r.fullname);
+            if (r.current_position) s.current_position = normalizeSpaces(r.current_position);
+            if (r.current_level) s.current_level = normalizeSpaces(r.current_level);
+            if (r.work_group) s.work_group = normalizeSpaces(r.work_group);
+            if (r.position_no) s.position_no = normalizeSpaces(r.position_no);
+            if (r.bank_account) s.nobank = String(r.bank_account).trim();
+            if (r.phone) s.mbphone = String(r.phone).trim();
+            if (r.email) s.email = String(r.email).trim();
+            if (r.employment_status) s.employment_status = normalizeSpaces(r.employment_status);
+            s.nposit = normalizeSpaces(`${s.current_position}${s.current_level}`);
+          }
+        }
+
+        if (activeScope.hosp1) {
+          const qP = await db.query(`
+            SELECT TRIM(idno) AS idno, TRIM(IFNULL(nname,'')) AS nname, TRIM(IFNULL(nposit,'')) AS nposit,
+                   TRIM(IFNULL(nobank,'')) AS nobank, TRIM(IFNULL(mbphone,'')) AS mbphone, TRIM(IFNULL(email,'')) AS email,
+                   TRIM(IFNULL(hosp1,'')) AS hosp1, TRIM(IFNULL(tam1,'')) AS tam1, TRIM(IFNULL(amp1,'')) AS amp1
+            FROM person
+            WHERE TRIM(hosp1) COLLATE utf8_general_ci = ${sqlEsc(activeScope.hosp1)} COLLATE utf8_general_ci
+              ${activeScope.hname && activeScope.hname !== activeScope.hosp1 ? `OR TRIM(hosp1) COLLATE utf8_general_ci = ${sqlEsc(activeScope.hname)} COLLATE utf8_general_ci` : ''};
+          `);
+          for (const r of (qP.rows || [])) {
+            const c = cleanCid13(r.idno);
+            if (c.length !== 13) continue;
+            const s = ensureStaff(c);
+            if (!s.fullname && r.nname) s.fullname = normalizeSpaces(r.nname);
+            if (!s.nposit && r.nposit) s.nposit = normalizeSpaces(r.nposit);
+            if (!s.nobank && r.nobank) s.nobank = String(r.nobank).trim();
+            if (!s.mbphone && r.mbphone) s.mbphone = String(r.mbphone).trim();
+            if (!s.email && r.email) s.email = String(r.email).trim();
+            if (r.hosp1) s.hosp1 = normalizeSpaces(r.hosp1);
+            if (r.tam1) s.tam1 = normalizeSpaces(r.tam1);
+            if (r.amp1) s.amp1 = normalizeSpaces(r.amp1);
+          }
+        }
+
+        // เติมข้อมูลจาก tbmain ให้ครบสำหรับทุกคนใน staffMap
+        const cidList = Array.from(staffMap.keys());
+        if (cidList.length > 0) {
+          const inList = cidList.map((c) => sqlEsc(c)).join(',');
+          try {
+            const qT = await db.query(`
+              SELECT TRIM(idno) AS idno, TRIM(IFNULL(nname,'')) AS nname, TRIM(IFNULL(nobank,'')) AS nobank,
+                     TRIM(IFNULL(nposit,'')) AS nposit, TRIM(IFNULL(mbphone,'')) AS mbphone, TRIM(IFNULL(email,'')) AS email
+              FROM tbmain WHERE TRIM(idno) COLLATE utf8_general_ci IN (${inList});
+            `);
+            for (const r of (qT.rows || [])) {
+              const c = cleanCid13(r.idno);
+              const s = staffMap.get(c);
+              if (!s) continue;
+              if (!s.fullname && r.nname) s.fullname = normalizeSpaces(r.nname);
+              if (r.nobank && !s.nobank) s.nobank = String(r.nobank).trim();
+              if (r.nposit && !s.nposit) s.nposit = normalizeSpaces(r.nposit);
+              if (r.mbphone && !s.mbphone) s.mbphone = String(r.mbphone).trim();
+              if (r.email && !s.email) s.email = String(r.email).trim();
+            }
+          } catch (_) {}
+        }
+
+        const staff = Array.from(staffMap.values()).sort((a, b) => {
+          const aDir = /ผอ/.test(a.work_group || a.nposit || '') ? 0 : 1;
+          const bDir = /ผอ/.test(b.work_group || b.nposit || '') ? 0 : 1;
+          if (aDir !== bDir) return aDir - bDir;
+          return (a.fullname || a.cid).localeCompare(b.fullname || b.cid, 'th');
+        });
+
+        db.close();
+        return new Response(JSON.stringify({
+          success: true,
+          is_admin: Boolean(adminStatus.isAdmin),
+          scope: {
+            role_label: activeScope.roleLabel,
+            is_acting: activeScope.isActing,
+            sml_seq: activeScope.smlSeq,
+            hname: activeScope.hname,
+            hosp1: activeScope.hosp1,
+            tam1: activeScope.tam1,
+            amp1: activeScope.amp1,
+            provine1: activeScope.provine1,
+            hoscode: activeScope.hoscode
+          },
+          hospital_profile: profile,
+          staff
+        }), { headers: corsHeaders });
+      }
+
+      if (action === 'director_save_staff') {
+        const targetCid = cleanCid13(body.target_cid || body.cid || '');
+        if (targetCid.length !== 13) {
+          db.close();
+          return new Response(JSON.stringify({ success: false, message: 'ไม่พบเลขประจำตัวประชาชน 13 หลักของบุคลากร' }), { headers: corsHeaders });
+        }
+
+        // Strict Hospital Scope Enforcement: ผอ./รักษาการ แก้ไขได้เฉพาะบุคลากรใน รพ.สต. ตนเองเท่านั้น!
+        if (!adminStatus.isAdmin) {
+          const inUnit = await isStaffInDirectorScope(db, targetCid, activeScope);
+          if (!inUnit) {
+            db.close();
+            return new Response(JSON.stringify({
+              success: false,
+              code: 'FORBIDDEN',
+              message: '⛔ ไม่อนุญาตให้แก้ไขข้อมูลบุคลากรนอก รพ.สต. ที่ตนเองสังกัด'
+            }), { status: 403, headers: corsHeaders });
+          }
+        }
+
+        const fullname = normalizeSpaces(body.fullname || '');
+        const currentPosition = normalizeSpaces(body.current_position || '');
+        const currentLevel = normalizeSpaces(body.current_level || '');
+        const nposit = normalizeSpaces(body.nposit || '') || normalizeSpaces(`${currentPosition}${currentLevel}`);
+        const workGroup = normalizeSpaces(body.work_group || '');
+        const positionNo = normalizeSpaces(body.position_no || '');
+        const nobank = String(body.nobank || '').replace(/[^0-9A-Za-z-]/g, '').trim();
+        const mbphone = String(body.mbphone || '').replace(/[^0-9]/g, '').trim();
+        const email = String(body.email || '').trim();
+        const employmentStatus = normalizeSpaces(body.employment_status || '') || 'ปฏิบัติงานปกติ';
+
+        if (!fullname) {
+          db.close();
+          return new Response(JSON.stringify({ success: false, message: 'กรุณาระบุคำนำหน้า ชื่อ-สกุล บุคลากร' }), { headers: corsHeaders });
+        }
+
+        await db.query('START TRANSACTION;');
+        try {
+          // 1. อัปเดต tbmain
+          await db.query(`
+            UPDATE tbmain SET
+              nname = ${sqlEsc(fullname)},
+              nobank = CASE WHEN ${sqlEsc(nobank)} <> '' THEN ${sqlEsc(nobank)} ELSE nobank END,
+              nposit = CASE WHEN ${sqlEsc(nposit)} <> '' THEN ${sqlEsc(nposit)} ELSE nposit END,
+              mbphone = CASE WHEN ${sqlEsc(mbphone)} <> '' THEN ${sqlEsc(mbphone)} ELSE mbphone END,
+              email = CASE WHEN ${sqlEsc(email)} <> '' THEN ${sqlEsc(email)} ELSE email END
+            WHERE TRIM(idno) COLLATE utf8_general_ci = ${sqlEsc(targetCid)} COLLATE utf8_general_ci;
+          `);
+
+          // 2. อัปเดต person (หรือเพิ่มหากยังไม่มี โดยผูกกับ รพ.สต. ของ ผอ.)
+          const qPEx = await db.query(`SELECT COUNT(*) AS cnt FROM person WHERE TRIM(idno) COLLATE utf8_general_ci = ${sqlEsc(targetCid)} COLLATE utf8_general_ci;`);
+          if (Number(qPEx.rows?.[0]?.cnt || 0) > 0) {
+            await db.query(`
+              UPDATE person SET
+                nname = ${sqlEsc(fullname)},
+                nobank = CASE WHEN ${sqlEsc(nobank)} <> '' THEN ${sqlEsc(nobank)} ELSE nobank END,
+                nposit = CASE WHEN ${sqlEsc(nposit)} <> '' THEN ${sqlEsc(nposit)} ELSE nposit END,
+                mbphone = CASE WHEN ${sqlEsc(mbphone)} <> '' THEN ${sqlEsc(mbphone)} ELSE mbphone END,
+                email = CASE WHEN ${sqlEsc(email)} <> '' THEN ${sqlEsc(email)} ELSE email END
+              WHERE TRIM(idno) COLLATE utf8_general_ci = ${sqlEsc(targetCid)} COLLATE utf8_general_ci;
+            `);
+          } else {
+            await db.query(`
+              INSERT INTO person (idno, nname, nobank, nposit, hosp1, tam1, amp1, provine1, hoscode, mbphone, email)
+              VALUES (${sqlEsc(targetCid)}, ${sqlEsc(fullname)}, ${sqlEsc(nobank)}, ${sqlEsc(nposit)},
+                ${sqlEsc(activeScope.hosp1 || activeScope.hname)}, ${sqlEsc(activeScope.tam1 || '')},
+                ${sqlEsc(activeScope.amp1 || '')}, ${sqlEsc(activeScope.provine1 || 'จ.ศรีสะเกษ')},
+                ${sqlEsc(activeScope.hoscode || '')}, ${sqlEsc(mbphone)}, ${sqlEsc(email)});
+            `);
+          }
+
+          // 3. อัปเดต personnel_data70
+          const qDEx = await db.query(`SELECT COUNT(*) AS cnt FROM personnel_data70 WHERE TRIM(cid) COLLATE utf8_general_ci = ${sqlEsc(targetCid)} COLLATE utf8_general_ci;`);
+          if (Number(qDEx.rows?.[0]?.cnt || 0) > 0) {
+            await db.query(`
+              UPDATE personnel_data70 SET
+                fullname = ${sqlEsc(fullname)},
+                bank_account = CASE WHEN ${sqlEsc(nobank)} <> '' THEN ${sqlEsc(nobank)} ELSE bank_account END,
+                current_position = CASE WHEN ${sqlEsc(currentPosition)} <> '' THEN ${sqlEsc(currentPosition)} ELSE current_position END,
+                current_level = CASE WHEN ${sqlEsc(currentLevel)} <> '' THEN ${sqlEsc(currentLevel)} ELSE current_level END,
+                work_group = CASE WHEN ${sqlEsc(workGroup)} <> '' THEN ${sqlEsc(workGroup)} ELSE work_group END,
+                position_no = CASE WHEN ${sqlEsc(positionNo)} <> '' THEN ${sqlEsc(positionNo)} ELSE position_no END,
+                phone = CASE WHEN ${sqlEsc(mbphone)} <> '' THEN ${sqlEsc(mbphone)} ELSE phone END,
+                email = CASE WHEN ${sqlEsc(email)} <> '' THEN ${sqlEsc(email)} ELSE email END,
+                employment_status = ${sqlEsc(employmentStatus)}
+              WHERE TRIM(cid) COLLATE utf8_general_ci = ${sqlEsc(targetCid)} COLLATE utf8_general_ci;
+            `);
+          }
+
+          // 4. ซิงก์เลขบัญชีลง tbdetail + namelist + personslip
+          if (nobank) {
+            try {
+              await db.query(`UPDATE tbdetail SET nobank = ${sqlEsc(nobank)} WHERE TRIM(idno) COLLATE utf8_general_ci = ${sqlEsc(targetCid)} COLLATE utf8_general_ci;`);
+            } catch (_) {}
+          }
+          try {
+            await db.query(`
+              UPDATE namelist SET
+                namefull = ${sqlEsc(fullname)},
+                accno = CASE WHEN ${sqlEsc(nobank)} <> '' THEN ${sqlEsc(nobank)} ELSE accno END
+              WHERE TRIM(cid13) COLLATE utf8_general_ci = ${sqlEsc(targetCid)} COLLATE utf8_general_ci;
+            `);
+          } catch (_) {}
+          try {
+            await db.query(`
+              UPDATE personslip SET
+                nname = ${sqlEsc(fullname)},
+                nobank = CASE WHEN ${sqlEsc(nobank)} <> '' THEN ${sqlEsc(nobank)} ELSE nobank END
+              WHERE TRIM(idno) COLLATE utf8_general_ci = ${sqlEsc(targetCid)} COLLATE utf8_general_ci;
+            `);
+          } catch (_) {}
+
+          await db.query('COMMIT;');
+        } catch (txErr) {
+          try { await db.query('ROLLBACK;'); } catch (_) {}
+          console.error('[director_save_staff] Transaction failed:', txErr);
+          db.close();
+          return new Response(JSON.stringify({
+            success: false,
+            message: 'เกิดข้อผิดพลาดระหว่างบันทึกข้อมูลบุคลากร ระบบได้ยกเลิกการเปลี่ยนแปลงทั้งหมด (Rollback) แล้ว'
+          }), { status: 500, headers: corsHeaders });
+        }
+
+        const actorName = await resolvePersonNameByCid(db, actorCid, actorCid);
+        await writeAuditLog(db, {
+          actorCid,
+          actorName,
+          actorRole: adminStatus.isAdmin ? (adminStatus.role || 'admin') : (activeScope.isActing ? 'acting_director' : 'director'),
+          actionType: 'DIRECTOR_UPDATE_STAFF',
+          targetCid,
+          targetName: fullname,
+          changedFields: `[${activeScope.roleLabel} | ${activeScope.hname || activeScope.hosp1}] ชื่อ=${fullname}, ตำแหน่ง=${nposit}, บัญชี=${nobank || '-'}, โทร=${mbphone || '-'}, อีเมล=${email || '-'}, สถานะ=${employmentStatus}`,
+          ipAddress: clientIp
+        });
+
+        db.close();
+        return new Response(JSON.stringify({
+          success: true,
+          message: `✅ บันทึกและซิงก์ข้อมูลบุคลากร "${fullname}" เรียบร้อยแล้ว`
+        }), { headers: corsHeaders });
+      }
+
+      if (action === 'director_save_hospital_profile') {
+        const smlSeq = activeScope.smlSeq;
+        if (!(smlSeq >= 1 && smlSeq <= 133)) {
+          db.close();
+          return new Response(JSON.stringify({ success: false, message: 'ไม่พบรหัสลำดับ รพ.สต. (1–133) ของหน่วยบริการนี้' }), { headers: corsHeaders });
+        }
+
+        let hoscode = String(body.hoscode || activeScope.hoscode || '').replace(/[^0-9]/g, '').trim();
+        if (hoscode.length === 4) hoscode = '0' + hoscode;
+        const hospShortName = normalizeSpaces(body.hosp_short_name || activeScope.hosp1 || '');
+        const tam1 = normalizeSpaces(body.tam1 || activeScope.tam1 || '');
+        const amp1 = normalizeSpaces(body.amp1 || activeScope.amp1 || '');
+        const provine1 = normalizeSpaces(body.provine1 || activeScope.provine1 || '') || 'จ.ศรีสะเกษ';
+        const hname = normalizeSpaces(body.hname || '') || normalizeSpaces([hospShortName, tam1, amp1].filter(Boolean).join(' '));
+        const smlSize = normalizeSpaces(body.sml_size || '').slice(0, 10);
+        const addressNo = normalizeSpaces(body.address_no || '').slice(0, 255);
+        const zipcode = String(body.zipcode || '').replace(/[^0-9]/g, '').slice(0, 10);
+        const phone = normalizeSpaces(body.phone || '').slice(0, 80);
+        const email = String(body.email || '').trim().slice(0, 150);
+        const lineOrFb = normalizeSpaces(body.line_or_facebook || '').slice(0, 255);
+        const directorName = normalizeSpaces(body.director_name || '').slice(0, 255);
+        const directorPhone = normalizeSpaces(body.director_phone || '').slice(0, 60);
+        const serviceHours = normalizeSpaces(body.service_hours || '').slice(0, 255);
+        const popServed = Math.max(0, parseInt(String(body.population_served || '0'), 10) || 0);
+        const villagesCount = Math.max(0, parseInt(String(body.villages_count || '0'), 10) || 0);
+        const latitude = String(body.latitude || '').trim().slice(0, 40);
+        const longitude = String(body.longitude || '').trim().slice(0, 40);
+        const remark = String(body.remark || '').trim().slice(0, 2000);
+        const syncStaffUnits = body.sync_staff_units !== false;
+
+        if (!hospShortName) {
+          db.close();
+          return new Response(JSON.stringify({ success: false, message: 'กรุณาระบุชื่อ รพ.สต.' }), { headers: corsHeaders });
+        }
+
+        const actorName = await resolvePersonNameByCid(db, actorCid, actorCid);
+
+        await db.query('START TRANSACTION;');
+        try {
+          await db.query(`
+            INSERT INTO tb_hospital_profile (
+              sml_seq, hoscode, hosp_short_name, hname, sml_size,
+              address_no, tam1, amp1, provine1, zipcode,
+              phone, email, line_or_facebook, director_name, director_phone,
+              service_hours, population_served, villages_count, latitude, longitude, remark,
+              updated_by_cid, updated_by_name
+            ) VALUES (
+              ${smlSeq}, ${sqlEsc(hoscode)}, ${sqlEsc(hospShortName)}, ${sqlEsc(hname)}, ${sqlEsc(smlSize)},
+              ${sqlEsc(addressNo)}, ${sqlEsc(tam1)}, ${sqlEsc(amp1)}, ${sqlEsc(provine1)}, ${sqlEsc(zipcode)},
+              ${sqlEsc(phone)}, ${sqlEsc(email)}, ${sqlEsc(lineOrFb)}, ${sqlEsc(directorName)}, ${sqlEsc(directorPhone)},
+              ${sqlEsc(serviceHours)}, ${popServed}, ${villagesCount}, ${sqlEsc(latitude)}, ${sqlEsc(longitude)}, ${sqlEsc(remark)},
+              ${sqlEsc(actorCid)}, ${sqlEsc(actorName)}
+            )
+            ON DUPLICATE KEY UPDATE
+              hoscode = VALUES(hoscode),
+              hosp_short_name = VALUES(hosp_short_name),
+              hname = VALUES(hname),
+              sml_size = VALUES(sml_size),
+              address_no = VALUES(address_no),
+              tam1 = VALUES(tam1),
+              amp1 = VALUES(amp1),
+              provine1 = VALUES(provine1),
+              zipcode = VALUES(zipcode),
+              phone = VALUES(phone),
+              email = VALUES(email),
+              line_or_facebook = VALUES(line_or_facebook),
+              director_name = VALUES(director_name),
+              director_phone = VALUES(director_phone),
+              service_hours = VALUES(service_hours),
+              population_served = VALUES(population_served),
+              villages_count = VALUES(villages_count),
+              latitude = VALUES(latitude),
+              longitude = VALUES(longitude),
+              remark = VALUES(remark),
+              updated_by_cid = VALUES(updated_by_cid),
+              updated_by_name = VALUES(updated_by_name);
+          `);
+
+          if (syncStaffUnits) {
+            const pConds = [`TRIM(idno) COLLATE utf8_general_ci IN (SELECT TRIM(cid) COLLATE utf8_general_ci FROM personnel_data70 WHERE sml_seq = ${smlSeq})`];
+            if (activeScope.hosp1) pConds.push(`TRIM(hosp1) COLLATE utf8_general_ci = ${sqlEsc(activeScope.hosp1)} COLLATE utf8_general_ci`);
+            await db.query(`
+              UPDATE person SET
+                hosp1 = ${sqlEsc(hospShortName)},
+                tam1 = CASE WHEN ${sqlEsc(tam1)} <> '' THEN ${sqlEsc(tam1)} ELSE tam1 END,
+                amp1 = CASE WHEN ${sqlEsc(amp1)} <> '' THEN ${sqlEsc(amp1)} ELSE amp1 END,
+                provine1 = CASE WHEN ${sqlEsc(provine1)} <> '' THEN ${sqlEsc(provine1)} ELSE provine1 END,
+                hoscode = CASE WHEN ${sqlEsc(hoscode)} <> '' THEN ${sqlEsc(hoscode)} ELSE hoscode END
+              WHERE ${pConds.join(' OR ')};
+            `);
+            await db.query(`UPDATE personnel_data70 SET hname = ${sqlEsc(hname)} WHERE sml_seq = ${smlSeq};`);
+            await db.query(`UPDATE manpower_framework SET hname = ${sqlEsc(hname)} WHERE sml_seq = ${smlSeq};`);
+          }
+
+          await db.query('COMMIT;');
+        } catch (txErr) {
+          try { await db.query('ROLLBACK;'); } catch (_) {}
+          console.error('[director_save_hospital_profile] Transaction failed:', txErr);
+          db.close();
+          return new Response(JSON.stringify({
+            success: false,
+            message: 'เกิดข้อผิดพลาดระหว่างบันทึกข้อมูลทั่วไป รพ.สต. ระบบได้ยกเลิกการเปลี่ยนแปลงทั้งหมด (Rollback) แล้ว'
+          }), { status: 500, headers: corsHeaders });
+        }
+
+        await writeAuditLog(db, {
+          actorCid,
+          actorName,
+          actorRole: adminStatus.isAdmin ? (adminStatus.role || 'admin') : (activeScope.isActing ? 'acting_director' : 'director'),
+          actionType: 'DIRECTOR_UPDATE_HOSPITAL',
+          targetCid: `SML-${smlSeq}`,
+          targetName: hname,
+          changedFields: `[${activeScope.roleLabel}] อัปเดตข้อมูลทั่วไป รพ.สต.: ${hname} (รหัส=${hoscode || '-'}, โทร=${phone || '-'}, ผอ.=${directorName || '-'}, ประชากร=${popServed}, หมู่บ้าน=${villagesCount}, ซิงก์บุคลากร=${syncStaffUnits ? 'ใช่' : 'ไม่'})`,
+          ipAddress: clientIp
+        });
+
+        db.close();
+        return new Response(JSON.stringify({
+          success: true,
+          message: `✅ บันทึกข้อมูลทั่วไปของ "${hname}" เรียบร้อยแล้ว` + (syncStaffUnits ? ' (ซิงก์ข้อมูลที่ตั้ง/ชื่อหน่วยบริการให้บุคลากรใน รพ.สต. แล้ว)' : '')
         }), { headers: corsHeaders });
       }
     }

@@ -1450,19 +1450,20 @@ async function openData70Modal(targetCid, isNewFromAdmin, forceAdminEditMode) {
   const loggedInCid = getActiveActorCid();
   const actorRole = getActiveUserRole();
   const isAdmin = actorRole === 'super_admin' || actorRole === 'admin';
+  const isDirector = Boolean(window.currentUser && (window.currentUser.is_director || (window.currentUser.director_scope && window.currentUser.director_scope.is_director)));
   const requestedCid = String(targetCid || '').replace(/[^0-9]/g, '').trim();
 
-  // หากเป็นผู้ใช้งานทั่วไป ห้ามเปิดแก้ไขข้อมูลของคนอื่น ให้เปิดได้เฉพาะเลข 13 หลักของตนเองและล็อกช่อง CID เสมอ
+  // หากเป็นผู้ใช้งานทั่วไป ห้ามเปิดแก้ไขข้อมูลของคนอื่น (ผอ.รพ.สต./รักษาการ เปิดได้เฉพาะบุคลากรใน รพ.สต. ตนเอง โดย Server จะยืนยันสิทธิ์ซ้ำอีกครั้ง)
   if (!isAdmin) {
-    if (requestedCid && loggedInCid && requestedCid !== loggedInCid) {
-      alert('⛔ ไม่มีสิทธิ์เข้าถึงข้อมูลของบุคคลอื่น เฉพาะผู้ดูแลระบบเท่านั้น');
+    if (requestedCid && loggedInCid && requestedCid !== loggedInCid && !isDirector) {
+      alert('⛔ ไม่มีสิทธิ์เข้าถึงข้อมูลของบุคคลอื่น เฉพาะผู้ดูแลระบบหรือ ผอ.รพ.สต./รักษาการ ผอ.รพ.สต. ในหน่วยบริการเดียวกันเท่านั้น');
       return;
     }
     isNewFromAdmin = false;
     forceAdminEditMode = false;
   }
 
-  const cid = (isAdmin && requestedCid) ? requestedCid : loggedInCid;
+  const cid = ((isAdmin || isDirector) && requestedCid) ? requestedCid : loggedInCid;
   const isAdminEdit = Boolean(isAdmin && (forceAdminEditMode === true || isNewFromAdmin === true || (requestedCid && requestedCid !== loggedInCid)));
   d70IsAdminEditMode = isAdminEdit;
   d70OriginalCid = cid;
@@ -10868,5 +10869,319 @@ async function commitMasterCascadeHospital() {
     alert('เกิดข้อผิดพลาดระหว่างซิงก์ข้อมูล: ' + err.message);
   } finally {
     if (btn) { btn.textContent = orig; }
+  }
+}
+
+// ============================================================================
+// DIRECTOR PORTAL CONTROLLER (สิทธิ์ ผอ.รพ.สต. / รักษาการ ผอ.รพ.สต.)
+// แก้ไขข้อมูลบุคลากรใน รพ.สต. ที่ตนสังกัด และข้อมูลทั่วไปของ รพ.สต.
+// ============================================================================
+const dirState = {
+  activeTab: 'staff',
+  scope: null,
+  profile: null,
+  staff: [],
+  selectedCid: '',
+  isAdmin: false
+};
+
+function hasDirectorOrAdminAccess() {
+  if (hasData70AdminPermission()) return true;
+  const u = window.currentUser;
+  return Boolean(u && (u.is_director || (u.director_scope && u.director_scope.is_director)));
+}
+
+async function openDirectorPortalModal(initialTab = 'staff') {
+  if (!hasDirectorOrAdminAccess()) {
+    alert('⛔ สิทธิ์นี้สงวนไว้เฉพาะ ผอ.รพ.สต., รักษาการ ผอ.รพ.สต. หรือผู้ดูแลระบบเท่านั้น');
+    return;
+  }
+  const modal = document.getElementById('directorPortalModal');
+  if (!modal) return;
+  populateMasterCascadeDatalists();
+
+  const admSel = document.getElementById('dirAdminHospSelect');
+  const isAdm = hasData70AdminPermission();
+  if (admSel) {
+    if (isAdm) {
+      admSel.innerHTML = DATA70_HOSPITALS.map((h) => `<option value="${h.sml_seq}">${h.sml_seq}. ${escapeHtml(h.hname)}</option>`).join('');
+      const ownSeq = (window.currentUser && window.currentUser.director_scope && window.currentUser.director_scope.sml_seq) || 1;
+      admSel.value = String(ownSeq);
+      admSel.style.display = 'inline-block';
+    } else {
+      admSel.style.display = 'none';
+      admSel.innerHTML = '';
+    }
+  }
+
+  modal.style.display = 'flex';
+  switchDirectorPortalTab(initialTab);
+  const startSeq = isAdm && admSel ? Number(admSel.value || 1) : 0;
+  await loadDirectorPortalData(startSeq);
+}
+
+function closeDirectorPortalModal() {
+  const modal = document.getElementById('directorPortalModal');
+  if (modal) modal.style.display = 'none';
+}
+
+function switchDirectorPortalTab(tab) {
+  dirState.activeTab = tab === 'hospital' ? 'hospital' : 'staff';
+  const sPanel = document.getElementById('dirPanelStaff');
+  const hPanel = document.getElementById('dirPanelHospital');
+  const sBtn = document.getElementById('btnDirTabStaff');
+  const hBtn = document.getElementById('btnDirTabHospital');
+  if (sPanel) sPanel.style.display = dirState.activeTab === 'staff' ? 'flex' : 'none';
+  if (hPanel) hPanel.style.display = dirState.activeTab === 'hospital' ? 'block' : 'none';
+  if (sBtn) {
+    sBtn.style.background = dirState.activeTab === 'staff' ? '#0f766e' : '#fff';
+    sBtn.style.color = dirState.activeTab === 'staff' ? '#fff' : '#0f766e';
+    sBtn.style.border = dirState.activeTab === 'staff' ? 'none' : '1px solid #5eead4';
+  }
+  if (hBtn) {
+    hBtn.style.background = dirState.activeTab === 'hospital' ? '#0f766e' : '#fff';
+    hBtn.style.color = dirState.activeTab === 'hospital' ? '#fff' : '#0f766e';
+    hBtn.style.border = dirState.activeTab === 'hospital' ? 'none' : '1px solid #5eead4';
+  }
+}
+
+async function loadDirectorPortalData(overrideSmlSeq) {
+  if (!hasDirectorOrAdminAccess()) return;
+  const tbody = document.getElementById('dirStaffTableBody');
+  const badge = document.getElementById('dirPortalScopeBadge');
+  if (tbody) tbody.innerHTML = '<tr><td colspan="4" align="center" style="padding:20px; color:#64748b;">⏳ กำลังโหลดข้อมูลหน่วยบริการและรายชื่อบุคลากร...</td></tr>';
+
+  const payload = {
+    action: 'director_portal_load',
+    requester_cid: getActiveActorCid()
+  };
+  const admSel = document.getElementById('dirAdminHospSelect');
+  const seqToLoad = overrideSmlSeq || (hasData70AdminPermission() && admSel ? Number(admSel.value || 0) : 0);
+  if (hasData70AdminPermission() && seqToLoad >= 1 && seqToLoad <= 133) {
+    payload.sml_seq = seqToLoad;
+    const dh = DATA70_HOSPITALS.find((h) => h.sml_seq === seqToLoad);
+    if (dh) {
+      payload.hname = dh.hname;
+      payload.hosp1 = dh.short_name;
+    }
+  }
+
+  try {
+    const res = await apiPost(payload);
+    if (!res || !res.success) {
+      const msg = (res && res.message) || 'ไม่สามารถโหลดข้อมูลได้';
+      if (badge) badge.textContent = '❌ ' + msg;
+      if (tbody) tbody.innerHTML = `<tr><td colspan="4" align="center" style="padding:20px; color:#b91c1c;">${escapeHtml(msg)}</td></tr>`;
+      return;
+    }
+
+    dirState.scope = res.scope || null;
+    dirState.profile = res.hospital_profile || {};
+    dirState.staff = Array.isArray(res.staff) ? res.staff : [];
+    dirState.isAdmin = Boolean(res.is_admin);
+
+    const sc = dirState.scope || {};
+    const dh = sc.sml_seq ? DATA70_HOSPITALS.find((h) => h.sml_seq === sc.sml_seq) : null;
+    if (badge) {
+      badge.textContent = `🎖️ สิทธิ์: ${sc.role_label || 'ผอ.รพ.สต.'} | หน่วยบริการ: ${sc.hname || sc.hosp1 || '-'} ${sc.sml_seq ? `(ลำดับ ${sc.sml_seq}/133)` : ''} — บุคลากรในสังกัด ${dirState.staff.length} คน`;
+    }
+
+    // เติมฟอร์มข้อมูลทั่วไปของ รพ.สต. (Tab 2)
+    const pf = dirState.profile || {};
+    const setV = (id, v) => { const el = document.getElementById(id); if (el) el.value = v ?? ''; };
+    setV('dirHpShortName', pf.hosp_short_name || sc.hosp1 || (dh ? dh.short_name : ''));
+    setV('dirHpHoscode', pf.hoscode || sc.hoscode || (sc.sml_seq ? (MF_SML_SEQ_TO_HOSCODE[sc.sml_seq] || '') : ''));
+    setV('dirHpSize', pf.sml_size || (dh ? dh.sml_size : ''));
+    setV('dirHpAddress', pf.address_no || '');
+    setV('dirHpTam', pf.tam1 || sc.tam1 || (dh ? dh.tam : ''));
+    setV('dirHpAmp', pf.amp1 || sc.amp1 || (dh ? dh.amp : ''));
+    setV('dirHpProv', pf.provine1 || sc.provine1 || 'จ.ศรีสะเกษ');
+    setV('dirHpZip', pf.zipcode || '');
+    setV('dirHpGpsLat', pf.latitude || '');
+    setV('dirHpGpsLng', pf.longitude || '');
+    setV('dirHpDirName', pf.director_name || '');
+    setV('dirHpDirPhone', pf.director_phone || '');
+    setV('dirHpPhone', pf.phone || '');
+    setV('dirHpEmail', pf.email || '');
+    setV('dirHpSocial', pf.line_or_facebook || '');
+    setV('dirHpHours', pf.service_hours || 'จันทร์–ศุกร์ 08.30–16.30 น.');
+    setV('dirHpPop', pf.population_served || 0);
+    setV('dirHpVillages', pf.villages_count || 0);
+    setV('dirHpRemark', pf.remark || '');
+    const updEl = document.getElementById('dirHpLastUpdated');
+    if (updEl) {
+      updEl.textContent = pf.updated_at ? `อัปเดตล่าสุด: ${pf.updated_at} โดย ${pf.updated_by_name || '-'}` : 'ยังไม่เคยบันทึกข้อมูลทั่วไปเพิ่มเติมของ รพ.สต. นี้';
+    }
+
+    renderDirectorStaffList();
+    if (dirState.selectedCid && dirState.staff.some((s) => s.cid === dirState.selectedCid)) {
+      selectDirectorStaff(dirState.selectedCid);
+    } else if (dirState.staff.length > 0) {
+      selectDirectorStaff(dirState.staff[0].cid);
+    }
+  } catch (err) {
+    if (tbody) tbody.innerHTML = `<tr><td colspan="4" align="center" style="padding:20px; color:#b91c1c;">❌ เกิดข้อผิดพลาด: ${escapeHtml(err.message)}</td></tr>`;
+  }
+}
+
+function renderDirectorStaffList() {
+  const tbody = document.getElementById('dirStaffTableBody');
+  const badge = document.getElementById('dirStaffCountBadge');
+  const q = (document.getElementById('dirStaffSearch')?.value || '').trim().toLowerCase();
+  if (!tbody) return;
+
+  const list = q
+    ? dirState.staff.filter((s) =>
+      (s.cid || '').includes(q) ||
+      (s.fullname || '').toLowerCase().includes(q) ||
+      (s.nposit || '').toLowerCase().includes(q) ||
+      (s.work_group || '').toLowerCase().includes(q) ||
+      (s.mbphone || '').includes(q)
+    )
+    : dirState.staff;
+
+  if (badge) badge.textContent = `${list.length} คน`;
+  if (list.length === 0) {
+    tbody.innerHTML = '<tr><td colspan="4" align="center" style="padding:20px; color:#64748b;">ไม่พบบุคลากรใน รพ.สต. นี้</td></tr>';
+    return;
+  }
+
+  tbody.innerHTML = list.map((s) => {
+    const isSel = s.cid === dirState.selectedCid;
+    const posLine = s.nposit || `${s.current_position || ''}${s.current_level || ''}` || '-';
+    return `<tr onclick="selectDirectorStaff('${escapeHtmlAttr(s.cid)}')" style="cursor:pointer; background:${isSel ? '#ccfbf1' : '#fff'};">
+      <td style="font-weight:${isSel ? 'bold' : 'normal'}; color:#0f172a;">${escapeHtml(s.fullname || s.cid)}</td>
+      <td>
+        <div>${escapeHtml(posLine)}</div>
+        ${s.work_group ? `<div style="font-size:11px; color:#0f766e;">${escapeHtml(s.work_group)}</div>` : ''}
+      </td>
+      <td style="font-family:Consolas,monospace; white-space:nowrap;">${escapeHtml(s.mbphone || '-')}</td>
+      <td style="font-size:11px; white-space:nowrap;">${escapeHtml(s.employment_status || 'ปฏิบัติงานปกติ')}</td>
+    </tr>`;
+  }).join('');
+}
+
+function selectDirectorStaff(cid) {
+  const s = dirState.staff.find((x) => x.cid === cid);
+  if (!s) return;
+  dirState.selectedCid = s.cid;
+  const setV = (id, v) => { const el = document.getElementById(id); if (el) el.value = v ?? ''; };
+  setV('dirStCid', s.cid);
+  setV('dirStFullname', s.fullname || '');
+  setV('dirStPosition', s.current_position || s.nposit || '');
+  setV('dirStLevel', s.current_level || '');
+  setV('dirStWorkGroup', s.work_group || '');
+  setV('dirStPosNo', s.position_no || '');
+  setV('dirStNobank', s.nobank || '');
+  setV('dirStPhone', s.mbphone || '');
+  setV('dirStEmail', s.email || '');
+  setV('dirStStatus', s.employment_status || 'ปฏิบัติงานปกติ');
+
+  const banner = document.getElementById('dirStaffSelectedBanner');
+  if (banner) {
+    banner.innerHTML = `👤 กำลังแก้ไขข้อมูลของ: <b>${escapeHtml(s.fullname || s.cid)}</b> (<code>${escapeHtml(s.cid)}</code>)`;
+  }
+  renderDirectorStaffList();
+}
+
+async function saveDirectorStaff() {
+  const cid = (document.getElementById('dirStCid')?.value || '').replace(/[^0-9]/g, '');
+  if (cid.length !== 13) {
+    alert('กรุณาเลือกบุคลากรจากตารางด้านซ้ายก่อน');
+    return;
+  }
+  const fullname = (document.getElementById('dirStFullname')?.value || '').trim();
+  if (!fullname) {
+    alert('กรุณากรอกคำนำหน้า ชื่อ-สกุล');
+    return;
+  }
+  const btn = document.getElementById('btnDirSaveStaff');
+  const orig = btn ? btn.textContent : '';
+  if (btn) { btn.disabled = true; btn.textContent = '⏳ กำลังบันทึกและซิงก์...'; }
+  try {
+    const payload = {
+      action: 'director_save_staff',
+      requester_cid: getActiveActorCid(),
+      sml_seq: dirState.scope ? dirState.scope.sml_seq : 0,
+      target_cid: cid,
+      fullname,
+      current_position: (document.getElementById('dirStPosition')?.value || '').trim(),
+      current_level: (document.getElementById('dirStLevel')?.value || '').trim(),
+      work_group: (document.getElementById('dirStWorkGroup')?.value || '').trim(),
+      position_no: (document.getElementById('dirStPosNo')?.value || '').trim(),
+      nobank: (document.getElementById('dirStNobank')?.value || '').trim(),
+      mbphone: (document.getElementById('dirStPhone')?.value || '').trim(),
+      email: (document.getElementById('dirStEmail')?.value || '').trim(),
+      employment_status: (document.getElementById('dirStStatus')?.value || 'ปฏิบัติงานปกติ').trim()
+    };
+    const res = await apiPost(payload);
+    if (!res || !res.success) {
+      alert((res && res.message) || 'บันทึกไม่สำเร็จ');
+      return;
+    }
+    alert(res.message);
+    await loadDirectorPortalData(dirState.scope ? dirState.scope.sml_seq : 0);
+  } catch (err) {
+    alert('บันทึกไม่สำเร็จ: ' + err.message);
+  } finally {
+    if (btn) { btn.disabled = false; btn.textContent = orig; }
+  }
+}
+
+function openDirectorStaffData70() {
+  const cid = (document.getElementById('dirStCid')?.value || '').replace(/[^0-9]/g, '');
+  if (cid.length !== 13) {
+    alert('กรุณาเลือกบุคลากรจากตารางด้านซ้ายก่อน');
+    return;
+  }
+  openData70Modal(cid, false, false);
+}
+
+async function saveDirectorHospitalProfile() {
+  const shortName = (document.getElementById('dirHpShortName')?.value || '').trim();
+  if (!shortName) {
+    alert('กรุณาระบุชื่อ รพ.สต.');
+    return;
+  }
+  const btn = document.getElementById('btnDirSaveHospital');
+  const orig = btn ? btn.textContent : '';
+  if (btn) { btn.disabled = true; btn.textContent = '⏳ กำลังบันทึกข้อมูล รพ.สต....'; }
+  try {
+    const payload = {
+      action: 'director_save_hospital_profile',
+      requester_cid: getActiveActorCid(),
+      sml_seq: dirState.scope ? dirState.scope.sml_seq : 0,
+      hosp_short_name: shortName,
+      hoscode: (document.getElementById('dirHpHoscode')?.value || '').trim(),
+      sml_size: (document.getElementById('dirHpSize')?.value || '').trim(),
+      address_no: (document.getElementById('dirHpAddress')?.value || '').trim(),
+      tam1: (document.getElementById('dirHpTam')?.value || '').trim(),
+      amp1: (document.getElementById('dirHpAmp')?.value || '').trim(),
+      provine1: (document.getElementById('dirHpProv')?.value || 'จ.ศรีสะเกษ').trim(),
+      zipcode: (document.getElementById('dirHpZip')?.value || '').trim(),
+      latitude: (document.getElementById('dirHpGpsLat')?.value || '').trim(),
+      longitude: (document.getElementById('dirHpGpsLng')?.value || '').trim(),
+      director_name: (document.getElementById('dirHpDirName')?.value || '').trim(),
+      director_phone: (document.getElementById('dirHpDirPhone')?.value || '').trim(),
+      phone: (document.getElementById('dirHpPhone')?.value || '').trim(),
+      email: (document.getElementById('dirHpEmail')?.value || '').trim(),
+      line_or_facebook: (document.getElementById('dirHpSocial')?.value || '').trim(),
+      service_hours: (document.getElementById('dirHpHours')?.value || '').trim(),
+      population_served: Number(document.getElementById('dirHpPop')?.value || 0) || 0,
+      villages_count: Number(document.getElementById('dirHpVillages')?.value || 0) || 0,
+      remark: (document.getElementById('dirHpRemark')?.value || '').trim(),
+      sync_staff_units: Boolean(document.getElementById('dirHpSyncStaffChk')?.checked)
+    };
+    const res = await apiPost(payload);
+    if (!res || !res.success) {
+      alert((res && res.message) || 'บันทึกข้อมูลทั่วไป รพ.สต. ไม่สำเร็จ');
+      return;
+    }
+    alert(res.message);
+    await loadDirectorPortalData(dirState.scope ? dirState.scope.sml_seq : 0);
+  } catch (err) {
+    alert('เกิดข้อผิดพลาดระหว่างบันทึก: ' + err.message);
+  } finally {
+    if (btn) { btn.disabled = false; btn.textContent = orig; }
   }
 }

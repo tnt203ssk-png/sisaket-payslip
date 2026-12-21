@@ -193,6 +193,31 @@
   - สแกนไฟล์ฝั่งหน้าบ้านทั้งหมดยืนยันไม่พบ IP Address หลุด (`IP hits = 0`)
   - Commit & Push ขึ้น GitHub (`origin/main`) และตรวจสอบหน้าเว็บจริง `https://sisaket-payslip.pages.dev/` รวมถึงทดสอบยิง API ทั้ง 3 จุดโดยไม่แนบ Token ยืนยันเซิร์ฟเวอร์ปฏิเสธด้วย **HTTP 401** ทุกจุด
 
+---
+
+## #009 — เพิ่มสิทธิ์ ผอ.รพ.สต. และ รักษาการ ผอ.รพ.สต. ให้แก้ไขข้อมูลบุคลากรใน รพ.สต. ตนเอง และข้อมูลทั่วไปของ รพ.สต. ที่สังกัดได้ (จำกัดขอบเขตระดับหน่วยบริการฝั่ง Server)
+- **วันที่และเวลา:** 2026-12-21 15:20 (UTC+7)
+- **สรุปคำสั่ง / วัตถุประสงค์:**
+  1. ตรวจสอบและให้สิทธิ์อัตโนมัติแก่บุคลากรที่มีตำแหน่งเป็น **ผอ.รพ.สต.** หรือ **รักษาการ ผอ.รพ.สต.** (อ้างอิงจาก `personnel_data70`, `manpower_framework`, `person` และ `tbmain`)
+  2. เปิดสิทธิ์ให้ ผอ.รพ.สต. / รักษาการ ผอ.รพ.สต. สามารถแก้ไขข้อมูลบุคลากรใน รพ.สต. แห่งนั้นได้ (ทั้งข้อมูลพื้นฐานซิงก์ทุกตาราง และประวัติรับราชการ 83 คอลัมน์ `data70`) พร้อมล็อกขอบเขตฝั่ง Server ห้ามแก้ไขบุคคลนอก รพ.สต. ตนเองและห้ามเปลี่ยนเลข 13 หลัก
+  3. สร้างตาราง `tb_hospital_profile` และหน้าต่างแก้ไข **ข้อมูลทั่วไปของ รพ.สต. ที่ตนเองสังกัด** (ชื่อ รพ.สต., รหัส 5 หลัก, ขนาด, ที่อยู่/ตำบล/อำเภอ/ปณ., พิกัด GPS, ชื่อ/เบอร์โทร ผอ., เบอร์โทร/อีเมล/เพจ รพ.สต., เวลาทำการ, ประชากร/หมู่บ้าน, หมายเหตุ) พร้อมตัวเลือกซิงก์ชื่อหน่วยบริการ/ที่ตั้งลงตารางบุคลากรของ รพ.สต. นั้นภายใต้ Transaction
+
+- **ไฟล์ที่สร้าง / แก้ไข:**
+  - `functions/api/slip.js`
+    - เพิ่ม `ensureHospitalProfileTable(db)` (สร้างตาราง `tb_hospital_profile`), `getDirectorScope(db, cid)` และ `isStaffInDirectorScope(db, targetCid, scope)`
+    - อัปเดต `action === 'login'` ส่ง `director_scope` (`is_director`, `is_acting`, `role_label`, `sml_seq`, `hname`, `hosp1`) ให้หน้าบ้านแสดงปุ่มอัตโนมัติสำหรับ ผอ.รพ.สต. / รักษาการ ผอ.รพ.สต.
+    - อัปเดต `get_data70` และ `save_data70` ให้ ผอ.รพ.สต. / รักษาการ เปิดดูและบันทึกประวัติ 83 คอลัมน์ของบุคลากรใน รพ.สต. ตนเองได้ (ตรวจ Signed Bearer Token + `isStaffInDirectorScope` + ล็อก `sml_seq` ฝั่ง Server)
+    - เพิ่ม 3 Endpoints ใหม่ภายใต้ Signed Bearer Token + Server-Side Scope Lock + Transaction + Audit Log: `director_portal_load`, `director_save_staff`, `director_save_hospital_profile`
+  - `index.html`, `app.js`, `data70.js`
+    - เพิ่มปุ่ม `#btnOpenDirectorPortalMain` (แสดงเฉพาะ ผอ.รพ.สต. / รักษาการ ผอ.รพ.สต. และ Admin/Super Admin) และหน้าต่าง `#directorPortalModal` 2 แท็บ (แท็บ 1: บุคลากรใน รพ.สต. นี้, แท็บ 2: ข้อมูลทั่วไปของ รพ.สต.) พร้อมซ่อนทันทีสำหรับผู้ใช้ทั่วไปและเมื่อออกจากระบบ
+    - อัปเดต Cache-Buster เป็น `app.js?v=20261221b` และ `data70.js?v=20261221b`
+  - `PROMPTS_HISTORY.md` — บันทึกรายการ `#009`
+
+- **ผลการตรวจสอบ (Verification):**
+  - สแกนไฟล์ฝั่งหน้าบ้านทั้งหมดยืนยันไม่พบ IP Address หลุด (`IP hits = 0`)
+  - Commit & Push ขึ้น GitHub (`origin/main`) และตรวจสอบหน้าเว็บจริง `https://sisaket-payslip.pages.dev/` รวมถึงทดสอบยิง `director_portal_load`, `director_save_staff`, `director_save_hospital_profile` โดยไม่แนบ Token ยืนยันเซิร์ฟเวอร์ปฏิเสธด้วย **HTTP 401** ทุกจุด
+
+
 
 
 

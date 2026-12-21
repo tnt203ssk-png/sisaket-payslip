@@ -291,6 +291,8 @@ function populateMemberHeader() {
 
   const isAdmin = isCurrentUserAdmin();
   const isSuper = isCurrentUserSuperAdmin();
+  const isDirector = Boolean(currentMember && (currentMember.is_director || (currentMember.director_scope && currentMember.director_scope.is_director)));
+  const dirScope = (currentMember && currentMember.director_scope) ? currentMember.director_scope : null;
 
   const admTop = document.getElementById('adminMenuTop');
   const admStatusBar = document.getElementById('adminServerStatusBar');
@@ -321,6 +323,21 @@ function populateMemberHeader() {
   if (btnMainMasterCascade) {
     btnMainMasterCascade.style.display = isAdmin ? 'inline-block' : 'none';
   }
+  // ปุ่มจัดการบุคลากรและข้อมูลทั่วไป รพ.สต. สำหรับ ผอ.รพ.สต. / รักษาการ ผอ.รพ.สต. (และ Admin)
+  const btnDirectorMain = document.getElementById('btnOpenDirectorPortalMain');
+  if (btnDirectorMain) {
+    if (isDirector || isAdmin) {
+      btnDirectorMain.style.display = 'inline-block';
+      if (isDirector && dirScope) {
+        const unitLabel = dirScope.hosp1 || dirScope.hname || 'รพ.สต. สังกัดตน';
+        btnDirectorMain.textContent = `🏥 จัดการบุคลากร & ข้อมูลทั่วไป (${dirScope.role_label || 'ผอ.รพ.สต.'} — ${unitLabel})`;
+      } else {
+        btnDirectorMain.textContent = '🏥 จัดการบุคลากร & ข้อมูลทั่วไป รพ.สต. (มุมมอง ผอ.รพ.สต.)';
+      }
+    } else {
+      btnDirectorMain.style.display = 'none';
+    }
+  }
 
   // ปุ่ม "🔐 จัดการสิทธิ์แอดมิน" ภายในหน้าต่าง data70: แสดงเฉพาะ Super Admin (3330100466968) เท่านั้น
   const btnOpenRoles = document.getElementById('btnOpenAdminRolesModal');
@@ -346,6 +363,10 @@ function populateMemberHeader() {
       const el = document.getElementById(id);
       if (el) el.style.display = 'none';
     });
+    if (!isDirector) {
+      const dirModal = document.getElementById('directorPortalModal');
+      if (dirModal) dirModal.style.display = 'none';
+    }
     if (typeof adminData70List !== 'undefined') adminData70List = [];
     if (typeof parsedImportData70Rows !== 'undefined') parsedImportData70Rows = [];
   }
@@ -861,9 +882,11 @@ function handleLogout() {
   if (btnMainAdminD70) btnMainAdminD70.style.display = 'none';
   const btnMainMasterCascade = document.getElementById('btnOpenMasterCascadeMain');
   if (btnMainMasterCascade) btnMainMasterCascade.style.display = 'none';
+  const btnDirectorMain = document.getElementById('btnOpenDirectorPortalMain');
+  if (btnDirectorMain) btnDirectorMain.style.display = 'none';
   const btnOpenRoles = document.getElementById('btnOpenAdminRolesModal');
   if (btnOpenRoles) btnOpenRoles.style.display = 'none';
-  ['data70Modal', 'adminData70Modal', 'adminRolesModal', 'adminAuditLogModal', 'adminBackupModal', 'preActionBackupModal', 'manpowerFrameworkModal', 'personnelReportModal', 'updateContactsModal', 'emailConfigModal', 'masterCascadeEditModal'].forEach((id) => {
+  ['data70Modal', 'adminData70Modal', 'adminRolesModal', 'adminAuditLogModal', 'adminBackupModal', 'preActionBackupModal', 'manpowerFrameworkModal', 'personnelReportModal', 'updateContactsModal', 'emailConfigModal', 'masterCascadeEditModal', 'directorPortalModal'].forEach((id) => {
     const el = document.getElementById(id);
     if (el) el.style.display = 'none';
   });
