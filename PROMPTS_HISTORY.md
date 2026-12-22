@@ -237,6 +237,25 @@
   - ตรวจสอบ OpenXML ของ `Template_Import_Data70.xlsx` ผ่าน Strict XML Parse (3 ชีต, 83 คอลัมน์, 17 DataValidations, 3 ConditionalFormattings, `IP hits = 0`) และตรวจสอบ UTF-8 BOM ของ `Template_Import_Data70.csv`
   - Commit & Push ขึ้น GitHub (`origin/main`) และตรวจสอบการดาวน์โหลดไฟล์จริงทั้ง `.xlsx` และ `.csv` บน `https://sisaket-payslip.pages.dev/templates/` (HTTP 200)
 
+---
+
+## #011 — เพิ่มปุ่มแสดง/ซ่อนรหัสผ่าน (Show/Hide Password) แบบ SVG Eye Icon ครบทุกช่องรหัสผ่านในระบบ
+- **วันที่และเวลา:** 2026-12-22 07:20 (UTC+7)
+- **สรุปคำสั่ง / วัตถุประสงค์:**
+  1. เพิ่มปุ่มไอคอนรูปดวงตาเปิด/ปิด (`type="button"`) ไว้ด้านขวาภายในช่องกรอกรหัสผ่านหน้า Login (`#pswd`) พร้อมกำหนด `padding-right` เพื่อไม่ให้ตัวอักษรทับไอคอน และคงความกว้างเท่าช่อง Username ไม่ให้ Layout เดิมบิดเบี้ยว
+  2. สลับ `type` ระหว่าง `password` / `text` พร้อมเปลี่ยนไอคอน SVG และ Tooltip (`แสดงรหัสผ่าน` / `ซ่อนรหัสผ่าน`)
+  3. เพิ่มปุ่มแสดง/ซ่อนรหัสผ่านลักษณะเดียวกันให้ครบทุกช่องรหัสผ่านอื่นในระบบ ได้แก่ หน้าเปลี่ยนรหัสผ่านด้วย OTP (`#newPwd1`, `#newPwd2`), หน้าต่างตั้งรหัสผ่านใหม่ด้วย OTP (`#otpNewPassword`, `#otpNewPasswordConfirm`) และช่อง App Password ตั้งค่าอีเมล (`#emCfgApiSecret`) พร้อมรีเซ็ตกลับเป็นซ่อนรหัสผ่านอัตโนมัติเมื่อออกจากระบบ
+
+- **ไฟล์ที่สร้าง / แก้ไข:**
+  - `index.html` — เพิ่ม CSS `.pwd-toggle-wrap`, `.login-field-input`, `.pwd-has-toggle`, `.pwd-toggle-btn` และเพิ่มปุ่ม SVG Eye Icon (`type="button"`) ครบทั้ง 6 ช่องรหัสผ่าน (`#pswd`, `#newPwd1`, `#newPwd2`, `#otpNewPassword`, `#otpNewPasswordConfirm`, `#emCfgApiSecret`) พร้อมอัปเดต `app.js?v=20261222a`
+  - `app.js` — เพิ่ม `togglePasswordVisibility()` และ `resetPasswordVisibility()` พร้อมสั่งรีเซ็ตทุกช่องรหัสผ่านกลับเป็นซ่อนใน `handleLogout()`
+  - `PROMPTS_HISTORY.md` — บันทึกรายการ `#011`
+
+- **ผลการตรวจสอบ (Verification):**
+  - ตรวจสอบทุกปุ่มมี `type="button"` ครบถ้วน และไม่พบ IP Address หลุด (`IP hits = 0`)
+  - Commit & Push ขึ้น GitHub (`origin/main`) และตรวจสอบการ Deploy หน้าเว็บจริงบน `https://sisaket-payslip.pages.dev/` เรียบร้อย
+
+
 
 
 

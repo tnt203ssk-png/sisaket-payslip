@@ -861,6 +861,46 @@ async function handleChangePassword(e) {
   }
 }
 
+const PWD_EYE_OPEN_SVG = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M1 12s4-8 11-8 11 8 11 8-4 8-11 8-11-8-11-8z"/><circle cx="12" cy="12" r="3"/></svg>';
+const PWD_EYE_OFF_SVG = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M17.94 17.94A10.07 10.07 0 0 1 12 20c-7 0-11-8-11-8a18.45 18.45 0 0 1 5.06-5.94M9.9 4.24A9.12 9.12 0 0 1 12 4c7 0 11 8 11 8a18.5 18.5 0 0 1-2.16 3.19m-6.72-1.07a3 3 0 1 1-4.24-4.24"/><line x1="1" y1="1" x2="23" y2="23"/></svg>';
+
+function togglePasswordVisibility(inputId, btnEl) {
+  const input = document.getElementById(inputId);
+  if (!input) return;
+  const btn = btnEl || document.querySelector(`.pwd-toggle-btn[data-pwd-target="${inputId}"]`);
+  const showing = input.type === 'text';
+  if (showing) {
+    input.type = 'password';
+    if (btn) {
+      btn.innerHTML = PWD_EYE_OPEN_SVG;
+      btn.title = 'แสดงรหัสผ่าน';
+      btn.setAttribute('aria-label', 'แสดงรหัสผ่าน');
+      btn.setAttribute('aria-pressed', 'false');
+    }
+  } else {
+    input.type = 'text';
+    if (btn) {
+      btn.innerHTML = PWD_EYE_OFF_SVG;
+      btn.title = 'ซ่อนรหัสผ่าน';
+      btn.setAttribute('aria-label', 'ซ่อนรหัสผ่าน');
+      btn.setAttribute('aria-pressed', 'true');
+    }
+  }
+}
+
+function resetPasswordVisibility(inputId) {
+  const input = document.getElementById(inputId);
+  if (!input) return;
+  input.type = 'password';
+  const btn = document.querySelector(`.pwd-toggle-btn[data-pwd-target="${inputId}"]`);
+  if (btn) {
+    btn.innerHTML = PWD_EYE_OPEN_SVG;
+    btn.title = 'แสดงรหัสผ่าน';
+    btn.setAttribute('aria-label', 'แสดงรหัสผ่าน');
+    btn.setAttribute('aria-pressed', 'false');
+  }
+}
+
 function handleLogout() {
   currentMember = null;
   window.currentUser = null;
@@ -868,6 +908,7 @@ function handleLogout() {
   clearAuthStateStorage();
   sessionStorage.removeItem('SISAKET_SLIP_USER');
   document.getElementById('pswd').value = '';
+  ['pswd', 'newPwd1', 'newPwd2', 'otpNewPassword', 'otpNewPasswordConfirm', 'emCfgApiSecret'].forEach(resetPasswordVisibility);
   const admTop = document.getElementById('adminMenuTop');
   if (admTop) {
     admTop.innerHTML = '';

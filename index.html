@@ -118,6 +118,55 @@
     .pr-dropdown-menu a:last-child {
       border-bottom: none;
     }
+    .pwd-toggle-wrap {
+      position: relative;
+      display: inline-block;
+      vertical-align: middle;
+    }
+    .pwd-toggle-wrap.pwd-full {
+      display: block;
+      width: 100%;
+    }
+    .login-field-input {
+      width: 158px;
+      box-sizing: border-box;
+      padding: 2px 6px;
+    }
+    .pwd-has-toggle {
+      padding-right: 30px !important;
+      box-sizing: border-box;
+    }
+    .pwd-toggle-btn {
+      position: absolute;
+      right: 4px;
+      top: 50%;
+      transform: translateY(-50%);
+      width: 24px;
+      height: 24px;
+      padding: 0;
+      margin: 0;
+      border: none;
+      background: transparent;
+      color: #64748b;
+      cursor: pointer;
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      border-radius: 4px;
+      line-height: 1;
+    }
+    .pwd-toggle-btn:hover,
+    .pwd-toggle-btn:focus {
+      color: #1e40af;
+      background: rgba(30, 64, 175, 0.08);
+      outline: none;
+    }
+    .pwd-toggle-btn svg {
+      width: 16px;
+      height: 16px;
+      display: block;
+      pointer-events: none;
+    }
     .pr-dropdown-menu a:hover {
       background-color: #fdf2f8;
       color: #9d174d;
@@ -259,7 +308,7 @@
                       <td align="right"><font color="#009900"><b>เลขประชาชน</b><br>(Username)</font></td>
                       <td width="6">:</td>
                       <td>
-                        <input name="usnm" type="text" size="15" maxlength="13" id="usnm" required autocomplete="username">
+                        <input name="usnm" type="text" size="15" maxlength="13" id="usnm" class="login-field-input" required autocomplete="username">
                         <br><font color="#666666" size="-1">[เลขประชาชน 13 หลัก]</font>
                       </td>
                     </tr>
@@ -267,7 +316,12 @@
                       <td align="right"><font color="#009900"><b>รหัสผ่าน</b><br>(Password)</font></td>
                       <td>:</td>
                       <td>
-                        <input name="pswd" type="password" size="15" id="pswd" required autocomplete="current-password">
+                        <span class="pwd-toggle-wrap">
+                          <input name="pswd" type="password" size="15" id="pswd" class="login-field-input pwd-has-toggle" required autocomplete="current-password">
+                          <button type="button" class="pwd-toggle-btn" data-pwd-target="pswd" onclick="togglePasswordVisibility('pswd', this)" title="แสดงรหัสผ่าน" aria-label="แสดงรหัสผ่าน" aria-pressed="false">
+                            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M1 12s4-8 11-8 11 8 11 8-4 8-11 8-11-8-11-8z"/><circle cx="12" cy="12" r="3"/></svg>
+                          </button>
+                        </span>
                         <br><font color="#666666" size="-1">[ครั้งแรกใช้ #123456#]</font>
                       </td>
                     </tr>
@@ -795,12 +849,24 @@
                           </tr>
                           <tr>
                             <td align="right"><font color="#0000CC"><strong>กำหนดรหัสผ่านใหม่ (New) :</strong></font></td>
-                            <td><input type="password" id="newPwd1" size="22" maxlength="30" required></td>
+                            <td>
+                              <span class="pwd-toggle-wrap">
+                                <input type="password" id="newPwd1" size="22" maxlength="30" class="pwd-has-toggle" style="width:195px; padding:3px 30px 3px 6px;" required autocomplete="new-password">
+                                <button type="button" class="pwd-toggle-btn" data-pwd-target="newPwd1" onclick="togglePasswordVisibility('newPwd1', this)" title="แสดงรหัสผ่าน" aria-label="แสดงรหัสผ่าน" aria-pressed="false">
+                                  <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M1 12s4-8 11-8 11 8 11 8-4 8-11 8-11-8-11-8z"/><circle cx="12" cy="12" r="3"/></svg>
+                                </button>
+                              </span>
+                            </td>
                           </tr>
                           <tr>
                             <td align="right"><font color="#0000CC"><strong>ยืนยันรหัสผ่านใหม่ (New) :</strong></font></td>
                             <td>
-                              <input type="password" id="newPwd2" size="22" maxlength="30" required>
+                              <span class="pwd-toggle-wrap">
+                                <input type="password" id="newPwd2" size="22" maxlength="30" class="pwd-has-toggle" style="width:195px; padding:3px 30px 3px 6px;" required autocomplete="new-password">
+                                <button type="button" class="pwd-toggle-btn" data-pwd-target="newPwd2" onclick="togglePasswordVisibility('newPwd2', this)" title="แสดงรหัสผ่าน" aria-label="แสดงรหัสผ่าน" aria-pressed="false">
+                                  <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M1 12s4-8 11-8 11 8 11 8-4 8-11 8-11-8-11-8z"/><circle cx="12" cy="12" r="3"/></svg>
+                                </button>
+                              </span>
                               <br><font size="-1" color="#FF0000"><b>เหมือนบรรทัดบน</b></font>
                             </td>
                           </tr>
@@ -924,12 +990,22 @@
               <button type="button" onclick="autoGenPassword()" style="background:#e0e7ff; color:#1e40af; border:1px solid #93c5fd; padding:2px 6px; border-radius:4px; font-size:11.5px; cursor:pointer; font-weight:bold;">🎲 สุ่มรหัสผ่าน</button>
             </div>
           </div>
-          <input type="text" id="otpNewPassword" maxlength="30" placeholder="กรอกรหัสผ่านใหม่ที่ต้องการ" style="width:100%; padding:8px; font-size:15px; font-family:Consolas, monospace; border:1px solid #94a3b8; border-radius:4px; box-sizing:border-box;">
+          <div class="pwd-toggle-wrap pwd-full">
+            <input type="password" id="otpNewPassword" maxlength="30" placeholder="กรอกรหัสผ่านใหม่ที่ต้องการ" class="pwd-has-toggle" style="width:100%; padding:8px 34px 8px 8px; font-size:15px; font-family:Consolas, monospace; border:1px solid #94a3b8; border-radius:4px; box-sizing:border-box;" autocomplete="new-password">
+            <button type="button" class="pwd-toggle-btn" data-pwd-target="otpNewPassword" onclick="togglePasswordVisibility('otpNewPassword', this)" title="แสดงรหัสผ่าน" aria-label="แสดงรหัสผ่าน" aria-pressed="false" style="right:6px;">
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M1 12s4-8 11-8 11 8 11 8-4 8-11 8-11-8-11-8z"/><circle cx="12" cy="12" r="3"/></svg>
+            </button>
+          </div>
         </div>
 
         <div style="margin-bottom:12px;">
           <label style="font-size:13px; font-weight:bold; display:block; margin-bottom:4px;">🔐 ยืนยันรหัสผ่านใหม่อีกครั้ง:</label>
-          <input type="text" id="otpNewPasswordConfirm" maxlength="30" placeholder="กรอกรหัสผ่านใหม่อีกครั้งให้ตรงกัน" style="width:100%; padding:8px; font-size:15px; font-family:Consolas, monospace; border:1px solid #94a3b8; border-radius:4px; box-sizing:border-box;">
+          <div class="pwd-toggle-wrap pwd-full">
+            <input type="password" id="otpNewPasswordConfirm" maxlength="30" placeholder="กรอกรหัสผ่านใหม่อีกครั้งให้ตรงกัน" class="pwd-has-toggle" style="width:100%; padding:8px 34px 8px 8px; font-size:15px; font-family:Consolas, monospace; border:1px solid #94a3b8; border-radius:4px; box-sizing:border-box;" autocomplete="new-password">
+            <button type="button" class="pwd-toggle-btn" data-pwd-target="otpNewPasswordConfirm" onclick="togglePasswordVisibility('otpNewPasswordConfirm', this)" title="แสดงรหัสผ่าน" aria-label="แสดงรหัสผ่าน" aria-pressed="false" style="right:6px;">
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M1 12s4-8 11-8 11 8 11 8-4 8-11 8-11-8-11-8z"/><circle cx="12" cy="12" r="3"/></svg>
+            </button>
+          </div>
         </div>
 
         <div style="display:flex; gap:8px;">
@@ -980,7 +1056,12 @@
 
       <div id="emCfgSecretWrap" style="display:none; margin-bottom:8px;">
         <label id="emCfgSecretLabel" style="font-size:13px; font-weight:bold; display:block; margin-bottom:4px;">รหัสผ่านแอป Gmail 16 หลัก (App Password):</label>
-        <input type="password" id="emCfgApiSecret" placeholder="กรอก App Password 16 หลักของ Gmail" style="width:100%; padding:8px; font-size:13.5px; border:1px solid #94a3b8; border-radius:4px; box-sizing:border-box;">
+        <div class="pwd-toggle-wrap pwd-full">
+          <input type="password" id="emCfgApiSecret" placeholder="กรอก App Password 16 หลักของ Gmail" class="pwd-has-toggle" style="width:100%; padding:8px 34px 8px 8px; font-size:13.5px; border:1px solid #94a3b8; border-radius:4px; box-sizing:border-box;">
+          <button type="button" class="pwd-toggle-btn" data-pwd-target="emCfgApiSecret" onclick="togglePasswordVisibility('emCfgApiSecret', this)" title="แสดงรหัสผ่าน" aria-label="แสดงรหัสผ่าน" aria-pressed="false" style="right:6px;">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M1 12s4-8 11-8 11 8 11 8-4 8-11 8-11-8-11-8z"/><circle cx="12" cy="12" r="3"/></svg>
+          </button>
+        </div>
       </div>
 
       <div style="margin-bottom:12px;">
@@ -3041,7 +3122,7 @@
     </div>
   </div>
 
-  <script src="app.js?v=20261221b"></script>
+  <script src="app.js?v=20261222a"></script>
   <script src="manpower_plan2570.js?v=20261130j"></script>
   <script src="data70.js?v=20261221c"></script>
 </BODY>
