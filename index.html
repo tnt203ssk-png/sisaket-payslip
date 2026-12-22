@@ -171,6 +171,43 @@
       background-color: #fdf2f8;
       color: #9d174d;
     }
+    .excel-cid-mask-toggle {
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+      padding: 5px 10px;
+      border-radius: 5px;
+      border: 1px solid #93c5fd;
+      background: #eff6ff;
+      color: #1e3a8a;
+      font-size: 12px;
+      font-weight: bold;
+      cursor: pointer;
+      user-select: none;
+      white-space: nowrap;
+      transition: background 0.15s, border-color 0.15s, color 0.15s;
+    }
+    .excel-cid-mask-toggle input[type="checkbox"] {
+      width: 15px;
+      height: 15px;
+      margin: 0;
+      accent-color: #1d4ed8;
+      cursor: pointer;
+    }
+    .excel-cid-mask-toggle.is-locked {
+      cursor: not-allowed;
+      background: #f1f5f9;
+      border-color: #cbd5e1;
+      color: #334155;
+    }
+    .excel-cid-mask-toggle.is-locked input[type="checkbox"] {
+      cursor: not-allowed;
+    }
+    .excel-cid-mask-toggle.is-unmasked {
+      background: #fef3c7;
+      border-color: #f59e0b;
+      color: #92400e;
+    }
     @media (max-width: 680px) {
       body {
         margin: 4px;
@@ -1579,6 +1616,10 @@
           <button type="button" onclick="openMasterCascadeEditModal()" style="background:#d97706; color:#fff; border:none; padding:6px 12px; border-radius:5px; font-weight:bold; font-size:12.5px; cursor:pointer;" title="แก้ไขชื่อ รพ.สต./ตำบล/อำเภอ/ชื่อบุคคล/เลข 13 หลัก/บัญชีเงินฝาก พร้อมซิงก์ทุกตารางที่เชื่อมโยง (Admin/Super Admin)">
             🛠️ แก้ไขข้อมูลหลัก &amp; ซิงก์ทุกตาราง
           </button>
+          <label class="excel-cid-mask-toggle" title="ปิดบังเลขประจำตัวประชาชนในไฟล์ Excel/CSV (เช่น 333XXXXX669XX) — เฉพาะ Super Admin เท่านั้นที่เลือกไม่ปิดบังได้">
+            <input type="checkbox" class="excel-cid-mask-checkbox" checked onchange="onToggleExcelCidMask(this)">
+            <span class="excel-cid-mask-label">🔒 ปิดบังเลขบัตรประชาชน</span>
+          </label>
           <button type="button" onclick="exportData70Excel()" style="background:#16a34a; color:#fff; border:none; padding:6px 12px; border-radius:5px; font-weight:bold; font-size:12.5px; cursor:pointer;">
             📊 ส่งออกไฟล์ Excel (.xlsx)
           </button>
@@ -1708,7 +1749,11 @@
       <!-- ตารางรายชื่อผู้มีสิทธิ์แอดมินปัจจุบัน -->
       <div style="display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:6px; margin-bottom:6px;">
         <strong style="font-size:13.5px; color:#1e293b;">📋 รายชื่อผู้มีสิทธิ์เข้าถึงระบบจัดการฐานข้อมูลบุคลากรปัจจุบัน (<span id="adminRolesCount">0</span> คน)</strong>
-        <div style="display:flex; gap:6px; flex-wrap:wrap;">
+        <div style="display:flex; gap:6px; flex-wrap:wrap; align-items:center;">
+          <label class="excel-cid-mask-toggle" title="ปิดบังเลขประจำตัวประชาชนในไฟล์ Excel (เช่น 333XXXXX669XX) — เฉพาะ Super Admin เท่านั้นที่เลือกไม่ปิดบังได้">
+            <input type="checkbox" class="excel-cid-mask-checkbox" checked onchange="onToggleExcelCidMask(this)">
+            <span class="excel-cid-mask-label">🔒 ปิดบังเลขบัตรประชาชน</span>
+          </label>
           <button type="button" id="btnExportAdminRolesExcel" onclick="exportAdminRolesExcel()" style="background:#16a34a; color:#fff; border:none; padding:5px 11px; border-radius:4px; font-size:12px; font-weight:bold; cursor:pointer;">📊 ส่งออกรายชื่อ Admin (.xlsx)</button>
           <button type="button" onclick="loadAdminRolesList()" style="background:#f1f5f9; color:#334155; border:1px solid #cbd5e1; padding:4px 10px; border-radius:4px; font-size:12px; cursor:pointer;">🔄 รีเฟรชรายชื่อ</button>
         </div>
@@ -1745,7 +1790,11 @@
             🔒 ระบบบันทึกประวัติแบบอ่านอย่างเดียว (Append-Only — ไม่สามารถลบหรือแก้ไขหลักฐานได้)
           </div>
         </div>
-        <div style="display:flex; gap:6px; flex-wrap:wrap;">
+        <div style="display:flex; gap:6px; flex-wrap:wrap; align-items:center;">
+          <label class="excel-cid-mask-toggle" title="ปิดบังเลขประจำตัวประชาชนในไฟล์ Excel (เช่น 333XXXXX669XX) — เฉพาะ Super Admin เท่านั้นที่เลือกไม่ปิดบังได้">
+            <input type="checkbox" class="excel-cid-mask-checkbox" checked onchange="onToggleExcelCidMask(this)">
+            <span class="excel-cid-mask-label">🔒 ปิดบังเลขบัตรประชาชน</span>
+          </label>
           <button type="button" id="btnExportAuditLogExcel" onclick="exportAuditLogsExcel()" style="background:#16a34a; color:#fff; border:none; padding:6px 12px; border-radius:5px; font-weight:bold; font-size:12.5px; cursor:pointer;">
             📊 ส่งออกประวัติเป็น Excel (.xlsx)
           </button>
@@ -1878,6 +1927,10 @@
               แยกเป็น <b>3 ชีตในไฟล์เดียว</b>: <code>personnel_data70</code> (ครบ 83 คอลัมน์), <code>tbmain</code> และ <code>admin_users</code> จัดรูปแบบเลข 13 หลัก เลขบัญชี และเบอร์โทรเป็น Text (<code>@</code>) ป้องกันเลข 0 นำหน้าหายและไม่แปลงเป็น E+12
             </div>
           </div>
+          <label class="excel-cid-mask-toggle" style="width:100%; box-sizing:border-box; justify-content:center;" title="ปิดบังเลขประจำตัวประชาชนในไฟล์ Excel Backup (เช่น 333XXXXX669XX) — เฉพาะ Super Admin เท่านั้นที่เลือกไม่ปิดบังได้">
+            <input type="checkbox" class="excel-cid-mask-checkbox" checked onchange="onToggleExcelCidMask(this)">
+            <span class="excel-cid-mask-label">🔒 ปิดบังเลขบัตรประชาชน</span>
+          </label>
           <button type="button" id="btnDownloadBackupExcel" onclick="downloadDatabaseBackupExcel('กดดาวน์โหลดจากหน้าต่างสำรองข้อมูล')" style="width:100%; background:#15803d; color:#fff; border:none; padding:10px 14px; border-radius:6px; font-weight:bold; font-size:13.5px; cursor:pointer;">
             📊 ดาวน์โหลดไฟล์ Excel Backup ทั้งระบบ (.xlsx)
           </button>
@@ -1901,6 +1954,12 @@
         รายการนี้จะแก้ไขข้อมูลจำนวนมากในฐานข้อมูล แนะนำให้ดาวน์โหลดไฟล์สำรองข้อมูลเก็บไว้ก่อนเพื่อป้องกันข้อมูลทับซ้อนผิดพลาด
       </div>
 
+      <div style="margin-bottom:8px;">
+        <label class="excel-cid-mask-toggle" title="ปิดบังเลขประจำตัวประชาชนในไฟล์ Excel สำรอง (เช่น 333XXXXX669XX) — เฉพาะ Super Admin เท่านั้นที่เลือกไม่ปิดบังได้">
+          <input type="checkbox" class="excel-cid-mask-checkbox" checked onchange="onToggleExcelCidMask(this)">
+          <span class="excel-cid-mask-label">🔒 ปิดบังเลขบัตรประชาชน</span>
+        </label>
+      </div>
       <div style="display:flex; gap:8px; flex-wrap:wrap; margin-bottom:12px;">
         <button type="button" id="btnPreBackupDownloadSql" onclick="runPreActionManualBackup('sql')" style="flex:1; min-width:210px; background:#0369a1; color:#fff; border:none; padding:8px 12px; border-radius:5px; font-weight:bold; font-size:12.5px; cursor:pointer;">
           💾 ดาวน์โหลดไฟล์สำรองข้อมูลก่อนดำเนินการ (.sql)
@@ -1977,6 +2036,10 @@
             <a href="templates/Template_Import_Manpower_133.xlsx" download="Template_Import_Manpower_133.xlsx" style="display:inline-flex; align-items:center; background:#dcfce7; color:#166534; border:1px solid #86efac; padding:5px 11px; border-radius:5px; font-weight:bold; font-size:12px; text-decoration:none; cursor:pointer; white-space:nowrap;" title="ดาวน์โหลดไฟล์ Excel ต้นแบบสำหรับนำเข้ากรอบอัตรากำลัง 133 รพ.สต.">
               📥 โหลดไฟล์ต้นแบบกรอบอัตรากำลัง (.xlsx)
             </a>
+            <label class="excel-cid-mask-toggle" title="ปิดบังเลขประจำตัวประชาชนในไฟล์ Excel กรอบอัตรากำลัง (เช่น 333XXXXX669XX) — เฉพาะ Super Admin เท่านั้นที่เลือกไม่ปิดบังได้">
+              <input type="checkbox" class="excel-cid-mask-checkbox" checked onchange="onToggleExcelCidMask(this)">
+              <span class="excel-cid-mask-label">🔒 ปิดบังเลขบัตรประชาชน</span>
+            </label>
             <div style="display:inline-flex; align-items:center; gap:4px; background:#ecfdf5; border:1px solid #6ee7b7; padding:2px 4px; border-radius:6px;">
               <select id="mfEditableExportScope" style="padding:4px 6px; font-size:11.5px; font-weight:bold; color:#065f46; background:#fff; border:1px solid #6ee7b7; border-radius:4px; cursor:pointer;" title="เลือกขอบเขตข้อมูลที่จะส่งออกเป็นไฟล์แก้ไข (.xlsx)">
                 <option value="all">ทั้งหมด 133 รพ.สต.</option>
@@ -2448,6 +2511,10 @@
           <button type="button" id="btnPrRefreshLive" onclick="refreshPersonnelReportLiveData(true)" style="background:#2563eb; color:#fff; border:none; padding:7px 11px; border-radius:5px; font-weight:bold; font-size:12.5px; cursor:pointer;" title="ดึงข้อมูลล่าสุดจากตาราง personnel_data70 ทันที">
             🔄 รีเฟรชข้อมูลล่าสุด
           </button>
+          <label class="excel-cid-mask-toggle" title="ปิดบังเลขประจำตัวประชาชนในรายงาน Excel (เช่น 333XXXXX669XX) — เฉพาะ Super Admin เท่านั้นที่เลือกไม่ปิดบังได้">
+            <input type="checkbox" class="excel-cid-mask-checkbox" checked onchange="onToggleExcelCidMask(this)">
+            <span class="excel-cid-mask-label">🔒 ปิดบังเลขบัตรประชาชน</span>
+          </label>
           <button type="button" id="btnPrExportExcel" onclick="exportActivePersonnelReportExcel()" style="background:#15803d; color:#fff; border:none; padding:7px 12px; border-radius:5px; font-weight:bold; font-size:12.5px; cursor:pointer;">
             📊 ส่งออก Excel (.xlsx)
           </button>
@@ -3122,9 +3189,9 @@
     </div>
   </div>
 
-  <script src="app.js?v=20261222a"></script>
+  <script src="app.js?v=20261222c"></script>
   <script src="chospital_sisaket.js?v=20261222b"></script>
   <script src="manpower_plan2570.js?v=20261130j"></script>
-  <script src="data70.js?v=20261222b"></script>
+  <script src="data70.js?v=20261222c"></script>
 </BODY>
 </HTML>

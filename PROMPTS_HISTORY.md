@@ -281,3 +281,19 @@
   - ทดสอบความแม่นยำกับ รพ.สต. ทั้ง 133 แห่ง: จับคู่ตรง **133/133 แห่ง** (รหัสไม่ซ้ำกัน 133 รหัส)
   - ทดสอบกรณีใหม่ `รพ.สต.บ้านหว้าน ต.สำโรงปราสาท อ.ปรางค์กู่` → ได้รหัส `03391` ตรงตาม `chospital.sql` และทดสอบชื่อซ้ำไม่ระบุ ต./อ. (`รพ.สต.บ้านหว้าน`) → ไม่เดารหัสผิด (`NO_MATCH`)
   - ตรวจสอบ Security: ไม่พบ IP ฐานข้อมูลหรือข้อมูลลับใน `chospital_sisaket.js`, `index.html`, `data70.js` (`IP hits = 0`)
+
+
+---
+
+## #013 — ปิดบังเลขประจำตัวประชาชน (PDPA) ในรายงาน Excel / CSV ที่ส่งออกจากเว็บ + ทางเลือกเฉพาะ Super Admin
+- **วันที่/เวลา:** 2026-12-22 08:22 (+07:00)
+- **สรุปคำสั่ง/วัตถุประสงค์:** ปิดบังเลขประจำตัวประชาชนในรายงาน Excel/CSV ที่ส่งออกจากเว็บ (รูปแบบ 13 หลัก เช่น `333XXXXX669XX` ปิดกลาง 5 หลักและท้าย 2 หลัก) สำหรับผู้มีสิทธิ์โหลดรายงานทุกคน และเพิ่ม Checkbox ทางเลือกให้เฉพาะ **Super Admin** สลับดาวน์โหลดแบบ "ปิดบัง" (ค่าเริ่มต้น) หรือ "ไม่ปิดบัง" ได้
+- **ไฟล์ที่แก้ไข:**
+  - `index.html`: เพิ่ม CSS `.excel-cid-mask-toggle` และ Checkbox `☑ 🔒 ปิดบังเลขบัตรประชาชน` ในหน้าต่างส่งออกครบทุกจุด (7 จุด: `#adminData70Modal`, `#adminRolesModal`, `#adminAuditLogModal`, `#adminBackupModal`, `#preActionBackupModal`, `#manpowerFrameworkModal`, `#personnelReportModal`) พร้อมอัปเดต `app.js?v=20261222c`, `data70.js?v=20261222c`
+  - `data70.js`: เพิ่มฟังก์ชันกลาง `maskCidPdpa()`, `maskCidsInTextForExcel()`, `shouldMaskExcelCid()`, `formatCidForExcelExport()`, `syncExcelCidMaskTogglesUI()`, `onToggleExcelCidMask()`, `resetExcelCidMaskState()` และผูกกับทุกฟังก์ชันส่งออก Excel/CSV (`exportData70Excel`, `exportData70Csv`, `exportAdminRolesExcel`, `exportAuditLogsExcel`, `downloadDatabaseBackupExcel`, `exportBudgetSalaryExcel`, `exportCurrentManpowerToEditableXlsx`, `exportManpowerFrameworkExcel`, `exportData1Excel`)
+  - `functions/api/slip.js`: เพิ่ม `maskCidPdpa()` และ `resolveEffectiveMaskCid()` บังคับตรวจสอบสิทธิ์ `isSuperAdmin` ฝั่ง Server ทุกครั้งใน `download_backup_excel_data`, `export_budget_salary_data`, `export_manpower_editable_dataset`, `export_manpower_framework_all` พร้อมบันทึกโหมดปิดบัง/ไม่ปิดบังลง Audit Log
+  - `app.js`: รีเซ็ตสถานะกลับเป็นโหมดปิดบังอัตโนมัติใน `handleLogout()`
+- **ผลการตรวจสอบ (Verification):**
+  - สิทธิ์ Admin ทั่วไป: Checkbox ถูกล็อกติ๊กค้าง (`🔒 ปิดบังเลขบัตรประชาชน (PDPA)`) และฝั่ง Server บังคับปิดบังเสมอแม้แก้พารามิเตอร์ `mask_cid=false`
+  - สิทธิ์ Super Admin: ค่าเริ่มต้นติ๊กปิดบัง และสามารถเอาติ๊กออกเพื่อส่งออกแบบแสดงเลข 13 หลักเต็มได้ (ซิงก์สถานะทุกหน้าต่าง)
+  - ตรวจสอบ Security: `Public IP hits = 0` และ Live Deploy บน `https://sisaket-payslip.pages.dev/` ตอบ HTTP 200

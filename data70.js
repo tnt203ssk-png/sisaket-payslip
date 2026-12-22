@@ -1441,6 +1441,89 @@ function hasData70AdminPermission() {
   return role === 'super_admin' || role === 'admin';
 }
 
+// ============================================================================
+// PDPA: ระบบปิดบังเลขประจำตัวประชาชนในรายงาน Excel / CSV (เช่น 333XXXXX669XX)
+// - ผู้มีสิทธิ์โหลดรายงานทุกคน (Admin ฯลฯ) บังคับปิดบังเลข 13 หลักเสมอ
+// - เฉพาะ Super Admin เท่านั้นที่เลือกสลับระหว่าง "ปิดบัง" (ค่าเริ่มต้น) และ "ไม่ปิดบัง" ได้
+// ============================================================================
+let excelMaskCidEnabled = true;
+
+function maskCidPdpa(rawCid) {
+  const s = String(rawCid ?? '').trim();
+  if (!s) return '';
+  const digits = s.replace(/[^0-9]/g, '');
+  if (digits.length === 13) {
+    return `${digits.slice(0, 3)}XXXXX${digits.slice(8, 11)}XX`;
+  }
+  return s;
+}
+
+function maskCidsInTextForExcel(text) {
+  const s = String(text ?? '');
+  if (!s) return '';
+  return s.replace(/\b[1-9]\d{12}\b/g, (m) => maskCidPdpa(m));
+}
+
+function shouldMaskExcelCid() {
+  if (!hasData70SuperAdminPermission()) return true;
+  return Boolean(excelMaskCidEnabled);
+}
+
+function formatCidForExcelExport(rawCid) {
+  const s = String(rawCid ?? '').trim();
+  if (!s) return '';
+  return shouldMaskExcelCid() ? maskCidPdpa(s) : s;
+}
+
+function syncExcelCidMaskTogglesUI() {
+  const isSuper = hasData70SuperAdminPermission();
+  if (!isSuper) {
+    excelMaskCidEnabled = true;
+  }
+  const effectiveMasked = shouldMaskExcelCid();
+  const wraps = document.querySelectorAll('.excel-cid-mask-toggle');
+  wraps.forEach((wrap) => {
+    const cb = wrap.querySelector('.excel-cid-mask-checkbox');
+    const lbl = wrap.querySelector('.excel-cid-mask-label');
+    if (cb) {
+      cb.checked = effectiveMasked;
+      cb.disabled = !isSuper;
+    }
+    wrap.classList.toggle('is-locked', !isSuper);
+    wrap.classList.toggle('is-unmasked', isSuper && !effectiveMasked);
+    if (lbl) {
+      if (!isSuper) {
+        lbl.textContent = '🔒 ปิดบังเลขบัตรประชาชน (PDPA)';
+      } else if (effectiveMasked) {
+        lbl.textContent = '🔒 ปิดบังเลขบัตรประชาชน';
+      } else {
+        lbl.textContent = '🔓 ไม่ปิดบังเลข 13 หลัก (Super Admin)';
+      }
+    }
+    wrap.title = !isSuper
+      ? 'ระบบบังคับปิดบังเลขบัตรประชาชนในรายงาน Excel (เช่น 333XXXXX669XX) ตาม PDPA — เฉพาะ Super Admin เท่านั้นที่เลือกไม่ปิดบังได้'
+      : (effectiveMasked
+          ? 'Super Admin: กำลังส่งออกแบบปิดบังเลขบัตรประชาชน (เช่น 333XXXXX669XX) — คลิกเอาเครื่องหมายออกเพื่อส่งออกแบบไม่ปิดบัง'
+          : 'Super Admin: กำลังส่งออกแบบไม่ปิดบัง (แสดงเลขบัตรประชาชน 13 หลักเต็ม) — คลิกติ๊กเพื่อกลับมาปิดบัง');
+  });
+}
+
+function onToggleExcelCidMask(checkboxEl) {
+  if (!hasData70SuperAdminPermission()) {
+    excelMaskCidEnabled = true;
+    if (checkboxEl) checkboxEl.checked = true;
+    syncExcelCidMaskTogglesUI();
+    return;
+  }
+  excelMaskCidEnabled = Boolean(checkboxEl && checkboxEl.checked);
+  syncExcelCidMaskTogglesUI();
+}
+
+function resetExcelCidMaskState() {
+  excelMaskCidEnabled = true;
+  syncExcelCidMaskTogglesUI();
+}
+
 // เปิดหน้าต่าง Modal บันทึกและแก้ไขข้อมูลส่วนบุคคล (data70)
 async function openData70Modal(targetCid, isNewFromAdmin, forceAdminEditMode) {
   initData70UI();
@@ -2152,6 +2235,7 @@ async function openAdminData70Modal() {
   initData70UI();
   const modal = document.getElementById('adminData70Modal');
   if (!modal) return;
+  syncExcelCidMaskTogglesUI();
   // ปุ่ม "🔐 จัดการสิทธิ์แอดมิน" แสดงเฉพาะ Super Admin (3330100466968) เท่านั้น
   const btnRoles = document.getElementById('btnOpenAdminRolesModal');
   if (btnRoles) {
@@ -2356,6 +2440,7 @@ async function exportData70Excel() {
     const rArr = DATA70_EXPORT_COLUMNS.map(col => {
       let val = row[col.key];
       if (col.key === 'seq_no' && (!val || Number(val) === 0)) val = idx + 1;
+      if (col.key === 'cid') return formatCidForExcelExport(val);
       if (col.key === 'gpf_member') return normalizeGpfMemberValue(val);
       if (col.key === 'position_no') return formatPositionNoForExcel(val);
       if (col.isDate) {
@@ -2424,6 +2509,7 @@ async function exportData70Csv() {
     const vals = DATA70_EXPORT_COLUMNS.map(col => {
       let val = row[col.key];
       if (col.key === 'seq_no' && (!val || Number(val) === 0)) val = idx + 1;
+      if (col.key === 'cid') return escCsv(formatCidForExcelExport(val), true);
       if (col.key === 'gpf_member') val = normalizeGpfMemberValue(val);
       if (col.key === 'position_no') val = formatPositionNoForExcel(val);
       if (col.isDate) {
@@ -2932,6 +3018,7 @@ async function openAdminRolesModal() {
   }
   const modal = document.getElementById('adminRolesModal');
   if (!modal) return;
+  syncExcelCidMaskTogglesUI();
   const cidInput = document.getElementById('adminRoleCidInput');
   const nameInput = document.getElementById('adminRoleFullnameInput');
   const previewEl = document.getElementById('adminRoleLookupPreview');
@@ -3199,7 +3286,7 @@ async function exportAdminRolesExcel() {
       const smlInfo = Number(r.sml_seq || 0) > 0 ? `${r.sml_seq} (${r.sml_size || '-'})` : '-';
       aoa.push([
         idx + 1,
-        String(r.cid || '').trim(),
+        formatCidForExcelExport(r.cid),
         r.fullname || '-',
         isRoot ? 'Super Admin (หลัก)' : 'Admin',
         r.position || '-',
@@ -3208,7 +3295,7 @@ async function exportAdminRolesExcel() {
         r.hname || '-',
         String(r.phone || '-'),
         r.email || '-',
-        r.granted_by_name || r.granted_by || '-',
+        formatCidForExcelExport(r.granted_by_name || r.granted_by || '-'),
         fmtBeDt(r.created_at)
       ]);
     });
@@ -3414,6 +3501,7 @@ async function openAuditLogModal() {
   }
   const modal = document.getElementById('adminAuditLogModal');
   if (!modal) return;
+  syncExcelCidMaskTogglesUI();
   const searchEl = document.getElementById('auditLogSearchInput');
   const filterEl = document.getElementById('auditLogActionFilter');
   if (searchEl) searchEl.value = '';
@@ -3607,17 +3695,18 @@ async function exportAuditLogsExcel() {
       const roleTxt = (r.actor_cid === '3330100466968' || r.actor_role === 'super_admin')
         ? 'Super Admin'
         : (r.actor_role === 'admin' ? 'Admin' : 'บุคลากรทั่วไป');
+      const maskAudit = shouldMaskExcelCid();
       aoa.push([
         r.id || '',
         r.action_time_be || formatAuditTimeFallbackBE(r.action_time),
-        String(r.actor_cid || ''),
+        formatCidForExcelExport(r.actor_cid || ''),
         r.actor_name || '',
         roleTxt,
         r.action_type || '',
         meta ? meta.label : (r.action_type || ''),
-        String(r.target_cid || ''),
-        r.target_name || '',
-        r.changed_fields || '',
+        formatCidForExcelExport(r.target_cid || ''),
+        maskAudit ? maskCidsInTextForExcel(r.target_name || '') : (r.target_name || ''),
+        maskAudit ? maskCidsInTextForExcel(r.changed_fields || '') : (r.changed_fields || ''),
         r.ip_address || ''
       ]);
     }
@@ -3689,6 +3778,7 @@ async function openBackupModal() {
   }
   const modal = document.getElementById('adminBackupModal');
   if (!modal) return;
+  syncExcelCidMaskTogglesUI();
   const statusEl = document.getElementById('backupActionStatus');
   if (statusEl) {
     statusEl.style.display = 'none';
@@ -3846,10 +3936,12 @@ async function downloadDatabaseBackupExcel(triggerReason = '') {
 
   try {
     const actorCid = getActiveActorCid();
+    const maskCid = shouldMaskExcelCid();
     const res = await apiPost({
       action: 'download_backup_excel_data',
       requester_cid: actorCid,
       admin_cid: actorCid,
+      mask_cid: maskCid,
       trigger_reason: triggerReason
     });
     if (!res || !res.success || !res.tables) {
@@ -3870,6 +3962,7 @@ async function downloadDatabaseBackupExcel(triggerReason = '') {
       const arr = DATA70_EXPORT_COLUMNS.map((col) => {
         let val = row[col.key];
         if (col.key === 'seq_no' && (!val || Number(val) === 0)) val = idx + 1;
+        if (col.key === 'cid') return formatCidForExcelExport(val);
         if (col.key === 'gpf_member') return normalizeGpfMemberValue(val);
         if (col.key === 'position_no') return formatPositionNoForExcel(val);
         if (col.isDate) return formatThaiDateISO(val);
@@ -3900,7 +3993,7 @@ async function downloadDatabaseBackupExcel(triggerReason = '') {
         Number(r.noman || 0),
         String(r.nname ?? '').trim(),
         String(r.nobank ?? '').trim(),
-        String(r.idno ?? '').trim(),
+        formatCidForExcelExport(r.idno ?? ''),
         String(r.nposit ?? '').trim(),
         Number(r.noffice || 0),
         String(r.passc ?? '').trim(),
@@ -3928,10 +4021,10 @@ async function downloadDatabaseBackupExcel(triggerReason = '') {
     const admAoa = [admHeaders];
     admRows.forEach((r) => {
       admAoa.push([
-        String(r.cid ?? '').trim(),
+        formatCidForExcelExport(r.cid ?? ''),
         String(r.fullname ?? '').trim(),
         String(r.role ?? 'admin').trim(),
-        String(r.granted_by ?? '').trim(),
+        formatCidForExcelExport(r.granted_by ?? ''),
         String(r.created_at ?? '').trim()
       ]);
     });
@@ -3980,6 +4073,7 @@ function openPreActionBackupModal({ title, description, reasonLabel, proceedText
     if (typeof onProceed === 'function') onProceed();
     return;
   }
+  syncExcelCidMaskTogglesUI();
   preActionBackupState = {
     onProceed: typeof onProceed === 'function' ? onProceed : null,
     reasonLabel: reasonLabel || 'สำรองข้อมูลก่อนทำรายการอัปเดตฐานข้อมูล',
@@ -4525,7 +4619,8 @@ async function exportBudgetSalaryExcel() {
     const res = await apiPost({
       action: 'export_budget_salary_data',
       requester_cid: actorCid,
-      admin_cid: actorCid
+      admin_cid: actorCid,
+      mask_cid: shouldMaskExcelCid()
     });
     if (!res || !res.success) {
       alert((res && res.message) || 'ไม่สามารถดึงข้อมูลบุคลากรสำหรับสร้างไฟล์คำนวณเงินเดือนได้');
@@ -4679,6 +4774,7 @@ async function openManpowerFrameworkModal(initialSmlSeq) {
   initManpowerHospitalDropdown();
   const modal = document.getElementById('manpowerFrameworkModal');
   if (!modal) return;
+  syncExcelCidMaskTogglesUI();
 
   const dateInput = document.getElementById('mfChangeDateInput');
   if (dateInput && !dateInput.value) {
@@ -6485,7 +6581,8 @@ async function exportCurrentManpowerToEditableXlsx() {
     const reqBody = {
       action: 'export_manpower_editable_dataset',
       requester_cid: getActiveActorCid(),
-      admin_cid: getActiveActorCid()
+      admin_cid: getActiveActorCid(),
+      mask_cid: shouldMaskExcelCid()
     };
 
     if (scope === 'current') {
@@ -6529,7 +6626,8 @@ async function exportCurrentManpowerToEditableXlsx() {
     const staffList = [];
     for (const st of (res.staff || [])) {
       const fn = String(st.fullname || '').replace(/\s+/g, ' ').trim();
-      const cid = String(st.cid || '').replace(/[^0-9]/g, '');
+      const rawStCid = String(st.cid || '').replace(/[^0-9X]/gi, '').trim();
+      const cid = rawStCid.length === 13 ? formatCidForExcelExport(rawStCid) : '';
       if (!fn || cid.length !== 13 || staffByName.has(fn)) continue;
       staffByName.set(fn, cid);
       const pos = String(st.nposit || '').trim();
@@ -6554,7 +6652,8 @@ async function exportCurrentManpowerToEditableXlsx() {
         const sorted = dbBySeq.get(hosp.sml_seq).slice().sort((a, b) => (a.slot_order || 0) - (b.slot_order || 0));
         for (let idx = 0; idx < sorted.length; idx++) {
           const r = sorted[idx];
-          const cid = String(r.assigned_cid || '').replace(/[^0-9]/g, '');
+          const rawDbCid = String(r.assigned_cid || '').replace(/[^0-9X]/gi, '').trim();
+          const cid = rawDbCid.length === 13 ? formatCidForExcelExport(rawDbCid) : '';
           const fn = String(r.fullname || '').replace(/\s+/g, ' ').trim();
           if (fn && cid.length === 13 && !staffByName.has(fn)) {
             staffByName.set(fn, cid);
@@ -6589,7 +6688,8 @@ async function exportCurrentManpowerToEditableXlsx() {
           const fn = String(sl[6] || '').replace(/\s+/g, ' ').trim();
           const posNo = String(sl[7] || '').trim();
           const acting = String(sl[9] || '').trim();
-          const cid = String(sl[10] || '').replace(/[^0-9]/g, '');
+          const rawPlanCid = String(sl[10] || '').replace(/[^0-9X]/gi, '').trim();
+          const cid = rawPlanCid.length === 13 ? formatCidForExcelExport(rawPlanCid) : '';
           if (fn && cid.length === 13 && !staffByName.has(fn)) {
             staffByName.set(fn, cid);
             staffList.push({ display: `${fn} (${hosp.short_name})`, fullname: fn, position: fPos, cid });
@@ -6918,7 +7018,8 @@ async function exportManpowerFrameworkExcel(scope = 'current') {
         action: 'export_manpower_framework_all',
         requester_cid: actorCid,
         admin_cid: actorCid,
-        sml_seq: 0
+        sml_seq: 0,
+        mask_cid: shouldMaskExcelCid()
       });
       if (!res || !res.success) {
         alert((res && res.message) || 'ไม่สามารถดึงข้อมูลกรอบอัตรากำลังทั้งหมดได้');
@@ -6996,7 +7097,9 @@ async function exportManpowerFrameworkExcel(scope = 'current') {
 
         for (const r of wgRows) {
           runningSeq++;
-          const isOccupied = Boolean(r.assigned_cid && r.assigned_cid.length === 13);
+          const cleanAssignedCid = String(r.assigned_cid || '').trim();
+          const isOccupied = Boolean(cleanAssignedCid && cleanAssignedCid.length === 13);
+          const displayCidExcel = isOccupied ? formatCidForExcelExport(cleanAssignedCid) : '';
           const salaryYr = isOccupied ? Number(r.person_salary || 0) * 12 : 0;
           const posAllowYr = isOccupied ? Number(r.person_position_allowance || 0) * 12 : 0;
           const otherAllowYr = isOccupied
@@ -7008,8 +7111,8 @@ async function exportManpowerFrameworkExcel(scope = 'current') {
 
           aoa.push([
             runningSeq,
-            isOccupied ? (r.person_fullname || r.assigned_cid) : 'ว่าง',
-            isOccupied ? String(r.assigned_cid) : '',
+            isOccupied ? (r.person_fullname || displayCidExcel) : 'ว่าง',
+            displayCidExcel,
             isOccupied ? (r.person_edu_degree || '') : '',
             formatPositionNoForExcel(r.old_position_no),
             isOccupied ? (r.person_position || r.framework_position || '') : (r.framework_position || ''),
@@ -7359,6 +7462,7 @@ async function openPersonnelReportModal(requestedType) {
   if (requestedType) prState.reportType = requestedType;
   const sel = document.getElementById('prReportTypeSelect');
   if (sel) sel.value = prState.reportType || 'data1';
+  syncExcelCidMaskTogglesUI();
 
   const modal = document.getElementById('personnelReportModal');
   if (!modal) return;
@@ -8817,7 +8921,7 @@ function exportData1Excel(rType) {
   rows.forEach((r) => {
     aoa.push([
       r.seq, r.sml_seq, r.hname, r.sml,
-      r.is_vacant ? '' : String(r.cid || ''),
+      r.is_vacant ? '' : formatCidForExcelExport(r.cid || ''),
       r.is_vacant ? '' : String(r.bank_account || ''),
       r.fullname, // 'อัตราว่าง' เมื่อว่าง
       r.birth_date, r.age_text, r.transfer_date,

@@ -527,6 +527,24 @@ function cleanCid13(val) {
   return String(val || '').replace(/[^0-9]/g, '').trim();
 }
 
+function maskCidPdpa(val) {
+  const s = String(val ?? '').trim();
+  if (!s) return '';
+  const d = cleanCid13(s);
+  if (d.length === 13) {
+    return `${d.slice(0, 3)}XXXXX${d.slice(8, 11)}XX`;
+  }
+  return s;
+}
+
+function resolveEffectiveMaskCid(auth, body, url) {
+  // เฉพาะ Super Admin เท่านั้นที่เลือกส่งออกแบบไม่ปิดบังเลข 13 หลักได้; สิทธิ์อื่นบังคับปิดบังเสมอ (PDPA)
+  if (!auth?.status?.isSuperAdmin) return true;
+  const raw = body?.mask_cid !== undefined ? body.mask_cid : url?.searchParams?.get('mask_cid');
+  if (raw === false || raw === 'false' || raw === '0' || raw === 0) return false;
+  return true;
+}
+
 const THAI_MONTH_MAP_API = {
   'ม.ค.': 1, 'มกราคม': 1, 'มค': 1,
   'ก.พ.': 2, 'กุมภาพันธ์': 2, 'กพ': 2,
@@ -4900,6 +4918,8 @@ export async function onRequest(context) {
       }
 
       const tsBe = formatBackupTimestampBE();
+      const effectiveMaskCid = resolveEffectiveMaskCid(auth, body, url);
+      const maskCidOut = (v) => (effectiveMaskCid ? maskCidPdpa(v) : String(v ?? '').trim());
       const filename = `sisaket_payslip_full_backup_${tsBe}.xlsx`;
       const triggerNote = normalizeSpaces(body.trigger_reason || url.searchParams.get('trigger_reason') || '');
       const actorDisplayName = auth.status?.fullname || await resolvePersonNameByCid(db, auth.adminCid, auth.adminCid);
@@ -4917,6 +4937,7 @@ export async function onRequest(context) {
         const cleanRow = standardizeData70RecordDates(r);
         const resolvedPhone = resolveContactPhone(cleanRow.phone, r._tbmain_phone, r._person_phone);
         cleanRow.phone = resolvedPhone.formatted;
+        cleanRow.cid = maskCidOut(cleanRow.cid);
         delete cleanRow._tbmain_phone;
         delete cleanRow._person_phone;
         return cleanRow;
@@ -4931,7 +4952,10 @@ export async function onRequest(context) {
         FROM tbmain
         ORDER BY noman ASC;
       `);
-      const mainRows = qMain.rows || [];
+      const mainRows = (qMain.rows || []).map((r) => ({
+        ...r,
+        idno: maskCidOut(r.idno)
+      }));
 
       const qAdm = await db.query(`
         SELECT cid, fullname, role, granted_by,
@@ -4939,11 +4963,15 @@ export async function onRequest(context) {
         FROM admin_users
         ORDER BY CASE WHEN TRIM(cid) = ${sqlEsc(SUPER_ADMIN_CID)} THEN 0 ELSE 1 END ASC, created_at ASC;
       `);
-      const admRows = (qAdm.rows || []).map((r) => ({
-        ...r,
-        cid: cleanCid13(r.cid),
-        role: cleanCid13(r.cid) === SUPER_ADMIN_CID ? 'super_admin' : 'admin'
-      }));
+      const admRows = (qAdm.rows || []).map((r) => {
+        const rawC = cleanCid13(r.cid);
+        return {
+          ...r,
+          cid: maskCidOut(rawC),
+          granted_by: maskCidOut(r.granted_by),
+          role: rawC === SUPER_ADMIN_CID ? 'super_admin' : 'admin'
+        };
+      });
 
       await writeAuditLog(db, {
         actorCid: auth.adminCid,
@@ -4952,7 +4980,7 @@ export async function onRequest(context) {
         actionType: 'BACKUP_DATABASE',
         targetCid: 'BATCH',
         targetName: filename,
-        changedFields: `รูปแบบ: Excel Full Backup (.xlsx) | ไฟล์: ${filename} | ชีต personnel_data70: ${d70Rows.length} แถว | ชีต tbmain: ${mainRows.length} แถว | ชีต admin_users: ${admRows.length} แถว` +
+        changedFields: `รูปแบบ: Excel Full Backup (.xlsx) | เลข 13 หลัก: ${effectiveMaskCid ? 'ปิดบัง (PDPA)' : 'ไม่ปิดบัง (Super Admin)'} | ไฟล์: ${filename} | ชีต personnel_data70: ${d70Rows.length} แถว | ชีต tbmain: ${mainRows.length} แถว | ชีต admin_users: ${admRows.length} แถว` +
           (triggerNote ? ` | เหตุผล: ${triggerNote}` : ''),
         ipAddress: clientIp
       });
@@ -4961,6 +4989,7 @@ export async function onRequest(context) {
       return new Response(JSON.stringify({
         success: true,
         format: 'xlsx',
+        cid_masked: effectiveMaskCid,
         filename,
         counts: {
           personnel_data70: d70Rows.length,
@@ -5013,9 +5042,10 @@ export async function onRequest(context) {
                  d.cid ASC;
       `);
 
+      const effectiveMaskCidBudget = resolveEffectiveMaskCid(auth, body, url);
       const rows = (qRows.rows || []).map((r) => ({
         ...r,
-        cid: cleanCid13(r.cid),
+        cid: effectiveMaskCidBudget ? maskCidPdpa(r.cid) : cleanCid13(r.cid),
         sml_seq: Number(r.sml_seq || 0),
         first_appoint_date: formatThaiDateISO(r.first_appoint_date || ''),
         transfer_date: formatThaiDateISO(r.transfer_date || ''),
@@ -6322,6 +6352,7 @@ export async function onRequest(context) {
         for (const r of (qLvl.rows || [])) if (r.v) refLvl.push(normalizeSpaces(r.v).replace(/ปฎิบัติ/g, 'ปฏิบัติ'));
       } catch (_) {}
 
+      const effectiveMaskCidEdit = resolveEffectiveMaskCid(auth, body, url);
       const rowsOut = (qRows.rows || []).map((r) => {
         const cid = cleanCid13(r.assigned_cid || '');
         const st = cid ? staffByCid.get(cid) : null;
@@ -6335,17 +6366,23 @@ export async function onRequest(context) {
           new_position_no: normalizeSpaces(r.new_position_no || ''),
           framework_position: normalizeSpaces(r.framework_position || ''),
           framework_level: normalizeSpaces(r.framework_level || ''),
-          assigned_cid: cid,
+          assigned_cid: effectiveMaskCidEdit ? maskCidPdpa(cid) : cid,
           fullname,
           acting_note: normalizeSpaces(r.acting_note || ''),
           remark: normalizeSpaces(r.remark || '')
         };
       });
 
-      const staffOut = Array.from(staffByCid.values()).sort((a, b) => a.fullname.localeCompare(b.fullname, 'th'));
+      const staffOut = Array.from(staffByCid.values())
+        .sort((a, b) => a.fullname.localeCompare(b.fullname, 'th'))
+        .map((st) => ({
+          ...st,
+          cid: effectiveMaskCidEdit ? maskCidPdpa(st.cid) : st.cid
+        }));
       db.close();
       return new Response(JSON.stringify({
         success: true,
+        cid_masked: effectiveMaskCidEdit,
         rows: rowsOut,
         staff: staffOut,
         ref_work_groups: refWg,
@@ -6390,14 +6427,16 @@ export async function onRequest(context) {
                  f.slot_order ASC, f.id ASC;
       `);
 
+      const effectiveMaskCidFw = resolveEffectiveMaskCid(auth, body, url);
       db.close();
       return new Response(JSON.stringify({
         success: true,
+        cid_masked: effectiveMaskCidFw,
         rows: (qExp.rows || []).map((r) => ({
           ...r,
           sml_seq: Number(r.sml_seq || 0),
           slot_order: Number(r.slot_order || 0),
-          assigned_cid: cleanCid13(r.assigned_cid || ''),
+          assigned_cid: effectiveMaskCidFw ? maskCidPdpa(r.assigned_cid || '') : cleanCid13(r.assigned_cid || ''),
           person_salary: Number(r.person_salary || 0),
           person_position_allowance: Number(r.person_position_allowance || 0),
           person_allowance: Number(r.person_allowance || 0),

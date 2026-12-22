@@ -909,6 +909,7 @@ function handleLogout() {
   sessionStorage.removeItem('SISAKET_SLIP_USER');
   document.getElementById('pswd').value = '';
   ['pswd', 'newPwd1', 'newPwd2', 'otpNewPassword', 'otpNewPasswordConfirm', 'emCfgApiSecret'].forEach(resetPasswordVisibility);
+  if (typeof resetExcelCidMaskState === 'function') resetExcelCidMaskState();
   const admTop = document.getElementById('adminMenuTop');
   if (admTop) {
     admTop.innerHTML = '';
