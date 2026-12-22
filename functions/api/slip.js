@@ -1,5 +1,6 @@
 import net from 'node:net';
 import tls from 'node:tls';
+import { resolveHoscodeFromChospital } from './chospital_sisaket.js';
 
 // ============================================================================
 // Pure JavaScript Gmail Implicit TLS (Port 465) SMTP Client for Cloudflare
@@ -2428,11 +2429,21 @@ async function syncData70ToLegacyTables(db, rec, normP) {
     `);
   }
 
-  // 2. อัปเดตตาราง person (ชื่อ รพ.สต. hosp1, tam1, amp1, เบอร์โทร, อีเมล)
+  // 2. อัปเดตตาราง person (ชื่อ รพ.สต. hosp1, tam1, amp1, hoscode จาก chospital.sql, เบอร์โทร, อีเมล)
+  const resolvedHospCode = resolveHoscodeFromChospital({
+    hoscode: rec.hoscode || '',
+    hosp1,
+    hname,
+    tam1,
+    amp1
+  }).hoscode;
   const personSets = [];
   if (hosp1) personSets.push(`hosp1 = ${sqlEsc(hosp1)}`);
   if (tam1) personSets.push(`tam1 = ${sqlEsc(tam1)}`);
   if (amp1) personSets.push(`amp1 = ${sqlEsc(amp1)}`);
+  if (resolvedHospCode) {
+    personSets.push(`hoscode = CASE WHEN TRIM(IFNULL(hoscode, '')) IN ('', '00000') OR CHAR_LENGTH(TRIM(IFNULL(hoscode, ''))) < 5 THEN ${sqlEsc(resolvedHospCode)} ELSE hoscode END`);
+  }
   if (normP && normP.length >= 9) personSets.push(`mbphone = ${sqlEsc(normP)}`);
   if (rawEmail) personSets.push(`email = ${sqlEsc(rawEmail)}`);
 
@@ -6715,7 +6726,8 @@ export async function onRequest(context) {
       const tam1 = normalizeSpaces(body.tam1 || '');
       const amp1 = normalizeSpaces(body.amp1 || '');
       const provine1 = normalizeSpaces(body.provine1 || '') || 'ศรีสะเกษ';
-      const hoscode = String(body.hoscode || '').trim();
+      const hcResSave = resolveHoscodeFromChospital({ hoscode: body.hoscode || '', hosp1, tam1, amp1 });
+      const hoscode = hcResSave.hoscode || String(body.hoscode || '').trim();
 
       if (idno.length !== 13) {
         db.close();
@@ -6886,6 +6898,7 @@ export async function onRequest(context) {
       let updatedTbmain = 0;
       let skippedTbmain = 0;
       let syncedPerson = 0;
+      let autoFilledHoscode = 0;
 
       for (const item of rows) {
         const idno = cleanCid13(item.idno || '');
@@ -6915,6 +6928,13 @@ export async function onRequest(context) {
         const provine1 = cleanCalc(item.provine1) || 'จ.ศรีสะเกษ';
         let hoscode = String(item.hoscode || '').replace(/[^0-9]/g, '').trim();
         if (hoscode.length === 4) hoscode = '0' + hoscode;
+        if (!hoscode || hoscode === '00000' || hoscode.length < 5) {
+          const hcLookup = resolveHoscodeFromChospital({ hoscode, hosp1, tam1, amp1 });
+          if (hcLookup.matched && hcLookup.hoscode) {
+            hoscode = hcLookup.hoscode;
+            autoFilledHoscode++;
+          }
+        }
 
         const qEx = await db.query(`SELECT noman FROM tbmain WHERE TRIM(idno) COLLATE utf8_general_ci = ${sqlEsc(idno)} COLLATE utf8_general_ci LIMIT 1;`);
         const existingNoman = (qEx.rows && qEx.rows[0] && qEx.rows[0].noman) ? Number(qEx.rows[0].noman) : 0;
@@ -7004,7 +7024,9 @@ export async function onRequest(context) {
           actionType: 'IMPORT_TBMAIN_BATCH',
           targetCid: 'BATCH',
           targetName: `นำเข้าบุคลากร tbmain/person (${rows.length} รายการ)`,
-          changedFields: `เพิ่มใหม่ tbmain: ${insertedTbmain} | อัปเดต tbmain: ${updatedTbmain} | ข้าม: ${skippedTbmain} | ซิงก์ person: ${syncedPerson}${onlyPhoneEmail ? ' (เฉพาะเบอร์โทร/อีเมล)' : ''}`,
+          changedFields: `เพิ่มใหม่ tbmain: ${insertedTbmain} | อัปเดต tbmain: ${updatedTbmain} | ข้าม: ${skippedTbmain} | ซิงก์ person: ${syncedPerson}` +
+            (autoFilledHoscode > 0 ? ` | เติมรหัส 5 หลักจาก chospital.sql: ${autoFilledHoscode}` : '') +
+            `${onlyPhoneEmail ? ' (เฉพาะเบอร์โทร/อีเมล)' : ''}`,
           ipAddress: clientIp
         });
       }
@@ -7015,7 +7037,8 @@ export async function onRequest(context) {
         inserted_tbmain: insertedTbmain,
         updated_tbmain: updatedTbmain,
         skipped_tbmain: skippedTbmain,
-        synced_person: syncedPerson
+        synced_person: syncedPerson,
+        auto_filled_hoscode: autoFilledHoscode
       }), { headers: corsHeaders });
     }
 
@@ -7220,6 +7243,10 @@ export async function onRequest(context) {
         const newProv1 = normalizeSpaces(body.new_prov1 || '') || 'จ.ศรีสะเกษ';
         let newHoscode = String(body.new_hoscode || '').replace(/[^0-9]/g, '').trim();
         if (newHoscode.length === 4) newHoscode = '0' + newHoscode;
+        if (!newHoscode || newHoscode === '00000' || newHoscode.length < 5) {
+          const hcResP = resolveHoscodeFromChospital({ hoscode: newHoscode, hosp1: newHosp1, tam1: newTam1, amp1: newAmp1 });
+          if (hcResP.matched && hcResP.hoscode) newHoscode = hcResP.hoscode;
+        }
         const newSmlSeq = Number(body.new_sml_seq || 0) || 0;
         const explicitHname = normalizeSpaces(body.new_hname || '');
         const composedHname = explicitHname || (newHosp1 ? normalizeSpaces([newHosp1, newTam1, newAmp1].filter(Boolean).join(' ')) : '');
@@ -7481,6 +7508,10 @@ export async function onRequest(context) {
         let newHoscode = String(body.new_hoscode || '').replace(/[^0-9]/g, '').trim();
         if (newHoscode.length === 4) newHoscode = '0' + newHoscode;
         const newHname = normalizeSpaces(body.new_hname || '') || normalizeSpaces([newHosp1, newTam1, newAmp1].filter(Boolean).join(' '));
+        if (!newHoscode || newHoscode === '00000' || newHoscode.length < 5) {
+          const hcResH = resolveHoscodeFromChospital({ hoscode: newHoscode, hosp1: newHosp1, hname: newHname, tam1: newTam1, amp1: newAmp1 });
+          if (hcResH.matched && hcResH.hoscode) newHoscode = hcResH.hoscode;
+        }
         const isDryRun = Boolean(body.dry_run === true || body.dry_run === '1' || body.dry_run === 1);
 
         if (!newHosp1) {
@@ -8001,6 +8032,10 @@ export async function onRequest(context) {
         const amp1 = normalizeSpaces(body.amp1 || activeScope.amp1 || '');
         const provine1 = normalizeSpaces(body.provine1 || activeScope.provine1 || '') || 'จ.ศรีสะเกษ';
         const hname = normalizeSpaces(body.hname || '') || normalizeSpaces([hospShortName, tam1, amp1].filter(Boolean).join(' '));
+        if (!hoscode || hoscode === '00000' || hoscode.length < 5) {
+          const hcResD = resolveHoscodeFromChospital({ hoscode, hosp1: hospShortName, hname, tam1, amp1 });
+          if (hcResD.matched && hcResD.hoscode) hoscode = hcResD.hoscode;
+        }
         const smlSize = normalizeSpaces(body.sml_size || '').slice(0, 10);
         const addressNo = normalizeSpaces(body.address_no || '').slice(0, 255);
         const zipcode = String(body.zipcode || '').replace(/[^0-9]/g, '').slice(0, 10);

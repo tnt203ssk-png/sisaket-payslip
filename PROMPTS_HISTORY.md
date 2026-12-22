@@ -264,3 +264,20 @@
 
 
 
+
+
+---
+
+## #012 — ตั้งกฎและติดตั้งระบบตรวจสอบ/เติมรหัสสถานพยาบาล 5 หลัก (`hoscode`) อัตโนมัติจาก `chospital.sql`
+- **วันที่/เวลา:** 2026-12-22 08:05 (+07:00)
+- **สรุปคำสั่ง/วัตถุประสงค์:** เมื่อมีการนำเข้าข้อมูลจาก Excel/CSV บนเว็บไซต์แล้วคอลัมน์รหัสสถานพยาบาล 5 หลัก (`hoscode`) ว่าง เป็น `00000` หรือมีไม่ครบ ให้ตรวจสอบเทียบกับไฟล์มาตรฐาน `chospital.sql` (จ.ศรีสะเกษ) และนำรหัส 5 หลักที่ตรงกันมาเติมให้อัตโนมัติ พร้อมกำหนดเป็นกฎมาตรฐานของโปรเจกต์
+- **ไฟล์ที่สร้าง/แก้ไข:**
+  - `.antigravityrules` (เพิ่มกฎข้อที่ 4: Hospital Code `hoscode` Auto-Lookup Rule from `chospital.sql`)
+  - `functions/api/chospital_sisaket.js` (สกัดข้อมูลสถานบริการ จ.ศรีสะเกษ `provcode = '33'` ครบ 376 แห่ง + ฟังก์ชัน `resolveHoscodeFromChospital`)
+  - `chospital_sisaket.js` (เวอร์ชันฝั่งหน้าเว็บสำหรับตรวจเติมในขั้นตอนอ่านไฟล์ Excel Preview — ไม่มีข้อมูลลับหรือ IP)
+  - `functions/api/slip.js` (เชื่อมต่อ `resolveHoscodeFromChospital` ใน `tbmain_person_import_batch`, `tbmain_person_save`, `syncData70ToLegacyTables`, `master_cascade_update_person`, `master_cascade_update_hospital`, `director_save_hospital_profile`)
+  - `data70.js` และ `index.html` (โหลด `chospital_sisaket.js?v=20261222b`, ตรวจเติม `hoscode` ใน `mapTbmainImportRow`, แสดงสรุปจำนวนที่เติมอัตโนมัติใน Preview และ Alert)
+- **ผลการตรวจสอบ (Verification):**
+  - ทดสอบความแม่นยำกับ รพ.สต. ทั้ง 133 แห่ง: จับคู่ตรง **133/133 แห่ง** (รหัสไม่ซ้ำกัน 133 รหัส)
+  - ทดสอบกรณีใหม่ `รพ.สต.บ้านหว้าน ต.สำโรงปราสาท อ.ปรางค์กู่` → ได้รหัส `03391` ตรงตาม `chospital.sql` และทดสอบชื่อซ้ำไม่ระบุ ต./อ. (`รพ.สต.บ้านหว้าน`) → ไม่เดารหัสผิด (`NO_MATCH`)
+  - ตรวจสอบ Security: ไม่พบ IP ฐานข้อมูลหรือข้อมูลลับใน `chospital_sisaket.js`, `index.html`, `data70.js` (`IP hits = 0`)

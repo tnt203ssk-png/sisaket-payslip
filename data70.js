@@ -9376,7 +9376,17 @@ function mapTbmainImportRow(rowArr, colMap) {
   let hoscode = getCol(['hoscode', 'รหัสสถานพยาบาล 5 หลัก', 'รหัสสถานพยาบาล'], -1).replace(/[^0-9]/g, '').trim();
   if (hoscode.length === 4) hoscode = '0' + hoscode;
 
-  // Fallback อัตโนมัติกรณีโปรแกรมแก้ไขไฟล์ไม่ได้บันทึกค่าที่คำนวณจากสูตร Excel (Calculated Value) ไว้ในเซลล์ K–N
+  let hoscodeAutoFilled = false;
+  // 1. ตรวจสอบและเติมรหัสสถานพยาบาล 5 หลัก (hoscode) อัตโนมัติจาก chospital.sql (จ.ศรีสะเกษ) หากไม่มีหรือมีไม่ครบ 5 หลัก
+  if ((!hoscode || hoscode === '00000' || hoscode.length < 5) && typeof window !== 'undefined' && typeof window.resolveHoscodeFromChospital === 'function') {
+    const chRes = window.resolveHoscodeFromChospital({ hoscode, hosp1, tam1, amp1 });
+    if (chRes && chRes.matched && chRes.hoscode) {
+      hoscode = chRes.hoscode;
+      hoscodeAutoFilled = true;
+    }
+  }
+
+  // 2. Fallback อัตโนมัติกรณีโปรแกรมแก้ไขไฟล์ไม่ได้บันทึกค่าที่คำนวณจากสูตร Excel (Calculated Value) ไว้ในเซลล์ K–N
   if (hosp1 || hoscode) {
     const meta = lookupHospitalMetaForPersonImport(hosp1, hoscode);
     if (meta) {
@@ -9384,12 +9394,23 @@ function mapTbmainImportRow(rowArr, colMap) {
       if (!tam1 && meta.tam1) tam1 = meta.tam1;
       if (!amp1 && meta.amp1) amp1 = meta.amp1;
       if (!provine1 && meta.provine1) provine1 = meta.provine1;
-      if (!hoscode && meta.hoscode) hoscode = meta.hoscode;
+      if ((!hoscode || hoscode === '00000' || hoscode.length < 5) && meta.hoscode) {
+        hoscode = meta.hoscode;
+        hoscodeAutoFilled = true;
+      }
+    }
+    // ตรวจซ้ำด้วย chospital.sql อีกรอบหลังเติม tam1/amp1 จาก meta
+    if ((!hoscode || hoscode === '00000' || hoscode.length < 5) && typeof window !== 'undefined' && typeof window.resolveHoscodeFromChospital === 'function') {
+      const chRes2 = window.resolveHoscodeFromChospital({ hoscode, hosp1, tam1, amp1 });
+      if (chRes2 && chRes2.matched && chRes2.hoscode) {
+        hoscode = chRes2.hoscode;
+        hoscodeAutoFilled = true;
+      }
     }
   }
   if (!provine1) provine1 = 'จ.ศรีสะเกษ';
 
-  return { idno, nname, nobank, nposit, noffice, passc, cbank, mbphone, chn, email, hosp1, tam1, amp1, provine1, hoscode };
+  return { idno, nname, nobank, nposit, noffice, passc, cbank, mbphone, chn, email, hosp1, tam1, amp1, provine1, hoscode, _hoscodeAutoFilled: hoscodeAutoFilled };
 }
 
 function handlePersonManagerImportFile(e) {
@@ -9435,6 +9456,7 @@ function handlePersonManagerImportFile(e) {
       let duplicateCount = 0;
       let invalidCidCount = 0;
       let sampleRowCount = 0;
+      let autoFilledHoscodeCount = 0;
 
       for (let i = startRow; i < rawRows.length; i++) {
         const row = rawRows[i] || [];
@@ -9455,6 +9477,9 @@ function handlePersonManagerImportFile(e) {
         if (m.nname.includes('ตัวอย่าง') || m.idno.startsWith('110000000000')) {
           sampleRowCount++;
         }
+        if (m._hoscodeAutoFilled) {
+          autoFilledHoscodeCount++;
+        }
         seenIdnos.add(m.idno);
         parsed.push(m);
       }
@@ -9473,11 +9498,12 @@ function handlePersonManagerImportFile(e) {
       }
       if (progEl) {
         const notes = [];
+        if (autoFilledHoscodeCount > 0) notes.push(`🏥 ตรวจสอบและเติมรหัสสถานพยาบาล 5 หลักจาก chospital.sql อัตโนมัติ ${autoFilledHoscodeCount.toLocaleString('th-TH')} รายการ`);
         if (invalidCidCount > 0) notes.push(`⚠️ ข้ามแถวเลข 13 หลักไม่ครบ ${invalidCidCount} แถว`);
         if (duplicateCount > 0) notes.push(`⚠️ ตัดเลข 13 หลักซ้ำในไฟล์ออก ${duplicateCount} แถว`);
         if (sampleRowCount > 0) notes.push(`🚨 ตรวจพบแถวตัวอย่าง ${sampleRowCount} แถว กรุณาลบแถวตัวอย่างก่อนนำเข้าจริง`);
         progEl.textContent = notes.join(' | ');
-        progEl.style.color = notes.length > 0 ? '#b91c1c' : '#4c1d95';
+        progEl.style.color = (invalidCidCount > 0 || duplicateCount > 0 || sampleRowCount > 0) ? '#b91c1c' : '#047857';
       }
       if (box) box.style.display = 'block';
     } catch (err) {
@@ -9524,6 +9550,8 @@ async function executePersonManagerImport() {
   let totalUpdated = 0;
   let totalSkipped = 0;
   let totalSyncedPerson = 0;
+  let totalAutoHoscode = rows.filter((r) => r && r._hoscodeAutoFilled).length;
+  let serverAutoHoscode = 0;
 
   try {
     const actorCid = getActiveActorCid();
@@ -9551,14 +9579,17 @@ async function executePersonManagerImport() {
       totalUpdated += Number(res.updated_tbmain || 0);
       totalSkipped += Number(res.skipped_tbmain || 0);
       totalSyncedPerson += Number(res.synced_person || 0);
+      serverAutoHoscode += Number(res.auto_filled_hoscode || 0);
     }
 
+    const combinedAutoHoscode = Math.max(totalAutoHoscode, serverAutoHoscode);
     alert(
       `✅ นำเข้าข้อมูลบุคลากรสำเร็จ!\n\n` +
       `• เพิ่มใหม่ใน tbmain: ${totalInserted.toLocaleString('th-TH')} รายการ\n` +
       `• อัปเดตข้อมูลเดิมใน tbmain: ${totalUpdated.toLocaleString('th-TH')} รายการ\n` +
       `• ข้ามรายการซ้ำ: ${totalSkipped.toLocaleString('th-TH')} รายการ\n` +
-      `• ซิงก์ตาราง person: ${totalSyncedPerson.toLocaleString('th-TH')} รายการ`
+      `• ซิงก์ตาราง person: ${totalSyncedPerson.toLocaleString('th-TH')} รายการ` +
+      (combinedAutoHoscode > 0 ? `\n• 🏥 เติมรหัสสถานพยาบาล 5 หลักจาก chospital.sql อัตโนมัติ: ${combinedAutoHoscode.toLocaleString('th-TH')} รายการ` : '')
     );
     cancelPersonManagerImport();
     await searchPersonManagerList();
