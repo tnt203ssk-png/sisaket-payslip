@@ -527,6 +527,29 @@ function cleanCid13(val) {
   return String(val || '').replace(/[^0-9]/g, '').trim();
 }
 
+function isValidThaiCid(val) {
+  const d = cleanCid13(val);
+  if (d.length !== 13) return false;
+  if (/^(\d)\1{12}$/.test(d)) return false; // 0000000000000, 1111111111111 ฯลฯ
+  if (/^(110000000000|800000000000|900000000000)/.test(d)) return false; // เลขตัวอย่าง/เลขชั่วคราว
+  if (d[0] === '0' || d[0] === '9') return false; // หลักแรกของบัตรประชาชนไทยคือ 1-8
+  let sum = 0;
+  for (let i = 0; i < 12; i++) {
+    sum += Number(d[i]) * (13 - i);
+  }
+  const checkDigit = (11 - (sum % 11)) % 10;
+  return checkDigit === Number(d[12]);
+}
+
+function sanitizeImportEmail(rawEmail) {
+  const e = String(rawEmail || '').trim();
+  if (!e) return '';
+  if (/^example\d*@gmail\.com$/i.test(e) || /@example\.(com|org|net)$/i.test(e)) {
+    return '';
+  }
+  return e;
+}
+
 function maskCidPdpa(val) {
   const s = String(val ?? '').trim();
   if (!s) return '';
@@ -2331,6 +2354,7 @@ async function checkData70Duplicates(db, cid, fullname, positionNo, originalCid,
   let duplicateCid = null;
   let duplicateName = null;
   let duplicatePosNo = null;
+  let autoHealPlaceholderCid = '';
 
   const selectCols = `
     d.cid, d.fullname, d.hname, d.current_position, d.current_level, d.work_group, d.position_no,
@@ -2373,7 +2397,13 @@ async function checkData70Duplicates(db, cid, fullname, positionNo, originalCid,
       LIMIT 1;
     `);
     if (qDupName.rows && qDupName.rows.length > 0) {
-      duplicateName = enrichDuplicateRecord(qDupName.rows[0]);
+      const foundDup = enrichDuplicateRecord(qDupName.rows[0]);
+      // หากเจ้าของที่กำลังบันทึกมีเลข 13 หลักจริงที่ถูกต้องตาม Checksum แต่แถวเดิมใน personnel_data70 เป็นเลขปลอม/ผิด Checksum -> ไม่บล็อกคนจริง แต่ส่งสัญญาณ Auto-Heal เพื่อโอนแถวเดิมมาเป็นเลขจริง
+      if (isValidThaiCid(cleanCid) && !isValidThaiCid(foundDup.cid)) {
+        autoHealPlaceholderCid = cleanCid13(foundDup.cid);
+      } else {
+        duplicateName = foundDup;
+      }
     }
   }
 
@@ -2387,11 +2417,14 @@ async function checkData70Duplicates(db, cid, fullname, positionNo, originalCid,
       LIMIT 1;
     `);
     if (qDupPos.rows && qDupPos.rows.length > 0) {
-      duplicatePosNo = enrichDuplicateRecord(qDupPos.rows[0]);
+      const foundPosDup = enrichDuplicateRecord(qDupPos.rows[0]);
+      if (!(autoHealPlaceholderCid && cleanCid13(foundPosDup.cid) === autoHealPlaceholderCid)) {
+        duplicatePosNo = foundPosDup;
+      }
     }
   }
 
-  return { duplicateCid, duplicateName, duplicatePosNo };
+  return { duplicateCid, duplicateName, duplicatePosNo, autoHealPlaceholderCid };
 }
 
 // Helper จัดรูปแบบตำแหน่ง+ระดับ และแยกชื่อ รพ.สต. ตำบล อำเภอ เพื่อซิงก์ลง tbmain, person, tbdetail
@@ -3581,16 +3614,16 @@ export async function onRequest(context) {
       const cid = actorStatus.isAdmin ? targetCid : requesterCid;
       const originalCid = actorStatus.isAdmin ? (rawOriginalCid || cid) : requesterCid;
       const isNewRecord = actorStatus.isAdmin ? Boolean(rec.is_new_record) : false;
-      if (cid.length !== 13) {
+      if (cid.length !== 13 || (!isValidThaiCid(cid) && isNewRecord)) {
         db.close();
-        return new Response(JSON.stringify({ success: false, message: 'เลขประจำตัวประชาชนต้องมี 13 หลัก' }), { headers: corsHeaders });
+        return new Response(JSON.stringify({ success: false, message: '❌ เลขประจำตัวประชาชน 13 หลักไม่ถูกต้องตามหลักตรวจสอบ (Checksum ผิด หรือเป็นเลขชั่วคราว) กรุณาตรวจสอบตัวเลขอีกครั้ง' }), { headers: corsHeaders });
       }
 
       const normFullname = normalizeSpaces(rec.fullname || '');
       const normPositionNo = normalizeSpaces(rec.position_no || '');
 
       // ตรวจสอบ เลข 13 หลัก, ชื่อ-สกุล และ เลขตำแหน่งปัจจุบัน ห้ามซ้ำกับคนอื่น พร้อมแจ้งข้อมูลติดต่อของคู่กรณี
-      const { duplicateCid, duplicateName, duplicatePosNo } = await checkData70Duplicates(db, cid, normFullname, normPositionNo, originalCid, isNewRecord);
+      const { duplicateCid, duplicateName, duplicatePosNo, autoHealPlaceholderCid } = await checkData70Duplicates(db, cid, normFullname, normPositionNo, originalCid, isNewRecord);
       if (duplicateCid || duplicateName || duplicatePosNo) {
         db.close();
         const fmtOwner = (d) => `ชื่อ-สกุล: ${d.fullname || '-'} | เลข 13 หลัก: ${d.cid || '-'} | สังกัด: ${d.hname || '-'} | ตำแหน่ง: ${d.current_position || ''} ${d.current_level || ''} | เลขตำแหน่ง: ${d.position_no || '-'} | 📞 เบอร์โทรติดต่อ: ${d.phone || 'ไม่พบเบอร์โทรในระบบ'} | อีเมล: ${d.email || '-'}`;
@@ -3612,6 +3645,20 @@ export async function onRequest(context) {
           duplicate_pos_no: duplicatePosNo,
           message: errMsgs.join('\n\n')
         }), { headers: corsHeaders });
+      }
+
+      // Auto-Heal: หากพบแถวเดิมชื่อเดียวกันที่ใช้เลขปลอม/ผิด Checksum ให้โอนมาใช้เลข 13 หลักจริงของผู้ใช้อัตโนมัติ
+      if (autoHealPlaceholderCid && isValidThaiCid(cid) && autoHealPlaceholderCid !== cid) {
+        try {
+          const qExistsReal = await db.query(`SELECT 1 FROM personnel_data70 WHERE TRIM(cid) = ${sqlEsc(cid)} LIMIT 1;`);
+          if (!qExistsReal.rows || qExistsReal.rows.length === 0) {
+            await db.query(`UPDATE personnel_data70 SET cid = ${sqlEsc(cid)} WHERE TRIM(cid) = ${sqlEsc(autoHealPlaceholderCid)};`);
+          } else {
+            await db.query(`DELETE FROM personnel_data70 WHERE TRIM(cid) = ${sqlEsc(autoHealPlaceholderCid)};`);
+          }
+        } catch (healErr) {
+          console.error('Auto-heal placeholder CID failed:', healErr);
+        }
       }
 
       // ดึงข้อมูลเดิมก่อนบันทึก (เพื่อตรวจสอบว่าเป็น ADD หรือ EDIT และสร้าง diff เปรียบเทียบค่าเดิม -> ค่าใหม่)
@@ -3676,7 +3723,7 @@ export async function onRequest(context) {
 
       const cleanSavedPhone = sanitizePhoneCandidate(rec.phone);
       const rawPhone = cleanSavedPhone ? formatThaiPhoneDisplay(cleanSavedPhone) : '';
-      const rawEmail = String(rec.email || '').trim();
+      const rawEmail = sanitizeImportEmail(rec.email);
       const sanitizedCurPos = sanitizeData70CurrentPosition(rec.current_position, rec.current_level);
       rec.current_position = sanitizedCurPos.pos;
       rec.current_level = sanitizedCurPos.level;
@@ -4126,10 +4173,12 @@ export async function onRequest(context) {
 
       for (const rec of items) {
         const cid = String(rec.cid || '').replace(/[^0-9]/g, '').trim();
-        if (cid.length !== 13) continue;
-
         const normFullname = normalizeSpaces(rec.fullname || '');
         const normPositionNo = normalizeSpaces(rec.position_no || '');
+        if (!isValidThaiCid(cid)) {
+          skippedDuplicates.push(`ข้าม ${cid || '(ว่าง)'} (${normFullname || '-'}): เลข 13 หลักไม่ถูกต้องตามหลักตรวจสอบ (Checksum ผิด หรือเป็นเลขชั่วคราว/ตัวอย่าง)`);
+          continue;
+        }
 
         // 1. ตรวจสอบเลข 13 หลักซ้ำกันภายในไฟล์เดียวกันแต่คนละชื่อ
         if (seenCidsInBatch.has(cid)) {
@@ -4138,12 +4187,18 @@ export async function onRequest(context) {
           continue;
         }
 
-        // 2. ตรวจสอบชื่อ-สกุลซ้ำกับเลข 13 หลักอื่น
+        // 2. ตรวจสอบชื่อ-สกุลซ้ำกับเลข 13 หลักอื่น (หากแถวเดิมเป็นเลขปลอม/ผิด Checksum ให้โอนมาใช้เลขจริงอัตโนมัติ)
         if (normFullname && nameToCidMap.has(normFullname)) {
           const owner = nameToCidMap.get(normFullname);
           if (owner.cid !== cid) {
-            skippedDuplicates.push(`ข้าม ${cid} (${normFullname}): ชื่อ-สกุลซ้ำกับ ${owner.fullname} (เลข 13 หลัก: ${owner.cid} | สังกัด: ${owner.hname || '-'} | 📞 โทร: ${owner.phone || 'ไม่พบเบอร์โทรในระบบ'})`);
-            continue;
+            if (!isValidThaiCid(owner.cid)) {
+              try {
+                await db.query(`DELETE FROM personnel_data70 WHERE TRIM(cid) = ${sqlEsc(owner.cid)};`);
+              } catch (_) {}
+            } else {
+              skippedDuplicates.push(`ข้าม ${cid} (${normFullname}): ชื่อ-สกุลซ้ำกับ ${owner.fullname} (เลข 13 หลัก: ${owner.cid} | สังกัด: ${owner.hname || '-'} | 📞 โทร: ${owner.phone || 'ไม่พบเบอร์โทรในระบบ'})`);
+              continue;
+            }
           }
         }
 
@@ -4213,7 +4268,7 @@ export async function onRequest(context) {
 
         const cleanSavedPhone = sanitizePhoneCandidate(rec.phone);
         const rawPhone = cleanSavedPhone ? formatThaiPhoneDisplay(cleanSavedPhone) : '';
-        const rawEmail = String(rec.email || '').trim();
+        const rawEmail = sanitizeImportEmail(rec.email);
         const sanitizedCurPos = sanitizeData70CurrentPosition(rec.current_position, rec.current_level);
       rec.current_position = sanitizedCurPos.pos;
       rec.current_level = sanitizedCurPos.level;
@@ -6760,7 +6815,7 @@ export async function onRequest(context) {
       const cbank = String(body.cbank || '0311').trim() || '0311';
       let passc = String(body.passc || '').trim();
       const mbphone = String(body.mbphone || '').trim();
-      const email = String(body.email || '').trim();
+      const email = sanitizeImportEmail(body.email);
       const hosp1 = normalizeSpaces(body.hosp1 || '');
       const tam1 = normalizeSpaces(body.tam1 || '');
       const amp1 = normalizeSpaces(body.amp1 || '');
@@ -6768,13 +6823,28 @@ export async function onRequest(context) {
       const hcResSave = resolveHoscodeFromChospital({ hoscode: body.hoscode || '', hosp1, tam1, amp1 });
       const hoscode = hcResSave.hoscode || String(body.hoscode || '').trim();
 
-      if (idno.length !== 13) {
+      if (!isValidThaiCid(idno)) {
         db.close();
-        return new Response(JSON.stringify({ success: false, message: 'กรุณากรอกเลขบัตรประชาชน 13 หลักให้ถูกต้อง' }), { headers: corsHeaders });
+        return new Response(JSON.stringify({ success: false, message: '❌ เลขบัตรประชาชน 13 หลักไม่ถูกต้องตามหลักตรวจสอบ (Checksum ผิด หรือเป็นเลขชั่วคราว/ตัวอย่าง) กรุณาตรวจสอบตัวเลขอีกครั้ง' }), { headers: corsHeaders });
       }
       if (!nname) {
         db.close();
         return new Response(JSON.stringify({ success: false, message: 'กรุณากรอกคำนำหน้า ชื่อ-สกุล บุคลากร' }), { headers: corsHeaders });
+      }
+      // ตรวจสอบชื่อ-สกุลซ้ำกับเลข 13 หลักอื่นใน tbmain ป้องกัน 1 คนมี 2 เลขบัตร
+      const qDupTbName = await db.query(`
+        SELECT noman, TRIM(idno) AS idno, TRIM(nname) AS nname
+        FROM tbmain
+        WHERE TRIM(idno) COLLATE utf8_general_ci <> ${sqlEsc(idno)} COLLATE utf8_general_ci
+          AND REPLACE(TRIM(nname), ' ', '') COLLATE utf8_general_ci = REPLACE(${sqlEsc(nname)}, ' ', '') COLLATE utf8_general_ci
+        LIMIT 1;
+      `);
+      if (qDupTbName.rows && qDupTbName.rows.length > 0 && isValidThaiCid(qDupTbName.rows[0].idno)) {
+        db.close();
+        return new Response(JSON.stringify({
+          success: false,
+          message: `⚠️ ชื่อ-สกุล "${nname}" มีอยู่ในระบบ tbmain แล้วภายใต้เลข 13 หลัก ${qDupTbName.rows[0].idno} — กรุณาใช้เมนู "🛠️ แก้ไขข้อมูลหลัก & ซิงก์ทุกตาราง" หากต้องการเปลี่ยนเลข 13 หลัก`
+        }), { headers: corsHeaders });
       }
       if (!passc) {
         passc = idno.slice(-4);
@@ -6938,11 +7008,13 @@ export async function onRequest(context) {
       let skippedTbmain = 0;
       let syncedPerson = 0;
       let autoFilledHoscode = 0;
+      let invalidCidSkipped = 0;
 
       for (const item of rows) {
         const idno = cleanCid13(item.idno || '');
-        if (idno.length !== 13) {
+        if (!isValidThaiCid(idno)) {
           skippedTbmain++;
+          invalidCidSkipped++;
           continue;
         }
         const nname = normalizeSpaces(item.nname || '');
@@ -6955,7 +7027,7 @@ export async function onRequest(context) {
         const mbphone = String(item.mbphone || '').trim();
         const chnInt = parseInt(String(item.chn || '0').trim(), 10);
         const chn = Number.isFinite(chnInt) ? chnInt : 0;
-        const email = String(item.email || '').trim();
+        const email = sanitizeImportEmail(item.email);
         const cleanCalc = (v) => {
           const s = normalizeSpaces(v || '');
           if (!s || s.startsWith('=') || /^#(N\/A|REF!|VALUE!|NAME\?|DIV\/0!|NUM!|NULL!)$/i.test(s)) return '';
@@ -7076,6 +7148,7 @@ export async function onRequest(context) {
         inserted_tbmain: insertedTbmain,
         updated_tbmain: updatedTbmain,
         skipped_tbmain: skippedTbmain,
+        invalid_cid_skipped: invalidCidSkipped,
         synced_person: syncedPerson,
         auto_filled_hoscode: autoFilledHoscode
       }), { headers: corsHeaders });

@@ -1458,6 +1458,28 @@ function maskCidPdpa(rawCid) {
   return s;
 }
 
+function isValidThaiCidClient(val) {
+  const d = String(val || '').replace(/[^0-9]/g, '').trim();
+  if (d.length !== 13) return false;
+  if (/^(\d)\1{12}$/.test(d)) return false;
+  if (/^(110000000000|800000000000|900000000000)/.test(d)) return false;
+  if (d[0] === '0' || d[0] === '9') return false;
+  let sum = 0;
+  for (let i = 0; i < 12; i++) {
+    sum += Number(d[i]) * (13 - i);
+  }
+  return ((11 - (sum % 11)) % 10) === Number(d[12]);
+}
+
+function sanitizeImportEmailClient(rawEmail) {
+  const e = String(rawEmail || '').trim();
+  if (!e) return '';
+  if (/^example\d*@gmail\.com$/i.test(e) || /@example\.(com|org|net)$/i.test(e)) {
+    return '';
+  }
+  return e;
+}
+
 function maskCidsInTextForExcel(text) {
   const s = String(text ?? '');
   if (!s) return '';
@@ -2735,6 +2757,7 @@ function handleData70FileSelect(e) {
       }
 
       const duplicateWarnings = [];
+      const invalidCidWarnings = [];
       let sampleData70Count = 0;
 
       for (let r = startRow; r < rows.length; r++) {
@@ -2743,10 +2766,15 @@ function handleData70FileSelect(e) {
 
         const rawCid = cleanExcelTextValue(row[4]);
         const cid = rawCid.replace(/[^0-9]/g, '');
-        if (cid.length !== 13) continue;
         const sampleCheckName = normalizeFullnameSpaces(cleanExcelTextValue(row[6]));
+        if (!cid && !sampleCheckName) continue;
         if (cid.startsWith('110000000000') || sampleCheckName.includes('ตัวอย่าง')) {
           sampleData70Count++;
+          continue;
+        }
+        if (!isValidThaiCidClient(cid)) {
+          invalidCidWarnings.push(`แถวที่ ${r + 1}: "${sampleCheckName || '-'}" — เลข 13 หลัก "${rawCid || '(ว่าง)'}" ผิด Checksum กรมการปกครอง หรือเป็นเลขชั่วคราว/ปลอม`);
+          continue;
         }
 
         const hname = cleanExcelTextValue(row[2]);
@@ -2879,7 +2907,7 @@ function handleData70FileSelect(e) {
         }
 
         rec.phone = cleanExcelTextValue(row[71 + shift]);
-        rec.email = cleanExcelTextValue(row[72 + shift]);
+        rec.email = sanitizeImportEmailClient(cleanExcelTextValue(row[72 + shift]));
 
         parsedImportData70Rows.push(rec);
       }
@@ -2890,7 +2918,13 @@ function handleData70FileSelect(e) {
         infoEl.style.display = 'block';
         let html = `✅ อ่านไฟล์ <b>"${file.name}"</b> (ชีต <code>${sheetName}</code>) สำเร็จ: พบข้อมูลบุคลากรที่พร้อมนำเข้า จำนวน <b>${parsedImportData70Rows.length}</b> รายการ`;
         if (sampleData70Count > 0) {
-          html += `<div style="margin-top:6px; padding:6px 9px; background:#fef2f2; border:1px solid #fca5a5; color:#b91c1c; border-radius:4px; font-weight:bold;">🚨 ตรวจพบแถวตัวอย่าง ${sampleData70Count} แถว — กรุณาลบแถวตัวอย่างออกจากไฟล์ก่อนนำเข้าข้อมูลจริง</div>`;
+          html += `<div style="margin-top:6px; padding:6px 9px; background:#fef2f2; border:1px solid #fca5a5; color:#b91c1c; border-radius:4px; font-weight:bold;">🚨 ตรวจพบและข้ามแถวตัวอย่าง ${sampleData70Count} แถวอัตโนมัติ (แนะนำให้ลบแถวตัวอย่างออกจากไฟล์ต้นฉบับด้วย)</div>`;
+        }
+        if (invalidCidWarnings.length > 0) {
+          html += `<div style="margin-top:6px; padding:6px 9px; background:#fff7ed; border:1px solid #fdba74; border-radius:4px; color:#9a3412; font-size:12px;">
+            <b>🚫 พบแถวที่เลข 13 หลักไม่ถูกต้อง/ผิด Checksum หรือเป็นเลขปลอม (${invalidCidWarnings.length} รายการ ระบบตัดออกจากการนำเข้าเพื่อป้องกันข้อมูลชนกับเลขจริง):</b><br>
+            ${invalidCidWarnings.slice(0, 15).map(w => `• ${w}`).join('<br>')}
+          </div>`;
         }
         if (duplicateWarnings.length > 0) {
           html += `<div style="margin-top:6px; padding:6px 8px; background:#fef2f2; border:1px solid #fca5a5; border-radius:4px; color:#dc2626; font-size:12px;">
@@ -9559,6 +9593,7 @@ function handlePersonManagerImportFile(e) {
       const seenIdnos = new Set();
       let duplicateCount = 0;
       let invalidCidCount = 0;
+      let invalidChecksumCount = 0;
       let sampleRowCount = 0;
       let autoFilledHoscodeCount = 0;
 
@@ -9574,12 +9609,18 @@ function handlePersonManagerImportFile(e) {
           invalidCidCount++;
           continue;
         }
+        if (m.nname.includes('ตัวอย่าง') || m.idno.startsWith('110000000000')) {
+          sampleRowCount++;
+          continue;
+        }
+        if (!isValidThaiCidClient(m.idno)) {
+          invalidChecksumCount++;
+          continue;
+        }
+        m.email = sanitizeImportEmailClient(m.email);
         if (seenIdnos.has(m.idno)) {
           duplicateCount++;
           continue;
-        }
-        if (m.nname.includes('ตัวอย่าง') || m.idno.startsWith('110000000000')) {
-          sampleRowCount++;
         }
         if (m._hoscodeAutoFilled) {
           autoFilledHoscodeCount++;
@@ -9589,7 +9630,7 @@ function handlePersonManagerImportFile(e) {
       }
 
       if (parsed.length === 0) {
-        alert(`ไม่พบแถวที่มีเลขประจำตัวประชาชน 13 หลักที่ถูกต้องในไฟล์ที่เลือก${invalidCidCount > 0 ? ` (พบแถวที่เลข 13 หลักไม่ครบ ${invalidCidCount} แถว)` : ''}`);
+        alert(`ไม่พบแถวที่มีเลขประจำตัวประชาชน 13 หลักที่ถูกต้องในไฟล์ที่เลือก${(invalidCidCount + invalidChecksumCount) > 0 ? ` (พบแถวที่เลข 13 หลักไม่ครบ/ผิด Checksum ${invalidCidCount + invalidChecksumCount} แถว)` : ''}`);
         return;
       }
 
@@ -9604,10 +9645,11 @@ function handlePersonManagerImportFile(e) {
         const notes = [];
         if (autoFilledHoscodeCount > 0) notes.push(`🏥 ตรวจสอบและเติมรหัสสถานพยาบาล 5 หลักจาก chospital.sql อัตโนมัติ ${autoFilledHoscodeCount.toLocaleString('th-TH')} รายการ`);
         if (invalidCidCount > 0) notes.push(`⚠️ ข้ามแถวเลข 13 หลักไม่ครบ ${invalidCidCount} แถว`);
+        if (invalidChecksumCount > 0) notes.push(`🚫 ตัดแถวเลข 13 หลักผิด Checksum/เลขปลอมออก ${invalidChecksumCount} แถว`);
         if (duplicateCount > 0) notes.push(`⚠️ ตัดเลข 13 หลักซ้ำในไฟล์ออก ${duplicateCount} แถว`);
-        if (sampleRowCount > 0) notes.push(`🚨 ตรวจพบแถวตัวอย่าง ${sampleRowCount} แถว กรุณาลบแถวตัวอย่างก่อนนำเข้าจริง`);
+        if (sampleRowCount > 0) notes.push(`🚨 ตัดแถวตัวอย่างออกอัตโนมัติ ${sampleRowCount} แถว`);
         progEl.textContent = notes.join(' | ');
-        progEl.style.color = (invalidCidCount > 0 || duplicateCount > 0 || sampleRowCount > 0) ? '#b91c1c' : '#047857';
+        progEl.style.color = (invalidCidCount > 0 || invalidChecksumCount > 0 || duplicateCount > 0 || sampleRowCount > 0) ? '#b91c1c' : '#047857';
       }
       if (box) box.style.display = 'block';
     } catch (err) {
