@@ -706,6 +706,115 @@ function standardizeData70RecordDates(row) {
   return out;
 }
 
+async function ensureTempMaintenanceTable(db) {
+  await db.query(`
+    CREATE TABLE IF NOT EXISTS temp_maintenance_personnel (
+      cid VARCHAR(13) NOT NULL,
+      sml_seq INT DEFAULT 0,
+      hname VARCHAR(255) DEFAULT '',
+      sml_size VARCHAR(10) DEFAULT '',
+      personnel_type VARCHAR(100) NOT NULL DEFAULT '',
+      contract_type VARCHAR(80) DEFAULT '',
+      wage_pay_type VARCHAR(40) DEFAULT '',
+      contract_start_date VARCHAR(40) DEFAULT '',
+      contract_end_date VARCHAR(40) DEFAULT '',
+      fullname VARCHAR(255) DEFAULT '',
+      birth_date VARCHAR(40) DEFAULT '',
+      phone VARCHAR(50) DEFAULT '',
+      email VARCHAR(150) DEFAULT '',
+      bank_account VARCHAR(50) DEFAULT '',
+      current_position VARCHAR(150) DEFAULT '',
+      current_level VARCHAR(100) DEFAULT '',
+      work_group VARCHAR(100) DEFAULT '',
+      position_no VARCHAR(100) DEFAULT '',
+      edu_degree VARCHAR(150) DEFAULT '',
+      edu_major VARCHAR(255) DEFAULT '',
+      salary DECIMAL(12,2) DEFAULT 0,
+      allowance DECIMAL(12,2) DEFAULT 0,
+      ch11_allowance DECIMAL(12,2) DEFAULT 0,
+      total_income DECIMAL(12,2) DEFAULT 0,
+      employment_status VARCHAR(80) DEFAULT '',
+      updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
+      PRIMARY KEY (cid),
+      INDEX idx_tmp_sml (sml_seq),
+      INDEX idx_tmp_ptype (personnel_type),
+      INDEX idx_tmp_pos (current_position)
+    ) ENGINE=InnoDB DEFAULT CHARSET=utf8 COLLATE=utf8_general_ci;
+  `);
+}
+
+async function syncTempMaintenanceTable(db, row) {
+  const cid = cleanCid13(row.cid || '');
+  if (cid.length !== 13) return;
+  await ensureTempMaintenanceTable(db);
+  const ptype = normalizePersonnelType(row.personnel_type, row.current_position);
+  if (!isTempMaintenanceType(ptype)) {
+    try {
+      await db.query(`DELETE FROM temp_maintenance_personnel WHERE TRIM(cid) = ${sqlEsc(cid)};`);
+    } catch (_) {}
+    return;
+  }
+  await db.query(`
+    INSERT INTO temp_maintenance_personnel (
+      cid, sml_seq, hname, sml_size, personnel_type, contract_type, wage_pay_type,
+      contract_start_date, contract_end_date, fullname, birth_date, phone, email, bank_account,
+      current_position, current_level, work_group, position_no, edu_degree, edu_major,
+      salary, allowance, ch11_allowance, total_income, employment_status
+    ) VALUES (
+      ${sqlEsc(cid)},
+      ${Number(row.sml_seq || 0)},
+      ${sqlEsc(String(row.hname || '').trim())},
+      ${sqlEsc(String(row.sml_size || '').trim().toUpperCase())},
+      ${sqlEsc(ptype)},
+      ${sqlEsc(String(row.contract_type || '').trim())},
+      ${sqlEsc(String(row.wage_pay_type || '').trim())},
+      ${sqlEsc(String(row.contract_start_date || '').trim())},
+      ${sqlEsc(String(row.contract_end_date || '').trim())},
+      ${sqlEsc(normalizeSpaces(row.fullname || ''))},
+      ${sqlEsc(String(row.birth_date || '').trim())},
+      ${sqlEsc(String(row.phone || '').trim())},
+      ${sqlEsc(String(row.email || '').trim())},
+      ${sqlEsc(String(row.bank_account || '').trim())},
+      ${sqlEsc(String(row.current_position || '').trim())},
+      ${sqlEsc(String(row.current_level || '').trim())},
+      ${sqlEsc(String(row.work_group || '').trim())},
+      ${sqlEsc(String(row.position_no || '').trim())},
+      ${sqlEsc(String(row.edu_degree || '').trim())},
+      ${sqlEsc(String(row.edu_major || '').trim())},
+      ${sqlNum(row.salary || 0)},
+      ${sqlNum(row.allowance || 0)},
+      ${sqlNum(row.ch11_allowance || 0)},
+      ${sqlNum(row.total_income || 0)},
+      ${sqlEsc(String(row.employment_status || '').trim())}
+    )
+    ON DUPLICATE KEY UPDATE
+      sml_seq = VALUES(sml_seq),
+      hname = VALUES(hname),
+      sml_size = VALUES(sml_size),
+      personnel_type = VALUES(personnel_type),
+      contract_type = VALUES(contract_type),
+      wage_pay_type = VALUES(wage_pay_type),
+      contract_start_date = VALUES(contract_start_date),
+      contract_end_date = VALUES(contract_end_date),
+      fullname = VALUES(fullname),
+      birth_date = VALUES(birth_date),
+      phone = VALUES(phone),
+      email = VALUES(email),
+      bank_account = VALUES(bank_account),
+      current_position = VALUES(current_position),
+      current_level = VALUES(current_level),
+      work_group = VALUES(work_group),
+      position_no = VALUES(position_no),
+      edu_degree = VALUES(edu_degree),
+      edu_major = VALUES(edu_major),
+      salary = VALUES(salary),
+      allowance = VALUES(allowance),
+      ch11_allowance = VALUES(ch11_allowance),
+      total_income = VALUES(total_income),
+      employment_status = VALUES(employment_status);
+  `);
+}
+
 async function ensureAdminUsersTable(db) {
   await db.query(`
     CREATE TABLE IF NOT EXISTS admin_users (
@@ -1506,9 +1615,75 @@ const DATA70_ALLOWED_CURRENT_LEVELS = [
   'ชำนาญการพิเศษ',
   'อาวุโส',
   'เชี่ยวชาญ',
-  'ลูกจ้างประจำ'
+  'ลูกจ้างประจำ',
+  'พนักงานกระทรวงสาธารณสุข (สัญญา 4 ปี)',
+  'ลูกจ้างชั่วคราวเงินบำรุง (รายเดือน)',
+  'ลูกจ้างชั่วคราวเงินบำรุง (รายวัน)',
+  'ลูกจ้างชั่วคราวเงินบำรุง (รายคาบ)'
 ];
 const DATA70_ALLOWED_CURRENT_LVL_SET = new Set(DATA70_ALLOWED_CURRENT_LEVELS);
+
+// ฐานข้อมูลตำแหน่งมาตรฐานสำหรับลูกจ้างชั่วคราวเงินบำรุง 2 ประเภท (พ.ก.ส. สัญญา 4 ปี และลูกจ้างชั่วคราวเงินบำรุง สัญญา 1 ปี/จ้างต่อเนื่อง) — 21 ตำแหน่ง เรียงตามตัวอักษรภาษาไทย
+const DATA70_TEMP_MAINT_POSITIONS = [
+  'คนงาน',
+  'คนสวน',
+  'เจ้าพนักงานการเงินและบัญชี',
+  'เจ้าพนักงานทันตสาธารณสุข',
+  'เจ้าพนักงานธุรการ',
+  'เจ้าพนักงานเภสัชกรรม',
+  'เจ้าพนักงานสาธารณสุข',
+  'นักกายภาพบำบัด',
+  'นักวิชาการสาธารณสุข',
+  'พนักงานช่วยการพยาบาล',
+  'พนักงานทำความสะอาด',
+  'พนักงานทั่วไป',
+  'พนักงานบริบารท้องถิ่น',
+  'พนักงานบันทึกข้อมูล',
+  'พนักงานบริการ',
+  'พยาบาลวิชาชีพ',
+  'ผู้ช่วยเจ้าหน้าที่สาธารณสุข',
+  'ผู้ช่วยพยาบาล',
+  'ผู้ช่วยแพทย์แผนไทย',
+  'แพทย์แผนไทย',
+  'เภสัชกร'
+];
+const DATA70_TEMP_MAINT_POS_SET = new Set(DATA70_TEMP_MAINT_POSITIONS);
+
+const DATA70_PERSONNEL_TYPES = [
+  'ข้าราชการ',
+  'ลูกจ้างประจำ',
+  'พนักงานกระทรวงสาธารณสุข(พ.ก.ส)',
+  'ลูกจ้างชั่วคราวเงินบำรุง(รายวัน/รายคาบ/รายเดือน)'
+];
+
+function normalizePersonnelType(rawType, rawPos) {
+  const t = normalizeSpaces(rawType || '');
+  if (t === 'ข้าราชการ') return 'ข้าราชการ';
+  if (t === 'ลูกจ้างประจำ') return 'ลูกจ้างประจำ';
+  if (t.includes('พนักงานกระทรวง') || t.includes('พ.ก.ส')) return 'พนักงานกระทรวงสาธารณสุข(พ.ก.ส)';
+  if (t.includes('ลูกจ้างชั่วคราว') || t.includes('เงินบำรุง')) return 'ลูกจ้างชั่วคราวเงินบำรุง(รายวัน/รายคาบ/รายเดือน)';
+  if (normalizeSpaces(rawPos || '') === 'ลูกจ้างประจำ') return 'ลูกจ้างประจำ';
+  return 'ข้าราชการ';
+}
+
+function isTempMaintenanceType(ptype) {
+  return ptype === 'พนักงานกระทรวงสาธารณสุข(พ.ก.ส)' || ptype === 'ลูกจ้างชั่วคราวเงินบำรุง(รายวัน/รายคาบ/รายเดือน)';
+}
+
+function normalizeWagePayType(rawWage, ptype) {
+  const w = normalizeSpaces(rawWage || '');
+  if (w === 'รายวัน' || w === 'รายคาบ' || w === 'รายเดือน') return w;
+  if (ptype === 'พนักงานกระทรวงสาธารณสุข(พ.ก.ส)') return 'รายเดือน';
+  if (ptype === 'ลูกจ้างชั่วคราวเงินบำรุง(รายวัน/รายคาบ/รายเดือน)') return 'รายเดือน';
+  return '';
+}
+
+function normalizeContractType(rawContract, ptype) {
+  const c = normalizeSpaces(rawContract || '');
+  if (ptype === 'พนักงานกระทรวงสาธารณสุข(พ.ก.ส)') return c || 'สัญญา 4 ปี';
+  if (ptype === 'ลูกจ้างชั่วคราวเงินบำรุง(รายวัน/รายคาบ/รายเดือน)') return c || 'สัญญา 1 ปี / จ้างต่อเนื่อง';
+  return '';
+}
 
 const DATA70_ALLOWED_FIRST_POSITIONS = [
   'เจ้าพนักงานการเงินและบัญชี',
@@ -1700,13 +1875,25 @@ function sanitizeData70CurrentLevel(rawLevel) {
   return DATA70_ALLOWED_CURRENT_LVL_SET.has(lvl) ? lvl : '';
 }
 
-function sanitizeData70CurrentPosition(rawPos, rawLevel) {
-  let pos = normalizeSpaces(rawPos || '');
+function sanitizeData70CurrentPosition(rawPos, rawLevel, rawPersonnelType, rawWagePayType) {
+  let pos = normalizeSpaces(rawPos || '').replace(/พนักงานบริบาลท้องถิ่น/g, 'พนักงานบริบารท้องถิ่น');
+  const ptype = normalizePersonnelType(rawPersonnelType, pos);
   let lvl = sanitizeData70CurrentLevel(rawLevel || '');
-  if (!pos) return { pos: '', level: lvl };
-  if (pos === 'ลูกจ้างประจำ') {
+
+  if (ptype === 'ลูกจ้างประจำ' || pos === 'ลูกจ้างประจำ') {
     return { pos: 'ลูกจ้างประจำ', level: 'ลูกจ้างประจำ' };
   }
+  if (ptype === 'พนักงานกระทรวงสาธารณสุข(พ.ก.ส)') {
+    const cleanTempPos = DATA70_TEMP_MAINT_POS_SET.has(pos) ? pos : '';
+    return { pos: cleanTempPos, level: 'พนักงานกระทรวงสาธารณสุข (สัญญา 4 ปี)' };
+  }
+  if (ptype === 'ลูกจ้างชั่วคราวเงินบำรุง(รายวัน/รายคาบ/รายเดือน)') {
+    const cleanTempPos = DATA70_TEMP_MAINT_POS_SET.has(pos) ? pos : '';
+    const wType = normalizeWagePayType(rawWagePayType, ptype) || 'รายเดือน';
+    return { pos: cleanTempPos, level: `ลูกจ้างชั่วคราวเงินบำรุง (${wType})` };
+  }
+
+  if (!pos) return { pos: '', level: lvl };
   if (DATA70_ALLOWED_CURRENT_POS_SET.has(pos)) {
     return { pos, level: lvl };
   }
@@ -1799,7 +1986,12 @@ async function ensureData70Table(db) {
     { name: 'child3_tuition', ddl: 'DECIMAL(12,2) DEFAULT 0', after: 'child3_grade' },
     { name: 'employment_status', ddl: "VARCHAR(80) DEFAULT ''", after: 'child3_tuition' },
     { name: 'employment_status_date', ddl: "VARCHAR(40) DEFAULT ''", after: 'employment_status' },
-    { name: 'employment_status_note', ddl: "VARCHAR(255) DEFAULT ''", after: 'employment_status_date' }
+    { name: 'employment_status_note', ddl: "VARCHAR(255) DEFAULT ''", after: 'employment_status_date' },
+    { name: 'personnel_type', ddl: "VARCHAR(100) DEFAULT 'ข้าราชการ'", after: 'fullname' },
+    { name: 'contract_type', ddl: "VARCHAR(80) DEFAULT ''", after: 'personnel_type' },
+    { name: 'wage_pay_type', ddl: "VARCHAR(40) DEFAULT ''", after: 'contract_type' },
+    { name: 'contract_start_date', ddl: "VARCHAR(40) DEFAULT ''", after: 'wage_pay_type' },
+    { name: 'contract_end_date', ddl: "VARCHAR(40) DEFAULT ''", after: 'contract_start_date' }
   ];
   for (const col of childMigrationCols) {
     if (!existingCols.has(col.name)) {
@@ -1807,6 +1999,9 @@ async function ensureData70Table(db) {
       existingCols.add(col.name);
     }
   }
+  await db.query("UPDATE personnel_data70 SET personnel_type = 'ลูกจ้างประจำ' WHERE TRIM(current_position) = 'ลูกจ้างประจำ' AND (personnel_type IS NULL OR TRIM(personnel_type) = '' OR TRIM(personnel_type) = 'ข้าราชการ');");
+  await db.query("UPDATE personnel_data70 SET personnel_type = 'ข้าราชการ' WHERE personnel_type IS NULL OR TRIM(personnel_type) = '';");
+  await ensureTempMaintenanceTable(db);
 
   // Seed default example row (นายธนโชติ ดวงตะวัน) if not exists
   await db.query(`
@@ -1873,17 +2068,17 @@ async function ensureData70Table(db) {
     WHERE ABS(COALESCE(child_tuition, 0) - (COALESCE(child1_tuition, 0) + COALESCE(child2_tuition, 0) + COALESCE(child3_tuition, 0))) > 0.001;
   `);
 
-  // ตรวจสอบตำแหน่งปัจจุบัน (current_position) ให้ตรงตาม 15 ตำแหน่งที่อนุญาตเท่านั้น
-  // กรณีตำแหน่งติดระดับ (เช่น นักสาธารณสุขชำนาญการ) ให้แยกตำแหน่ง+ระดับให้ถูกต้อง ส่วนตำแหน่งนอกรายการให้ปรับเป็นค่าว่างรอสมาชิกแก้ไข
-  const allowedInSql = DATA70_ALLOWED_CURRENT_POSITIONS.map((p) => sqlEsc(p)).join(', ');
+  // ตรวจสอบตำแหน่งปัจจุบัน (current_position) ให้ตรงตาม 15 ตำแหน่งข้าราชการ หรือ 21 ตำแหน่งลูกจ้างชั่วคราวเงินบำรุง/พ.ก.ส.
+  const allValidPos = Array.from(new Set([...DATA70_ALLOWED_CURRENT_POSITIONS, ...DATA70_TEMP_MAINT_POSITIONS]));
+  const allowedInSql = allValidPos.map((p) => sqlEsc(p)).join(', ');
   const qInvalidPos = await db.query(`
-    SELECT cid, current_position, current_level
+    SELECT cid, current_position, current_level, personnel_type, wage_pay_type
     FROM personnel_data70
     WHERE TRIM(COALESCE(current_position, '')) <> ''
       AND TRIM(current_position) NOT IN (${allowedInSql});
   `);
   for (const invRow of (qInvalidPos.rows || [])) {
-    const sanitized = sanitizeData70CurrentPosition(invRow.current_position, invRow.current_level);
+    const sanitized = sanitizeData70CurrentPosition(invRow.current_position, invRow.current_level, invRow.personnel_type, invRow.wage_pay_type);
     await db.query(`
       UPDATE personnel_data70
       SET current_position = ${sqlEsc(sanitized.pos)},
@@ -3729,9 +3924,19 @@ export async function onRequest(context) {
       const cleanSavedPhone = sanitizePhoneCandidate(rec.phone);
       const rawPhone = cleanSavedPhone ? formatThaiPhoneDisplay(cleanSavedPhone) : '';
       const rawEmail = sanitizeImportEmail(rec.email);
-      const sanitizedCurPos = sanitizeData70CurrentPosition(rec.current_position, rec.current_level);
+      const personnelType = normalizePersonnelType(rec.personnel_type, rec.current_position);
+      const contractType = normalizeContractType(rec.contract_type, personnelType);
+      const wagePayType = normalizeWagePayType(rec.wage_pay_type, personnelType);
+      const contractStartDate = isTempMaintenanceType(personnelType) ? formatThaiDateISO(rec.contract_start_date || '') : '';
+      const contractEndDate = isTempMaintenanceType(personnelType) ? formatThaiDateISO(rec.contract_end_date || '') : '';
+      const sanitizedCurPos = sanitizeData70CurrentPosition(rec.current_position, rec.current_level, personnelType, wagePayType);
       rec.current_position = sanitizedCurPos.pos;
       rec.current_level = sanitizedCurPos.level;
+      rec.personnel_type = personnelType;
+      rec.contract_type = contractType;
+      rec.wage_pay_type = wagePayType;
+      rec.contract_start_date = contractStartDate;
+      rec.contract_end_date = contractEndDate;
       rec.first_position = sanitizeData70FirstPosition(rec.first_position);
       rec.first_level = sanitizeData70FirstLevel(rec.first_level);
       rec.edu_major = sanitizeData70EduMajor(rec.edu_major);
@@ -3769,7 +3974,8 @@ export async function onRequest(context) {
           child1_school_type, child1_grade, child1_tuition,
           child2_school_type, child2_grade, child2_tuition,
           child3_school_type, child3_grade, child3_tuition,
-          employment_status, employment_status_date, employment_status_note
+          employment_status, employment_status_date, employment_status_note,
+          personnel_type, contract_type, wage_pay_type, contract_start_date, contract_end_date
         ) VALUES (
           ${seqNo},
           ${smlSeq},
@@ -3815,7 +4021,12 @@ export async function onRequest(context) {
           ${sqlNum(child3Tuition)},
           ${sqlEsc(empStatus)},
           ${sqlEsc(empStatusDate)},
-          ${sqlEsc(empStatusNote)}
+          ${sqlEsc(empStatusNote)},
+          ${sqlEsc(personnelType)},
+          ${sqlEsc(contractType)},
+          ${sqlEsc(wagePayType)},
+          ${sqlEsc(contractStartDate)},
+          ${sqlEsc(contractEndDate)}
         )
         ON DUPLICATE KEY UPDATE
           seq_no = VALUES(seq_no),
@@ -3861,8 +4072,42 @@ export async function onRequest(context) {
           child3_tuition = VALUES(child3_tuition),
           employment_status = VALUES(employment_status),
           employment_status_date = VALUES(employment_status_date),
-          employment_status_note = VALUES(employment_status_note);
+          employment_status_note = VALUES(employment_status_note),
+          personnel_type = VALUES(personnel_type),
+          contract_type = VALUES(contract_type),
+          wage_pay_type = VALUES(wage_pay_type),
+          contract_start_date = VALUES(contract_start_date),
+          contract_end_date = VALUES(contract_end_date);
       `);
+
+      // ซิงก์ข้อมูลประเภท 3 (พ.ก.ส. สัญญา 4 ปี) และประเภท 4 (ลูกจ้างชั่วคราวเงินบำรุง สัญญา 1 ปี) ลงตารางฐานข้อมูลเฉพาะ temp_maintenance_personnel อัตโนมัติ
+      await syncTempMaintenanceTable(db, {
+        cid,
+        sml_seq: smlSeq,
+        hname: String(rec.hname || '').trim(),
+        sml_size: String(rec.sml_size || '').trim().toUpperCase(),
+        personnel_type: personnelType,
+        contract_type: contractType,
+        wage_pay_type: wagePayType,
+        contract_start_date: contractStartDate,
+        contract_end_date: contractEndDate,
+        fullname: normFullname,
+        birth_date: stdBirthDate,
+        phone: rawPhone,
+        email: rawEmail,
+        bank_account: String(rec.bank_account || '').trim(),
+        current_position: String(rec.current_position || '').trim(),
+        current_level: String(rec.current_level || '').trim(),
+        work_group: String(rec.work_group || '').trim(),
+        position_no: normPositionNo,
+        edu_degree: String(rec.edu_degree || '').trim(),
+        edu_major: String(rec.edu_major || '').trim(),
+        salary,
+        allowance,
+        ch11_allowance: ch11Allowance,
+        total_income: totalIncome,
+        employment_status: empStatus
+      });
 
       // ซิงก์ข้อมูลบุคลากร (ชื่อ-สกุล, ตำแหน่ง+ระดับ, ชื่อ รพ.สต., เลขบัญชี, เบอร์โทร, อีเมล) กลับไปยัง tbmain, person, tbdetail โดยเทียบเลข 13 หลัก
       const normP = normPhone(rawPhone);
@@ -4020,6 +4265,7 @@ export async function onRequest(context) {
       await ensureData70Table(db);
       const hname = String(body.hname || url.searchParams.get('hname') || '').trim();
       const workGroup = String(body.work_group || url.searchParams.get('work_group') || '').trim();
+      const personnelTypeFilter = String(body.personnel_type || url.searchParams.get('personnel_type') || '').trim();
       const search = String(body.search || url.searchParams.get('search') || '').trim();
 
       const conds = [];
@@ -4028,6 +4274,11 @@ export async function onRequest(context) {
       }
       if (workGroup) {
         conds.push(`d.work_group = ${sqlEsc(workGroup)}`);
+      }
+      if (personnelTypeFilter === 'TEMP_ALL') {
+        conds.push(`TRIM(COALESCE(d.personnel_type, '')) IN ('พนักงานกระทรวงสาธารณสุข(พ.ก.ส)', 'ลูกจ้างชั่วคราวเงินบำรุง(รายวัน/รายคาบ/รายเดือน)')`);
+      } else if (personnelTypeFilter) {
+        conds.push(`TRIM(COALESCE(d.personnel_type, 'ข้าราชการ')) = ${sqlEsc(personnelTypeFilter)}`);
       }
       if (search) {
         const sLike = sqlEsc(`%${search}%`);
@@ -4102,6 +4353,7 @@ export async function onRequest(context) {
       const delPosNo = normalizeSpaces(delRow?.position_no || '') || '-';
 
       await db.query(`DELETE FROM personnel_data70 WHERE cid = ${sqlEsc(cid)};`);
+      try { await db.query(`DELETE FROM temp_maintenance_personnel WHERE TRIM(cid) = ${sqlEsc(cid)};`); } catch (_) {}
 
       await writeAuditLog(db, {
         actorCid: auth.adminCid,
@@ -4274,14 +4526,19 @@ export async function onRequest(context) {
         const cleanSavedPhone = sanitizePhoneCandidate(rec.phone);
         const rawPhone = cleanSavedPhone ? formatThaiPhoneDisplay(cleanSavedPhone) : '';
         const rawEmail = sanitizeImportEmail(rec.email);
-        const sanitizedCurPos = sanitizeData70CurrentPosition(rec.current_position, rec.current_level);
-      rec.current_position = sanitizedCurPos.pos;
-      rec.current_level = sanitizedCurPos.level;
-      rec.first_position = sanitizeData70FirstPosition(rec.first_position);
-      rec.first_level = sanitizeData70FirstLevel(rec.first_level);
-      rec.edu_major = sanitizeData70EduMajor(rec.edu_major);
+        const impPType = normalizePersonnelType(rec.personnel_type, rec.current_position);
+        const impContractType = normalizeContractType(rec.contract_type, impPType);
+        const impWageType = normalizeWagePayType(rec.wage_pay_type, impPType);
+        const impContractStart = isTempMaintenanceType(impPType) ? formatThaiDateISO(rec.contract_start_date || '') : '';
+        const impContractEnd = isTempMaintenanceType(impPType) ? formatThaiDateISO(rec.contract_end_date || '') : '';
+        const sanitizedCurPos = sanitizeData70CurrentPosition(rec.current_position, rec.current_level, impPType, impWageType);
+        rec.current_position = sanitizedCurPos.pos;
+        rec.current_level = sanitizedCurPos.level;
+        rec.first_position = sanitizeData70FirstPosition(rec.first_position);
+        rec.first_level = sanitizeData70FirstLevel(rec.first_level);
+        rec.edu_major = sanitizeData70EduMajor(rec.edu_major);
 
-      const stdBirthDate = formatThaiDateISO(rec.birth_date || '');
+        const stdBirthDate = formatThaiDateISO(rec.birth_date || '');
         const stdTransferDate = formatThaiDateISO(rec.transfer_date || '');
         const stdFirstAppointDate = formatThaiDateISO(rec.first_appoint_date || '');
 
@@ -4296,7 +4553,8 @@ export async function onRequest(context) {
             phone, email,
             child1_school_type, child1_grade, child1_tuition,
             child2_school_type, child2_grade, child2_tuition,
-            child3_school_type, child3_grade, child3_tuition
+            child3_school_type, child3_grade, child3_tuition,
+            personnel_type, contract_type, wage_pay_type, contract_start_date, contract_end_date
           ) VALUES (
             ${seqNo},
             ${smlSeq},
@@ -4339,7 +4597,12 @@ export async function onRequest(context) {
             ${sqlNum(child2Tuition)},
             ${sqlEsc(child3SchoolType)},
             ${sqlEsc(child3Grade)},
-            ${sqlNum(child3Tuition)}
+            ${sqlNum(child3Tuition)},
+            ${sqlEsc(impPType)},
+            ${sqlEsc(impContractType)},
+            ${sqlEsc(impWageType)},
+            ${sqlEsc(impContractStart)},
+            ${sqlEsc(impContractEnd)}
           )
           ON DUPLICATE KEY UPDATE
             seq_no = VALUES(seq_no),
@@ -4382,8 +4645,41 @@ export async function onRequest(context) {
             child2_tuition = VALUES(child2_tuition),
             child3_school_type = VALUES(child3_school_type),
             child3_grade = VALUES(child3_grade),
-            child3_tuition = VALUES(child3_tuition);
+            child3_tuition = VALUES(child3_tuition),
+            personnel_type = VALUES(personnel_type),
+            contract_type = VALUES(contract_type),
+            wage_pay_type = VALUES(wage_pay_type),
+            contract_start_date = VALUES(contract_start_date),
+            contract_end_date = VALUES(contract_end_date);
         `);
+
+        await syncTempMaintenanceTable(db, {
+          cid,
+          sml_seq: smlSeq,
+          hname: String(rec.hname || '').trim(),
+          sml_size: String(rec.sml_size || '').trim().toUpperCase(),
+          personnel_type: impPType,
+          contract_type: impContractType,
+          wage_pay_type: impWageType,
+          contract_start_date: impContractStart,
+          contract_end_date: impContractEnd,
+          fullname: normFullname,
+          birth_date: stdBirthDate,
+          phone: rawPhone,
+          email: rawEmail,
+          bank_account: String(rec.bank_account || '').trim(),
+          current_position: String(rec.current_position || '').trim(),
+          current_level: String(rec.current_level || '').trim(),
+          work_group: String(rec.work_group || '').trim(),
+          position_no: normPositionNo,
+          edu_degree: String(rec.edu_degree || '').trim(),
+          edu_major: String(rec.edu_major || '').trim(),
+          salary,
+          allowance,
+          ch11_allowance: ch11Allowance,
+          total_income: totalIncome,
+          employment_status: ''
+        });
 
         importedCount++;
 
@@ -5097,6 +5393,7 @@ export async function onRequest(context) {
         LEFT JOIN tbmain m ON REPLACE(TRIM(d.cid), '-', '') COLLATE utf8_general_ci = REPLACE(TRIM(m.idno), '-', '') COLLATE utf8_general_ci
         LEFT JOIN person p ON REPLACE(TRIM(d.cid), '-', '') COLLATE utf8_general_ci = REPLACE(TRIM(p.idno), '-', '') COLLATE utf8_general_ci
         WHERE TRIM(COALESCE(d.employment_status, '')) NOT IN ('เสียชีวิต', 'ย้ายไปต่างจังหวัด', 'ย้ายไปหน่วยงานอื่น', 'เกษียณอายุ')
+          AND TRIM(COALESCE(d.personnel_type, 'ข้าราชการ')) IN ('', 'ข้าราชการ', 'ลูกจ้างประจำ')
         ORDER BY CASE WHEN d.sml_seq > 0 THEN d.sml_seq ELSE 999999 END ASC,
                  TRIM(COALESCE(NULLIF(TRIM(d.fullname), ''), m.nname, '')) ASC,
                  d.cid ASC;
@@ -6536,6 +6833,7 @@ export async function onRequest(context) {
                COALESCE(employment_status, '') AS employment_status
         FROM personnel_data70
         WHERE TRIM(COALESCE(employment_status, '')) NOT IN ('เสียชีวิต', 'ย้ายไปต่างจังหวัด', 'ย้ายไปหน่วยงานอื่น', 'เกษียณอายุ')
+          AND TRIM(COALESCE(personnel_type, 'ข้าราชการ')) IN ('', 'ข้าราชการ', 'ลูกจ้างประจำ')
         ORDER BY CASE WHEN sml_seq > 0 THEN sml_seq ELSE 999999 END ASC, fullname ASC;
       `);
 
@@ -6616,6 +6914,7 @@ export async function onRequest(context) {
           ON REPLACE(TRIM(d.cid), '-', '') COLLATE utf8_general_ci = REPLACE(TRIM(m.idno), '-', '') COLLATE utf8_general_ci
         LEFT JOIN person p
           ON REPLACE(TRIM(d.cid), '-', '') COLLATE utf8_general_ci = REPLACE(TRIM(p.idno), '-', '') COLLATE utf8_general_ci
+        WHERE TRIM(COALESCE(d.personnel_type, 'ข้าราชการ')) IN ('', 'ข้าราชการ', 'ลูกจ้างประจำ')
         ORDER BY CASE WHEN d.sml_seq > 0 THEN d.sml_seq ELSE 999999 END ASC,
                  CASE WHEN d.work_group LIKE '%ผอ%' THEN 0 ELSE 1 END ASC,
                  d.seq_no ASC, d.fullname ASC;

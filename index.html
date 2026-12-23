@@ -5,7 +5,7 @@
   <META name="viewport" content="width=device-width, initial-scale=1.0">
   <META NAME="KEYWORDS" CONTENT="ระบบแจ้งเงินเดือนออนไลน์, อบจ.ศรีสะเกษ, กองสาธารณสุข, รพ.สต.">
   <META NAME="AUTHOR" CONTENT="ระบบแจ้งเงินเดือน อบจ.ศรีสะเกษ">
-  <TITLE>ระบบแจ้งเงินเดือนออนไลน์ กองสาธารณสุข องค์การบริหารส่วนจังหวัดศรีสะเกษ (PaySlip)</TITLE>
+  <TITLE>ระบบแจ้งเงินเดือนออนไลน์ PaySlip &amp; ระบบข้อมูลบุคลากร รพ.สต.อบจ.ศรีสะเกษ</TITLE>
   <link rel="icon" type="image/png" href="images/LogoOPSgreen123px.png">
 
   <!-- DataTables & jQuery -->
@@ -208,6 +208,68 @@
       border-color: #f59e0b;
       color: #92400e;
     }
+    .sub-system-banner {
+      background: linear-gradient(90deg, #1e3a8a 0%, #1d4ed8 52%, #0f766e 100%);
+      color: #ffffff;
+      text-align: center;
+      padding: 6px 12px;
+      font-family: Tahoma, "MS Sans Serif", sans-serif;
+      font-size: 15px;
+      font-weight: bold;
+      letter-spacing: 0.3px;
+      border-bottom: 2px solid #f59e0b;
+      text-shadow: 0 1px 2px rgba(0, 0, 0, 0.35);
+    }
+    .d70-ptype-wrap {
+      grid-column: 1 / -1;
+      background: #f8fafc;
+      border: 1px solid #cbd5e1;
+      border-left: 4px solid #2563eb;
+      border-radius: 6px;
+      padding: 8px 10px;
+    }
+    .d70-ptype-group {
+      display: grid;
+      grid-template-columns: repeat(auto-fit, minmax(195px, 1fr));
+      gap: 6px;
+      margin-top: 5px;
+    }
+    .d70-ptype-btn {
+      display: flex;
+      align-items: center;
+      gap: 6px;
+      padding: 7px 10px;
+      border: 1.5px solid #cbd5e1;
+      border-radius: 6px;
+      background: #ffffff;
+      color: #1e293b;
+      font-size: 12.5px;
+      font-weight: bold;
+      cursor: pointer;
+      transition: all 0.15s ease;
+      line-height: 1.3;
+    }
+    .d70-ptype-btn:hover {
+      border-color: #3b82f6;
+      background: #eff6ff;
+    }
+    .d70-ptype-btn.active {
+      border-color: #1d4ed8;
+      background: #dbeafe;
+      color: #1e3a8a;
+      box-shadow: 0 1px 4px rgba(37, 99, 235, 0.22);
+    }
+    .d70-ptype-btn.active-temp {
+      border-color: #0f766e;
+      background: #ccfbf1;
+      color: #115e59;
+      box-shadow: 0 1px 4px rgba(15, 118, 110, 0.22);
+    }
+    .d70-ptype-btn input[type="radio"] {
+      margin: 0;
+      accent-color: #1d4ed8;
+      flex-shrink: 0;
+    }
     @media (max-width: 680px) {
       body {
         margin: 4px;
@@ -311,6 +373,9 @@
     <table class="main-container" width="768" border="0" align="center" cellpadding="0" cellspacing="1" bgcolor="#FFFFFF">
       <tr>
         <td colspan="3"><img src="images/banner2.png?v=2" class="banner-img" border="0" alt="ระบบแจ้งเงินเดือนออนไลน์ องค์การบริหารส่วนจังหวัดศรีสะเกษ"></td>
+      </tr>
+      <tr>
+        <td colspan="3" class="sub-system-banner">🏥 ระบบข้อมูลบุคลากร รพ.สต.อบจ.ศรีสะเกษ</td>
       </tr>
       <tr class="login-layout-row">
         <!-- Left Column: วัตถุประสงค์ -->
@@ -445,6 +510,9 @@
         <td colspan="3"><img src="images/banner2.png?v=2" class="banner-img" border="0" alt="ระบบแจ้งเงินเดือนออนไลน์ องค์การบริหารส่วนจังหวัดศรีสะเกษ"></td>
       </tr>
       <tr>
+        <td colspan="3" class="sub-system-banner">🏥 ระบบข้อมูลบุคลากร รพ.สต.อบจ.ศรีสะเกษ</td>
+      </tr>
+      <tr>
         <td style="padding: 10px 18px 25px 18px;">
           <center>
             <font size="-1" color="#CCCCCC" id="adminMenuTop" style="display:none;"></font>
@@ -465,6 +533,9 @@
                 <div style="margin-bottom:8px;">
                   <button type="button" onclick="openData70Modal()" style="background:linear-gradient(135deg,#1e40af,#2563eb); color:#ffffff; border:1px solid #1d4ed8; padding:8px 16px; border-radius:6px; font-size:14px; font-weight:bold; cursor:pointer; box-shadow:0 2px 6px rgba(37,99,235,0.25);">
                     👤 ข้อมูลส่วนบุคคล / ประวัติรับราชการ (บันทึกข้อมูล data70)
+                  </button>
+                  <button type="button" id="btnOpenTempStaffMain" onclick="openTempMaintenanceStaffEntry()" style="background:linear-gradient(135deg,#0f766e,#14b8a6); color:#ffffff; border:1px solid #0d9488; padding:8px 14px; border-radius:6px; font-size:13.5px; font-weight:bold; cursor:pointer; margin-left:4px; margin-top:4px; box-shadow:0 2px 6px rgba(13,148,136,0.25);">
+                    🧑‍⚕️ บันทึกข้อมูล พ.ก.ส. / ลูกจ้างชั่วคราวเงินบำรุง
                   </button>
                   <button type="button" id="btnOpenAdminData70Main" onclick="openAdminData70Modal()" style="display:none; background:#f0fdf4; color:#15803d; border:1px solid #86efac; padding:8px 14px; border-radius:6px; font-size:13.5px; font-weight:bold; cursor:pointer; margin-left:4px;">
                     🗂️ จัดการฐานข้อมูลบุคลากร (data70)
@@ -802,6 +873,9 @@
     <table class="main-container" width="768" border="0" align="center" cellpadding="0" cellspacing="1" bgcolor="#FFFFFF">
       <tr>
         <td colspan="3"><img src="images/banner2.png?v=2" class="banner-img" border="0" alt="ระบบแจ้งเงินเดือนออนไลน์ องค์การบริหารส่วนจังหวัดศรีสะเกษ"></td>
+      </tr>
+      <tr>
+        <td colspan="3" class="sub-system-banner">🏥 ระบบข้อมูลบุคลากร รพ.สต.อบจ.ศรีสะเกษ</td>
       </tr>
       <tr>
         <td style="padding: 15px;">
@@ -1279,6 +1353,65 @@
               </div>
               <div id="d70_birth_date_err" style="display:none; margin-top:3px; color:#dc2626; font-size:11.5px; font-weight:bold; line-height:1.35;"></div>
             </div>
+            <!-- แถวปุ่มเลือกประเภทบุคลากร 4 ประเภท ใต้แถวชื่อ-สกุล -->
+            <div class="d70-ptype-wrap">
+              <div style="font-size:12.5px; font-weight:bold; color:#1e3a8a;">🏷️ ประเภทบุคลากร (เลือกประเภทเพื่อปรับรายการตำแหน่งและสัญญาจ้างอัตโนมัติ):</div>
+              <div class="d70-ptype-group" id="d70PersonnelTypeGroup">
+                <label class="d70-ptype-btn active" data-ptype="ข้าราชการ">
+                  <input type="radio" name="d70_personnel_type" value="ข้าราชการ" checked onchange="onD70PersonnelTypeChange(this.value)">
+                  <span>1. ข้าราชการ</span>
+                </label>
+                <label class="d70-ptype-btn" data-ptype="ลูกจ้างประจำ">
+                  <input type="radio" name="d70_personnel_type" value="ลูกจ้างประจำ" onchange="onD70PersonnelTypeChange(this.value)">
+                  <span>2. ลูกจ้างประจำ</span>
+                </label>
+                <label class="d70-ptype-btn" data-ptype="พนักงานกระทรวงสาธารณสุข(พ.ก.ส)">
+                  <input type="radio" name="d70_personnel_type" value="พนักงานกระทรวงสาธารณสุข(พ.ก.ส)" onchange="onD70PersonnelTypeChange(this.value)">
+                  <span>3. พนักงานกระทรวงสาธารณสุข(พ.ก.ส)</span>
+                </label>
+                <label class="d70-ptype-btn" data-ptype="ลูกจ้างชั่วคราวเงินบำรุง(รายวัน/รายคาบ/รายเดือน)">
+                  <input type="radio" name="d70_personnel_type" value="ลูกจ้างชั่วคราวเงินบำรุง(รายวัน/รายคาบ/รายเดือน)" onchange="onD70PersonnelTypeChange(this.value)">
+                  <span>4. ลูกจ้างชั่วคราวเงินบำรุง(รายวัน/รายคาบ/รายเดือน)</span>
+                </label>
+              </div>
+              <!-- กล่องรายละเอียดสัญญาจ้างสำหรับประเภท 3 (พ.ก.ส. สัญญา 4 ปี) และประเภท 4 (ลูกจ้างชั่วคราวเงินบำรุง สัญญา 1 ปี/จ้างต่อเนื่อง) -->
+              <div id="d70TempContractBox" style="display:none; margin-top:8px; padding:9px 10px; background:#f0fdfa; border:1px solid #5eead4; border-radius:6px;">
+                <div style="font-size:12px; font-weight:bold; color:#0f766e; margin-bottom:6px;">
+                  📋 ข้อมูลสัญญาจ้าง (ฐานข้อมูลลูกจ้างชั่วคราวเงินบำรุง / พ.ก.ส. — ซิงก์ลงตารางฐานข้อมูลแยกอัตโนมัติ)
+                </div>
+                <div style="display:grid; grid-template-columns:repeat(auto-fit, minmax(180px, 1fr)); gap:8px;">
+                  <div>
+                    <label style="font-size:12px; font-weight:bold; color:#115e59; display:block; margin-bottom:2px;">ประเภทสัญญาจ้าง:</label>
+                    <select id="d70_contract_type" style="width:100%; padding:6px; font-size:13px; border:1px solid #14b8a6; border-radius:4px; background:#fff; box-sizing:border-box;">
+                      <option value="สัญญา 4 ปี">สัญญา 4 ปี (พ.ก.ส.)</option>
+                      <option value="สัญญา 1 ปี / จ้างต่อเนื่อง">สัญญา 1 ปี / จ้างต่อเนื่อง (ลูกจ้างชั่วคราวเงินบำรุง)</option>
+                    </select>
+                  </div>
+                  <div>
+                    <label style="font-size:12px; font-weight:bold; color:#115e59; display:block; margin-bottom:2px;">รูปแบบการจ่ายค่าจ้าง:</label>
+                    <select id="d70_wage_pay_type" onchange="onD70WagePayTypeChange()" style="width:100%; padding:6px; font-size:13px; border:1px solid #14b8a6; border-radius:4px; background:#fff; box-sizing:border-box;">
+                      <option value="รายเดือน">รายเดือน</option>
+                      <option value="รายวัน">รายวัน</option>
+                      <option value="รายคาบ">รายคาบ</option>
+                    </select>
+                  </div>
+                  <div>
+                    <label for="d70_contract_start_date" style="font-size:12px; font-weight:bold; color:#115e59; display:block; margin-bottom:2px;">วันที่เริ่มสัญญา (พ.ศ. YYYY-MM-DD):</label>
+                    <div style="display:flex; gap:4px; align-items:stretch;">
+                      <input type="text" id="d70_contract_start_date" maxlength="20" placeholder="เช่น 2568-10-01" onclick="openThaiBeCalendar('d70_contract_start_date', 'วันที่เริ่มสัญญาจ้าง', false)" onblur="onD70DateInputBlur(this, false)" oninput="onD70DateInputLive(this, false)" style="flex:1; min-width:0; padding:6px; font-size:12.5px; border:1px solid #14b8a6; border-radius:4px; box-sizing:border-box;">
+                      <button type="button" onclick="openThaiBeCalendar('d70_contract_start_date', 'วันที่เริ่มสัญญาจ้าง', false)" title="เปิดปฏิทิน พ.ศ." style="background:#ccfbf1; color:#0f766e; border:1px solid #5eead4; border-radius:4px; padding:0 8px; font-size:14px; cursor:pointer; flex-shrink:0;">📅</button>
+                    </div>
+                  </div>
+                  <div>
+                    <label for="d70_contract_end_date" style="font-size:12px; font-weight:bold; color:#115e59; display:block; margin-bottom:2px;">วันที่สิ้นสุดสัญญา (พ.ศ. YYYY-MM-DD):</label>
+                    <div style="display:flex; gap:4px; align-items:stretch;">
+                      <input type="text" id="d70_contract_end_date" maxlength="20" placeholder="เช่น 2572-09-30" onclick="openThaiBeCalendar('d70_contract_end_date', 'วันที่สิ้นสุดสัญญาจ้าง', false)" onblur="onD70DateInputBlur(this, false)" oninput="onD70DateInputLive(this, false)" style="flex:1; min-width:0; padding:6px; font-size:12.5px; border:1px solid #14b8a6; border-radius:4px; box-sizing:border-box;">
+                      <button type="button" onclick="openThaiBeCalendar('d70_contract_end_date', 'วันที่สิ้นสุดสัญญาจ้าง', false)" title="เปิดปฏิทิน พ.ศ." style="background:#ccfbf1; color:#0f766e; border:1px solid #5eead4; border-radius:4px; padding:0 8px; font-size:14px; cursor:pointer; flex-shrink:0;">📅</button>
+                    </div>
+                  </div>
+                </div>
+              </div>
+            </div>
             <div>
               <label style="font-size:12.5px; font-weight:bold; display:block; margin-bottom:3px;">หมายเลขโทรศัพท์ (ซิงก์กับ tbmain):</label>
               <input type="text" id="d70_phone" placeholder="เช่น 086-461-3387" style="width:100%; padding:7px; font-size:13.5px; border:1px solid #2563eb; border-radius:4px; box-sizing:border-box;">
@@ -1613,6 +1746,9 @@
           <button type="button" onclick="openPersonManagerModal()" style="background:#2563eb; color:#fff; border:none; padding:6px 12px; border-radius:5px; font-weight:bold; font-size:12.5px; cursor:pointer;">
             ➕ เพิ่ม/แก้ไขบุคลากรจากเลข 13 หลัก
           </button>
+          <button type="button" onclick="openAdminNewTempStaffModal()" style="background:#0f766e; color:#fff; border:none; padding:6px 12px; border-radius:5px; font-weight:bold; font-size:12.5px; cursor:pointer;" title="เพิ่ม/บันทึกข้อมูลพนักงานกระทรวงสาธารณสุข (พ.ก.ส.) หรือลูกจ้างชั่วคราวเงินบำรุง (21 ตำแหน่งเรียงตามตัวอักษร)">
+            🧑‍⚕️ เพิ่ม พ.ก.ส. / ลูกจ้างชั่วคราวฯ
+          </button>
           <button type="button" onclick="openMasterCascadeEditModal()" style="background:#d97706; color:#fff; border:none; padding:6px 12px; border-radius:5px; font-weight:bold; font-size:12.5px; cursor:pointer;" title="แก้ไขชื่อ รพ.สต./ตำบล/อำเภอ/ชื่อบุคคล/เลข 13 หลัก/บัญชีเงินฝาก พร้อมซิงก์ทุกตารางที่เชื่อมโยง (Admin/Super Admin)">
             🛠️ แก้ไขข้อมูลหลัก &amp; ซิงก์ทุกตาราง
           </button>
@@ -1660,6 +1796,17 @@
         <div>
           <label style="font-size:12px; font-weight:bold; display:block; margin-bottom:2px;">🏥 กรองตาม รพ.สต. (133 แห่ง):</label>
           <select id="admD70FilterHosp" onchange="loadAdminData70List()" style="width:100%; padding:7px; font-size:13px; border:1px solid #94a3b8; border-radius:4px;"></select>
+        </div>
+        <div>
+          <label style="font-size:12px; font-weight:bold; display:block; margin-bottom:2px;">🏷️ กรองตามประเภทบุคลากร:</label>
+          <select id="admD70FilterType" onchange="loadAdminData70List()" style="width:100%; padding:7px; font-size:13px; border:1px solid #0d9488; background:#f0fdfa; font-weight:bold; color:#115e59; border-radius:4px;">
+            <option value="">-- ทุกประเภทบุคลากร (4 ประเภท) --</option>
+            <option value="ข้าราชการ">1. ข้าราชการ</option>
+            <option value="ลูกจ้างประจำ">2. ลูกจ้างประจำ</option>
+            <option value="TEMP_ALL">⭐ เฉพาะลูกจ้างชั่วคราวเงินบำรุงทั้ง 2 ประเภท (พ.ก.ส. + ชั่วคราวฯ)</option>
+            <option value="พนักงานกระทรวงสาธารณสุข(พ.ก.ส)">3. พนักงานกระทรวงสาธารณสุข (พ.ก.ส. สัญญา 4 ปี)</option>
+            <option value="ลูกจ้างชั่วคราวเงินบำรุง(รายวัน/รายคาบ/รายเดือน)">4. ลูกจ้างชั่วคราวเงินบำรุง (สัญญา 1 ปี / รายวัน/รายคาบ/รายเดือน)</option>
+          </select>
         </div>
         <div>
           <label style="font-size:12px; font-weight:bold; display:block; margin-bottom:2px;">📂 กรองตามกลุ่มงาน:</label>
@@ -3192,6 +3339,6 @@
   <script src="app.js?v=20261222c"></script>
   <script src="chospital_sisaket.js?v=20261222b"></script>
   <script src="manpower_plan2570.js?v=20261130j"></script>
-  <script src="data70.js?v=20261223a"></script>
+  <script src="data70.js?v=20261223b"></script>
 </BODY>
 </HTML>

@@ -214,6 +214,50 @@ const DATA70_CURRENT_LEVELS = [
   "ลูกจ้างประจำ"
 ];
 
+// Master Data: รายการประเภทบุคลากร 4 ประเภท และรายการตำแหน่ง 21 ตำแหน่ง (เรียงตามลำดับตัวอักษรภาษาไทย)
+// สำหรับ พนักงานกระทรวงสาธารณสุข (พ.ก.ส. สัญญา 4 ปี) และ ลูกจ้างชั่วคราวเงินบำรุง (สัญญา 1 ปี/จ้างต่อเนื่อง รายวัน/รายคาบ/รายเดือน)
+const DATA70_PERSONNEL_TYPES = [
+  "ข้าราชการ",
+  "ลูกจ้างประจำ",
+  "พนักงานกระทรวงสาธารณสุข(พ.ก.ส)",
+  "ลูกจ้างชั่วคราวเงินบำรุง(รายวัน/รายคาบ/รายเดือน)"
+];
+
+const DATA70_TEMP_POSITIONS = [
+  "คนงาน",
+  "คนสวน",
+  "เจ้าพนักงานการเงินและบัญชี",
+  "เจ้าพนักงานทันตสาธารณสุข",
+  "เจ้าพนักงานธุรการ",
+  "เจ้าพนักงานเภสัชกรรม",
+  "เจ้าพนักงานสาธารณสุข",
+  "นักกายภาพบำบัด",
+  "นักวิชาการสาธารณสุข",
+  "พนักงานช่วยการพยาบาล",
+  "พนักงานทำความสะอาด",
+  "พนักงานทั่วไป",
+  "พนักงานบริบารท้องถิ่น",
+  "พนักงานบันทึกข้อมูล",
+  "พนักงานบริการ",
+  "พยาบาลวิชาชีพ",
+  "ผู้ช่วยเจ้าหน้าที่สาธารณสุข",
+  "ผู้ช่วยพยาบาล",
+  "ผู้ช่วยแพทย์แผนไทย",
+  "แพทย์แผนไทย",
+  "เภสัชกร"
+];
+
+const DATA70_TEMP_LEVELS = [
+  "พนักงานกระทรวงสาธารณสุข (สัญญา 4 ปี)",
+  "ลูกจ้างชั่วคราวเงินบำรุง (รายเดือน)",
+  "ลูกจ้างชั่วคราวเงินบำรุง (รายวัน)",
+  "ลูกจ้างชั่วคราวเงินบำรุง (รายคาบ)"
+];
+
+function isTempMaintenancePersonnelType(ptype) {
+  return ptype === 'พนักงานกระทรวงสาธารณสุข(พ.ก.ส)' || ptype === 'ลูกจ้างชั่วคราวเงินบำรุง(รายวัน/รายคาบ/รายเดือน)';
+}
+
 // รายการระดับที่บรรจุรับราชการครั้งแรกที่อนุญาต (เฉพาะ 8 ตัวเลือกนี้เท่านั้น)
 const DATA70_FIRST_LEVELS = [
   "ปฏิบัติการ",
@@ -505,7 +549,12 @@ DATA70_EXPORT_COLUMNS.push(
   { key: "child2_tuition", header: "จำนวนเงิน 2", isNum: true },
   { key: "child3_school_type", header: "ประเภทสถานศึกษา 3" },
   { key: "child3_grade", header: "ระดับชั้น 3" },
-  { key: "child3_tuition", header: "จำนวนเงิน 3", isNum: true }
+  { key: "child3_tuition", header: "จำนวนเงิน 3", isNum: true },
+  { key: "personnel_type", header: "ประเภทบุคลากร" },
+  { key: "contract_type", header: "ประเภทสัญญาจ้าง" },
+  { key: "wage_pay_type", header: "รูปแบบค่าจ้าง" },
+  { key: "contract_start_date", header: "วันที่เริ่มสัญญา", isDate: true },
+  { key: "contract_end_date", header: "วันที่สิ้นสุดสัญญา", isDate: true }
 );
 
 let data70Initialized = false;
@@ -1548,11 +1597,118 @@ function resetExcelCidMaskState() {
   syncExcelCidMaskTogglesUI();
 }
 
+function getSelectedD70PersonnelType() {
+  const checked = document.querySelector('input[name="d70_personnel_type"]:checked');
+  return checked ? String(checked.value || '').trim() : 'ข้าราชการ';
+}
+
+function setD70PersonnelTypeRadio(typeVal) {
+  const target = DATA70_PERSONNEL_TYPES.includes(typeVal) ? typeVal : 'ข้าราชการ';
+  const radios = document.querySelectorAll('input[name="d70_personnel_type"]');
+  radios.forEach((rb) => {
+    rb.checked = (rb.value === target);
+    const lbl = rb.closest('.d70-ptype-btn');
+    if (lbl) {
+      lbl.classList.remove('active', 'active-temp');
+      if (rb.checked) {
+        lbl.classList.add(isTempMaintenancePersonnelType(target) ? 'active-temp' : 'active');
+      }
+    }
+  });
+  return target;
+}
+
+function onD70WagePayTypeChange() {
+  const ptype = getSelectedD70PersonnelType();
+  if (ptype !== 'ลูกจ้างชั่วคราวเงินบำรุง(รายวัน/รายคาบ/รายเดือน)') return;
+  const wageEl = document.getElementById('d70_wage_pay_type');
+  const curLvlSel = document.getElementById('d70_current_level');
+  const wage = wageEl ? (wageEl.value || 'รายเดือน') : 'รายเดือน';
+  if (curLvlSel) {
+    const lvlVal = `ลูกจ้างชั่วคราวเงินบำรุง (${wage})`;
+    populateSelectOptions(curLvlSel, DATA70_TEMP_LEVELS, '-- เลือกระดับปัจจุบัน --');
+    curLvlSel.value = lvlVal;
+  }
+}
+
+function onD70PersonnelTypeChange(typeVal, preservePos, preserveLvl) {
+  const ptype = setD70PersonnelTypeRadio(typeVal);
+  const curPosSel = document.getElementById('d70_current_position');
+  const curLvlSel = document.getElementById('d70_current_level');
+  const contractBox = document.getElementById('d70TempContractBox');
+  const contractSel = document.getElementById('d70_contract_type');
+  const wageSel = document.getElementById('d70_wage_pay_type');
+
+  const prevPos = preservePos !== undefined ? String(preservePos || '').trim() : (curPosSel ? curPosSel.value.trim() : '');
+  const prevLvl = preserveLvl !== undefined ? String(preserveLvl || '').trim() : (curLvlSel ? curLvlSel.value.trim() : '');
+
+  if (ptype === 'ลูกจ้างประจำ') {
+    if (contractBox) contractBox.style.display = 'none';
+    if (curPosSel) {
+      populateSelectOptions(curPosSel, DATA70_CURRENT_POSITIONS, '-- เลือกตำแหน่งปัจจุบัน --');
+      curPosSel.value = 'ลูกจ้างประจำ';
+    }
+    if (curLvlSel) {
+      populateSelectOptions(curLvlSel, DATA70_CURRENT_LEVELS, '-- เลือกระดับปัจจุบัน --');
+      curLvlSel.value = 'ลูกจ้างประจำ';
+    }
+    return;
+  }
+
+  if (ptype === 'พนักงานกระทรวงสาธารณสุข(พ.ก.ส)') {
+    if (contractBox) contractBox.style.display = 'block';
+    if (contractSel) contractSel.value = 'สัญญา 4 ปี';
+    if (wageSel && !wageSel.value) wageSel.value = 'รายเดือน';
+    if (curPosSel) {
+      populateSelectOptions(curPosSel, DATA70_TEMP_POSITIONS, '-- เลือกตำแหน่ง พ.ก.ส. (21 ตำแหน่ง เรียง ก-ฮ) --');
+      const normPrev = prevPos.replace(/พนักงานบริบาลท้องถิ่น/g, 'พนักงานบริบารท้องถิ่น');
+      curPosSel.value = DATA70_TEMP_POSITIONS.includes(normPrev) ? normPrev : '';
+    }
+    if (curLvlSel) {
+      populateSelectOptions(curLvlSel, DATA70_TEMP_LEVELS, '-- เลือกระดับปัจจุบัน --');
+      curLvlSel.value = 'พนักงานกระทรวงสาธารณสุข (สัญญา 4 ปี)';
+    }
+    return;
+  }
+
+  if (ptype === 'ลูกจ้างชั่วคราวเงินบำรุง(รายวัน/รายคาบ/รายเดือน)') {
+    if (contractBox) contractBox.style.display = 'block';
+    if (contractSel) contractSel.value = 'สัญญา 1 ปี / จ้างต่อเนื่อง';
+    const curWage = (wageSel && wageSel.value) ? wageSel.value : 'รายเดือน';
+    if (wageSel) wageSel.value = curWage;
+    if (curPosSel) {
+      populateSelectOptions(curPosSel, DATA70_TEMP_POSITIONS, '-- เลือกตำแหน่งลูกจ้างชั่วคราวเงินบำรุง (21 ตำแหน่ง เรียง ก-ฮ) --');
+      const normPrev = prevPos.replace(/พนักงานบริบาลท้องถิ่น/g, 'พนักงานบริบารท้องถิ่น');
+      curPosSel.value = DATA70_TEMP_POSITIONS.includes(normPrev) ? normPrev : '';
+    }
+    if (curLvlSel) {
+      populateSelectOptions(curLvlSel, DATA70_TEMP_LEVELS, '-- เลือกระดับปัจจุบัน --');
+      curLvlSel.value = `ลูกจ้างชั่วคราวเงินบำรุง (${curWage})`;
+    }
+    return;
+  }
+
+  // ประเภท 1: ข้าราชการ
+  if (contractBox) contractBox.style.display = 'none';
+  if (curPosSel) {
+    populateSelectOptions(curPosSel, DATA70_CURRENT_POSITIONS, '-- เลือกตำแหน่งปัจจุบัน --');
+    curPosSel.value = DATA70_CURRENT_POSITIONS.includes(prevPos) ? prevPos : '';
+  }
+  if (curLvlSel) {
+    populateSelectOptions(curLvlSel, DATA70_CURRENT_LEVELS, '-- เลือกระดับปัจจุบัน --');
+    curLvlSel.value = DATA70_CURRENT_LEVELS.includes(prevLvl) ? prevLvl : '';
+  }
+}
+
 function onD70CurrentPositionChange() {
   const curPosSel = document.getElementById('d70_current_position');
   const curLvlSel = document.getElementById('d70_current_level');
   if (!curPosSel || !curLvlSel) return;
-  if (curPosSel.value.trim() === 'ลูกจ้างประจำ') {
+  const val = curPosSel.value.trim();
+  if (val === 'ลูกจ้างประจำ') {
+    setD70PersonnelTypeRadio('ลูกจ้างประจำ');
+    const contractBox = document.getElementById('d70TempContractBox');
+    if (contractBox) contractBox.style.display = 'none';
     if (!Array.from(curLvlSel.options).some((opt) => opt.value === 'ลูกจ้างประจำ')) {
       const opt = document.createElement('option');
       opt.value = 'ลูกจ้างประจำ';
@@ -1563,8 +1719,40 @@ function onD70CurrentPositionChange() {
   }
 }
 
+function openTempMaintenanceStaffEntry() {
+  if (hasData70AdminPermission()) {
+    // สำหรับ Admin / Super Admin: เปิดหน้าจัดการฐานข้อมูลกรองเฉพาะ พ.ก.ส. + ลูกจ้างชั่วคราวเงินบำรุง ทันที
+    openAdminData70Modal('TEMP_ALL');
+    return;
+  }
+  // สำหรับบุคลากรทั่วไป: เปิดหน้าต่างบันทึกข้อมูลตนเอง (พร้อมเลือกประเภท พ.ก.ส. / ลูกจ้างชั่วคราวเงินบำรุง ได้ทันที)
+  openData70Modal('', false, false, 'พนักงานกระทรวงสาธารณสุข(พ.ก.ส)');
+}
+
+function openAdminNewTempStaffModal() {
+  if (!hasData70AdminPermission()) {
+    alert('⛔ ไม่มีสิทธิ์เข้าถึงเมนูนี้ เฉพาะผู้ดูแลระบบเท่านั้น');
+    return;
+  }
+  openData70Modal('', true, true, 'พนักงานกระทรวงสาธารณสุข(พ.ก.ส)');
+}
+
+function renderPersonnelTypeBadge(ptype, contractType, wageType) {
+  const t = String(ptype || '').trim();
+  if (t === 'พนักงานกระทรวงสาธารณสุข(พ.ก.ส)') {
+    return `<div style="margin-top:3px;"><span style="display:inline-block; background:#ccfbf1; color:#115e59; border:1px solid #5eead4; padding:1px 6px; border-radius:4px; font-size:10.5px; font-weight:bold;">🧑‍⚕️ พ.ก.ส. (${contractType || 'สัญญา 4 ปี'})</span></div>`;
+  }
+  if (t === 'ลูกจ้างชั่วคราวเงินบำรุง(รายวัน/รายคาบ/รายเดือน)') {
+    return `<div style="margin-top:3px;"><span style="display:inline-block; background:#fef3c7; color:#92400e; border:1px solid #fcd34d; padding:1px 6px; border-radius:4px; font-size:10.5px; font-weight:bold;">🩺 ลูกจ้างชั่วคราวฯ (${wageType || 'รายเดือน'})</span></div>`;
+  }
+  if (t === 'ลูกจ้างประจำ') {
+    return `<div style="margin-top:3px;"><span style="display:inline-block; background:#ede9fe; color:#5b21b6; border:1px solid #c4b5fd; padding:1px 6px; border-radius:4px; font-size:10.5px; font-weight:bold;">👷 ลูกจ้างประจำ</span></div>`;
+  }
+  return '';
+}
+
 // เปิดหน้าต่าง Modal บันทึกและแก้ไขข้อมูลส่วนบุคคล (data70)
-async function openData70Modal(targetCid, isNewFromAdmin, forceAdminEditMode) {
+async function openData70Modal(targetCid, isNewFromAdmin, forceAdminEditMode, defaultPersonnelType) {
   initData70UI();
   const modal = document.getElementById('data70Modal');
   if (!modal) return;
@@ -1645,8 +1833,13 @@ async function openData70Modal(targetCid, isNewFromAdmin, forceAdminEditMode) {
       return;
     }
     resetData70FormFields('');
+    if (defaultPersonnelType) {
+      onD70PersonnelTypeChange(defaultPersonnelType, '', '');
+    }
     if (badgeEl) {
-      badgeEl.textContent = '🆕 [โหมดแอดมิน] เพิ่มข้อมูลบุคลากรใหม่ (กรุณากรอกเลข 13 หลัก)';
+      badgeEl.textContent = defaultPersonnelType && isTempMaintenancePersonnelType(defaultPersonnelType)
+        ? '🆕 [โหมดแอดมิน] เพิ่มข้อมูล พ.ก.ส. / ลูกจ้างชั่วคราวเงินบำรุงใหม่ (กรุณากรอกเลข 13 หลัก)'
+        : '🆕 [โหมดแอดมิน] เพิ่มข้อมูลบุคลากรใหม่ (กรุณากรอกเลข 13 หลัก)';
       badgeEl.style.background = '#dbeafe';
       badgeEl.style.color = '#1e40af';
     }
@@ -1730,6 +1923,9 @@ async function openData70Modal(targetCid, isNewFromAdmin, forceAdminEditMode) {
         autoRec[`change_level_${i}`] = '';
       }
       populateData70Form(autoRec);
+      if (defaultPersonnelType && !autoRec.current_position) {
+        onD70PersonnelTypeChange(defaultPersonnelType, '', '');
+      }
       if (badgeEl) {
         badgeEl.textContent = 'ℹ️ ดึงข้อมูลเบื้องต้นจากตาราง tbmain อัตโนมัติ (กรุณาตรวจสอบและกดบันทึก)';
         badgeEl.style.background = '#e0f2fe';
@@ -1892,21 +2088,24 @@ function populateData70Form(r) {
     curLvl = curLvl.replace(/ปฎิบัติ/g, 'ปฏิบัติ');
   }
 
-  // ตำแหน่งปัจจุบันอนุญาตเฉพาะ 15 ตำแหน่งใน DATA70_CURRENT_POSITIONS เท่านั้น หากไม่ถูกต้องให้ปรับเป็นค่าว่างเพื่อรอสมาชิกแก้ไข
-  const curPosSel = document.getElementById('d70_current_position');
-  if (curPosSel) {
-    populateSelectOptions(curPosSel, DATA70_CURRENT_POSITIONS, '-- เลือกตำแหน่งปัจจุบัน --');
-    curPosSel.value = DATA70_CURRENT_POSITIONS.includes(curPos) ? curPos : '';
+  // กำหนดประเภทบุคลากร 4 ประเภท + สัญญาจ้าง (พ.ก.ส. / ลูกจ้างชั่วคราวเงินบำรุง) + โหลดรายการตำแหน่ง/ระดับที่ตรงประเภท
+  let resolvedPType = String(r.personnel_type || '').trim();
+  if (!DATA70_PERSONNEL_TYPES.includes(resolvedPType)) {
+    resolvedPType = (curPos === 'ลูกจ้างประจำ') ? 'ลูกจ้างประจำ' : 'ข้าราชการ';
   }
-  // ระดับปัจจุบันอนุญาตเฉพาะ 8 ระดับใน DATA70_CURRENT_LEVELS (รวม ลูกจ้างประจำ)
-  // กฎมาตรฐาน: หากตำแหน่งปัจจุบันเป็น "ลูกจ้างประจำ" ให้เติมระดับปัจจุบันเป็น "ลูกจ้างประจำ" อัตโนมัติ
-  if (curPos === 'ลูกจ้างประจำ') {
-    curLvl = 'ลูกจ้างประจำ';
-  }
-  const curLvlSel = document.getElementById('d70_current_level');
-  if (curLvlSel) {
-    populateSelectOptions(curLvlSel, DATA70_CURRENT_LEVELS, '-- เลือกระดับปัจจุบัน --');
-    curLvlSel.value = DATA70_CURRENT_LEVELS.includes(curLvl) ? curLvl : '';
+  const cTypeEl = document.getElementById('d70_contract_type');
+  const wTypeEl = document.getElementById('d70_wage_pay_type');
+  const cStartEl = document.getElementById('d70_contract_start_date');
+  const cEndEl = document.getElementById('d70_contract_end_date');
+  if (wTypeEl) wTypeEl.value = r.wage_pay_type || 'รายเดือน';
+  if (cStartEl) cStartEl.value = formatThaiDateISO(r.contract_start_date || '');
+  if (cEndEl) cEndEl.value = formatThaiDateISO(r.contract_end_date || '');
+
+  onD70PersonnelTypeChange(resolvedPType, curPos, curLvl);
+  if (cTypeEl && r.contract_type) cTypeEl.value = r.contract_type;
+  if (wTypeEl && r.wage_pay_type) wTypeEl.value = r.wage_pay_type;
+  if (resolvedPType === 'ลูกจ้างชั่วคราวเงินบำรุง(รายวัน/รายคาบ/รายเดือน)') {
+    onD70WagePayTypeChange();
   }
   setSelectOrAddOption('d70_work_group', r.work_group || '');
   setSelectOrAddOption('d70_edu_degree', r.edu_degree || '');
@@ -2044,6 +2243,21 @@ function collectData70FormRecord() {
   document.getElementById('d70_transfer_date').value = stdTransferDate;
   document.getElementById('d70_first_appoint_date').value = stdFirstAppointDate;
 
+  const selectedPType = getSelectedD70PersonnelType();
+  const isTempPType = isTempMaintenancePersonnelType(selectedPType);
+  const selectedWageType = isTempPType && document.getElementById('d70_wage_pay_type')
+    ? document.getElementById('d70_wage_pay_type').value.trim()
+    : '';
+  const selectedContractType = isTempPType && document.getElementById('d70_contract_type')
+    ? document.getElementById('d70_contract_type').value.trim()
+    : '';
+  const selectedContractStart = isTempPType && document.getElementById('d70_contract_start_date')
+    ? formatThaiDateISO(document.getElementById('d70_contract_start_date').value.trim())
+    : '';
+  const selectedContractEnd = isTempPType && document.getElementById('d70_contract_end_date')
+    ? formatThaiDateISO(document.getElementById('d70_contract_end_date').value.trim())
+    : '';
+
   const rec = {
     seq_no: Number(document.getElementById('d70_seq_no').value || 0),
     sml_seq: Number(document.getElementById('d70_sml_seq').value || 0),
@@ -2052,10 +2266,15 @@ function collectData70FormRecord() {
     cid: safeCid,
     bank_account: document.getElementById('d70_bank_account').value.trim(),
     fullname: normName,
+    personnel_type: selectedPType,
+    contract_type: selectedContractType,
+    wage_pay_type: selectedWageType,
+    contract_start_date: selectedContractStart,
+    contract_end_date: selectedContractEnd,
     birth_date: stdBirthDate,
     transfer_date: stdTransferDate,
     current_position: document.getElementById('d70_current_position').value.trim(),
-    current_level: document.getElementById('d70_current_position').value.trim() === 'ลูกจ้างประจำ'
+    current_level: (selectedPType === 'ลูกจ้างประจำ' || document.getElementById('d70_current_position').value.trim() === 'ลูกจ้างประจำ')
       ? 'ลูกจ้างประจำ'
       : document.getElementById('d70_current_level').value.trim(),
     work_group: document.getElementById('d70_work_group') ? document.getElementById('d70_work_group').value.trim() : '',
@@ -2272,7 +2491,7 @@ async function saveData70Form(e) {
 // ============================================================================
 // ส่วนที่ 3: หน้าต่างสำหรับ Admin "🗂️ จัดการฐานข้อมูลบุคลากร (data70)"
 // ============================================================================
-async function openAdminData70Modal() {
+async function openAdminData70Modal(presetPersonnelType) {
   if (!hasData70AdminPermission()) {
     alert('⛔ ไม่มีสิทธิ์เข้าถึงเมนูนี้ เฉพาะผู้ดูแลระบบเท่านั้น');
     return;
@@ -2281,6 +2500,10 @@ async function openAdminData70Modal() {
   const modal = document.getElementById('adminData70Modal');
   if (!modal) return;
   syncExcelCidMaskTogglesUI();
+  const typeFilterEl = document.getElementById('admD70FilterType');
+  if (typeFilterEl) {
+    typeFilterEl.value = typeof presetPersonnelType === 'string' ? presetPersonnelType : '';
+  }
   // ปุ่ม "🔐 จัดการสิทธิ์แอดมิน" แสดงเฉพาะ Super Admin (3330100466968) เท่านั้น
   const btnRoles = document.getElementById('btnOpenAdminRolesModal');
   if (btnRoles) {
@@ -2303,6 +2526,7 @@ async function loadAdminData70List() {
   }
   const hname = document.getElementById('admD70FilterHosp') ? document.getElementById('admD70FilterHosp').value : '';
   const work_group = document.getElementById('admD70FilterWorkGroup') ? document.getElementById('admD70FilterWorkGroup').value : '';
+  const personnel_type = document.getElementById('admD70FilterType') ? document.getElementById('admD70FilterType').value : '';
   const search = document.getElementById('admD70SearchInput') ? document.getElementById('admD70SearchInput').value.trim() : '';
   const tbody = document.getElementById('admD70TableBody');
   const sumEl = document.getElementById('admD70SummaryText');
@@ -2319,6 +2543,7 @@ async function loadAdminData70List() {
       admin_cid: actorCid,
       hname,
       work_group,
+      personnel_type,
       search
     });
     if (!res || !res.success) {
@@ -2348,6 +2573,7 @@ async function loadAdminData70List() {
       const incomeNum = Number(r.total_income || 0).toLocaleString('th-TH', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
       const salNum = Number(r.salary || 0).toLocaleString('th-TH', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
       const statusBadgeHtml = renderEmploymentStatusBadge(r.employment_status, r.employment_status_date, r.employment_status_note);
+      const ptypeBadgeHtml = renderPersonnelTypeBadge(r.personnel_type, r.contract_type, r.wage_pay_type);
       const isSeparatedRow = isSeparatedEmploymentStatus(r.employment_status);
       const rowBgStyle = isSeparatedRow ? 'background:#fef2f2;' : '';
       const deleteBtnHtml = isSuperAdmin
@@ -2360,7 +2586,7 @@ async function loadAdminData70List() {
           <td align="left">${r.hname || '-'}</td>
           <td align="center" style="font-family:Consolas, monospace; font-weight:bold; color:#1e3a8a;">${cleanRowCid || r.cid}</td>
           <td align="left">
-            <b>${r.fullname || '-'}</b>${statusBadgeHtml}
+            <b>${r.fullname || '-'}</b>${ptypeBadgeHtml}${statusBadgeHtml}
           </td>
           <td align="left">${r.current_position || '-'}${r.current_level && r.current_level !== 'ไม่มี' ? ' ' + r.current_level : ''}</td>
           <td align="center"><span style="background:#eff6ff; color:#1e40af; padding:2px 6px; border-radius:4px; font-weight:bold; font-size:11.5px;">${r.work_group || '-'}</span></td>
