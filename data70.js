@@ -233,6 +233,7 @@ const DATA70_TEMP_POSITIONS = [
   "เจ้าพนักงานสาธารณสุข",
   "นักกายภาพบำบัด",
   "นักวิชาการสาธารณสุข",
+  "นักสาธารณสุข",
   "พนักงานช่วยการพยาบาล",
   "พนักงานทำความสะอาด",
   "พนักงานทั่วไป",
@@ -1660,7 +1661,7 @@ function onD70PersonnelTypeChange(typeVal, preservePos, preserveLvl) {
     if (contractSel) contractSel.value = 'สัญญา 4 ปี';
     if (wageSel && !wageSel.value) wageSel.value = 'รายเดือน';
     if (curPosSel) {
-      populateSelectOptions(curPosSel, DATA70_TEMP_POSITIONS, '-- เลือกตำแหน่ง พ.ก.ส. (21 ตำแหน่ง เรียง ก-ฮ) --');
+      populateSelectOptions(curPosSel, DATA70_TEMP_POSITIONS, '-- เลือกตำแหน่ง พ.ก.ส. (22 ตำแหน่ง เรียง ก-ฮ) --');
       const normPrev = prevPos.replace(/พนักงานบริบาลท้องถิ่น/g, 'พนักงานบริบารท้องถิ่น');
       curPosSel.value = DATA70_TEMP_POSITIONS.includes(normPrev) ? normPrev : '';
     }
@@ -1677,7 +1678,7 @@ function onD70PersonnelTypeChange(typeVal, preservePos, preserveLvl) {
     const curWage = (wageSel && wageSel.value) ? wageSel.value : 'รายเดือน';
     if (wageSel) wageSel.value = curWage;
     if (curPosSel) {
-      populateSelectOptions(curPosSel, DATA70_TEMP_POSITIONS, '-- เลือกตำแหน่งลูกจ้างชั่วคราวเงินบำรุง (21 ตำแหน่ง เรียง ก-ฮ) --');
+      populateSelectOptions(curPosSel, DATA70_TEMP_POSITIONS, '-- เลือกตำแหน่งลูกจ้างชั่วคราวเงินบำรุง (22 ตำแหน่ง เรียง ก-ฮ) --');
       const normPrev = prevPos.replace(/พนักงานบริบาลท้องถิ่น/g, 'พนักงานบริบารท้องถิ่น');
       curPosSel.value = DATA70_TEMP_POSITIONS.includes(normPrev) ? normPrev : '';
     }
