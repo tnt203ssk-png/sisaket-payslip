@@ -202,7 +202,7 @@ const DATA70_POSITIONS = [
   "ยังไม่ได้ปรับเปลี่ยนตำแหน่ง"
 ];
 
-// 3. Master Data: รายการระดับปัจจุบันที่อนุญาต (เฉพาะ 7 ระดับนี้เท่านั้น)
+// 3. Master Data: รายการระดับปัจจุบันที่อนุญาต (8 ระดับ รวม ลูกจ้างประจำ)
 const DATA70_CURRENT_LEVELS = [
   "ปฏิบัติการ",
   "ปฏิบัติงาน",
@@ -210,7 +210,8 @@ const DATA70_CURRENT_LEVELS = [
   "ชำนาญงาน",
   "ชำนาญการพิเศษ",
   "อาวุโส",
-  "เชี่ยวชาญ"
+  "เชี่ยวชาญ",
+  "ลูกจ้างประจำ"
 ];
 
 // รายการระดับที่บรรจุรับราชการครั้งแรกที่อนุญาต (เฉพาะ 8 ตัวเลือกนี้เท่านั้น)
@@ -304,6 +305,7 @@ const DATA70_LEVELS = [
   "ชำนาญการ",
   "ชำนาญการพิเศษ",
   "เชี่ยวชาญ",
+  "ลูกจ้างประจำ",
   "1",
   "2",
   "3",
@@ -1546,6 +1548,21 @@ function resetExcelCidMaskState() {
   syncExcelCidMaskTogglesUI();
 }
 
+function onD70CurrentPositionChange() {
+  const curPosSel = document.getElementById('d70_current_position');
+  const curLvlSel = document.getElementById('d70_current_level');
+  if (!curPosSel || !curLvlSel) return;
+  if (curPosSel.value.trim() === 'ลูกจ้างประจำ') {
+    if (!Array.from(curLvlSel.options).some((opt) => opt.value === 'ลูกจ้างประจำ')) {
+      const opt = document.createElement('option');
+      opt.value = 'ลูกจ้างประจำ';
+      opt.textContent = 'ลูกจ้างประจำ';
+      curLvlSel.appendChild(opt);
+    }
+    curLvlSel.value = 'ลูกจ้างประจำ';
+  }
+}
+
 // เปิดหน้าต่าง Modal บันทึกและแก้ไขข้อมูลส่วนบุคคล (data70)
 async function openData70Modal(targetCid, isNewFromAdmin, forceAdminEditMode) {
   initData70UI();
@@ -1881,7 +1898,11 @@ function populateData70Form(r) {
     populateSelectOptions(curPosSel, DATA70_CURRENT_POSITIONS, '-- เลือกตำแหน่งปัจจุบัน --');
     curPosSel.value = DATA70_CURRENT_POSITIONS.includes(curPos) ? curPos : '';
   }
-  // ระดับปัจจุบันอนุญาตเฉพาะ 7 ระดับใน DATA70_CURRENT_LEVELS เท่านั้น หากไม่ถูกต้องให้ปรับเป็นค่าว่างเพื่อรอสมาชิกแก้ไข
+  // ระดับปัจจุบันอนุญาตเฉพาะ 8 ระดับใน DATA70_CURRENT_LEVELS (รวม ลูกจ้างประจำ)
+  // กฎมาตรฐาน: หากตำแหน่งปัจจุบันเป็น "ลูกจ้างประจำ" ให้เติมระดับปัจจุบันเป็น "ลูกจ้างประจำ" อัตโนมัติ
+  if (curPos === 'ลูกจ้างประจำ') {
+    curLvl = 'ลูกจ้างประจำ';
+  }
   const curLvlSel = document.getElementById('d70_current_level');
   if (curLvlSel) {
     populateSelectOptions(curLvlSel, DATA70_CURRENT_LEVELS, '-- เลือกระดับปัจจุบัน --');
@@ -2034,7 +2055,9 @@ function collectData70FormRecord() {
     birth_date: stdBirthDate,
     transfer_date: stdTransferDate,
     current_position: document.getElementById('d70_current_position').value.trim(),
-    current_level: document.getElementById('d70_current_level').value.trim(),
+    current_level: document.getElementById('d70_current_position').value.trim() === 'ลูกจ้างประจำ'
+      ? 'ลูกจ้างประจำ'
+      : document.getElementById('d70_current_level').value.trim(),
     work_group: document.getElementById('d70_work_group') ? document.getElementById('d70_work_group').value.trim() : '',
     position_no: normPosNo,
     edu_degree: document.getElementById('d70_edu_degree').value.trim(),
@@ -2868,7 +2891,9 @@ function handleData70FileSelect(e) {
           birth_date: formatThaiDateISO(cleanExcelTextValue(row[7])),
           transfer_date: formatThaiDateISO(cleanExcelTextValue(row[8])),
           current_position: cleanExcelTextValue(row[9]),
-          current_level: cleanExcelTextValue(row[10]),
+          current_level: cleanExcelTextValue(row[9]) === 'ลูกจ้างประจำ'
+            ? 'ลูกจ้างประจำ'
+            : cleanExcelTextValue(row[10]),
           work_group: workGroupVal,
           position_no: normPosNo,
           edu_degree: cleanExcelTextValue(row[12 + shift]),

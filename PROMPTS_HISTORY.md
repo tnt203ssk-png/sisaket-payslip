@@ -315,3 +315,19 @@
 - **ผลการตรวจสอบ (Verification):**
   - ตรวจสอบฐานข้อมูลหลังแก้ไข: ไม่เหลือเลขผิด `9000000000001`, `3459933300125` และอีเมล `example*@gmail.com` เหลือ `0` รายการครบทั้ง 3 ตาราง
   - ตรวจสอบ Security: `Public IP hits = 0` และ Live Deploy ผ่าน HTTP 200
+
+
+---
+
+## #015 — กฎและระบบเติมระดับปัจจุบันเป็น "ลูกจ้างประจำ" อัตโนมัติเมื่อตำแหน่งปัจจุบันเป็น "ลูกจ้างประจำ"
+- **วันที่/เวลา:** 2026-12-23 07:08 (+07:00)
+- **สรุปคำสั่ง/วัตถุประสงค์:** หากข้อมูล `ตำแหน่งปัจจุบัน` เป็น `ลูกจ้างประจำ` ให้ระบบเพิ่มและเติมข้อมูล `ระดับปัจจุบัน` เป็น `ลูกจ้างประจำ` โดยอัตโนมัติทั้งหน้าฟอร์ม, การนำเข้า Excel/CSV, ฝั่งเซิร์ฟเวอร์ และข้อมูลเดิมในฐานข้อมูล พร้อมบันทึกเป็นกฎมาตรฐานของโปรเจกต์
+- **ไฟล์ที่สร้าง/แก้ไข:**
+  - `.antigravityrules` (เพิ่มกฎข้อที่ 5: Permanent Employee Position-to-Level Auto-Sync Rule)
+  - `data70.js`: เพิ่ม `"ลูกจ้างประจำ"` ใน `DATA70_CURRENT_LEVELS` และ `DATA70_LEVELS`, เพิ่มฟังก์ชัน `onD70CurrentPositionChange()` (top-level), และบังคับเติม `current_level = 'ลูกจ้างประจำ'` อัตโนมัติใน `fillData70Form`, `saveData70Form`, และ `handleData70FileSelect`
+  - `index.html`: ผูก `onchange="onD70CurrentPositionChange()"` ที่ `#d70_current_position` และอัปเดต `data70.js?v=20261223a`
+  - `functions/api/slip.js`: เพิ่ม `'ลูกจ้างประจำ'` ใน `DATA70_ALLOWED_CURRENT_LEVELS`, อัปเดต `sanitizeData70CurrentPosition()` และ `ensureData70Table()` ให้บังคับ `current_level = 'ลูกจ้างประจำ'` เสมอเมื่อ `current_position === 'ลูกจ้างประจำ'`
+  - อัปเดตข้อมูลเดิมในตาราง `personnel_data70` ครบทั้ง 5 รายการที่เป็น `ลูกจ้างประจำ` ให้มี `current_level = 'ลูกจ้างประจำ'` เรียบร้อย
+- **ผลการตรวจสอบ (Verification):**
+  - ข้อมูลใน `personnel_data70` ของลูกจ้างประจำทั้ง 5 รายการ (รวมถึง `นายอดิศร แสนวงค์`) แสดง `current_level = 'ลูกจ้างประจำ'` ครบ 100%
+  - ตรวจสอบ Security: `Public IP hits = 0` และ Live Deploy บน `https://sisaket-payslip.pages.dev/` ตอบ HTTP 200

@@ -1505,7 +1505,8 @@ const DATA70_ALLOWED_CURRENT_LEVELS = [
   'ชำนาญงาน',
   'ชำนาญการพิเศษ',
   'อาวุโส',
-  'เชี่ยวชาญ'
+  'เชี่ยวชาญ',
+  'ลูกจ้างประจำ'
 ];
 const DATA70_ALLOWED_CURRENT_LVL_SET = new Set(DATA70_ALLOWED_CURRENT_LEVELS);
 
@@ -1703,6 +1704,9 @@ function sanitizeData70CurrentPosition(rawPos, rawLevel) {
   let pos = normalizeSpaces(rawPos || '');
   let lvl = sanitizeData70CurrentLevel(rawLevel || '');
   if (!pos) return { pos: '', level: lvl };
+  if (pos === 'ลูกจ้างประจำ') {
+    return { pos: 'ลูกจ้างประจำ', level: 'ลูกจ้างประจำ' };
+  }
   if (DATA70_ALLOWED_CURRENT_POS_SET.has(pos)) {
     return { pos, level: lvl };
   }
@@ -1888,9 +1892,10 @@ async function ensureData70Table(db) {
     `);
   }
 
-  // ตรวจสอบระดับปัจจุบัน (current_level) ให้ตรงตาม 7 ระดับที่อนุญาตเท่านั้น (ปรับ ปฎิบัติ -> ปฏิบัติ และปรับค่าที่อยู่นอกรายการเป็นค่าว่าง)
+  // ตรวจสอบระดับปัจจุบัน (current_level) ให้ตรงตาม 8 ระดับที่อนุญาต (รวม ลูกจ้างประจำ) และบังคับกฎ ตำแหน่งปัจจุบัน=ลูกจ้างประจำ -> ระดับปัจจุบัน=ลูกจ้างประจำ อัตโนมัติ
   await db.query("UPDATE personnel_data70 SET current_level = 'ปฏิบัติการ' WHERE TRIM(current_level) = 'ปฎิบัติการ';");
   await db.query("UPDATE personnel_data70 SET current_level = 'ปฏิบัติงาน' WHERE TRIM(current_level) = 'ปฎิบัติงาน';");
+  await db.query("UPDATE personnel_data70 SET current_level = 'ลูกจ้างประจำ' WHERE TRIM(current_position) = 'ลูกจ้างประจำ' AND TRIM(COALESCE(current_level, '')) <> 'ลูกจ้างประจำ';");
   const allowedLvlInSql = DATA70_ALLOWED_CURRENT_LEVELS.map((l) => sqlEsc(l)).join(', ');
   await db.query(`
     UPDATE personnel_data70
