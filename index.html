@@ -1776,11 +1776,17 @@
             📥 นำเข้าไฟล์ Excel / CSV ตามโครงสร้างชีต <code>data70</code> (83 คอลัมน์ รวมกลุ่มงานและค่าเล่าเรียนบุตร 1–3 พร้อมตรวจสอบข้อมูลก่อนนำเข้า):
           </div>
           <div style="display:flex; align-items:center; gap:8px; flex-wrap:wrap;">
-            <a href="templates/Template_Import_Data70.xlsx" download="Template_Import_Data70.xlsx" style="display:inline-flex; align-items:center; background:#dcfce7; color:#166534; border:1px solid #86efac; padding:5px 11px; border-radius:5px; font-weight:bold; font-size:12px; text-decoration:none; cursor:pointer; white-space:nowrap;" title="ดาวน์โหลดไฟล์ต้นแบบ Excel (83 คอลัมน์ ครบ 3 ชีต พร้อม Dropdown + สูตรเติมอัตโนมัติ)">
-              📥 โหลดไฟล์ต้นแบบ data70 (.xlsx)
+            <a href="templates/Template_Import_Data70.xlsx" download="Template_Import_Data70.xlsx" style="display:inline-flex; align-items:center; background:#dcfce7; color:#166534; border:1px solid #86efac; padding:5px 11px; border-radius:5px; font-weight:bold; font-size:12px; text-decoration:none; cursor:pointer; white-space:nowrap;" title="ดาวน์โหลดไฟล์ต้นแบบ Excel ข้าราชการ (83 คอลัมน์ ครบ 3 ชีต พร้อม Dropdown + สูตรเติมอัตโนมัติ)">
+              📥 โหลดต้นแบบข้าราชการ data70 (.xlsx)
             </a>
-            <a href="templates/Template_Import_Data70.csv" download="Template_Import_Data70.csv" style="display:inline-flex; align-items:center; background:#eff6ff; color:#1e40af; border:1px solid #93c5fd; padding:5px 10px; border-radius:5px; font-weight:bold; font-size:12px; text-decoration:none; cursor:pointer; white-space:nowrap;" title="ดาวน์โหลดไฟล์ต้นแบบ CSV (UTF-8 BOM 83 คอลัมน์)">
-              📄 โหลดต้นแบบ (.csv)
+            <a href="templates/Template_Import_Data70.csv" download="Template_Import_Data70.csv" style="display:inline-flex; align-items:center; background:#eff6ff; color:#1e40af; border:1px solid #93c5fd; padding:5px 10px; border-radius:5px; font-weight:bold; font-size:12px; text-decoration:none; cursor:pointer; white-space:nowrap;" title="ดาวน์โหลดไฟล์ต้นแบบ CSV ข้าราชการ (UTF-8 BOM 83 คอลัมน์)">
+              📄 ต้นแบบข้าราชการ (.csv)
+            </a>
+            <a href="templates/Template_Import_TempStaff.xlsx" download="Template_Import_TempStaff.xlsx" style="display:inline-flex; align-items:center; background:#ccfbf1; color:#115e59; border:1px solid #5eead4; padding:5px 11px; border-radius:5px; font-weight:bold; font-size:12px; text-decoration:none; cursor:pointer; white-space:nowrap;" title="ดาวน์โหลดไฟล์ต้นแบบ Excel นำเข้า พ.ก.ส. (สัญญา 4 ปี) &amp; ลูกจ้างชั่วคราวเงินบำรุง (24 คอลัมน์ ครบ 3 ชีต พร้อม 22 ตำแหน่ง ก-ฮ และรหัส 5 หลักจาก chospital.sql)">
+              📥 โหลดต้นแบบลูกจ้าง/พ.ก.ส. (.xlsx)
+            </a>
+            <a href="templates/Template_Import_TempStaff.csv" download="Template_Import_TempStaff.csv" style="display:inline-flex; align-items:center; background:#fef3c7; color:#92400e; border:1px solid #fcd34d; padding:5px 10px; border-radius:5px; font-weight:bold; font-size:12px; text-decoration:none; cursor:pointer; white-space:nowrap;" title="ดาวน์โหลดไฟล์ต้นแบบ CSV นำเข้าลูกจ้าง/พ.ก.ส. (UTF-8 BOM 24 คอลัมน์)">
+              📄 ต้นแบบลูกจ้าง (.csv)
             </a>
             <input type="file" id="admD70ImportFile" accept=".xlsx,.xls,.csv" onchange="handleData70FileSelect(event)" style="font-size:12.5px; background:#fff; border:1px solid #16a34a; padding:4px 8px; border-radius:4px;">
             <button type="button" id="btnConfirmImportD70" onclick="confirmImportData70Batch()" style="display:none; background:#15803d; color:#fff; border:none; padding:6px 14px; border-radius:5px; font-weight:bold; font-size:12.5px; cursor:pointer;">
@@ -3339,6 +3345,6 @@
   <script src="app.js?v=20261222c"></script>
   <script src="chospital_sisaket.js?v=20261222b"></script>
   <script src="manpower_plan2570.js?v=20261130j"></script>
-  <script src="data70.js?v=20261223c"></script>
+  <script src="data70.js?v=20261223d"></script>
 </BODY>
 </HTML>

@@ -2877,17 +2877,17 @@ function renderData70ImportPreviewTable(rows) {
       <tr style="border-bottom:1px solid #e2e8f0;">
         <td align="center">${i + 1}</td>
         <td align="center" style="font-family:Consolas, monospace;">${esc(r.cid)}</td>
-        <td align="left"><b>${esc(r.fullname || '-')}</b></td>
+        <td align="left"><b>${esc(r.fullname || '-')}</b>${renderPersonnelTypeBadge(r.personnel_type, r.contract_type, r.wage_pay_type)}</td>
         <td align="center" style="font-family:Consolas, monospace; white-space:nowrap;">${esc(formatThaiDateISO(r.birth_date) || '-')}</td>
-        <td align="center" style="font-family:Consolas, monospace; white-space:nowrap;">${esc(formatThaiDateISO(r.transfer_date) || '-')}</td>
+        <td align="center" style="font-family:Consolas, monospace; white-space:nowrap;">${esc(formatThaiDateISO(r.transfer_date || r.contract_start_date) || '-')}</td>
         <td>
           <select onchange="onImportData70FieldChange(${i}, 'current_position', this.value)" style="width:100%; min-width:155px; padding:3px 4px; font-size:11.5px; border:1px solid #94a3b8; border-radius:4px;">
-            ${buildImportSelectOptionsHtml(DATA70_POSITIONS, r.current_position, '-- เลือกตำแหน่ง --')}
+            ${buildImportSelectOptionsHtml(isTempMaintenancePersonnelType(r.personnel_type) ? DATA70_TEMP_POSITIONS : DATA70_POSITIONS, r.current_position, '-- เลือกตำแหน่ง --')}
           </select>
         </td>
         <td>
           <select onchange="onImportData70FieldChange(${i}, 'current_level', this.value)" style="width:100%; min-width:110px; padding:3px 4px; font-size:11.5px; border:1px solid #94a3b8; border-radius:4px;">
-            ${buildImportSelectOptionsHtml(DATA70_LEVELS, r.current_level, '-- เลือกระดับ --')}
+            ${buildImportSelectOptionsHtml(isTempMaintenancePersonnelType(r.personnel_type) ? DATA70_TEMP_LEVELS : DATA70_LEVELS, r.current_level, '-- เลือกระดับ --')}
           </select>
         </td>
         <td align="right" style="font-weight:bold; color:#0f766e;">${Number(r.child_tuition || 0).toLocaleString('th-TH')}</td>
@@ -2942,8 +2942,10 @@ function handleData70FileSelect(e) {
     try {
       const data = new Uint8Array(evt.target.result);
       const wb = XLSX.read(data, { type: 'array', cellFormula: false, cellText: true, raw: false });
-      // เลือกชีตชื่อ data70 ก่อน ถ้าไม่มีใช้ชีตแรก
-      const sheetName = wb.SheetNames.find(n => n.toLowerCase().includes('data70')) || wb.SheetNames[0];
+      // เลือกชีตชื่อ data70 หรือ ลูกจ้าง_นำเข้า ก่อน ถ้าไม่มีใช้ชีตแรก
+      const sheetName = wb.SheetNames.find(n => n.includes('ลูกจ้าง') || n.toLowerCase().includes('temp'))
+        || wb.SheetNames.find(n => n.toLowerCase().includes('data70'))
+        || wb.SheetNames[0];
       const ws = wb.Sheets[sheetName];
       const rows = XLSX.utils.sheet_to_json(ws, { header: 1, defval: '', raw: false });
 
@@ -2957,12 +2959,176 @@ function handleData70FileSelect(e) {
         const rowCells = (rows[r] || []).map(c => String(c || '').trim());
         const rowStr = rowCells.join(' ');
         if (rowStr.startsWith('⚠️') || rowStr.includes('กรุณาลบแถวตัวอย่าง')) continue;
-        if (rowStr.includes('13หลัก') || rowStr.includes('ลำดับsml') || rowStr.includes('ชื่อ-สกุล')) {
+        if (rowStr.includes('13หลัก') || rowStr.includes('เลขบัตร 13 หลัก') || rowStr.includes('ลำดับsml') || rowStr.includes('ชื่อ-สกุล')) {
           startRow = r + 1;
           headerRowCells = rowCells;
           hasWorkGroupCol = rowCells.some(c => c.includes('กลุ่มงาน'));
           break;
         }
+      }
+
+      // ตรวจจับโครงสร้างไฟล์ต้นแบบลูกจ้าง/พ.ก.ส. (24 คอลัมน์: Template_Import_TempStaff) อัตโนมัติ
+      const isTempStaffTemplate = sheetName.includes('ลูกจ้าง') ||
+        headerRowCells.some(c => c.includes('ประเภทสัญญาจ้าง') || c.includes('รูปแบบค่าจ้าง') || c.includes('22 ตำแหน่ง'));
+
+      if (isTempStaffTemplate) {
+        const seenCidInFileMap = new Map();
+        const seenNameMap = new Map();
+        for (const ex of (adminData70List || [])) {
+          const eCid = String(ex.cid || '').trim();
+          const eName = normalizeFullnameSpaces(ex.fullname);
+          if (eName) seenNameMap.set(eName, { cid: eCid, fullname: eName, hname: ex.hname || '', phone: String(ex.phone || '').trim() });
+        }
+        const duplicateWarnings = [];
+        const invalidCidWarnings = [];
+        let sampleData70Count = 0;
+        let autoHoscodeCount = 0;
+
+        for (let r = startRow; r < rows.length; r++) {
+          const row = rows[r];
+          if (!row || row.length < 6) continue;
+          const rawCid = cleanExcelTextValue(row[5]);
+          const cid = rawCid.replace(/[^0-9]/g, '');
+          const normFullname = normalizeFullnameSpaces(cleanExcelTextValue(row[6]));
+          if (!cid && !normFullname) continue;
+          if (cid.startsWith('110000000000') || normFullname.includes('ตัวอย่าง')) {
+            sampleData70Count++;
+            continue;
+          }
+          if (!isValidThaiCidClient(cid)) {
+            invalidCidWarnings.push(`แถวที่ ${r + 1}: "${normFullname || '-'}" — เลข 13 หลัก "${rawCid || '(ว่าง)'}" ผิด Checksum กรมการปกครอง หรือเป็นเลขชั่วคราว/ปลอม`);
+            continue;
+          }
+          const hname = cleanExcelTextValue(row[3]);
+          const matchedHosp = DATA70_HOSPITALS.find(h => h.hname === hname);
+          let hoscodeVal = cleanExcelTextValue(row[2]).replace(/[^0-9]/g, '');
+          if (hoscodeVal.length === 4) hoscodeVal = '0' + hoscodeVal;
+          if ((!hoscodeVal || hoscodeVal === '00000' || hoscodeVal.length < 5) && hname && typeof window.resolveHoscodeFromChospital === 'function') {
+            const chRes = window.resolveHoscodeFromChospital({ hname });
+            if (chRes && chRes.matched && chRes.hoscode) {
+              hoscodeVal = chRes.hoscode;
+              autoHoscodeCount++;
+            }
+          }
+          const rowPhone = cleanExcelTextValue(row[22]);
+          if (seenCidInFileMap.has(cid)) {
+            const owner = seenCidInFileMap.get(cid);
+            duplicateWarnings.push(`แถวที่ ${r + 1}: เลข 13 หลัก "${cid}" ของ ${normFullname} ซ้ำกับ ${owner.fullname}`);
+            continue;
+          }
+          if (normFullname && seenNameMap.has(normFullname)) {
+            const owner = seenNameMap.get(normFullname);
+            if (owner.cid !== cid && isValidThaiCidClient(owner.cid)) {
+              duplicateWarnings.push(`แถวที่ ${r + 1}: ชื่อ-สกุล "${normFullname}" (${cid}) ซ้ำกับเลข 13 หลัก ${owner.cid} (${owner.hname || '-'})`);
+              continue;
+            }
+          }
+          seenCidInFileMap.set(cid, { cid, fullname: normFullname, hname, phone: rowPhone });
+          if (normFullname) seenNameMap.set(normFullname, { cid, fullname: normFullname, hname, phone: rowPhone });
+
+          let ptypeRaw = cleanExcelTextValue(row[7]);
+          let ptype = 'ลูกจ้างชั่วคราวเงินบำรุง(รายวัน/รายคาบ/รายเดือน)';
+          if (ptypeRaw.includes('พนักงานกระทรวง') || ptypeRaw.includes('พ.ก.ส')) ptype = 'พนักงานกระทรวงสาธารณสุข(พ.ก.ส)';
+          else if (ptypeRaw === 'ลูกจ้างประจำ') ptype = 'ลูกจ้างประจำ';
+          else if (ptypeRaw === 'ข้าราชการ') ptype = 'ข้าราชการ';
+
+          const wageRaw = cleanExcelTextValue(row[9]);
+          const wageType = (wageRaw === 'รายวัน' || wageRaw === 'รายคาบ' || wageRaw === 'รายเดือน') ? wageRaw : 'รายเดือน';
+          const contractRaw = cleanExcelTextValue(row[8]);
+          const contractType = contractRaw || (ptype === 'พนักงานกระทรวงสาธารณสุข(พ.ก.ส)' ? 'สัญญา 4 ปี' : (ptype === 'ลูกจ้างประจำ' ? '' : 'สัญญา 1 ปี / จ้างต่อเนื่อง'));
+          const posRaw = cleanExcelTextValue(row[12]).replace(/พนักงานบริบาลท้องถิ่น/g, 'พนักงานบริบารท้องถิ่น');
+          const posVal = (ptype === 'ลูกจ้างประจำ') ? 'ลูกจ้างประจำ' : posRaw;
+          const lvlVal = ptype === 'ลูกจ้างประจำ'
+            ? 'ลูกจ้างประจำ'
+            : (ptype === 'พนักงานกระทรวงสาธารณสุข(พ.ก.ส)'
+                ? 'พนักงานกระทรวงสาธารณสุข (สัญญา 4 ปี)'
+                : `ลูกจ้างชั่วคราวเงินบำรุง (${wageType})`);
+
+          const salVal = Number(cleanExcelTextValue(row[20]).replace(/,/g, '')) || 0;
+          const allowVal = Number(cleanExcelTextValue(row[21]).replace(/,/g, '')) || 0;
+          const rec = {
+            seq_no: Number(cleanExcelTextValue(row[0])) || (parsedImportData70Rows.length + 1),
+            sml_seq: Number(cleanExcelTextValue(row[1])) || (matchedHosp ? matchedHosp.sml_seq : 0),
+            hoscode: hoscodeVal,
+            hname: hname,
+            sml_size: cleanExcelTextValue(row[4]).toUpperCase() || (matchedHosp ? matchedHosp.sml_size : ''),
+            cid: cid,
+            fullname: normFullname,
+            personnel_type: ptype,
+            contract_type: contractType,
+            wage_pay_type: isTempMaintenancePersonnelType(ptype) ? wageType : '',
+            contract_start_date: formatThaiDateISO(cleanExcelTextValue(row[10])),
+            contract_end_date: formatThaiDateISO(cleanExcelTextValue(row[11])),
+            current_position: posVal,
+            current_level: lvlVal,
+            work_group: cleanExcelTextValue(row[14]),
+            position_no: normalizeFullnameSpaces(cleanExcelTextValue(row[15])),
+            birth_date: formatThaiDateISO(cleanExcelTextValue(row[16])),
+            transfer_date: formatThaiDateISO(cleanExcelTextValue(row[10])),
+            edu_degree: cleanExcelTextValue(row[17]),
+            edu_major: cleanExcelTextValue(row[18]),
+            bank_account: cleanExcelTextValue(row[19]).replace(/[^0-9]/g, '') || cleanExcelTextValue(row[19]),
+            salary: salVal,
+            allowance: allowVal,
+            position_allowance: 0,
+            pts_allowance: 0,
+            psr_allowance: 0,
+            house_rent: 0,
+            child_tuition: 0,
+            gpf_member: 'ไม่เป็น',
+            gpf_amount: 0,
+            ch11_allowance: 0,
+            total_income: salVal + allowVal,
+            coop_member: 'ไม่ได้เป็นสมาชิกสหกรณ์',
+            first_appoint_date: formatThaiDateISO(cleanExcelTextValue(row[10])),
+            first_position: '',
+            first_level: '',
+            phone: rowPhone,
+            email: sanitizeImportEmailClient(cleanExcelTextValue(row[23])),
+            child1_school_type: '', child1_grade: '', child1_tuition: 0,
+            child2_school_type: '', child2_grade: '', child2_tuition: 0,
+            child3_school_type: '', child3_grade: '', child3_tuition: 0
+          };
+          for (let i = 1; i <= 14; i++) {
+            rec[`change_date_${i}`] = '';
+            rec[`change_pos_${i}`] = 'ยังไม่ได้ปรับเปลี่ยนตำแหน่ง';
+            rec[`change_level_${i}`] = 'ยังไม่ได้ปรับระดับ';
+          }
+          parsedImportData70Rows.push(rec);
+        }
+
+        const infoEl = document.getElementById('admD70ImportStatus');
+        const btnConfirm = document.getElementById('btnConfirmImportD70');
+        if (infoEl) {
+          infoEl.style.display = 'block';
+          let html = `✅ อ่านไฟล์ต้นแบบลูกจ้าง/พ.ก.ส. <b>"${file.name}"</b> (ชีต <code>${sheetName}</code>) สำเร็จ: พบข้อมูลพร้อมนำเข้า จำนวน <b>${parsedImportData70Rows.length}</b> รายการ (ซิงก์ลงทั้ง <code>personnel_data70</code> และ <code>temp_maintenance_personnel</code> อัตโนมัติ)`;
+          if (autoHoscodeCount > 0) {
+            html += `<div style="margin-top:5px; padding:5px 8px; background:#f0fdfa; border:1px solid #5eead4; color:#0f766e; border-radius:4px; font-size:12px;">🏥 ตรวจสอบและเติมรหัสสถานพยาบาล 5 หลักจาก <code>chospital.sql</code> อัตโนมัติ ${autoHoscodeCount} รายการ</div>`;
+          }
+          if (sampleData70Count > 0) {
+            html += `<div style="margin-top:6px; padding:6px 9px; background:#fef2f2; border:1px solid #fca5a5; color:#b91c1c; border-radius:4px; font-weight:bold;">🚨 ตรวจพบและข้ามแถวตัวอย่าง ${sampleData70Count} แถวอัตโนมัติ</div>`;
+          }
+          if (invalidCidWarnings.length > 0) {
+            html += `<div style="margin-top:6px; padding:6px 9px; background:#fff7ed; border:1px solid #fdba74; border-radius:4px; color:#9a3412; font-size:12px;">
+              <b>🚫 พบแถวที่เลข 13 หลักไม่ถูกต้อง/ผิด Checksum หรือเป็นเลขปลอม (${invalidCidWarnings.length} รายการ ระบบตัดออก):</b><br>
+              ${invalidCidWarnings.slice(0, 15).map(w => `• ${w}`).join('<br>')}
+            </div>`;
+          }
+          if (duplicateWarnings.length > 0) {
+            html += `<div style="margin-top:6px; padding:6px 8px; background:#fef2f2; border:1px solid #fca5a5; border-radius:4px; color:#dc2626; font-size:12px;">
+              <b>⚠️ พบรายการซ้ำ (${duplicateWarnings.length} รายการ ระบบตัดออก):</b><br>
+              ${duplicateWarnings.slice(0, 10).map(w => `• ${w}`).join('<br>')}
+            </div>`;
+          }
+          if (parsedImportData70Rows.length > 0) {
+            html += renderData70ImportPreviewTable(parsedImportData70Rows);
+          }
+          infoEl.innerHTML = html;
+        }
+        if (btnConfirm) {
+          btnConfirm.style.display = parsedImportData70Rows.length > 0 ? 'inline-block' : 'none';
+        }
+        return;
       }
 
       const findColIdxByHeader = (patterns, fallbackIdx) => {
