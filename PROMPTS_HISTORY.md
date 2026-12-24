@@ -373,3 +373,21 @@
 - **ผลการตรวจสอบ (Verification):**
   - ตรวจสอบ XML ครบทั้ง 8 ไฟล์ภายใน `Template_Import_TempStaff.xlsx` ผ่าน 100% (`76,430` bytes) และ `Template_Import_TempStaff.csv` (`3,552` bytes)
   - ตรวจสอบ Security: `Public IP hits = 0` และ Live Download บน `https://sisaket-payslip.pages.dev/templates/Template_Import_TempStaff.xlsx` ตอบ HTTP 200
+
+
+---
+
+## #019 — แก้ไขปัญหา Unexpected token '<' (HTTP 503 Timeout จาก ensureData70Table) + เพิ่ม Safe Fetch Wrapper (`safeApiFetch`)
+- **วันที่/เวลา:** 2026-12-24 11:08 (+07:00)
+- **สรุปคำสั่ง/วัตถุประสงค์:** แก้ไขปัญหาหน้าเว็บเกิด Error `Unexpected token '<', "<!DOCTYPE "... is not valid JSON` ในทุกส่วนที่ดึงข้อมูล `personnel_data70` (`get_data70`, `list_data70` ฯลฯ) และสร้าง Helper Function กลางสำหรับเรียก API เพื่อตรวจสอบ `response.ok` และ `content-type: application/json` ก่อนสั่ง `.json()` ทุกครั้ง
+- **สาเหตุที่ตรวจพบ:**
+  1. โครงสร้างใช้ Cloudflare Pages Functions (`functions/api/slip.js`) ที่ Root ถูกต้องแล้ว (`action=stats` ตอบ HTTP 200 JSON ปกติ)
+  2. แต่ `ensureData70Table(db)` ใน `functions/api/slip.js` สั่งรันคำสั่ง DDL + Full-Table `UPDATE` มากกว่า 20 คำสั่งซ้ำบน **ทุก Request** ของ `get_data70`/`list_data70` ทำให้ทะลุขีดจำกัดเวลา/ทรัพยากรของ Cloudflare Worker และตอบกลับเป็นหน้า `HTTP 503` (HTML `<!DOCTYPE html>`) แทน JSON
+  3. ฝั่งหน้าเว็บ `app.js` เรียก `res.json()` โดยไม่เช็ก `content-type` ก่อน จึงแสดง Error `Unexpected token '<'`
+- **ไฟล์ที่แก้ไข:**
+  - `functions/api/slip.js`: เพิ่ม In-Isolate Schema Cache (`_ensuredTablesCache`) ครอบคลุม `ensureData70Table`, `ensureTempMaintenanceTable`, `ensureAdminUsersTable`, `ensureHospitalProfileTable`, `ensureAdminAuditLogTable`, `ensureManpowerFrameworkTable` และเพิ่ม Fast-Path เช็ก `SHOW COLUMNS FROM personnel_data70 LIKE 'contract_end_date'` เพียง 1 query ใน `ensureData70Table()` ลด SQL round-trip จาก 20+ คำสั่งเหลือ 0–1 คำสั่ง
+  - `app.js`: เพิ่ม Helper กลาง `safeApiFetch(url, options)` ตรวจสอบ `content-type: application/json` และ `res.ok` ก่อน `.json()` ทุกครั้ง แจ้ง HTTP Status Code ชัดเจนเมื่อไม่ใช่ JSON พร้อม Auto-Retry สำหรับ HTTP 502/503/504 และเปลี่ยนทุก `fetch()` (`apiPost`, `loadLoginStats`, `openEmailConfigModal`, `saveEmailGatewayConfig`) มาใช้ Helper กลางครบทั้งหมด
+  - `index.html`: อัปเดต `app.js?v=20261224a`
+- **ผลการตรวจสอบ (Verification):**
+  - ทดสอบ POST สดไปยัง `https://sisaket-payslip.pages.dev/api/slip` ทั้ง `action=stats`, `action=get_data70`, `action=list_data70` ตอบกลับเป็น JSON (HTTP 200/401 — ไม่มี HTTP 503 HTML อีกต่อไป)
+  - ตรวจสอบ Security: `Public IP hits = 0`

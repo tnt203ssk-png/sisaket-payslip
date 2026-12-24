@@ -61,6 +61,68 @@ function getActiveAuthToken() {
   return stored && stored.token ? String(stored.token).trim() : '';
 }
 
+// ============================================================================
+// Helper Function กลางสำหรับเรียก API (Safe Fetch Wrapper)
+// ตรวจสอบ response.ok และ content-type: application/json ก่อนสั่ง .json() ทุกครั้ง
+// เพื่อป้องกัน Error "Unexpected token '<'" และแสดง HTTP Status Code ที่ชัดเจน
+// ============================================================================
+async function safeApiFetch(url, options = {}) {
+  const res = await fetch(url, options);
+  const status = res.status;
+  const contentType = String(res.headers.get('content-type') || '').toLowerCase();
+  const isJson = contentType.includes('application/json') || contentType.includes('+json');
+
+  if (!isJson) {
+    let rawSnippet = '';
+    try {
+      rawSnippet = (await res.text()).slice(0, 120).trim();
+    } catch {}
+    const isHtml = rawSnippet.startsWith('<') || contentType.includes('text/html');
+    const hint = status === 404
+      ? 'ไม่พบปลายทาง API (HTTP 404)'
+      : (status === 502 || status === 503 || status === 504)
+        ? `เซิร์ฟเวอร์ตอบกลับชั่วคราวไม่พร้อมให้บริการ (HTTP ${status}) กรุณารอสักครู่แล้วลองใหม่อีกครั้ง`
+        : isHtml
+          ? `เซิร์ฟเวอร์ API ตอบกลับเป็นหน้า HTML แทนข้อมูล JSON (HTTP ${status})`
+          : `เซิร์ฟเวอร์ API ตอบกลับข้อมูลไม่ใช่รูปแบบ JSON (HTTP ${status})`;
+    const err = new Error(hint);
+    err.httpStatus = status;
+    err.isNonJson = true;
+    err.retryable = (status === 502 || status === 503 || status === 504 || status === 429);
+    throw err;
+  }
+
+  let data = null;
+  try {
+    data = await res.json();
+  } catch (parseErr) {
+    const err = new Error(`ไม่สามารถอ่านข้อมูล JSON จากเซิร์ฟเวอร์ได้ (HTTP ${status})`);
+    err.httpStatus = status;
+    err.retryable = (status >= 500);
+    throw err;
+  }
+
+  if (!res.ok) {
+    if (data && typeof data === 'object') {
+      if (data.http_status === undefined) data.http_status = status;
+      if (!data.message) data.message = `คำขอ API ไม่สำเร็จ (HTTP ${status})`;
+      if (status === 502 || status === 503 || status === 504) {
+        const err = new Error(data.message);
+        err.httpStatus = status;
+        err.retryable = true;
+        throw err;
+      }
+      return data;
+    }
+    const err = new Error(`คำขอ API ล้มเหลว (HTTP ${status})`);
+    err.httpStatus = status;
+    err.retryable = (status >= 500);
+    throw err;
+  }
+
+  return data;
+}
+
 // Helper เรียก API พร้อมแนบ Authorization Bearer Token + requester_cid และ Auto-Retry อัตโนมัติ
 async function apiPost(payload, maxRetries = 3) {
   let lastData = null;
@@ -77,20 +139,20 @@ async function apiPost(payload, maxRetries = 3) {
 
   for (let i = 0; i < maxRetries; i++) {
     try {
-      const res = await fetch(API_ENDPOINT, {
+      const data = await safeApiFetch(API_ENDPOINT, {
         method: 'POST',
         headers,
         body: JSON.stringify(reqPayload)
       });
-      const data = await res.json();
       if (!data.success && data.message && data.message.includes('ECONNREFUSED') && i < maxRetries - 1) {
         await new Promise((r) => setTimeout(r, 500 * (i + 1)));
         continue;
       }
       return data;
     } catch (err) {
-      if (i === maxRetries - 1) throw err;
-      await new Promise((r) => setTimeout(r, 500 * (i + 1)));
+      const canRetry = (err && (err.retryable === true || !err.httpStatus));
+      if (!canRetry || i === maxRetries - 1) throw err;
+      await new Promise((r) => setTimeout(r, 600 * (i + 1)));
     }
   }
   return lastData || { success: false, message: 'ไม่สามารถเชื่อมต่อฐานข้อมูลได้ กรุณาลองใหม่อีกครั้ง' };
@@ -112,8 +174,7 @@ async function loadLoginStats() {
       }
     } catch {}
 
-    const res = await fetch(`${API_ENDPOINT}?action=stats&count_visit=${shouldCount}`);
-    const data = await res.json();
+    const data = await safeApiFetch(`${API_ENDPOINT}?action=stats&count_visit=${shouldCount}`);
     if (data && data.success) {
       if (shouldCount === '1') {
         try { sessionStorage.setItem('SISAKET_SLIP_VISITED', '1'); } catch {}
@@ -1274,12 +1335,7 @@ async function openEmailConfigModal() {
   if (!modal) return;
   modal.style.display = 'flex';
   try {
-    const res = await fetch(API_ENDPOINT, {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ action: 'get_email_config' })
-    });
-    const data = await res.json();
+    const data = await apiPost({ action: 'get_email_config' });
     if (data && data.success) {
       document.getElementById('emCfgProvider').value = data.provider || 'gas';
       document.getElementById('emCfgApiKey').value = data.api_key || '';
@@ -1357,19 +1413,14 @@ async function saveEmailGatewayConfig() {
   btn.textContent = 'กำลังบันทึกและทดสอบส่งอีเมล...';
 
   try {
-    const res = await fetch(API_ENDPOINT, {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({
-        action: 'save_email_config',
-        provider,
-        api_key: apiKey,
-        api_secret: apiSecret,
-        sender: 'GmailOTP',
-        test_email: testEmail
-      })
+    const data = await apiPost({
+      action: 'save_email_config',
+      provider,
+      api_key: apiKey,
+      api_secret: apiSecret,
+      sender: 'GmailOTP',
+      test_email: testEmail
     });
-    const data = await res.json();
     if (data.success) {
       alert('✅ ' + data.message);
       if (data.test_sent !== false) {

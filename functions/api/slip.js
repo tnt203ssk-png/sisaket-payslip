@@ -2,6 +2,16 @@ import net from 'node:net';
 import tls from 'node:tls';
 import { resolveHoscodeFromChospital } from './chospital_sisaket.js';
 
+// In-Isolate Schema Cache ป้องกันการรัน DDL/Migration ซ้ำซ้อนบนทุก Request (สาเหตุของ Cloudflare Worker HTTP 503 Timeout)
+const _ensuredTablesCache = {
+  data70: false,
+  tempMaint: false,
+  adminUsers: false,
+  hospitalProfile: false,
+  auditLog: false,
+  manpower: false
+};
+
 // ============================================================================
 // Pure JavaScript Gmail Implicit TLS (Port 465) SMTP Client for Cloudflare
 // ============================================================================
@@ -707,6 +717,7 @@ function standardizeData70RecordDates(row) {
 }
 
 async function ensureTempMaintenanceTable(db) {
+  if (_ensuredTablesCache.tempMaint) return;
   await db.query(`
     CREATE TABLE IF NOT EXISTS temp_maintenance_personnel (
       cid VARCHAR(13) NOT NULL,
@@ -741,6 +752,7 @@ async function ensureTempMaintenanceTable(db) {
       INDEX idx_tmp_pos (current_position)
     ) ENGINE=InnoDB DEFAULT CHARSET=utf8 COLLATE=utf8_general_ci;
   `);
+  _ensuredTablesCache.tempMaint = true;
 }
 
 async function syncTempMaintenanceTable(db, row) {
@@ -816,6 +828,7 @@ async function syncTempMaintenanceTable(db, row) {
 }
 
 async function ensureAdminUsersTable(db) {
+  if (_ensuredTablesCache.adminUsers) return;
   await db.query(`
     CREATE TABLE IF NOT EXISTS admin_users (
       cid VARCHAR(13) PRIMARY KEY,
@@ -848,6 +861,7 @@ async function ensureAdminUsersTable(db) {
       role = 'super_admin',
       fullname = CASE WHEN fullname IS NULL OR TRIM(fullname) = '' THEN VALUES(fullname) ELSE fullname END;
   `);
+  _ensuredTablesCache.adminUsers = true;
 }
 
 async function getAdminStatus(db, rawCid) {
@@ -1016,6 +1030,7 @@ async function requireSuperAdminAuth(db, body, url, corsHeaders, customMessage) 
 // ระบบตรวจสอบสิทธิ์ ผอ.รพ.สต. / รักษาการ ผอ.รพ.สต. และตารางข้อมูลทั่วไป รพ.สต.
 // ============================================================================
 async function ensureHospitalProfileTable(db) {
+  if (_ensuredTablesCache.hospitalProfile) return;
   await db.query(`
     CREATE TABLE IF NOT EXISTS tb_hospital_profile (
       sml_seq INT NOT NULL PRIMARY KEY,
@@ -1044,6 +1059,7 @@ async function ensureHospitalProfileTable(db) {
       updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP
     ) ENGINE=InnoDB DEFAULT CHARSET=utf8 COLLATE=utf8_general_ci;
   `);
+  _ensuredTablesCache.hospitalProfile = true;
 }
 
 function isDirectorTitleText(str) {
@@ -1257,6 +1273,7 @@ async function isStaffInDirectorScope(db, rawTargetCid, scope) {
 // ระบบบันทึกประวัติการใช้งานแอดมิน (Admin Audit Log - Append-Only)
 // ============================================================================
 async function ensureAdminAuditLogTable(db) {
+  if (_ensuredTablesCache.auditLog) return;
   await db.query(`
     CREATE TABLE IF NOT EXISTS admin_audit_log (
       id INT AUTO_INCREMENT PRIMARY KEY,
@@ -1275,6 +1292,7 @@ async function ensureAdminAuditLogTable(db) {
       INDEX idx_audit_action (action_type)
     ) ENGINE=InnoDB DEFAULT CHARSET=utf8 COLLATE=utf8_general_ci;
   `);
+  _ensuredTablesCache.auditLog = true;
 }
 
 function extractClientIp(request) {
@@ -1550,6 +1568,7 @@ async function buildTableSqlDump(db, tableName) {
 }
 
 async function ensureManpowerFrameworkTable(db) {
+  if (_ensuredTablesCache.manpower) return;
   await db.query(`
     CREATE TABLE IF NOT EXISTS manpower_framework (
       id INT AUTO_INCREMENT PRIMARY KEY,
@@ -1570,6 +1589,7 @@ async function ensureManpowerFrameworkTable(db) {
       INDEX idx_mf_cid (assigned_cid)
     ) ENGINE=InnoDB DEFAULT CHARSET=utf8 COLLATE=utf8_general_ci;
   `);
+  _ensuredTablesCache.manpower = true;
 }
 
 function normalizeFrameworkWorkGroup(rawGroup) {
@@ -1916,6 +1936,18 @@ function sanitizeData70CurrentPosition(rawPos, rawLevel, rawPersonnelType, rawWa
 }
 
 async function ensureData70Table(db) {
+  if (_ensuredTablesCache.data70) return;
+
+  // Fast-Path: ตรวจสอบคอลัมน์ล่าสุด (contract_end_date) เพียง 1 query — หากตารางและคอลัมน์ครบแล้ว ข้าม Full-Table Migration ทันทีเพื่อป้องกัน Worker Timeout (HTTP 503)
+  try {
+    const qFast = await db.query("SHOW COLUMNS FROM personnel_data70 LIKE 'contract_end_date';");
+    if (qFast.rows && qFast.rows.length > 0) {
+      await ensureTempMaintenanceTable(db);
+      _ensuredTablesCache.data70 = true;
+      return;
+    }
+  } catch (_) {}
+
   await db.query(`
     CREATE TABLE IF NOT EXISTS personnel_data70 (
       seq_no INT DEFAULT 0,
@@ -2153,6 +2185,7 @@ async function ensureData70Table(db) {
     SET ${chgSetClauses.join(', ')}
     WHERE ${chgWhereClauses.join(' OR ')};
   `);
+  _ensuredTablesCache.data70 = true;
 }
 
 // Helper กรองและจัดรูปแบบเบอร์โทรศัพท์ที่ใช้งานได้จริง (ปฏิเสธค่าว่าง, NULL, '0', '-', หรือตัวเลขน้อยกว่า 9 หลัก)
