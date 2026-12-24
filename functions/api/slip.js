@@ -4544,9 +4544,10 @@ export async function onRequest(context) {
       let lifecycleEventNote = '';
       let previousPositionNoOnChange = '';
       let positionChangedAutoReassigned = false;
+      let shouldPreserveOldPosAsVacant = false;
 
       if (!preEmpStatus && !isTempMaintenanceType(prePersonnelType) && preRule) {
-        // กรณีที่ 2 (Sequential MAX+1 เมื่อแอดมินแก้ไข/เปลี่ยนตำแหน่งรายบุคคลในระบบ):
+        // กรณีที่ 2 (Sequential MAX+1 + คงเลขตำแหน่งเก่าไว้เป็น "อัตราว่าง" เมื่อแอดมินแก้ไข/เปลี่ยนตำแหน่งรายบุคคลในระบบ):
         // ตรวจสอบว่ารหัส 9 หลักแรกเปลี่ยนจากเดิมหรือไม่ และผู้ใช้ยังไม่ได้กรอกเลขใหม่ที่ตรงรหัสตำแหน่งใหม่
         const prevPosRule = prevData70Row ? getPositionPrefixRule(prevData70Row.current_position, prevData70Row.personnel_type) : null;
         const prevPosParts = prevData70Row ? extractPositionNoParts(prevData70Row.position_no) : { isEmpty: true, digits9: '' };
@@ -4560,6 +4561,11 @@ export async function onRequest(context) {
           prevDigits9 !== preRule.digits9
         );
         const inputAlreadyMatchesNewPrefix = Boolean(!inputPosParts.isEmpty && inputPosParts.digits9 === preRule.digits9);
+
+        if (positionPrefixChanged && !isEmptyPositionNoValue(prevData70Row.position_no)) {
+          previousPositionNoOnChange = formatPositionNumber(prevData70Row.position_no || '');
+          shouldPreserveOldPosAsVacant = true;
+        }
 
         if (requestedAssumeVacantCid) {
           // ตรวจสอบเข้มงวดฝั่ง Server: แถวที่ขอสวมต้องเป็นอัตราว่างใน รพ.สต. เดียวกันและตำแหน่งเดียวกันเท่านั้น
@@ -4967,6 +4973,79 @@ export async function onRequest(context) {
       `);
       }
 
+      // ขั้นตอนที่ 1 (คงเลขตำแหน่งเก่าไว้เป็น "อัตราว่าง" เมื่อแอดมินเปลี่ยนตำแหน่งให้บุคลากรที่มีเลขตำแหน่งเดิมอยู่แล้ว)
+      let preservedOldVacantCid = '';
+      let preservedOldPositionNo = '';
+      if (
+        shouldPreserveOldPosAsVacant &&
+        !convertedToVacantCid &&
+        previousPositionNoOnChange &&
+        normalizePositionNoKey(previousPositionNoOnChange) !== normalizePositionNoKey(normPositionNo)
+      ) {
+        const oldCompact = previousPositionNoOnChange.replace(/[\s-]+/g, '').toLowerCase();
+        const qCheckOld = await db.query(`
+          SELECT cid FROM personnel_data70
+          WHERE LOWER(REPLACE(REPLACE(TRIM(position_no), '-', ''), ' ', '')) = ${sqlEsc(oldCompact)}
+          LIMIT 1;
+        `);
+        if (!qCheckOld.rows || qCheckOld.rows.length === 0) {
+          const oldVacCid = await generateUniqueVacantCid(db);
+          const oldHolderName = normalizeSpaces(prevData70Row?.fullname || normFullname || cid);
+          const oldVacNote = `ว่างจากการเปลี่ยนตำแหน่งของ ${oldHolderName}`.slice(0, 255);
+          const oldSmlSeq = Number(prevData70Row?.sml_seq || smlSeq || 0) || 0;
+          const oldHname = normalizeSpaces(prevData70Row?.hname || rec.hname || '');
+          const oldSmlSize = String(prevData70Row?.sml_size || rec.sml_size || '').trim().toUpperCase();
+          const oldWorkGroup = normalizeSpaces(prevData70Row?.work_group || rec.work_group || '');
+          const oldPosName = normalizeSpaces(prevData70Row?.current_position || '');
+          const oldPosLevel = normalizeSpaces(prevData70Row?.current_level || '');
+          const oldPtype = normalizePersonnelType(prevData70Row?.personnel_type, oldPosName);
+          const qNextVacSeq = await db.query("SELECT COALESCE(MAX(seq_no), 0) + 1 AS next_seq FROM personnel_data70;");
+          const vacSeqNo = Number(qNextVacSeq.rows[0]?.next_seq || (seqNo + 1));
+
+          await db.query(`
+            INSERT INTO personnel_data70 (
+              seq_no, sml_seq, hname, sml_size, cid, bank_account, fullname, birth_date, transfer_date,
+              current_position, current_level, work_group, position_no, edu_degree, edu_major,
+              salary, allowance, position_allowance, pts_allowance, psr_allowance, house_rent, child_tuition,
+              gpf_member, gpf_amount, ch11_allowance, total_income, coop_member,
+              first_appoint_date, first_position, first_level,
+              phone, email,
+              employment_status, employment_status_date, employment_status_note,
+              personnel_type, contract_type, wage_pay_type, contract_start_date, contract_end_date
+            ) VALUES (
+              ${vacSeqNo},
+              ${oldSmlSeq},
+              ${sqlEsc(oldHname)},
+              ${sqlEsc(oldSmlSize)},
+              ${sqlEsc(oldVacCid)},
+              '',
+              'อัตราว่าง',
+              '',
+              '',
+              ${sqlEsc(oldPosName)},
+              ${sqlEsc(oldPosLevel)},
+              ${sqlEsc(oldWorkGroup)},
+              ${sqlEsc(previousPositionNoOnChange)},
+              '',
+              '',
+              0, 0, 0, 0, 0, 0, 0,
+              'ไม่เป็น', 0, 0, 0, 'ไม่ได้เป็นสมาชิกสหกรณ์',
+              '', '', '',
+              '', '',
+              '',
+              ${sqlEsc(defaultBeToday)},
+              ${sqlEsc(oldVacNote)},
+              ${sqlEsc(oldPtype)},
+              '', '', '', ''
+            );
+          `);
+          preservedOldVacantCid = oldVacCid;
+          preservedOldPositionNo = previousPositionNoOnChange;
+          const preserveMsg = `คงเลขตำแหน่งเก่า ${previousPositionNoOnChange} (${oldPosName}) ไว้เป็น "อัตราว่าง" ใน ${oldHname} (${oldWorkGroup})`;
+          lifecycleEventNote = lifecycleEventNote ? `${lifecycleEventNote} | ${preserveMsg}` : preserveMsg;
+        }
+      }
+
       // ซิงก์ข้อมูลประเภท 3 (พ.ก.ส. สัญญา 4 ปี) และประเภท 4 (ลูกจ้างชั่วคราวเงินบำรุง สัญญา 1 ปี) ลงตารางฐานข้อมูลเฉพาะ temp_maintenance_personnel อัตโนมัติ
       await syncTempMaintenanceTable(db, {
         cid,
@@ -5132,6 +5211,8 @@ export async function onRequest(context) {
         assumed_vacant_cid: assumedVacantRow ? assumedVacantRow.cid : '',
         position_no: convertedToVacantCid ? keepPositionNo : normPositionNo,
         previous_position_no: previousPositionNoOnChange,
+        preserved_old_vacant_cid: preservedOldVacantCid,
+        preserved_old_position_no: preservedOldPositionNo,
         position_changed_auto_reassigned: positionChangedAutoReassigned,
         lifecycle_note: lifecycleEventNote,
         seq_no: seqNo,

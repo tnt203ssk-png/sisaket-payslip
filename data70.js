@@ -2081,7 +2081,7 @@ async function refreshD70PositionLifecycleHint(callServer = false) {
         `;
       }).join('');
       const changePrefixNote = isPositionPrefixChanged
-        ? `<div style="margin-bottom:4px; color:#0f766e;">🔄 <b>ตรวจพบการเปลี่ยนตำแหน่ง</b> (${escapeHtml(d70LoadedOriginalPosition)} → ${escapeHtml(rule.position)}) — เมื่อกดบันทึก ระบบจะสวมเลขว่างเดิมใน รพ.สต. นี้ก่อนเสมอ พร้อมบันทึกเลขเดิม (${escapeHtml(d70LoadedOriginalPosNo || '-')}) ไว้ใน Audit Log</div>`
+        ? `<div style="margin-bottom:4px; color:#0f766e; line-height:1.45;">🔄 <b>ตรวจพบการเปลี่ยนตำแหน่ง</b> (${escapeHtml(d70LoadedOriginalPosition)} → ${escapeHtml(rule.position)})<br>• <b>ขั้นตอนที่ 1:</b> คงเลขตำแหน่งเก่า <code>${escapeHtml(d70LoadedOriginalPosNo || '-')}</code> ไว้เป็น <b>"อัตราว่าง"</b> ใน รพ.สต. และกลุ่มงานเดิมอัตโนมัติ (หมายเหตุ: ว่างจากการเปลี่ยนตำแหน่ง)<br>• <b>ขั้นตอนที่ 2:</b> สวมเลขว่างตำแหน่งใหม่ใน รพ.สต. นี้ก่อนเสมอ</div>`
         : '';
       bannerEl.innerHTML = `
         <div style="background:#f0fdf4; border:1px solid #86efac; color:#14532d; padding:6px 8px; border-radius:4px;">
@@ -2094,7 +2094,8 @@ async function refreshD70PositionLifecycleHint(callServer = false) {
       bannerEl.innerHTML = `
         <div style="background:#eef2ff; border:1px solid #818cf8; color:#312e81; padding:6px 8px; border-radius:4px; line-height:1.45;">
           🔄 <b>ตรวจพบการเปลี่ยนตำแหน่ง (รหัส 9 หลักเปลี่ยน):</b> <code>${escapeHtml(d70LoadedOriginalPosition)}</code> (${escapeHtml(d70LoadedOriginalPosNo || '-')}) → <b>${escapeHtml(rule.position)}</b><br>
-          ✨ ไม่พบอัตราว่างตำแหน่งใหม่ใน รพ.สต. นี้ — <b>เมื่อกดบันทึก ระบบจะออกเลขตำแหน่งใหม่ต่อเนื่อง (MAX+1) เช่น <code>${escapeHtml(res.next_position_no || '-')}</code> ให้อัตโนมัติ</b> พร้อมเก็บประวัติเลขเดิมไว้ใน Audit Log
+          • <b>ขั้นตอนที่ 1:</b> เมื่อกดบันทึก ระบบจะ <b>คงเลขตำแหน่งเก่า <code>${escapeHtml(d70LoadedOriginalPosNo || '-')}</code> ไว้เป็น "อัตราว่าง"</b> ใน รพ.สต. และกลุ่มงานเดิม (ไม่ลบเลขเก่าทิ้ง และไม่ส่งออกในไฟล์ Export)<br>
+          • <b>ขั้นตอนที่ 2:</b> ไม่พบอัตราว่างตำแหน่งใหม่ใน รพ.สต. นี้ → <b>ออกเลขตำแหน่งใหม่ต่อเนื่อง MAX+1 เช่น <code>${escapeHtml(res.next_position_no || '-')}</code></b> ให้อัตโนมัติ พร้อมบันทึก Audit Log
         </div>
       `;
     } else {
