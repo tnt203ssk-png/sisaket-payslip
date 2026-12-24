@@ -4630,6 +4630,185 @@ export async function onRequest(context) {
       }), { headers: corsHeaders });
     }
 
+    // ========================================================================
+    // Admin Audit Tool 1: ตรวจสอบเลขตำแหน่งซ้ำ (Duplicate Audit)
+    // สแกนทั้งผู้มีตัวตนและรายการ "อัตราว่าง" หลังจัดรูปแบบมีขีดคั่นมาตรฐาน (ข้ามค่าว่าง/รอเลขตำแหน่ง)
+    // ========================================================================
+    if (action === 'audit_duplicate_position_numbers') {
+      await ensureAdminUsersTable(db);
+      await ensureData70Table(db);
+      const auth = await requireAdminAuth(db, body, url, corsHeaders);
+      if (!auth.ok) {
+        db.close();
+        return auth.response;
+      }
+
+      const qAll = await db.query(`
+        SELECT cid, seq_no, sml_seq, sml_size, hname, fullname,
+               current_position, current_level, work_group, position_no, personnel_type,
+               COALESCE(employment_status, '') AS employment_status,
+               COALESCE(employment_status_date, '') AS employment_status_date,
+               COALESCE(employment_status_note, '') AS employment_status_note
+        FROM personnel_data70;
+      `);
+
+      const allRows = qAll.rows || [];
+      const groupMap = new Map();
+      let totalNumbered = 0;
+
+      for (const r of allRows) {
+        const rawPos = String(r.position_no ?? '').trim();
+        const stdPos = formatPositionNumber(rawPos);
+        if (isEmptyPositionNoValue(stdPos)) continue;
+        const key = normalizePositionNoKey(stdPos);
+        if (!key) continue;
+        totalNumbered++;
+        if (!groupMap.has(key)) {
+          groupMap.set(key, { stdPos, rows: [] });
+        }
+        groupMap.get(key).rows.push({
+          cid: String(r.cid || '').trim(),
+          is_vacant: isVacantPersonnelRow(r),
+          sml_seq: Number(r.sml_seq || 0),
+          sml_size: String(r.sml_size || '').trim().toUpperCase(),
+          hname: normalizeSpaces(r.hname || ''),
+          work_group: normalizeSpaces(r.work_group || ''),
+          fullname: isVacantPersonnelRow(r) ? 'อัตราว่าง' : normalizeSpaces(r.fullname || ''),
+          current_position: normalizeSpaces(r.current_position || ''),
+          current_level: normalizeSpaces(r.current_level || ''),
+          raw_position_no: rawPos,
+          position_no: stdPos,
+          employment_status: normalizeSpaces(r.employment_status || ''),
+          employment_status_date: formatThaiDateISO(r.employment_status_date || ''),
+          employment_status_note: normalizeSpaces(r.employment_status_note || '')
+        });
+      }
+
+      const dupGroups = [];
+      let duplicateRowCount = 0;
+      for (const grp of groupMap.values()) {
+        if (grp.rows.length > 1) {
+          const sortedItems = sortPersonnelForReport(grp.rows);
+          duplicateRowCount += sortedItems.length;
+          dupGroups.push({
+            position_no: grp.stdPos,
+            count: sortedItems.length,
+            rows: sortedItems
+          });
+        }
+      }
+      dupGroups.sort((a, b) => comparePositionNumbers(a.position_no, b.position_no));
+
+      db.close();
+      return new Response(JSON.stringify({
+        success: true,
+        total_scanned: allRows.length,
+        total_numbered: totalNumbered,
+        duplicate_group_count: dupGroups.length,
+        duplicate_row_count: duplicateRowCount,
+        groups: dupGroups,
+        message: dupGroups.length === 0
+          ? 'ตรวจสอบเรียบร้อย: ไม่พบเลขที่ตำแหน่งซ้ำซ้อนในฐานข้อมูล (พร้อมสำหรับการรันเลขใหม่)'
+          : `พบเลขที่ตำแหน่งซ้ำซ้อนจำนวน ${dupGroups.length} เลขตำแหน่ง (รวม ${duplicateRowCount} รายการ) กรุณาตรวจสอบและแก้ไข`
+      }), { headers: corsHeaders });
+    }
+
+    // ========================================================================
+    // Admin Audit Tool 2: ข้อมูลสำหรับส่งออกรายงานตรวจสอบภาพรวม (Master Audit Report)
+    // เฉพาะ Admin / Super Admin — รวมครบทั้ง 3 กลุ่ม (มีเลขตำแหน่ง + รอเลขตำแหน่ง + อัตราว่าง)
+    // ========================================================================
+    if (action === 'export_master_audit_report_data') {
+      await ensureAdminUsersTable(db);
+      await ensureData70Table(db);
+      await ensureAdminAuditLogTable(db);
+      const auth = await requireAdminAuth(db, body, url, corsHeaders);
+      if (!auth.ok) {
+        db.close();
+        return auth.response;
+      }
+
+      const qRows = await db.query(`
+        SELECT d.seq_no, d.sml_seq, d.sml_size, d.hname, d.cid, d.bank_account, d.fullname,
+               d.current_position, d.current_level, d.work_group, d.position_no,
+               d.personnel_type, d.salary, d.total_income, d.phone, d.email,
+               COALESCE(d.employment_status, '') AS employment_status,
+               COALESCE(d.employment_status_date, '') AS employment_status_date,
+               COALESCE(d.employment_status_note, '') AS employment_status_note,
+               COALESCE(m.mbphone, '') AS _tbmain_phone,
+               COALESCE(p.mbphone, '') AS _person_phone
+        FROM personnel_data70 d
+        LEFT JOIN tbmain m ON REPLACE(TRIM(d.cid), '-', '') COLLATE utf8_general_ci = REPLACE(TRIM(m.idno), '-', '') COLLATE utf8_general_ci
+        LEFT JOIN person p ON REPLACE(TRIM(d.cid), '-', '') COLLATE utf8_general_ci = REPLACE(TRIM(p.idno), '-', '') COLLATE utf8_general_ci
+        WHERE TRIM(COALESCE(d.personnel_type, 'ข้าราชการ')) IN ('', 'ข้าราชการ', 'ลูกจ้างประจำ');
+      `);
+
+      const effectiveMaskCidAudit = resolveEffectiveMaskCid(auth, body, url);
+      let hasPosNoCount = 0;
+      let waitingPosNoCount = 0;
+      let vacantCount = 0;
+
+      const mapped = (qRows.rows || []).map((r) => {
+        const isVac = isVacantPersonnelRow(r) || isSeparatedStatusValue(r.employment_status);
+        const stdPosNo = formatPositionNumber(r.position_no || '');
+        const isWait = !isVac && isEmptyPositionNoValue(stdPosNo);
+        const auditStatus = isVac ? 'อัตราว่าง' : (isWait ? 'รอเลขตำแหน่ง' : 'มีเลขตำแหน่ง');
+        if (isVac) vacantCount++;
+        else if (isWait) waitingPosNoCount++;
+        else hasPosNoCount++;
+
+        const phoneRes = resolveContactPhone(r.phone, r._tbmain_phone, r._person_phone);
+        const dirInfo = getDirectorRankInfo(r);
+        return {
+          sml_seq: Number(r.sml_seq || 0),
+          sml_size: String(r.sml_size || '').trim().toUpperCase(),
+          hname: normalizeSpaces(r.hname || ''),
+          work_group: normalizeSpaces(r.work_group || ''),
+          is_director: dirInfo.isDirector,
+          is_acting_director: dirInfo.isDirector && dirInfo.directorSubRank === 1,
+          is_vacant: isVac,
+          audit_status: auditStatus,
+          cid: isVac ? '' : (effectiveMaskCidAudit ? maskCidPdpa(r.cid) : cleanCid13(r.cid)),
+          fullname: isVac ? 'อัตราว่าง' : normalizeSpaces(r.fullname || ''),
+          current_position: normalizeSpaces(r.current_position || ''),
+          current_level: normalizeSpaces(r.current_level || ''),
+          position_no: isWait ? 'รอเลขตำแหน่ง' : stdPosNo,
+          personnel_type: normalizePersonnelType(r.personnel_type, r.current_position),
+          salary: isVac ? 0 : Number(r.salary || 0),
+          total_income: isVac ? 0 : Number(r.total_income || 0),
+          phone: isVac ? '' : (phoneRes.formatted || ''),
+          employment_status: normalizeSpaces(r.employment_status || ''),
+          employment_status_note: normalizeSpaces(r.employment_status_note || '')
+        };
+      });
+
+      // จัดเรียงตามกฎมาตรฐานกลาง: รพ.สต. -> ผอ.รพ.สต./ผู้รักษาการ ลำดับที่ 1 -> กลุ่มงาน -> มีเลขตำแหน่ง -> รอเลขตำแหน่ง -> อัตราว่าง
+      const sortedRows = sortPersonnelForReport(mapped);
+
+      const actorDisplayName = auth.status?.fullname || await resolvePersonNameByCid(db, auth.adminCid, auth.adminCid);
+      await writeAuditLog(db, {
+        actorCid: auth.adminCid,
+        actorName: actorDisplayName,
+        actorRole: auth.status?.role || 'admin',
+        actionType: 'EXPORT_MASTER_AUDIT_REPORT',
+        targetCid: 'BATCH',
+        targetName: 'Master_Audit_Report.xlsx',
+        changedFields: `ส่งออกรายงานตรวจสอบภาพรวม (Master Audit Report) รวม ${sortedRows.length} รายการ (มีเลขตำแหน่ง ${hasPosNoCount} | รอเลขตำแหน่ง ${waitingPosNoCount} | อัตราว่าง ${vacantCount})`,
+        ipAddress: clientIp
+      });
+
+      db.close();
+      return new Response(JSON.stringify({
+        success: true,
+        total_rows: sortedRows.length,
+        counts: {
+          has_pos_no: hasPosNoCount,
+          waiting_pos_no: waitingPosNoCount,
+          vacant: vacantCount
+        },
+        rows: sortedRows
+      }), { headers: corsHeaders });
+    }
+
     if (action === 'save_data70') {
       await ensureData70Table(db);
       await ensureAdminUsersTable(db);

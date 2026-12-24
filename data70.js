@@ -2624,6 +2624,511 @@ async function confirmNormalizeAllPositionNumbers() {
   }
 }
 
+// ============================================================================
+// Admin Audit Tool 1: ตรวจสอบเลขตำแหน่งซ้ำ (Duplicate Position Audit)
+// ============================================================================
+async function openDuplicatePosAuditModal() {
+  if (!hasData70AdminPermission()) {
+    alert('⛔ ไม่มีสิทธิ์เข้าถึงเมนูนี้ เฉพาะผู้ดูแลระบบเท่านั้น');
+    return;
+  }
+  const modal = document.getElementById('duplicatePosAuditModal');
+  if (!modal) return;
+  modal.style.display = 'flex';
+  await runDuplicatePositionAudit();
+}
+
+function closeDuplicatePosAuditModal() {
+  const modal = document.getElementById('duplicatePosAuditModal');
+  if (modal) modal.style.display = 'none';
+}
+
+async function runDuplicatePositionAudit() {
+  const statsEl = document.getElementById('dupPosAuditStats');
+  const boxEl = document.getElementById('dupPosAuditResultBox');
+  if (statsEl) statsEl.innerHTML = '';
+  if (boxEl) {
+    boxEl.innerHTML = '<div style="padding:24px; text-align:center; color:#64748b;">⏳ กำลังสแกนตรวจสอบเลขที่ตำแหน่งซ้ำซ้อนทั้งฐานข้อมูล...</div>';
+  }
+  try {
+    const actorCid = getActiveActorCid();
+    const res = await apiPost({
+      action: 'audit_duplicate_position_numbers',
+      requester_cid: actorCid,
+      admin_cid: actorCid
+    });
+    if (!res || !res.success) {
+      if (boxEl) boxEl.innerHTML = `<div style="padding:18px; color:#dc2626; text-align:center;">❌ ${escapeHtml((res && res.message) || 'ไม่สามารถตรวจสอบได้')}</div>`;
+      return;
+    }
+
+    if (statsEl) {
+      statsEl.innerHTML = `
+        <span style="background:#f1f5f9; color:#334155; border:1px solid #cbd5e1; padding:3px 9px; border-radius:4px; font-weight:bold; margin-right:6px;">📊 สแกนทั้งหมด: ${res.total_scanned || 0} รายการ</span>
+        <span style="background:#e0f2fe; color:#0369a1; border:1px solid #7dd3fc; padding:3px 9px; border-radius:4px; font-weight:bold; margin-right:6px;">🏷️ มีเลขตำแหน่ง: ${res.total_numbered || 0} รายการ</span>
+        <span style="background:${(res.duplicate_group_count || 0) > 0 ? '#fee2e2; color:#b91c1c; border:1px solid #fca5a5;' : '#dcfce7; color:#166534; border:1px solid #86efac;'} padding:3px 9px; border-radius:4px; font-weight:bold;">
+          ${(res.duplicate_group_count || 0) > 0 ? `⚠️ พบซ้ำ: ${res.duplicate_group_count} เลข (${res.duplicate_row_count} รายการ)` : '✅ ไม่พบเลขตำแหน่งซ้ำซ้อน'}
+        </span>
+      `;
+    }
+
+    const groups = Array.isArray(res.groups) ? res.groups : [];
+    if (groups.length === 0) {
+      if (boxEl) {
+        boxEl.innerHTML = `
+          <div style="background:#f0fdf4; border:2px solid #86efac; border-radius:8px; padding:24px 18px; text-align:center; color:#166534;">
+            <div style="font-size:32px; margin-bottom:6px;">✅</div>
+            <div style="font-size:16px; font-weight:bold;">ตรวจสอบเรียบร้อย: ไม่พบเลขที่ตำแหน่งซ้ำซ้อนในฐานข้อมูล (พร้อมสำหรับการรันเลขใหม่)</div>
+            <div style="font-size:12.5px; color:#15803d; margin-top:6px;">ตรวจสอบครบทั้ง ${res.total_numbered || 0} รายการที่มีเลขตำแหน่ง (ครอบคลุมผู้มีตัวตนและอัตราว่าง หลังจัดรูปแบบมีขีดคั่นมาตรฐานแล้ว)</div>
+          </div>
+        `;
+      }
+      return;
+    }
+
+    const isSuperAdmin = hasData70SuperAdminPermission();
+    const escAttr = (v) => String(v || '').replace(/['"\\]/g, '');
+    const cardsHtml = groups.map((g, gIdx) => {
+      const trs = (g.rows || []).map((r, idx) => {
+        const cleanCid = String(r.cid || '').replace(/[^0-9]/g, '').trim();
+        const isVac = Boolean(r.is_vacant) || String(r.cid || '').toUpperCase().startsWith('VAC');
+        const nameDisplay = isVac
+          ? `<span style="background:#fee2e2; color:#b91c1c; padding:2px 6px; border-radius:4px; font-weight:bold; font-size:11.5px;">⭕ อัตราว่าง</span>${r.employment_status_note ? `<div style="font-size:11px; color:#7c2d12; margin-top:2px;">${escapeHtml(r.employment_status_note)}</div>` : ''}`
+          : `<b>${escapeHtml(r.fullname || '-')}</b>`;
+        const editBtn = isVac
+          ? `<button type="button" onclick="openAssumeVacantForNewPerson('${escAttr(r.cid)}', '${escAttr(r.position_no)}', '${escAttr(r.hname)}', ${Number(r.sml_seq || 0)}, '${escAttr(r.sml_size)}', '${escAttr(r.current_position)}', '${escAttr(r.current_level)}', '${escAttr(r.work_group)}')" style="background:#16a34a; color:#fff; border:none; padding:4px 8px; border-radius:4px; font-size:11.5px; cursor:pointer; font-weight:bold;">👤 สวมคนใหม่</button>` +
+            (isSuperAdmin ? ` <button type="button" onclick="deleteAdminData70Row('${escAttr(r.cid)}', 'อัตราว่าง ${escAttr(r.position_no)}').then(() => runDuplicatePositionAudit())" style="background:#fee2e2; color:#b91c1c; border:1px solid #fca5a5; padding:4px 7px; border-radius:4px; font-size:11.5px; cursor:pointer; font-weight:bold;">🗑️ ลบ</button>` : '')
+          : `<button type="button" onclick="openData70Modal('${escAttr(cleanCid)}', false, true)" style="background:#2563eb; color:#fff; border:none; padding:4px 9px; border-radius:4px; font-size:11.5px; cursor:pointer; font-weight:bold;">✏️ แก้ไขรายการนี้</button>`;
+        return `
+          <tr style="border-bottom:1px solid #fecaca; background:${isVac ? '#fff7ed' : '#fff'};">
+            <td align="center">${idx + 1}</td>
+            <td align="left">${r.sml_seq ? `${r.sml_seq}. ` : ''}${escapeHtml(r.hname || '-')}</td>
+            <td align="center">${escapeHtml(r.work_group || '-')}</td>
+            <td align="left">${nameDisplay}</td>
+            <td align="left">${escapeHtml(r.current_position || '-')}${r.current_level ? ' ' + escapeHtml(r.current_level) : ''}</td>
+            <td align="center" style="font-family:Consolas,monospace; font-size:11.5px; color:#64748b;">${escapeHtml(r.raw_position_no || '-')}</td>
+            <td align="center" style="white-space:nowrap;">${editBtn}</td>
+          </tr>
+        `;
+      }).join('');
+      return `
+        <div style="border:1px solid #fca5a5; border-radius:6px; overflow:hidden; margin-bottom:10px;">
+          <div style="background:#fef2f2; padding:7px 10px; border-bottom:1px solid #fecaca; display:flex; justify-content:space-between; align-items:center;">
+            <span style="font-weight:bold; color:#991b1b; font-size:13px;">
+              ⚠️ กลุ่มที่ ${gIdx + 1}: เลขที่ตำแหน่งซ้ำ <code style="background:#fee2e2; color:#b91c1c; padding:2px 7px; border-radius:4px; font-size:13.5px;">${escapeHtml(g.position_no)}</code>
+            </span>
+            <span style="background:#dc2626; color:#fff; padding:2px 8px; border-radius:999px; font-size:11.5px; font-weight:bold;">ซ้ำกัน ${g.count} รายการ</span>
+          </div>
+          <table width="100%" border="1" cellpadding="5" cellspacing="0" style="border-collapse:collapse; font-size:12px;">
+            <thead style="background:#fff1f2; color:#881337;">
+              <tr>
+                <th width="36">#</th>
+                <th>รพ.สต.</th>
+                <th width="145">กลุ่มงาน</th>
+                <th>ชื่อ-สกุล / สถานะ</th>
+                <th>ตำแหน่ง</th>
+                <th width="150">ค่าเดิมในฐานข้อมูล</th>
+                <th width="135">จัดการ</th>
+              </tr>
+            </thead>
+            <tbody>${trs}</tbody>
+          </table>
+        </div>
+      `;
+    }).join('');
+
+    if (boxEl) {
+      boxEl.innerHTML = `
+        <div style="background:#fef2f2; border:1px solid #f87171; color:#991b1b; padding:9px 12px; border-radius:6px; font-weight:bold; font-size:13px; margin-bottom:10px;">
+          🚨 ${escapeHtml(res.message)} — คลิกปุ่ม "✏️ แก้ไขรายการนี้" เพื่อแก้ไขเลขตำแหน่งหรือกดออกเลขใหม่ (MAX+1) แล้วกด "🔄 สแกนตรวจสอบซ้ำอีกครั้ง"
+        </div>
+        ${cardsHtml}
+      `;
+    }
+  } catch (err) {
+    if (boxEl) boxEl.innerHTML = `<div style="padding:18px; color:#dc2626; text-align:center;">❌ เกิดข้อผิดพลาด: ${escapeHtml(err.message)}</div>`;
+  }
+}
+
+// ============================================================================
+// Admin Audit Tool 2: ส่งออกรายงานตรวจสอบภาพรวม (Master Audit Report .xlsx)
+// เฉพาะ Admin / Super Admin — รวมครบทั้ง 3 กลุ่ม (มีเลขตำแหน่ง + รอเลขตำแหน่ง + อัตราว่าง)
+// พร้อมสีพื้นหลังไฮไลต์แยกกลุ่ม (เหลืองอ่อน=รอเลขตำแหน่ง, แดงอ่อน=อัตราว่าง, ฟ้าอ่อน=ผอ.) และชีตสรุปยอดรวม
+// ============================================================================
+function buildMasterAuditStylesXml() {
+  // Style IDs:
+  // 0: default
+  // 1: Title banner (dark indigo bg #1E3A8A, white bold 13pt)
+  // 2: Header row (slate navy #1E293B, white bold 11pt, centered wrap, thin border)
+  // 3: Active normal text left (white bg, thin border)
+  // 4: Active normal center (white bg, thin border)
+  // 5: Active normal number #,##0.00 (white bg, thin border)
+  // 6: Active status badge cell (soft green #DCFCE7, dark green bold #166534, center)
+  // 7: Director row text left (soft sky #EFF6FF, navy bold #1E3A8A)
+  // 8: Director row center (soft sky #EFF6FF, navy bold #1E3A8A)
+  // 9: Director row number #,##0.00 (soft sky #EFF6FF)
+  // 10: Waiting pos_no row text left (soft yellow #FEF9C3, dark amber #78350F)
+  // 11: Waiting pos_no row center (soft yellow #FEF9C3, dark amber bold #92400E)
+  // 12: Waiting pos_no row number #,##0.00 (soft yellow #FEF9C3)
+  // 13: Vacant row text left (soft rose #FEE2E2, dark red #991B1B)
+  // 14: Vacant row center (soft rose #FEE2E2, dark red bold #991B1B)
+  // 15: Vacant row number #,##0.00 (soft rose #FEE2E2)
+  // 16: Summary Total Row text (soft indigo #E0E7FF, bold #1E1B4B)
+  // 17: Summary Total Row int #,##0 (soft indigo #E0E7FF, bold #1E1B4B)
+  // 18: Summary normal int #,##0 (white bg)
+  // 19: Text @ centered (white bg)
+  // 20: Text @ centered (soft sky #EFF6FF)
+  // 21: Text @ centered (soft yellow #FEF9C3)
+  // 22: Text @ centered (soft rose #FEE2E2)
+  return `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
+<styleSheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main">
+  <numFmts count="3">
+    <numFmt numFmtId="164" formatCode="#,##0.00"/>
+    <numFmt numFmtId="165" formatCode="#,##0"/>
+    <numFmt numFmtId="166" formatCode="@"/>
+  </numFmts>
+  <fonts count="8">
+    <font><sz val="11"/><name val="Tahoma"/></font>
+    <font><b/><sz val="13"/><color rgb="FFFFFFFF"/><name val="Tahoma"/></font>
+    <font><b/><sz val="11"/><color rgb="FFFFFFFF"/><name val="Tahoma"/></font>
+    <font><b/><sz val="11"/><color rgb="FF166534"/><name val="Tahoma"/></font>
+    <font><b/><sz val="11"/><color rgb="FF1E3A8A"/><name val="Tahoma"/></font>
+    <font><b/><sz val="11"/><color rgb="FF92400E"/><name val="Tahoma"/></font>
+    <font><b/><sz val="11"/><color rgb="FF991B1B"/><name val="Tahoma"/></font>
+    <font><b/><sz val="11"/><color rgb="FF1E1B4B"/><name val="Tahoma"/></font>
+  </fonts>
+  <fills count="9">
+    <fill><patternFill patternType="none"/></fill>
+    <fill><patternFill patternType="gray125"/></fill>
+    <fill><patternFill patternType="solid"><fgColor rgb="FF1E3A8A"/></patternFill></fill>
+    <fill><patternFill patternType="solid"><fgColor rgb="FF1E293B"/></patternFill></fill>
+    <fill><patternFill patternType="solid"><fgColor rgb="FFDCFCE7"/></patternFill></fill>
+    <fill><patternFill patternType="solid"><fgColor rgb="FFEFF6FF"/></patternFill></fill>
+    <fill><patternFill patternType="solid"><fgColor rgb="FFFEF9C3"/></patternFill></fill>
+    <fill><patternFill patternType="solid"><fgColor rgb="FFFEE2E2"/></patternFill></fill>
+    <fill><patternFill patternType="solid"><fgColor rgb="FFE0E7FF"/></patternFill></fill>
+  </fills>
+  <borders count="2">
+    <border><left/><right/><top/><bottom/><diagonal/></border>
+    <border>
+      <left style="thin"><color rgb="FFCBD5E1"/></left>
+      <right style="thin"><color rgb="FFCBD5E1"/></right>
+      <top style="thin"><color rgb="FFCBD5E1"/></top>
+      <bottom style="thin"><color rgb="FFCBD5E1"/></bottom>
+      <diagonal/>
+    </border>
+  </borders>
+  <cellStyleXfs count="1"><xf numFmtId="0" fontId="0" fillId="0" borderId="0"/></cellStyleXfs>
+  <cellXfs count="23">
+    <xf numFmtId="0" fontId="0" fillId="0" borderId="0" xfId="0"/>
+    <xf numFmtId="0" fontId="1" fillId="2" borderId="1" xfId="0" applyFont="1" applyFill="1" applyBorder="1" applyAlignment="1"><alignment horizontal="left" vertical="center" wrapText="1"/></xf>
+    <xf numFmtId="0" fontId="2" fillId="3" borderId="1" xfId="0" applyFont="1" applyFill="1" applyBorder="1" applyAlignment="1"><alignment horizontal="center" vertical="center" wrapText="1"/></xf>
+    <xf numFmtId="0" fontId="0" fillId="0" borderId="1" xfId="0" applyBorder="1" applyAlignment="1"><alignment horizontal="left" vertical="center"/></xf>
+    <xf numFmtId="0" fontId="0" fillId="0" borderId="1" xfId="0" applyBorder="1" applyAlignment="1"><alignment horizontal="center" vertical="center"/></xf>
+    <xf numFmtId="164" fontId="0" fillId="0" borderId="1" xfId="0" applyNumberFormat="1" applyBorder="1" applyAlignment="1"><alignment horizontal="right" vertical="center"/></xf>
+    <xf numFmtId="0" fontId="3" fillId="4" borderId="1" xfId="0" applyFont="1" applyFill="1" applyBorder="1" applyAlignment="1"><alignment horizontal="center" vertical="center"/></xf>
+    <xf numFmtId="0" fontId="4" fillId="5" borderId="1" xfId="0" applyFont="1" applyFill="1" applyBorder="1" applyAlignment="1"><alignment horizontal="left" vertical="center"/></xf>
+    <xf numFmtId="0" fontId="4" fillId="5" borderId="1" xfId="0" applyFont="1" applyFill="1" applyBorder="1" applyAlignment="1"><alignment horizontal="center" vertical="center"/></xf>
+    <xf numFmtId="164" fontId="4" fillId="5" borderId="1" xfId="0" applyNumberFormat="1" applyFont="1" applyFill="1" applyBorder="1" applyAlignment="1"><alignment horizontal="right" vertical="center"/></xf>
+    <xf numFmtId="0" fontId="5" fillId="6" borderId="1" xfId="0" applyFont="1" applyFill="1" applyBorder="1" applyAlignment="1"><alignment horizontal="left" vertical="center"/></xf>
+    <xf numFmtId="0" fontId="5" fillId="6" borderId="1" xfId="0" applyFont="1" applyFill="1" applyBorder="1" applyAlignment="1"><alignment horizontal="center" vertical="center"/></xf>
+    <xf numFmtId="164" fontId="5" fillId="6" borderId="1" xfId="0" applyNumberFormat="1" applyFont="1" applyFill="1" applyBorder="1" applyAlignment="1"><alignment horizontal="right" vertical="center"/></xf>
+    <xf numFmtId="0" fontId="6" fillId="7" borderId="1" xfId="0" applyFont="1" applyFill="1" applyBorder="1" applyAlignment="1"><alignment horizontal="left" vertical="center"/></xf>
+    <xf numFmtId="0" fontId="6" fillId="7" borderId="1" xfId="0" applyFont="1" applyFill="1" applyBorder="1" applyAlignment="1"><alignment horizontal="center" vertical="center"/></xf>
+    <xf numFmtId="164" fontId="6" fillId="7" borderId="1" xfId="0" applyNumberFormat="1" applyFont="1" applyFill="1" applyBorder="1" applyAlignment="1"><alignment horizontal="right" vertical="center"/></xf>
+    <xf numFmtId="0" fontId="7" fillId="8" borderId="1" xfId="0" applyFont="1" applyFill="1" applyBorder="1" applyAlignment="1"><alignment horizontal="right" vertical="center"/></xf>
+    <xf numFmtId="165" fontId="7" fillId="8" borderId="1" xfId="0" applyNumberFormat="1" applyFont="1" applyFill="1" applyBorder="1" applyAlignment="1"><alignment horizontal="right" vertical="center"/></xf>
+    <xf numFmtId="165" fontId="0" fillId="0" borderId="1" xfId="0" applyNumberFormat="1" applyBorder="1" applyAlignment="1"><alignment horizontal="right" vertical="center"/></xf>
+    <xf numFmtId="166" fontId="0" fillId="0" borderId="1" xfId="0" applyNumberFormat="1" applyBorder="1" applyAlignment="1"><alignment horizontal="center" vertical="center"/></xf>
+    <xf numFmtId="166" fontId="4" fillId="5" borderId="1" xfId="0" applyNumberFormat="1" applyFont="1" applyFill="1" applyBorder="1" applyAlignment="1"><alignment horizontal="center" vertical="center"/></xf>
+    <xf numFmtId="166" fontId="5" fillId="6" borderId="1" xfId="0" applyNumberFormat="1" applyFont="1" applyFill="1" applyBorder="1" applyAlignment="1"><alignment horizontal="center" vertical="center"/></xf>
+    <xf numFmtId="166" fontId="6" fillId="7" borderId="1" xfId="0" applyNumberFormat="1" applyFont="1" applyFill="1" applyBorder="1" applyAlignment="1"><alignment horizontal="center" vertical="center"/></xf>
+  </cellXfs>
+</styleSheet>`;
+}
+
+async function exportMasterAuditReportExcel() {
+  if (!hasData70AdminPermission()) {
+    alert('⛔ เฉพาะผู้ดูแลระบบ (Admin / Super Admin) เท่านั้นที่มีสิทธิ์ส่งออกรายงานตรวจสอบภาพรวม');
+    return;
+  }
+  const btn = document.getElementById('btnExportMasterAuditReport');
+  const origLabel = btn ? btn.textContent : '';
+  if (btn) {
+    btn.disabled = true;
+    btn.textContent = '⏳ กำลังสร้างรายงาน Master Audit (3 ชีต + ไฮไลต์สี)...';
+  }
+  try {
+    const actorCid = getActiveActorCid();
+    const res = await apiPost({
+      action: 'export_master_audit_report_data',
+      requester_cid: actorCid,
+      admin_cid: actorCid,
+      mask_cid: shouldMaskExcelCid()
+    });
+    if (!res || !res.success) {
+      alert('❌ ' + ((res && res.message) || 'ไม่สามารถดึงข้อมูลรายงานตรวจสอบภาพรวมได้'));
+      return;
+    }
+
+    const rows = sortPersonnelForReport(Array.isArray(res.rows) ? res.rows : []);
+    if (rows.length === 0) {
+      alert('ไม่พบข้อมูลบุคลากรในตาราง personnel_data70');
+      return;
+    }
+
+    const colLetters = ['A','B','C','D','E','F','G','H','I','J','K','L','M','N','O','P'];
+    const cellStr = (cIdx, rNum, val, styleId) => `<c r="${colLetters[cIdx]}${rNum}" s="${styleId}" t="inlineStr"><is><t>${ooxmlEsc(String(val ?? ''))}</t></is></c>`;
+    const cellNum = (cIdx, rNum, val, styleId) => `<c r="${colLetters[cIdx]}${rNum}" s="${styleId}"><v>${Number(val || 0)}</v></c>`;
+    const cellFormula = (cIdx, rNum, formula, cachedVal, styleId) => `<c r="${colLetters[cIdx]}${rNum}" s="${styleId}"><f>${ooxmlEsc(formula)}</f><v>${Number(cachedVal || 0)}</v></c>`;
+
+    const now = new Date();
+    const pad2 = (n) => String(n).padStart(2, '0');
+    const thTs = `${pad2(now.getDate())}/${pad2(now.getMonth() + 1)}/${now.getFullYear() + 543} เวลา ${pad2(now.getHours())}:${pad2(now.getMinutes())} น.`;
+    const fileDate = `${now.getFullYear()}-${pad2(now.getMonth() + 1)}-${pad2(now.getDate())}`;
+    const counts = res.counts || { has_pos_no: 0, waiting_pos_no: 0, vacant: 0 };
+
+    // =========================================================================
+    // ชีตที่ 1: รายงานตรวจสอบภาพรวม (ครบทั้ง 3 กลุ่ม + ไฮไลต์สีพื้นหลังแยกสถานะ)
+    // =========================================================================
+    const s1Headers = [
+      'ลำดับ', 'SML', 'รพ.สต. / หน่วยบริการ', 'ขนาด', 'กลุ่มงาน',
+      'สถานะตำแหน่ง', 'เลขที่ตำแหน่ง', 'ชื่อ-สกุล', 'เลข 13 หลัก',
+      'ตำแหน่งปัจจุบัน', 'ระดับปัจจุบัน', 'ประเภทบุคลากร',
+      'เงินเดือน (บาท)', 'รวมรายรับ (บาท)', 'เบอร์โทรศัพท์', 'หมายเหตุ / สถานะ'
+    ];
+    const s1Cols = [7, 7, 42, 7, 26, 16, 22, 26, 16, 24, 15, 16, 14, 15, 15, 34];
+    const s1 = [];
+    s1.push('<?xml version="1.0" encoding="UTF-8" standalone="yes"?><worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main">');
+    s1.push('<sheetViews><sheetView tabSelected="1" workbookViewId="0"><pane ySplit="2" topLeftCell="A3" activePane="bottomLeft" state="frozen"/></sheetView></sheetViews>');
+    s1.push('<cols>' + s1Cols.map((w, i) => `<col min="${i + 1}" max="${i + 1}" width="${w}" customWidth="1"/>`).join('') + '</cols>');
+    s1.push('<sheetData>');
+    const title1 = `รายงานตรวจสอบภาพรวมบุคลากรและกรอบอัตรากำลัง (Master Audit Report — เฉพาะผู้ดูแลระบบ) ณ วันที่ ${thTs} | รวม ${rows.length} รายการ (มีเลขตำแหน่ง: ${counts.has_pos_no} | รอเลขตำแหน่ง: ${counts.waiting_pos_no} | อัตราว่าง: ${counts.vacant})`;
+    s1.push(`<row r="1" ht="28" customHeight="1">${cellStr(0, 1, title1, 1)}${s1Headers.slice(1).map((_, i) => `<c r="${colLetters[i + 1]}1" s="1"/>`).join('')}</row>`);
+    s1.push(`<row r="2" ht="24" customHeight="1">${s1Headers.map((h, i) => cellStr(i, 2, h, 2)).join('')}</row>`);
+
+    // เก็บสถิติสำหรับชีตที่ 2 (แยกตาม รพ.สต.) และชีตที่ 3 (แยกตามตำแหน่ง)
+    const hospMap = new Map();
+    const posMap = new Map();
+
+    rows.forEach((r, idx) => {
+      const rNum = idx + 3;
+      const st = r.audit_status || (r.is_vacant ? 'อัตราว่าง' : (isEmptyPositionNoValue(r.position_no) ? 'รอเลขตำแหน่ง' : 'มีเลขตำแหน่ง'));
+      const isVac = st === 'อัตราว่าง';
+      const isWait = st === 'รอเลขตำแหน่ง';
+      const isDir = !isVac && !isWait && Boolean(r.is_director);
+
+      // เลือกชุด Style ตามกลุ่มสี: ฟ้าอ่อน (ผอ.), เหลืองอ่อน (รอเลขตำแหน่ง), แดงอ่อน (อัตราว่าง), ขาว/เขียว (มีเลขตำแหน่ง)
+      const sLeft = isVac ? 13 : (isWait ? 10 : (isDir ? 7 : 3));
+      const sCenter = isVac ? 14 : (isWait ? 11 : (isDir ? 8 : 4));
+      const sNum = isVac ? 15 : (isWait ? 12 : (isDir ? 9 : 5));
+      const sTextAt = isVac ? 22 : (isWait ? 21 : (isDir ? 20 : 19));
+      const sStatus = isVac ? 14 : (isWait ? 11 : 6);
+
+      const noteText = [r.employment_status, r.employment_status_note].filter(Boolean).join(' : ');
+      s1.push(`<row r="${rNum}">`);
+      s1.push(cellNum(0, rNum, idx + 1, sCenter));
+      s1.push(cellNum(1, rNum, r.sml_seq || 0, sCenter));
+      s1.push(cellStr(2, rNum, r.hname || '-', sLeft));
+      s1.push(cellStr(3, rNum, r.sml_size || '-', sCenter));
+      s1.push(cellStr(4, rNum, r.work_group || '-', sLeft));
+      s1.push(cellStr(5, rNum, st, sStatus));
+      s1.push(cellStr(6, rNum, formatPositionNumber(r.position_no || ''), sTextAt));
+      s1.push(cellStr(7, rNum, isVac ? 'อัตราว่าง' : (r.fullname || '-'), sLeft));
+      s1.push(cellStr(8, rNum, isVac ? '' : (r.cid || ''), sTextAt));
+      s1.push(cellStr(9, rNum, r.current_position || '-', sLeft));
+      s1.push(cellStr(10, rNum, r.current_level || '-', sCenter));
+      s1.push(cellStr(11, rNum, r.personnel_type || 'ข้าราชการ', sCenter));
+      s1.push(cellNum(12, rNum, r.salary || 0, sNum));
+      s1.push(cellNum(13, rNum, r.total_income || 0, sNum));
+      s1.push(cellStr(14, rNum, r.phone || '', sTextAt));
+      s1.push(cellStr(15, rNum, noteText, sLeft));
+      s1.push('</row>');
+
+      // สะสมสรุปแยกตาม รพ.สต.
+      const hKey = `${String(r.sml_seq || 999999).padStart(6, '0')}|${r.hname || 'ไม่ระบุ รพ.สต.'}`;
+      if (!hospMap.has(hKey)) {
+        hospMap.set(hKey, { sml_seq: r.sml_seq || 0, hname: r.hname || 'ไม่ระบุ รพ.สต.', sml_size: r.sml_size || '-', hasPos: 0, waitPos: 0, vacant: 0 });
+      }
+      const hRec = hospMap.get(hKey);
+      if (isVac) hRec.vacant++;
+      else if (isWait) hRec.waitPos++;
+      else hRec.hasPos++;
+
+      // สะสมสรุปแยกตามตำแหน่ง
+      const pName = String(r.current_position || '').trim() || 'ไม่ระบุตำแหน่ง';
+      if (!posMap.has(pName)) {
+        const rule = getPositionPrefixRule(pName, r.personnel_type);
+        posMap.set(pName, { position: pName, prefix: rule ? rule.prefix : '-', hasPos: 0, waitPos: 0, vacant: 0 });
+      }
+      const pRec = posMap.get(pName);
+      if (isVac) pRec.vacant++;
+      else if (isWait) pRec.waitPos++;
+      else pRec.hasPos++;
+    });
+
+    s1.push('</sheetData>');
+    s1.push(`<autoFilter ref="A2:P${rows.length + 2}"/>`);
+    s1.push('<mergeCells count="1"><mergeCell ref="A1:P1"/></mergeCells>');
+    s1.push('</worksheet>');
+
+    // =========================================================================
+    // ชีตที่ 2: สรุปยอดรวม แยกตาม รพ.สต. (Summary by Hospital)
+    // =========================================================================
+    const hospSummary = Array.from(hospMap.values()).sort((a, b) => ((a.sml_seq || 999999) - (b.sml_seq || 999999)) || a.hname.localeCompare(b.hname, 'th'));
+    const s2Headers = ['ลำดับ', 'SML', 'ชื่อ รพ.สต. / หน่วยบริการ', 'ขนาด', 'มีเลขตำแหน่ง (คน)', 'รอเลขตำแหน่ง (คน)', 'อัตราว่าง (อัตรา)', 'รวมทั้งหมด (อัตรา)'];
+    const s2Cols = [8, 8, 46, 8, 18, 18, 18, 18];
+    const s2 = [];
+    s2.push('<?xml version="1.0" encoding="UTF-8" standalone="yes"?><worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main">');
+    s2.push('<sheetViews><sheetView workbookViewId="0"><pane ySplit="2" topLeftCell="A3" activePane="bottomLeft" state="frozen"/></sheetView></sheetViews>');
+    s2.push('<cols>' + s2Cols.map((w, i) => `<col min="${i + 1}" max="${i + 1}" width="${w}" customWidth="1"/>`).join('') + '</cols>');
+    s2.push('<sheetData>');
+    s2.push(`<row r="1" ht="26" customHeight="1">${cellStr(0, 1, `สรุปยอดรวมกรอบอัตรากำลังและบุคลากร แยกตาม รพ.สต. (${hospSummary.length} แห่ง) ณ วันที่ ${thTs}`, 1)}${s2Headers.slice(1).map((_, i) => `<c r="${colLetters[i + 1]}1" s="1"/>`).join('')}</row>`);
+    s2.push(`<row r="2" ht="24" customHeight="1">${s2Headers.map((h, i) => cellStr(i, 2, h, 2)).join('')}</row>`);
+    let sumHHas = 0, sumHWait = 0, sumHVac = 0;
+    hospSummary.forEach((h, idx) => {
+      const rNum = idx + 3;
+      const tot = h.hasPos + h.waitPos + h.vacant;
+      sumHHas += h.hasPos; sumHWait += h.waitPos; sumHVac += h.vacant;
+      s2.push(`<row r="${rNum}">`);
+      s2.push(cellNum(0, rNum, idx + 1, 4));
+      s2.push(cellNum(1, rNum, h.sml_seq || 0, 4));
+      s2.push(cellStr(2, rNum, h.hname, 3));
+      s2.push(cellStr(3, rNum, h.sml_size, 4));
+      s2.push(cellNum(4, rNum, h.hasPos, 18));
+      s2.push(cellNum(5, rNum, h.waitPos, h.waitPos > 0 ? 11 : 18));
+      s2.push(cellNum(6, rNum, h.vacant, h.vacant > 0 ? 14 : 18));
+      s2.push(cellFormula(7, rNum, `SUM(E${rNum}:G${rNum})`, tot, 17));
+      s2.push('</row>');
+    });
+    const hTotRow = hospSummary.length + 3;
+    s2.push(`<row r="${hTotRow}">`);
+    s2.push(cellStr(0, hTotRow, '', 16));
+    s2.push(cellStr(1, hTotRow, '', 16));
+    s2.push(cellStr(2, hTotRow, `รวมทั้งหมด (${hospSummary.length} รพ.สต.)`, 16));
+    s2.push(cellStr(3, hTotRow, '', 16));
+    s2.push(cellFormula(4, hTotRow, `SUM(E3:E${hTotRow - 1})`, sumHHas, 17));
+    s2.push(cellFormula(5, hTotRow, `SUM(F3:F${hTotRow - 1})`, sumHWait, 17));
+    s2.push(cellFormula(6, hTotRow, `SUM(G3:G${hTotRow - 1})`, sumHVac, 17));
+    s2.push(cellFormula(7, hTotRow, `SUM(H3:H${hTotRow - 1})`, sumHHas + sumHWait + sumHVac, 17));
+    s2.push('</row></sheetData>');
+    s2.push('<mergeCells count="1"><mergeCell ref="A1:H1"/></mergeCells>');
+    s2.push('</worksheet>');
+
+    // =========================================================================
+    // ชีตที่ 3: สรุปยอดรวม แยกตามตำแหน่ง (Summary by Position)
+    // =========================================================================
+    const posSummary = Array.from(posMap.values()).sort((a, b) => ((b.hasPos + b.waitPos + b.vacant) - (a.hasPos + a.waitPos + a.vacant)) || a.position.localeCompare(b.position, 'th'));
+    const s3Headers = ['ลำดับ', 'ชื่อตำแหน่ง', 'รหัส Prefix มาตรฐาน', 'มีเลขตำแหน่ง (คน)', 'รอเลขตำแหน่ง (คน)', 'อัตราว่าง (อัตรา)', 'รวมทั้งหมด (อัตรา)'];
+    const s3Cols = [8, 36, 20, 18, 18, 18, 18];
+    const s3 = [];
+    s3.push('<?xml version="1.0" encoding="UTF-8" standalone="yes"?><worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main">');
+    s3.push('<sheetViews><sheetView workbookViewId="0"><pane ySplit="2" topLeftCell="A3" activePane="bottomLeft" state="frozen"/></sheetView></sheetViews>');
+    s3.push('<cols>' + s3Cols.map((w, i) => `<col min="${i + 1}" max="${i + 1}" width="${w}" customWidth="1"/>`).join('') + '</cols>');
+    s3.push('<sheetData>');
+    s3.push(`<row r="1" ht="26" customHeight="1">${cellStr(0, 1, `สรุปยอดรวมกรอบอัตรากำลังและบุคลากร แยกตามตำแหน่ง (${posSummary.length} ตำแหน่ง) ณ วันที่ ${thTs}`, 1)}${s3Headers.slice(1).map((_, i) => `<c r="${colLetters[i + 1]}1" s="1"/>`).join('')}</row>`);
+    s3.push(`<row r="2" ht="24" customHeight="1">${s3Headers.map((h, i) => cellStr(i, 2, h, 2)).join('')}</row>`);
+    let sumPHas = 0, sumPWait = 0, sumPVac = 0;
+    posSummary.forEach((p, idx) => {
+      const rNum = idx + 3;
+      const tot = p.hasPos + p.waitPos + p.vacant;
+      sumPHas += p.hasPos; sumPWait += p.waitPos; sumPVac += p.vacant;
+      s3.push(`<row r="${rNum}">`);
+      s3.push(cellNum(0, rNum, idx + 1, 4));
+      s3.push(cellStr(1, rNum, p.position, 3));
+      s3.push(cellStr(2, rNum, p.prefix, 19));
+      s3.push(cellNum(3, rNum, p.hasPos, 18));
+      s3.push(cellNum(4, rNum, p.waitPos, p.waitPos > 0 ? 11 : 18));
+      s3.push(cellNum(5, rNum, p.vacant, p.vacant > 0 ? 14 : 18));
+      s3.push(cellFormula(6, rNum, `SUM(D${rNum}:F${rNum})`, tot, 17));
+      s3.push('</row>');
+    });
+    const pTotRow = posSummary.length + 3;
+    s3.push(`<row r="${pTotRow}">`);
+    s3.push(cellStr(0, pTotRow, '', 16));
+    s3.push(cellStr(1, pTotRow, `รวมทั้งหมดทุกตำแหน่ง`, 16));
+    s3.push(cellStr(2, pTotRow, '', 16));
+    s3.push(cellFormula(3, pTotRow, `SUM(D3:D${pTotRow - 1})`, sumPHas, 17));
+    s3.push(cellFormula(4, pTotRow, `SUM(E3:E${pTotRow - 1})`, sumPWait, 17));
+    s3.push(cellFormula(5, pTotRow, `SUM(F3:F${pTotRow - 1})`, sumPVac, 17));
+    s3.push(cellFormula(6, pTotRow, `SUM(G3:G${pTotRow - 1})`, sumPHas + sumPWait + sumPVac, 17));
+    s3.push('</row></sheetData>');
+    s3.push('<mergeCells count="1"><mergeCell ref="A1:G1"/></mergeCells>');
+    s3.push('</worksheet>');
+
+    const workbookXml = `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
+<workbook xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships">
+  <sheets>
+    <sheet name="รายงานตรวจสอบภาพรวม" sheetId="1" r:id="rId1"/>
+    <sheet name="สรุปแยกตาม_รพสต" sheetId="2" r:id="rId2"/>
+    <sheet name="สรุปแยกตามตำแหน่ง" sheetId="3" r:id="rId3"/>
+  </sheets>
+  <calcPr calcId="191029" fullCalcOnLoad="1"/>
+</workbook>`;
+    const contentTypesXml = `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
+<Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types">
+  <Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/>
+  <Default Extension="xml" ContentType="application/xml"/>
+  <Override PartName="/xl/workbook.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet.main+xml"/>
+  <Override PartName="/xl/styles.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.styles+xml"/>
+  <Override PartName="/xl/worksheets/sheet1.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.worksheet+xml"/>
+  <Override PartName="/xl/worksheets/sheet2.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.worksheet+xml"/>
+  <Override PartName="/xl/worksheets/sheet3.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.worksheet+xml"/>
+</Types>`;
+    const rootRelsXml = `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
+<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">
+  <Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/officeDocument" Target="xl/workbook.xml"/>
+</Relationships>`;
+    const wbRelsXml = `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
+<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">
+  <Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/worksheet" Target="worksheets/sheet1.xml"/>
+  <Relationship Id="rId2" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/worksheet" Target="worksheets/sheet2.xml"/>
+  <Relationship Id="rId3" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/worksheet" Target="worksheets/sheet3.xml"/>
+  <Relationship Id="rId4" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/styles" Target="styles.xml"/>
+</Relationships>`;
+
+    const blob = await buildOoxmlZipBlob([
+      { name: '[Content_Types].xml', content: contentTypesXml },
+      { name: '_rels/.rels', content: rootRelsXml },
+      { name: 'xl/workbook.xml', content: workbookXml },
+      { name: 'xl/_rels/workbook.xml.rels', content: wbRelsXml },
+      { name: 'xl/styles.xml', content: buildMasterAuditStylesXml() },
+      { name: 'xl/worksheets/sheet1.xml', content: s1.join('') },
+      { name: 'xl/worksheets/sheet2.xml', content: s2.join('') },
+      { name: 'xl/worksheets/sheet3.xml', content: s3.join('') }
+    ]);
+
+    const outName = `Master_Audit_Report_${fileDate}.xlsx`;
+    const urlObj = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = urlObj;
+    a.download = outName;
+    document.body.appendChild(a);
+    a.click();
+    setTimeout(() => {
+      document.body.removeChild(a);
+      URL.revokeObjectURL(urlObj);
+    }, 1000);
+
+    alert(
+      `✅ ส่งออกรายงานตรวจสอบภาพรวม "${outName}" สำเร็จ!\n\n` +
+      `• ชีตที่ 1: รายงานตรวจสอบภาพรวม (${rows.length} รายการ — ไฮไลต์สีแยกกลุ่มครบถ้วน)\n` +
+      `   - มีเลขตำแหน่ง: ${counts.has_pos_no} คน (ผอ.รพ.สต. พื้นหลังฟ้าอ่อน)\n` +
+      `   - รอเลขตำแหน่ง: ${counts.waiting_pos_no} คน (พื้นหลังสีเหลืองอ่อน)\n` +
+      `   - อัตราว่าง: ${counts.vacant} อัตรา (พื้นหลังสีแดงอ่อน)\n` +
+      `• ชีตที่ 2: สรุปแยกตาม รพ.สต. (${hospSummary.length} แห่ง)\n` +
+      `• ชีตที่ 3: สรุปแยกตามตำแหน่ง (${posSummary.length} ตำแหน่ง)`
+    );
+  } catch (err) {
+    alert('❌ เกิดข้อผิดพลาดในการสร้างรายงานตรวจสอบภาพรวม: ' + err.message);
+  } finally {
+    if (btn) {
+      btn.disabled = false;
+      btn.textContent = origLabel || '📋 ส่งออกรายงานตรวจสอบภาพรวม (Master Audit)';
+    }
+  }
+}
+
 function openTempMaintenanceStaffEntry() {
   if (hasData70AdminPermission()) {
     // สำหรับ Admin / Super Admin: เปิดหน้าจัดการฐานข้อมูลกรองเฉพาะ พ.ก.ส. + ลูกจ้างชั่วคราวเงินบำรุง ทันที

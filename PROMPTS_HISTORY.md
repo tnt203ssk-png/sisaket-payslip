@@ -480,3 +480,19 @@
 - **ผลการตรวจสอบ (Verification):**
   - ตรวจสอบ Security: `Public IP hits = 0`
   - ทดสอบ Live API `normalize_all_position_numbers` (`dry_run: true`) บน `https://sisaket-payslip.pages.dev/` ตรวจสอบจำนวนรายการที่จะแปลง, รายการข้ามรอเลขตำแหน่ง และรายงานรายการรูปแบบผิดปกติได้ครบถ้วนโดยไม่กระทบข้อมูลจริง
+
+
+---
+
+## #025 — ปุ่มเครื่องมือตรวจสอบและรายงานสำหรับแอดมิน 2 ปุ่ม (Duplicate Audit & Master Audit Report)
+- **วันที่/เวลา:** 2026-12-24 23:35 (+07:00)
+- **สรุปคำสั่ง/วัตถุประสงค์:** เพิ่มปุ่ม Admin Audit Tools 2 ปุ่มในแถบเครื่องมือหน้าจัดการฐานข้อมูล `personnel_data70`:
+  1. **`🔎 ตรวจสอบเลขตำแหน่งซ้ำ (Duplicate Audit)`**: สแกนเลขตำแหน่งทั้งหมดหลังแปลงมีขีดคั่นมาตรฐาน (นับรวมทั้งผู้มีตัวตนและอัตราว่าง ข้ามค่าว่าง/รอเลขตำแหน่ง) แจ้งผลสีเขียวเมื่อไม่พบเลขซ้ำ หรือจัดกลุ่มรายการที่ซ้ำพร้อมปุ่ม `✏️ แก้ไขรายการนี้`
+  2. **`📋 ส่งออกรายงานตรวจสอบภาพรวม (Master Audit Report)`**: เฉพาะ Admin/Super Admin แยกจากปุ่มส่งออกเบิกจ่ายปกติ ส่งออกไฟล์ `.xlsx` ครบ 3 ชีต รวมทั้ง 3 กลุ่ม (`มีเลขตำแหน่ง`, `รอเลขตำแหน่ง`, `อัตราว่าง`) เรียงตามกฎมาตรฐานกลาง ใส่สีพื้นหลังอ่อนๆ แยกกลุ่ม (ฟ้าอ่อน=ผอ., เหลืองอ่อน=รอเลขตำแหน่ง, แดงอ่อน=อัตราว่าง) พร้อมชีตสรุปยอดรวมแยกตาม รพ.สต. และตำแหน่ง
+- **ไฟล์ที่แก้ไข:**
+  - `functions/api/slip.js`: เพิ่ม API `action=audit_duplicate_position_numbers` และ `action=export_master_audit_report_data` (ตรวจสิทธิ์ `requireAdminAuth` + รองรับ PDPA CID mask + บันทึก `admin_audit_log` `EXPORT_MASTER_AUDIT_REPORT`)
+  - `index.html`: เพิ่มปุ่ม `🔎 ตรวจสอบเลขตำแหน่งซ้ำ (Duplicate Audit)` และ `📋 ส่งออกรายงานตรวจสอบภาพรวม (Master Audit)` ในแถบเครื่องมือ `#adminData70Modal`, เพิ่มหน้าต่าง `#duplicatePosAuditModal`, อัปเดต `data70.js?v=20261224g`
+  - `data70.js`: เพิ่ม `openDuplicatePosAuditModal()`, `closeDuplicatePosAuditModal()`, `runDuplicatePositionAudit()`, `buildMasterAuditStylesXml()`, และ `exportMasterAuditReportExcel()` (สร้างไฟล์ `.xlsx` Native OOXML 3 ชีตพร้อมสไตล์สีพื้นหลัง/ตัวหนา/Freeze Panes/AutoFilter/สูตร `SUM`)
+- **ผลการตรวจสอบ (Verification):**
+  - ตรวจสอบ Security: `Public IP hits = 0`
+  - ทดสอบ Live API `audit_duplicate_position_numbers` และ `export_master_audit_report_data` บน `https://sisaket-payslip.pages.dev/` ผ่าน HTTP 200

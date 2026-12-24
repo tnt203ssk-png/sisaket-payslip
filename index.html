@@ -1770,6 +1770,12 @@
           <button type="button" id="btnOpenNormalizePosNoModal" onclick="openNormalizePositionNoModal()" style="background:#0284c7; color:#fff; border:none; padding:6px 12px; border-radius:5px; font-weight:bold; font-size:12.5px; cursor:pointer;" title="ล้างและแปลงรูปแบบเลขตำแหน่งเดิมทั้งหมดในฐานข้อมูล personnel_data70 ให้เป็นแบบมีขีดคั่นมาตรฐาน XX-X-XX-XXXX-XXX(ถ) และ 01-0-1(-ถ)-XXX (แสดงตัวอย่างก่อนยืนยันจริง)">
             ⚙️ ปรับมาตรฐานเลขตำแหน่งเดิมทั้งระบบ
           </button>
+          <button type="button" id="btnOpenDupPosAuditModal" onclick="openDuplicatePosAuditModal()" style="background:#dc2626; color:#fff; border:none; padding:6px 12px; border-radius:5px; font-weight:bold; font-size:12.5px; cursor:pointer;" title="สแกนตรวจสอบเลขที่ตำแหน่งซ้ำซ้อนทั่วทั้งฐานข้อมูล personnel_data70 (รวมผู้มีตัวตนและอัตราว่าง)">
+            🔎 ตรวจสอบเลขตำแหน่งซ้ำ (Duplicate Audit)
+          </button>
+          <button type="button" id="btnExportMasterAuditReport" onclick="exportMasterAuditReportExcel()" style="background:#7e22ce; color:#fff; border:none; padding:6px 12px; border-radius:5px; font-weight:bold; font-size:12.5px; cursor:pointer;" title="เฉพาะ Admin/Super Admin: ส่งออกรายงานตรวจสอบภาพรวมครบทั้ง 3 กลุ่ม (มีเลขตำแหน่ง + รอเลขตำแหน่ง + อัตราว่าง) พร้อมไฮไลต์สีและชีตสรุปยอดแยกตาม รพ.สต. และตำแหน่ง (.xlsx)">
+            📋 ส่งออกรายงานตรวจสอบภาพรวม (Master Audit)
+          </button>
           <label class="excel-cid-mask-toggle" title="ปิดบังเลขประจำตัวประชาชนในไฟล์ Excel/CSV (เช่น 333XXXXX669XX) — เฉพาะ Super Admin เท่านั้นที่เลือกไม่ปิดบังได้">
             <input type="checkbox" class="excel-cid-mask-checkbox" checked onchange="onToggleExcelCidMask(this)">
             <span class="excel-cid-mask-label">🔒 ปิดบังเลขบัตรประชาชน</span>
@@ -3479,9 +3485,31 @@
     </div>
   </div>
 
+  <!-- Modal: ตรวจสอบเลขตำแหน่งซ้ำ (Duplicate Position Audit) -->
+  <div id="duplicatePosAuditModal" style="display:none; position:fixed; inset:0; background:rgba(15,23,42,0.72); z-index:10046; justify-content:center; align-items:flex-start; overflow-y:auto; padding:18px 10px;">
+    <div style="background:#fff; width:100%; max-width:1080px; border-radius:10px; box-shadow:0 20px 50px rgba(0,0,0,0.35); overflow:hidden; font-family:Tahoma,sans-serif;">
+      <div style="background:linear-gradient(135deg,#991b1b,#dc2626); color:#fff; padding:13px 16px; display:flex; justify-content:space-between; align-items:center; gap:10px;">
+        <div>
+          <div style="font-size:16px; font-weight:bold;">🔎 ตรวจสอบเลขที่ตำแหน่งซ้ำซ้อน (Duplicate Position Audit)</div>
+          <div style="font-size:12px; opacity:0.94; margin-top:2px;">สแกนเลขตำแหน่งทั้งหมดใน <code>personnel_data70</code> หลังแปลงรูปแบบมีขีดคั่นมาตรฐาน (นับรวมทั้งบุคลากรที่มีตัวตนและรายการ "อัตราว่าง" | ข้ามค่าว่าง/รอเลขตำแหน่ง)</div>
+        </div>
+        <button type="button" onclick="closeDuplicatePosAuditModal()" style="background:rgba(255,255,255,0.2); color:#fff; border:none; padding:5px 11px; border-radius:5px; font-weight:bold; cursor:pointer; font-size:14px;">✕</button>
+      </div>
+      <div style="padding:14px 16px;">
+        <div style="display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:8px; margin-bottom:10px;">
+          <div id="dupPosAuditStats" style="font-size:12.5px; color:#334155;"></div>
+          <button type="button" onclick="runDuplicatePositionAudit()" style="background:#fee2e2; color:#991b1b; border:1px solid #fca5a5; padding:6px 12px; border-radius:5px; font-weight:bold; font-size:12.5px; cursor:pointer;">🔄 สแกนตรวจสอบซ้ำอีกครั้ง</button>
+        </div>
+        <div id="dupPosAuditResultBox" style="max-height:520px; overflow:auto;">
+          <div style="padding:24px; text-align:center; color:#64748b;">⏳ กำลังสแกนตรวจสอบเลขที่ตำแหน่งซ้ำซ้อนทั้งฐานข้อมูล...</div>
+        </div>
+      </div>
+    </div>
+  </div>
+
   <script src="app.js?v=20261224a"></script>
   <script src="chospital_sisaket.js?v=20261222b"></script>
   <script src="manpower_plan2570.js?v=20261130j"></script>
-  <script src="data70.js?v=20261224f"></script>
+  <script src="data70.js?v=20261224g"></script>
 </BODY>
 </HTML>
