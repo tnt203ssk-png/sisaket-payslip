@@ -391,3 +391,26 @@
 - **ผลการตรวจสอบ (Verification):**
   - ทดสอบ POST สดไปยัง `https://sisaket-payslip.pages.dev/api/slip` ทั้ง `action=stats`, `action=get_data70`, `action=list_data70` ตอบกลับเป็น JSON (HTTP 200/401 — ไม่มี HTTP 503 HTML อีกต่อไป)
   - ตรวจสอบ Security: `Public IP hits = 0`
+
+
+---
+
+## #020 — ระบบเรียงลำดับรายงานมาตรฐานกลาง (sortPersonnelForReport) + โครงสร้างรหัสเลขตำแหน่ง + วงจรเลขตำแหน่ง (คงเลขว่าง / สวมเลขว่าง / ออกเลขใหม่ MAX+1)
+- **วันที่/เวลา:** 2026-12-24 12:12 (+07:00)
+- **สรุปคำสั่ง/วัตถุประสงค์:** พัฒนาระบบจัดการฐานข้อมูลบุคลากร (`personnel_data70`) และการส่งออกรายงานทั้งหมดให้ทำงานตามกฎมาตรฐาน รพ.สต. ถ่ายโอน สังกัด อบจ. ครบทั้ง 3 ส่วน (การจัดเรียงมาตรฐานกลาง `sortPersonnelForReport`, โครงสร้างรหัสเลขตำแหน่ง 11 สายงาน, และวงจรคงเลขว่าง/สวมเลขว่าง/ออกเลขใหม่ `MAX+1`)
+- **ไฟล์ที่แก้ไข:**
+  - `functions/api/slip.js`:
+    - เพิ่ม `POSITION_PREFIX_RULES`, `getPositionPrefixRule()`, `extractPositionNoParts()`, `normalizePositionNoKey()`, `formatStandardPositionNo()`, `isVacantPersonnelRow()`, `isEmptyPositionNoValue()`, `getDirectorRankInfo()`, `comparePositionNumbers()`, และ `sortPersonnelForReport(records)`
+    - เพิ่ม Helper ฐานข้อมูล `generateUniqueVacantCid()`, `findVacantPositionsInHospital()`, `computeNextPositionNoForRule()`
+    - เพิ่ม API `action=check_position_lifecycle` และ `action=generate_next_position_no`
+    - ปรับปรุง `save_data70`: (1) เมื่อบันทึก `เกษียณอายุ/ย้ายไปต่างจังหวัด/เสียชีวิต` ให้คงเลขตำแหน่งเดิมไว้ใน รพ.สต. และกลุ่มงานเดิม แล้วเปลี่ยนชื่อ-สกุลเป็น `อัตราว่าง` อัตโนมัติ (ไม่ลบเลขตำแหน่ง), (2) เมื่อเพิ่ม/รับโอนคนใหม่ ให้ตรวจและสวมเลขว่างเฉพาะใน รพ.สต. เดียวกันและรหัสตำแหน่ง 9 หลักเดียวกันเท่านั้น (บล็อกการข้าม รพ.สต. ฝั่ง Server) หากไม่พบให้ตั้งเป็น `รอเลขตำแหน่ง`, (3) ปรับ `checkData70Duplicates` ไม่ให้บล็อก `อัตราว่าง` และ `รอเลขตำแหน่ง`
+    - เชื่อม `sortPersonnelForReport` เข้ากับ `list_data70` (พร้อมตัวกรอง `VACANT_ONLY` / `WAITING_POSNO`), `export_budget_salary_data`, และ `get_report_data1`
+  - `data70.js`:
+    - เพิ่ม `POSITION_PREFIX_RULES` และ `window.sortPersonnelForReport(records)` ฝั่งหน้าบ้านให้ตรงกับ Server 100%
+    - เพิ่มฟังก์ชัน UI จัดการวงจรเลขตำแหน่ง (`refreshD70PositionLifecycleHint`, `assumeVacantPositionIntoForm`, `setD70WaitingPositionNo`, `generateNextD70PositionNo`, `openAssumeVacantForNewPerson`)
+    - เชื่อม `sortPersonnelForReport` เข้ากับทุกรายงาน: `exportData70Excel()`, `exportData70Csv()`, `buildBudgetSalaryWorkbook()`, `buildData1ReportRows()`, `exportData1Excel()`, `exportVacantOnlyExcel()`, `exportPersonnelReportExcel()` (Sheet 4), `renderPersonnelReportDrilldown()`, และตาราง `loadAdminData70List()` (พร้อมปุ่ม `👤 สวมคนใหม่` บนแถวอัตราว่าง และคงรูปแบบเลขตำแหน่งมีขีดครบถ้วน)
+  - `index.html`: เพิ่มกล่องเครื่องมือวงจรเลขตำแหน่ง (`#d70PositionLifecycleBox`) ใต้ช่อง `#d70_position_no`, ปรับข้อความคำอธิบายสถานะพ้นตำแหน่งคงเลขว่าง, เพิ่มตัวกรอง `VACANT_ONLY` / `WAITING_POSNO` ใน `#admD70FilterType`, และอัปเดต `data70.js?v=20261224b`
+  - `.antigravityrules`: เพิ่มกฎข้อที่ 6 (Standard Report Sorting & Position Lifecycle Rules)
+- **ผลการตรวจสอบ (Verification):**
+  - ตรวจสอบ Security: `Public IP hits = 0` ในไฟล์หน้าบ้านทุกไฟล์
+  - Deploy ขึ้น Cloudflare Pages และทดสอบ Live API (`check_position_lifecycle`, `generate_next_position_no`, `list_data70`, `export_budget_salary_data`, `get_report_data1`) ผ่านครบทุกข้อ

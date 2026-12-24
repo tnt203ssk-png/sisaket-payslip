@@ -1434,7 +1434,19 @@
             </div>
             <div>
               <label style="font-size:12.5px; font-weight:bold; display:block; margin-bottom:3px;">เลขตำแหน่งปัจจุบัน (ห้ามซ้ำคนอื่น):</label>
-              <input type="text" id="d70_position_no" oninput="scheduleD70DuplicateCheck('position_no')" onblur="triggerD70DuplicateCheck('position_no')" placeholder="เช่น 5-5106-3617-123 (ถ)" style="width:100%; padding:7px; font-size:13.5px; border:1px solid #94a3b8; border-radius:4px; box-sizing:border-box;">
+              <input type="hidden" id="d70_assume_vacant_cid" value="">
+              <input type="text" id="d70_position_no" oninput="scheduleD70DuplicateCheck('position_no')" onblur="triggerD70DuplicateCheck('position_no')" placeholder="เช่น 55-1-06-3601-001(ถ) หรือ 01-0-1(-ถ)-001" style="width:100%; padding:7px; font-size:13.5px; border:1px solid #94a3b8; border-radius:4px; box-sizing:border-box;">
+              <div id="d70PositionLifecycleBox" style="display:none; margin-top:5px; padding:7px 9px; background:#f8fafc; border:1px solid #cbd5e1; border-radius:5px; font-size:11.5px; line-height:1.45;">
+                <div style="display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:4px;">
+                  <span id="d70PositionPrefixHint" style="font-weight:bold; color:#1e3a8a;">รหัสตำแหน่งมาตรฐาน: -</span>
+                  <div style="display:flex; gap:4px; flex-wrap:wrap;">
+                    <button type="button" onclick="refreshD70PositionLifecycleHint(true)" style="background:#e0f2fe; color:#0369a1; border:1px solid #7dd3fc; padding:2px 7px; border-radius:4px; font-size:11px; font-weight:bold; cursor:pointer;" title="ตรวจสอบอัตราว่างตำแหน่งเดียวกันใน รพ.สต. นี้">🔍 ตรวจอัตราว่าง</button>
+                    <button type="button" onclick="setD70WaitingPositionNo()" style="background:#fef3c7; color:#92400e; border:1px solid #fcd34d; padding:2px 7px; border-radius:4px; font-size:11px; font-weight:bold; cursor:pointer;" title="ตั้งสถานะเป็น รอเลขตำแหน่ง (เรียงกลุ่มย่อยที่ 2)">⏳ รอเลขตำแหน่ง</button>
+                    <button type="button" id="btnGenNextPosNo" onclick="generateNextD70PositionNo()" style="background:#dcfce7; color:#166534; border:1px solid #86efac; padding:2px 7px; border-radius:4px; font-size:11px; font-weight:bold; cursor:pointer;" title="ออกเลขตำแหน่งใหม่อัตโนมัติ MAX+1 เฉพาะกรณีไม่มีอัตราว่างใน รพ.สต. นี้">✨ ออกเลขใหม่ (MAX+1)</button>
+                  </div>
+                </div>
+                <div id="d70PositionLifecycleBanner" style="display:none; margin-top:5px;"></div>
+              </div>
               <div id="d70PositionNoDupMsg" style="display:none; margin-top:4px; padding:4px 7px; border-radius:4px; background:#fef2f2; border:1px solid #fca5a5; color:#dc2626; font-size:11.5px; font-weight:bold; line-height:1.4;"></div>
             </div>
             <div>
@@ -1459,9 +1471,9 @@
               <div>
                 <select id="d70_employment_status" onchange="onD70EmploymentStatusChange()" style="width:100%; padding:7px 9px; font-size:13.5px; font-weight:bold; color:#0f172a; border:1px solid #94a3b8; border-radius:4px; background:#fff; box-sizing:border-box;">
                   <option value="">✅ ปฏิบัติงานปกติ (ครองตำแหน่งปัจจุบัน)</option>
-                  <option value="เสียชีวิต">🕊️ เสียชีวิต</option>
-                  <option value="ย้ายไปต่างจังหวัด">🚗 ย้ายไปต่างจังหวัด</option>
-                  <option value="เกษียณอายุ">🎖️ เกษียณอายุ</option>
+                  <option value="เกษียณอายุ">🎖️ เกษียณอายุ (คงเลขตำแหน่งเป็นอัตราว่าง)</option>
+                  <option value="ย้ายไปต่างจังหวัด">🚗 ย้ายไปต่างจังหวัด (คงเลขตำแหน่งเป็นอัตราว่าง)</option>
+                  <option value="เสียชีวิต">🕊️ เสียชีวิต (คงเลขตำแหน่งเป็นอัตราว่าง)</option>
                 </select>
               </div>
               <div id="d70EmploymentStatusDateWrap" style="display:none;">
@@ -1478,7 +1490,7 @@
               </div>
             </div>
             <div id="d70EmploymentStatusHint" style="display:none; margin-top:8px; padding:7px 10px; background:#fef2f2; border:1px solid #fecaca; border-radius:5px; font-size:12px; color:#991b1b; line-height:1.5;">
-              ⚠️ <b>เมื่อกดบันทึก:</b> ระบบจะซิงก์ไปยังเมนู <b>วางแผนเปลี่ยนกรอบอัตรากำลัง (Manpower Framework - 133 รพ.สต.)</b> เพื่อปลดผู้ครองตำแหน่งออกจากกรอบเดิมเป็น <b>[ อัตราว่าง ]</b> อัตโนมัติ, แสดงป้ายสถานะในตาราง <code>data70</code>, ไม่ดึงกลับไปจับคู่ในร่างกรอบและรายงานอีก, บันทึกประวัติ <code>change_date_X</code> และซิงก์ <code>tbmain</code>
+              ⚠️ <b>กฎการคงเลขตำแหน่งเมื่อพ้นจากตำแหน่ง:</b> เมื่อกดบันทึก ระบบจะ <b>ห้ามลบเลขตำแหน่งออกจากฐานข้อมูล</b> โดยจะคงเลขตำแหน่งเดิมไว้ใน รพ.สต. และกลุ่มงานเดิม แล้วเปลี่ยนช่องชื่อ-สกุลเป็น <b>"อัตราว่าง"</b> อัตโนมัติ (รอให้ผู้มาใหม่ใน รพ.สต. เดียวกันและตำแหน่งเดียวกันมาสวมใช้เลขเดิม) พร้อมปลดกรอบอัตรากำลัง 133 รพ.สต. และซิงก์ประวัติ <code>tbmain</code>
             </div>
           </div>
         </div>
@@ -1812,6 +1824,8 @@
             <option value="TEMP_ALL">⭐ เฉพาะลูกจ้างชั่วคราวเงินบำรุงทั้ง 2 ประเภท (พ.ก.ส. + ชั่วคราวฯ)</option>
             <option value="พนักงานกระทรวงสาธารณสุข(พ.ก.ส)">3. พนักงานกระทรวงสาธารณสุข (พ.ก.ส. สัญญา 4 ปี)</option>
             <option value="ลูกจ้างชั่วคราวเงินบำรุง(รายวัน/รายคาบ/รายเดือน)">4. ลูกจ้างชั่วคราวเงินบำรุง (สัญญา 1 ปี / รายวัน/รายคาบ/รายเดือน)</option>
+            <option value="VACANT_ONLY">⭕ เฉพาะอัตราว่าง (คงเลขตำแหน่งไว้รอสวม)</option>
+            <option value="WAITING_POSNO">⏳ เฉพาะคนมาใหม่ (รอเลขตำแหน่ง)</option>
           </select>
         </div>
         <div>
@@ -3345,6 +3359,6 @@
   <script src="app.js?v=20261224a"></script>
   <script src="chospital_sisaket.js?v=20261222b"></script>
   <script src="manpower_plan2570.js?v=20261130j"></script>
-  <script src="data70.js?v=20261223d"></script>
+  <script src="data70.js?v=20261224b"></script>
 </BODY>
 </HTML>

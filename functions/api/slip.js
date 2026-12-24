@@ -1706,6 +1706,355 @@ function normalizeContractType(rawContract, ptype) {
   return '';
 }
 
+// ============================================================================
+// กฎมาตรฐานการเรียงลำดับรายงาน + โครงสร้างรหัสเลขที่ตำแหน่ง + วงจรเลขตำแหน่ง รพ.สต. ถ่ายโอน (อบจ.)
+// ============================================================================
+const POSITION_PREFIX_RULES = [
+  { position: 'นักวิชาการสาธารณสุข', prefix: '55-1-06-3601', digits9: '551063601', isPermanentEmployee: false },
+  { position: 'พยาบาลวิชาชีพ', prefix: '55-1-06-3602', digits9: '551063602', isPermanentEmployee: false },
+  { position: 'แพทย์แผนไทย', prefix: '55-1-06-3605', digits9: '551063605', isPermanentEmployee: false },
+  { position: 'เภสัชกร', prefix: '55-1-06-3612', digits9: '551063612', isPermanentEmployee: false },
+  { position: 'นักสาธารณสุข', prefix: '55-1-06-3617', digits9: '551063617', isPermanentEmployee: false },
+  { position: 'เจ้าพนักงานธุรการ', prefix: '55-1-06-4101', digits9: '551064101', isPermanentEmployee: false },
+  { position: 'เจ้าพนักงานการเงินและบัญชี', prefix: '55-1-06-4201', digits9: '551064201', isPermanentEmployee: false },
+  { position: 'เจ้าพนักงานสาธารณสุข', prefix: '55-1-06-4601', digits9: '551064601', isPermanentEmployee: false },
+  { position: 'เจ้าพนักงานเภสัชกรรม', prefix: '55-1-06-4608', digits9: '551064608', isPermanentEmployee: false },
+  { position: 'เจ้าพนักงานทันตสาธารณสุข', prefix: '55-1-06-4609', digits9: '551064609', isPermanentEmployee: false },
+  { position: 'ลูกจ้างประจำ', prefix: '01-0-1(-ถ)-', digits9: '0101', isPermanentEmployee: true }
+];
+
+const SEPARATED_STATUS_SET = new Set(['เสียชีวิต', 'ย้ายไปต่างจังหวัด', 'เกษียณอายุ', 'ย้ายไปหน่วยงานอื่น']);
+
+function isSeparatedStatusValue(status) {
+  return SEPARATED_STATUS_SET.has(normalizeSpaces(status || ''));
+}
+
+function getPositionPrefixRule(positionName, personnelType = '') {
+  const ptype = normalizeSpaces(personnelType || '');
+  if (ptype === 'ลูกจ้างประจำ') {
+    return POSITION_PREFIX_RULES.find((r) => r.isPermanentEmployee) || null;
+  }
+  let pos = normalizeSpaces(positionName || '');
+  pos = pos
+    .replace(/\s*\[(เสียชีวิต|ย้ายไปต่างจังหวัด|ย้ายไปหน่วยงานอื่น|เกษียณอายุ)\]\s*/g, '')
+    .replace(/\s*(ปก\.\/ชก\.|ปง\.\/ชง\.|ปฏิบัติการ|ปฎิบัติการ|ชำนาญการพิเศษ|ชำนาญการ|ปฏิบัติงาน|ปฎิบัติงาน|ชำนาญงาน|อาวุโส|เชี่ยวชาญ|ทักษะพิเศษ).*$/i, '')
+    .trim();
+  if (!pos) return null;
+  if (pos === 'เจ้าพนักงานสาธารณสุขชุมชน') pos = 'เจ้าพนักงานสาธารณสุข';
+  const exact = POSITION_PREFIX_RULES.find((r) => r.position === pos);
+  if (exact) return exact;
+  return POSITION_PREFIX_RULES.find((r) => pos.startsWith(r.position)) || null;
+}
+
+function extractPositionNoParts(rawPosNo) {
+  const raw = normalizeSpaces(rawPosNo || '');
+  if (!raw || raw === '-' || raw === 'ไม่มี' || raw === 'รอเลขตำแหน่ง' || raw === 'รอเลขที่ตำแหน่ง' || /^รอเลข/.test(raw)) {
+    return { raw, isEmpty: true, digits9: '', runNum: null, isPermanentEmployee: false, compareKey: '' };
+  }
+  // ลูกจ้างประจำ: 01-0-1(-ถ)-XXX หรือ 0101(-ถ)XXX
+  const mPerm = raw.match(/^01[\s-]*0[\s-]*1\s*\(\s*-?\s*ถ\s*\)[\s-]*(\d{1,4})?/i);
+  if (mPerm) {
+    const runNum = mPerm[1] ? parseInt(mPerm[1], 10) : 0;
+    const compareKey = `0101(-ถ)${mPerm[1] ? String(runNum).padStart(3, '0') : ''}`;
+    return { raw, isEmpty: false, digits9: '0101', runNum: Number.isFinite(runNum) ? runNum : 0, isPermanentEmployee: true, compareKey };
+  }
+  const digitsOnly = raw.replace(/[^0-9]/g, '');
+  if (digitsOnly.startsWith('0101') && raw.includes('ถ')) {
+    const tail = digitsOnly.slice(4);
+    const runNum = tail ? parseInt(tail, 10) : 0;
+    return { raw, isEmpty: false, digits9: '0101', runNum: Number.isFinite(runNum) ? runNum : 0, isPermanentEmployee: true, compareKey: `0101(-ถ)${tail ? String(runNum).padStart(3, '0') : ''}` };
+  }
+  // ข้าราชการถ่ายโอน: 9 หลักแรก (55-1-06-XXXX) + เลขรัน 3 หลักท้าย + (ถ)
+  if (digitsOnly.length >= 10 && digitsOnly.length <= 12 && digitsOnly.startsWith('55106')) {
+    const digits9 = digitsOnly.slice(0, 9);
+    const tail = digitsOnly.slice(9);
+    const runNum = parseInt(tail, 10);
+    const suffix = raw.includes('(ถ)') || raw.includes('ถ') ? '(ถ)' : (raw.includes('(อ)') ? '(อ)' : '');
+    return {
+      raw,
+      isEmpty: false,
+      digits9,
+      runNum: Number.isFinite(runNum) ? runNum : null,
+      isPermanentEmployee: false,
+      compareKey: `${digits9}${String(runNum).padStart(3, '0')}${suffix}`
+    };
+  }
+  return {
+    raw,
+    isEmpty: false,
+    digits9: digitsOnly.length >= 9 ? digitsOnly.slice(0, 9) : digitsOnly,
+    runNum: digitsOnly ? parseInt(digitsOnly, 10) : null,
+    isPermanentEmployee: false,
+    compareKey: raw.replace(/[\s-]+/g, '').toLowerCase()
+  };
+}
+
+function normalizePositionNoKey(rawPosNo) {
+  return extractPositionNoParts(rawPosNo).compareKey;
+}
+
+function formatStandardPositionNo(rule, runNum) {
+  if (!rule) return '';
+  const n = Math.max(1, Math.min(999, Number(runNum) || 1));
+  const padded = String(n).padStart(3, '0');
+  if (rule.isPermanentEmployee) {
+    return `${rule.prefix}${padded}`;
+  }
+  return `${rule.prefix}-${padded}(ถ)`;
+}
+
+function isVacantPersonnelRow(row) {
+  if (!row) return true;
+  if (row.is_vacant === true || row.filled === false) return true;
+  const cidStr = String(row.cid || '').trim().toUpperCase();
+  if (cidStr.startsWith('VAC')) return true;
+  const name = normalizeSpaces(row.fullname || row.name || '');
+  if (!name || name === '-') return true;
+  if (/^(ว่าง|อัตราว่าง|ตำแหน่งว่าง)(\s|$|\(|\[|-)/i.test(name)) return true;
+  if (name === 'อัตราว่าง' || name === 'ตำแหน่งว่าง' || name === 'ว่าง') return true;
+  return false;
+}
+
+function isEmptyPositionNoValue(rawPosNo) {
+  return extractPositionNoParts(rawPosNo).isEmpty;
+}
+
+function getDirectorRankInfo(row) {
+  const wg = normalizeSpaces(row.work_group || row.group || '');
+  const pos = normalizeSpaces(row.current_position || row.pos || '');
+  const lvl = normalizeSpaces(row.current_level || row.level || '');
+  const subPos = normalizeSpaces(row.sub_pos || '');
+  const actingNote = normalizeSpaces(row.acting_note || '');
+  const remark = normalizeSpaces(row.remark || '');
+  const combined = `${wg} ${pos} ${lvl} ${subPos} ${actingNote} ${remark}`;
+
+  const hasDirectorTitle =
+    /ผู้อำนวยการโรงพยาบาลส่งเสริมสุขภาพตำบล|ผู้อำนวยการ\s*รพ\.?\s*สต\.?|ผอ\.?\s*รพ\.?\s*สต\.?/i.test(combined) ||
+    wg === 'ผอ.รพ.สต.';
+  const hasActingKeyword = Boolean(row.acting) || /รักษาการในตำแหน่ง|รักษาราชการแทน|รักษาการ/i.test(combined);
+  const isActingDirector = hasActingKeyword && (/ผอ\.?|ผู้อำนวยการ/i.test(combined) || wg === 'ผอ.รพ.สต.');
+  const isDirector = hasDirectorTitle || isActingDirector;
+  if (!isDirector) return { isDirector: false, directorSubRank: 9 };
+
+  const vacant = isVacantPersonnelRow(row);
+  if (vacant) return { isDirector: true, directorSubRank: 2 };
+  if (isActingDirector) return { isDirector: true, directorSubRank: 1 };
+  return { isDirector: true, directorSubRank: 0 };
+}
+
+function getCanonicalWorkGroupOrder(rawWg) {
+  const wg = normalizeSpaces(rawWg || '');
+  if (!wg || wg === '-') return { order: 5, label: '' };
+  if (wg.includes('ผอ') || wg.includes('ผู้อำนวยการ')) return { order: 0, label: 'ผอ.รพ.สต.' };
+  if (wg.includes('บริหาร')) return { order: 1, label: 'กลุ่มบริหารสาธารณสุข' };
+  if (wg.includes('ส่งเสริม') || wg.includes('ป้องกัน') || wg.includes('ควบคุมโรค')) return { order: 2, label: 'กลุ่มส่งเสริมป้องกันควบคุมโรค' };
+  if (wg.includes('เวชปฏิบัติ')) return { order: 3, label: 'กลุ่มเวชปฏิบัติครอบครัว' };
+  return { order: 4, label: wg };
+}
+
+function comparePositionNumbers(rawA, rawB) {
+  const pa = extractPositionNoParts(rawA);
+  const pb = extractPositionNoParts(rawB);
+  if (pa.isEmpty && pb.isEmpty) return 0;
+  if (pa.isEmpty) return 1;
+  if (pb.isEmpty) return -1;
+
+  if (pa.digits9 !== pb.digits9) {
+    if (pa.digits9 && pb.digits9) {
+      const cmp9 = pa.digits9.localeCompare(pb.digits9, 'en', { numeric: true });
+      if (cmp9 !== 0) return cmp9;
+    }
+  }
+  if (pa.runNum !== null && pb.runNum !== null && pa.runNum !== pb.runNum) {
+    return pa.runNum - pb.runNum;
+  }
+  return pa.raw.localeCompare(pb.raw, 'th', { numeric: true });
+}
+
+function sortPersonnelForReport(records) {
+  if (!Array.isArray(records)) return [];
+  const decorated = records.map((rec, origIdx) => {
+    const smlSeq = Number(rec.sml_seq || 0) > 0 ? Number(rec.sml_seq) : 999999;
+    const hoscode = String(rec.hoscode || '').replace(/[^0-9]/g, '').trim();
+    const hname = normalizeSpaces(rec.hname || '');
+    const dirInfo = getDirectorRankInfo(rec);
+    const wgInfo = getCanonicalWorkGroupOrder(rec.work_group || rec.group || '');
+    const vacant = isVacantPersonnelRow(rec);
+    const posNoVal = rec.position_no !== undefined ? rec.position_no : (rec.pos_no || rec.new_position_no || rec.old_position_no || '');
+    const emptyPos = isEmptyPositionNoValue(posNoVal);
+    // 3 กลุ่มย่อยต่อเนื่องกัน: 1=มีตัวตน+มีเลขตำแหน่ง, 2=คนมาใหม่รอเลขตำแหน่ง, 3=อัตราว่าง
+    const subGroup = vacant ? 3 : (emptyPos ? 2 : 1);
+    const fullname = normalizeSpaces(rec.fullname || rec.name || '');
+    const posName = normalizeSpaces(rec.current_position || rec.pos || '');
+    return {
+      rec,
+      origIdx,
+      smlSeq,
+      hoscode,
+      hname,
+      isDirector: dirInfo.isDirector,
+      directorSubRank: dirInfo.directorSubRank,
+      wgOrder: wgInfo.order,
+      wgLabel: wgInfo.label,
+      subGroup,
+      posNoVal,
+      fullname,
+      posName
+    };
+  });
+
+  decorated.sort((a, b) => {
+    // 1. จัดกลุ่มตาม รพ.สต. (sml_seq -> hoscode -> ชื่อ รพ.สต.)
+    if (a.smlSeq !== b.smlSeq) return a.smlSeq - b.smlSeq;
+    if (a.hoscode && b.hoscode && a.hoscode !== b.hoscode) {
+      const hc = a.hoscode.localeCompare(b.hoscode, 'en', { numeric: true });
+      if (hc !== 0) return hc;
+    }
+    if (a.hname !== b.hname) {
+      const hn = a.hname.localeCompare(b.hname, 'th');
+      if (hn !== 0) return hn;
+    }
+
+    // 2. ลำดับที่ 1 เสมอ: ผอ.รพ.สต. (ตัวจริง -> ผู้รักษาการ -> อัตราว่าง ผอ.)
+    if (a.isDirector !== b.isDirector) return a.isDirector ? -1 : 1;
+    if (a.isDirector && b.isDirector) {
+      if (a.directorSubRank !== b.directorSubRank) return a.directorSubRank - b.directorSubRank;
+      const cmpDirPos = comparePositionNumbers(a.posNoVal, b.posNoVal);
+      if (cmpDirPos !== 0) return cmpDirPos;
+      return a.fullname.localeCompare(b.fullname, 'th');
+    }
+
+    // 3. ลำดับถัดมา: เรียงตามกลุ่มงาน
+    if (a.wgOrder !== b.wgOrder) return a.wgOrder - b.wgOrder;
+    if (a.wgLabel !== b.wgLabel) {
+      const wgCmp = a.wgLabel.localeCompare(b.wgLabel, 'th');
+      if (wgCmp !== 0) return wgCmp;
+    }
+
+    // 4. แบ่งเป็น 3 กลุ่มย่อยต่อเนื่องกัน: (1) มีตัวตน+มีเลขตำแหน่ง -> (2) คนมาใหม่รอเลขตำแหน่ง -> (3) อัตราว่าง
+    if (a.subGroup !== b.subGroup) return a.subGroup - b.subGroup;
+
+    // 5. การเรียงภายในแต่ละกลุ่มย่อย
+    if (a.subGroup === 1 || a.subGroup === 3) {
+      const pCmp = comparePositionNumbers(a.posNoVal, b.posNoVal);
+      if (pCmp !== 0) return pCmp;
+    }
+    if (a.posName !== b.posName) {
+      const pnCmp = a.posName.localeCompare(b.posName, 'th');
+      if (pnCmp !== 0) return pnCmp;
+    }
+    if (a.fullname !== b.fullname) {
+      const fnCmp = a.fullname.localeCompare(b.fullname, 'th');
+      if (fnCmp !== 0) return fnCmp;
+    }
+    return a.origIdx - b.origIdx;
+  });
+
+  return decorated.map((d) => d.rec);
+}
+
+async function generateUniqueVacantCid(db) {
+  const baseTs = String(Date.now()).slice(-8);
+  for (let attempt = 0; attempt < 20; attempt++) {
+    const rnd = String(Math.floor(Math.random() * 100)).padStart(2, '0');
+    const candidate = `VAC${baseTs}${rnd}`;
+    const q = await db.query(`SELECT 1 FROM personnel_data70 WHERE cid = ${sqlEsc(candidate)} LIMIT 1;`);
+    if (!q.rows || q.rows.length === 0) return candidate;
+  }
+  return `VAC${String(Date.now()).slice(-10)}`;
+}
+
+async function findVacantPositionsInHospital(db, smlSeq, hname, positionName, personnelType = '') {
+  const seq = Number(smlSeq || 0) || 0;
+  const normHname = normalizeSpaces(hname || '');
+  if (seq <= 0 && !normHname) return [];
+
+  const rule = getPositionPrefixRule(positionName, personnelType);
+  const hospCond = (seq > 0 && normHname)
+    ? `(sml_seq = ${seq} OR TRIM(hname) COLLATE utf8_general_ci = ${sqlEsc(normHname)} COLLATE utf8_general_ci)`
+    : (seq > 0 ? `sml_seq = ${seq}` : `TRIM(hname) COLLATE utf8_general_ci = ${sqlEsc(normHname)} COLLATE utf8_general_ci`);
+
+  const q = await db.query(`
+    SELECT cid, seq_no, sml_seq, sml_size, hname, fullname, current_position, current_level,
+           work_group, position_no, personnel_type,
+           COALESCE(employment_status, '') AS employment_status,
+           COALESCE(employment_status_date, '') AS employment_status_date,
+           COALESCE(employment_status_note, '') AS employment_status_note
+    FROM personnel_data70
+    WHERE ${hospCond}
+      AND TRIM(COALESCE(position_no, '')) <> ''
+      AND TRIM(COALESCE(position_no, '')) <> '-'
+      AND TRIM(COALESCE(position_no, '')) <> 'รอเลขตำแหน่ง'
+      AND (
+        UPPER(TRIM(cid)) LIKE 'VAC%'
+        OR TRIM(COALESCE(fullname, '')) = ''
+        OR TRIM(COALESCE(fullname, '')) IN ('ว่าง', 'อัตราว่าง', 'ตำแหน่งว่าง')
+        OR TRIM(COALESCE(fullname, '')) LIKE 'อัตราว่าง%'
+        OR TRIM(COALESCE(fullname, '')) LIKE 'ตำแหน่งว่าง%'
+        OR TRIM(COALESCE(employment_status, '')) IN ('เสียชีวิต', 'ย้ายไปต่างจังหวัด', 'เกษียณอายุ', 'ย้ายไปหน่วยงานอื่น')
+      )
+    ORDER BY position_no ASC, seq_no ASC;
+  `);
+
+  const rows = q.rows || [];
+  if (!rule) return [];
+
+  return rows.filter((r) => {
+    const parts = extractPositionNoParts(r.position_no);
+    if (parts.isEmpty) return false;
+    // ตรวจสอบรหัส 9 หลักแรก (หรือ 0101 สำหรับลูกจ้างประจำ) ให้ตรงกัน
+    if (parts.digits9 && rule.digits9 && parts.digits9 === rule.digits9) return true;
+    // กรณีเลขตำแหน่งแบบเก่าที่ยังไม่มี 9 หลัก แต่ชื่อตำแหน่งตรงกัน
+    const rowRule = getPositionPrefixRule(r.current_position, r.personnel_type);
+    if (rowRule && rowRule.digits9 === rule.digits9 && !parts.digits9.startsWith('55106')) return true;
+    return false;
+  });
+}
+
+async function computeNextPositionNoForRule(db, rule) {
+  if (!rule) return { maxRun: 0, nextRun: 1, nextPositionNo: '' };
+  let maxRun = 0;
+
+  // นับรวมทั้งคนที่มีตัวตนและรายการ "อัตราว่าง" ใน personnel_data70
+  const qD70 = await db.query(`
+    SELECT position_no
+    FROM personnel_data70
+    WHERE TRIM(COALESCE(position_no, '')) <> ''
+      AND TRIM(COALESCE(position_no, '')) <> '-';
+  `);
+  for (const r of (qD70.rows || [])) {
+    const p = extractPositionNoParts(r.position_no);
+    if (!p.isEmpty && p.digits9 === rule.digits9 && p.runNum !== null && p.runNum > maxRun && p.runNum < 1000) {
+      maxRun = p.runNum;
+    }
+  }
+
+  // ตรวจสอบร่วมกับ manpower_framework ด้วยเพื่อไม่ให้เลขรันชนกันทั้งฐานข้อมูล
+  try {
+    await ensureManpowerFrameworkTable(db);
+    const qMf = await db.query(`
+      SELECT old_position_no, new_position_no
+      FROM manpower_framework
+      WHERE TRIM(COALESCE(old_position_no, '')) <> '' OR TRIM(COALESCE(new_position_no, '')) <> '';
+    `);
+    for (const r of (qMf.rows || [])) {
+      for (const rawNo of [r.old_position_no, r.new_position_no]) {
+        const p = extractPositionNoParts(rawNo);
+        if (!p.isEmpty && p.digits9 === rule.digits9 && p.runNum !== null && p.runNum > maxRun && p.runNum < 1000) {
+          maxRun = p.runNum;
+        }
+      }
+    }
+  } catch (_) {}
+
+  const nextRun = maxRun + 1;
+  return {
+    maxRun,
+    nextRun,
+    nextPositionNo: formatStandardPositionNo(rule, nextRun)
+  };
+}
+
 const DATA70_ALLOWED_FIRST_POSITIONS = [
   'เจ้าพนักงานการเงินและบัญชี',
   'เจ้าพนักงานทันตสาธารณสุข',
@@ -2579,11 +2928,14 @@ function enrichDuplicateRecord(row) {
   };
 }
 
-async function checkData70Duplicates(db, cid, fullname, positionNo, originalCid, checkCidConflict) {
+async function checkData70Duplicates(db, cid, fullname, positionNo, originalCid, checkCidConflict, assumeVacantCid = '') {
   const cleanCid = String(cid || '').replace(/[^0-9]/g, '').trim();
   const cleanOrigCid = String(originalCid || '').replace(/[^0-9]/g, '').trim();
+  const cleanAssumeVacCid = String(assumeVacantCid || '').trim();
   const normName = normalizeSpaces(fullname);
   const normPosNo = normalizeSpaces(positionNo);
+  const isVacantNameInput = !normName || /^(ว่าง|อัตราว่าง|ตำแหน่งว่าง)(\s|$|\(|\[|-)/i.test(normName);
+  const posNoParts = extractPositionNoParts(normPosNo);
 
   let duplicateCid = null;
   let duplicateName = null;
@@ -2591,7 +2943,8 @@ async function checkData70Duplicates(db, cid, fullname, positionNo, originalCid,
   let autoHealPlaceholderCid = '';
 
   const selectCols = `
-    d.cid, d.fullname, d.hname, d.current_position, d.current_level, d.work_group, d.position_no,
+    d.cid, d.fullname, d.hname, d.sml_seq, d.current_position, d.current_level, d.work_group, d.position_no,
+    d.employment_status,
     d.phone AS d70_phone,
     m.mbphone AS tbmain_phone,
     p.mbphone AS person_phone,
@@ -2621,12 +2974,13 @@ async function checkData70Duplicates(db, cid, fullname, positionNo, originalCid,
     }
   }
 
-  // 2. ตรวจสอบ ชื่อ-สกุล ซ้ำกับเลข 13 หลักอื่น
-  if (normName) {
+  // 2. ตรวจสอบ ชื่อ-สกุล ซ้ำกับเลข 13 หลักอื่น (ยกเว้นคำว่า "อัตราว่าง" / "ว่าง" ซึ่งมีได้หลายแถว)
+  if (normName && !isVacantNameInput) {
     const qDupName = await db.query(`
       SELECT ${selectCols}
       ${joinTables}
       WHERE REPLACE(TRIM(d.cid), '-', '') <> ${sqlEsc(cleanCid)}
+        AND UPPER(TRIM(d.cid)) NOT LIKE 'VAC%'
         AND TRIM(REPLACE(REPLACE(REPLACE(d.fullname, '   ', ' '), '  ', ' '), '  ', ' ')) = ${sqlEsc(normName)}
       LIMIT 1;
     `);
@@ -2641,20 +2995,24 @@ async function checkData70Duplicates(db, cid, fullname, positionNo, originalCid,
     }
   }
 
-  // 3. ตรวจสอบ เลขตำแหน่งปัจจุบัน ซ้ำกับเลข 13 หลักอื่น
-  if (normPosNo && normPosNo !== '-' && normPosNo !== 'ไม่มี') {
+  // 3. ตรวจสอบ เลขตำแหน่งปัจจุบัน ซ้ำกับแถวอื่น (ยกเว้นค่าว่าง / "-" / "รอเลขตำแหน่ง" และยกเว้นแถวอัตราว่างที่กำลังสวมตำแหน่ง)
+  if (!posNoParts.isEmpty && posNoParts.compareKey) {
+    const compactSqlExpr = "LOWER(REPLACE(REPLACE(TRIM(d.position_no), '-', ''), ' ', ''))";
+    const targetCompact = normPosNo.replace(/[\s-]+/g, '').toLowerCase();
     const qDupPos = await db.query(`
       SELECT ${selectCols}
       ${joinTables}
       WHERE REPLACE(TRIM(d.cid), '-', '') <> ${sqlEsc(cleanCid)}
-        AND TRIM(d.position_no) = ${sqlEsc(normPosNo)}
-      LIMIT 1;
+        AND (${compactSqlExpr} = ${sqlEsc(targetCompact)} OR TRIM(d.position_no) = ${sqlEsc(normPosNo)})
+      LIMIT 5;
     `);
-    if (qDupPos.rows && qDupPos.rows.length > 0) {
-      const foundPosDup = enrichDuplicateRecord(qDupPos.rows[0]);
-      if (!(autoHealPlaceholderCid && cleanCid13(foundPosDup.cid) === autoHealPlaceholderCid)) {
-        duplicatePosNo = foundPosDup;
-      }
+    for (const rawRow of (qDupPos.rows || [])) {
+      const rowCidTrim = String(rawRow.cid || '').trim();
+      if (cleanAssumeVacCid && rowCidTrim === cleanAssumeVacCid) continue;
+      const foundPosDup = enrichDuplicateRecord(rawRow);
+      if (autoHealPlaceholderCid && cleanCid13(foundPosDup.cid) === autoHealPlaceholderCid) continue;
+      duplicatePosNo = foundPosDup;
+      break;
     }
   }
 
@@ -3776,14 +4134,81 @@ export async function onRequest(context) {
       }
       const effectiveCid = actorStatus.isAdmin ? cid : requesterCid;
       const effectiveOrigCid = actorStatus.isAdmin ? originalCid : requesterCid;
+      const assumeVacantCid = String(body.assume_vacant_cid || '').trim();
 
-      const { duplicateCid, duplicateName, duplicatePosNo } = await checkData70Duplicates(db, effectiveCid, fullname, positionNo, effectiveOrigCid, actorStatus.isAdmin ? checkCidConflict : false);
+      const { duplicateCid, duplicateName, duplicatePosNo } = await checkData70Duplicates(db, effectiveCid, fullname, positionNo, effectiveOrigCid, actorStatus.isAdmin ? checkCidConflict : false, assumeVacantCid);
       db.close();
       return new Response(JSON.stringify({
         success: true,
         duplicate_cid: duplicateCid,
         duplicate_name: duplicateName,
         duplicate_pos_no: duplicatePosNo
+      }), { headers: corsHeaders });
+    }
+
+    // ========================================================================
+    // ตรวจสอบวงจรเลขตำแหน่ง (หาอัตราว่างใน รพ.สต. เดียวกัน + ตำแหน่งเดียวกัน และคำนวณ MAX+1)
+    // ========================================================================
+    if (action === 'check_position_lifecycle' || action === 'generate_next_position_no') {
+      await ensureData70Table(db);
+      await ensureAdminUsersTable(db);
+      const requesterCid = extractActorCid(body, url);
+      if (requesterCid.length !== 13) {
+        db.close();
+        return new Response(JSON.stringify({ success: false, code: 'FORBIDDEN', message: '⛔ ไม่พบข้อมูลยืนยันตัวตนผู้ใช้งาน' }), { status: 403, headers: corsHeaders });
+      }
+      const actorStatus = await getAdminStatus(db, requesterCid);
+      const dirScope = !actorStatus.isAdmin ? await getDirectorScope(db, requesterCid) : null;
+      if (!actorStatus.isAdmin && !(dirScope && dirScope.isDirector)) {
+        db.close();
+        return new Response(JSON.stringify({ success: false, code: 'FORBIDDEN', message: '⛔ เฉพาะผู้ดูแลระบบหรือ ผอ.รพ.สต. เท่านั้น' }), { status: 403, headers: corsHeaders });
+      }
+
+      const smlSeq = Number(body.sml_seq || url.searchParams.get('sml_seq') || 0) || 0;
+      const hname = normalizeSpaces(body.hname || url.searchParams.get('hname') || '');
+      const currentPosition = normalizeSpaces(body.current_position || url.searchParams.get('current_position') || '');
+      const personnelType = normalizePersonnelType(body.personnel_type || url.searchParams.get('personnel_type') || '', currentPosition);
+
+      const rule = getPositionPrefixRule(currentPosition, personnelType);
+      if (!rule) {
+        db.close();
+        return new Response(JSON.stringify({
+          success: true,
+          rule: null,
+          vacant_matches: [],
+          max_running_no: 0,
+          next_position_no: '',
+          recommendation: 'none',
+          message: currentPosition ? `ตำแหน่ง "${currentPosition}" ยังไม่มีรหัส 9 หลักมาตรฐานในตารางถ่ายโอน` : 'กรุณาเลือกตำแหน่งปัจจุบันก่อน'
+        }), { headers: corsHeaders });
+      }
+
+      const vacantMatches = (smlSeq > 0 || hname)
+        ? await findVacantPositionsInHospital(db, smlSeq, hname, currentPosition, personnelType)
+        : [];
+      const nextInfo = await computeNextPositionNoForRule(db, rule);
+
+      db.close();
+      return new Response(JSON.stringify({
+        success: true,
+        rule,
+        vacant_matches: vacantMatches.map((v) => ({
+          cid: v.cid,
+          seq_no: Number(v.seq_no || 0),
+          sml_seq: Number(v.sml_seq || 0),
+          hname: v.hname || '',
+          work_group: v.work_group || '',
+          current_position: v.current_position || '',
+          current_level: v.current_level || '',
+          position_no: v.position_no || '',
+          employment_status: v.employment_status || '',
+          employment_status_date: v.employment_status_date || '',
+          employment_status_note: v.employment_status_note || ''
+        })),
+        max_running_no: nextInfo.maxRun,
+        next_running_no: nextInfo.nextRun,
+        next_position_no: nextInfo.nextPositionNo,
+        recommendation: vacantMatches.length > 0 ? 'assume_vacant' : 'wait_position_no'
       }), { headers: corsHeaders });
     }
 
@@ -3848,16 +4273,104 @@ export async function onRequest(context) {
       const cid = actorStatus.isAdmin ? targetCid : requesterCid;
       const originalCid = actorStatus.isAdmin ? (rawOriginalCid || cid) : requesterCid;
       const isNewRecord = actorStatus.isAdmin ? Boolean(rec.is_new_record) : false;
+      const requestedAssumeVacantCid = String(rec.assume_vacant_cid || body.assume_vacant_cid || '').trim();
+      const autoGeneratePositionNo = Boolean(rec.auto_generate_position_no || body.auto_generate_position_no);
+      const allowAutoAssumeVacant = rec.auto_assume_vacant !== false;
+
       if (cid.length !== 13 || (!isValidThaiCid(cid) && isNewRecord)) {
         db.close();
         return new Response(JSON.stringify({ success: false, message: '❌ เลขประจำตัวประชาชน 13 หลักไม่ถูกต้องตามหลักตรวจสอบ (Checksum ผิด หรือเป็นเลขชั่วคราว) กรุณาตรวจสอบตัวเลขอีกครั้ง' }), { headers: corsHeaders });
       }
 
       const normFullname = normalizeSpaces(rec.fullname || '');
-      const normPositionNo = normalizeSpaces(rec.position_no || '');
+      let normPositionNo = normalizeSpaces(rec.position_no || '');
+
+      // ดึงข้อมูลเดิมก่อนบันทึก (เพื่อตรวจสอบว่าเป็น ADD หรือ EDIT และตรวจสอบวงจรเลขตำแหน่ง)
+      const qPrevData70 = await db.query(`SELECT * FROM personnel_data70 WHERE cid = ${sqlEsc(cid)} LIMIT 1;`);
+      const prevData70Row = qPrevData70.rows && qPrevData70.rows.length > 0 ? qPrevData70.rows[0] : null;
+
+      // กฎส่วนที่ 3: ตรวจสอบการสวมเลขตำแหน่งว่าง (ระดับ รพ.สต. เดียวกันและตำแหน่งเดียวกันเท่านั้น — ห้ามข้าม รพ.สต. เด็ดขาด)
+      const prePersonnelType = normalizePersonnelType(rec.personnel_type, rec.current_position);
+      const preAllowedEmp = new Set(['เสียชีวิต', 'ย้ายไปต่างจังหวัด', 'เกษียณอายุ', 'ย้ายไปหน่วยงานอื่น']);
+      const preEmpStatus = preAllowedEmp.has(normalizeSpaces(rec.employment_status !== undefined ? rec.employment_status : (prevData70Row ? prevData70Row.employment_status : '')))
+        ? normalizeSpaces(rec.employment_status !== undefined ? rec.employment_status : (prevData70Row ? prevData70Row.employment_status : ''))
+        : '';
+      const preSmlSeq = Number(rec.sml_seq || 0) || 0;
+      const preHname = normalizeSpaces(rec.hname || '');
+      const preRule = getPositionPrefixRule(rec.current_position, prePersonnelType);
+
+      let assumedVacantRow = null;
+      let lifecycleEventNote = '';
+
+      if (!preEmpStatus && !isTempMaintenanceType(prePersonnelType) && preRule) {
+        if (requestedAssumeVacantCid) {
+          // ตรวจสอบเข้มงวดฝั่ง Server: แถวที่ขอสวมต้องเป็นอัตราว่างใน รพ.สต. เดียวกันและตำแหน่งเดียวกันเท่านั้น
+          const qVacTarget = await db.query(`SELECT * FROM personnel_data70 WHERE cid = ${sqlEsc(requestedAssumeVacantCid)} LIMIT 1;`);
+          const vacRow = qVacTarget.rows && qVacTarget.rows.length > 0 ? qVacTarget.rows[0] : null;
+          if (!vacRow) {
+            db.close();
+            return new Response(JSON.stringify({ success: false, message: '❌ ไม่พบรายการอัตราว่างที่เลือกไว้ (อาจมีผู้สวมใช้ไปแล้ว) กรุณารีเฟรชและตรวจสอบใหม่' }), { headers: corsHeaders });
+          }
+          const vacIsActuallyVacant = isVacantPersonnelRow(vacRow) || isSeparatedStatusValue(vacRow.employment_status);
+          if (!vacIsActuallyVacant) {
+            db.close();
+            return new Response(JSON.stringify({ success: false, message: `⛔ เลขตำแหน่ง "${vacRow.position_no}" มีผู้ครองตำแหน่งอยู่แล้ว ไม่สามารถสวมทับได้` }), { headers: corsHeaders });
+          }
+          const sameHospital = (preSmlSeq > 0 && Number(vacRow.sml_seq || 0) === preSmlSeq)
+            || (preHname && normalizeSpaces(vacRow.hname || '') === preHname);
+          if (!sameHospital) {
+            db.close();
+            return new Response(JSON.stringify({
+              success: false,
+              message: `⛔ ห้ามดึงเลขตำแหน่งว่างข้ามมาจาก รพ.สต. อื่นโดยเด็ดขาด!\n• เลขตำแหน่ง "${vacRow.position_no}" อยู่ที่: ${vacRow.hname || '-'}\n• บุคลากรสังกัด: ${preHname || '-'}`
+            }), { headers: corsHeaders });
+          }
+          const vacParts = extractPositionNoParts(vacRow.position_no);
+          const vacRule = getPositionPrefixRule(vacRow.current_position, vacRow.personnel_type);
+          const samePos = (vacParts.digits9 && vacParts.digits9 === preRule.digits9)
+            || (vacRule && vacRule.digits9 === preRule.digits9);
+          if (!samePos) {
+            db.close();
+            return new Response(JSON.stringify({
+              success: false,
+              message: `⛔ ตำแหน่งไม่ตรงกัน! เลขว่าง "${vacRow.position_no}" (${vacRow.current_position || '-'}) ไม่สามารถสวมให้ตำแหน่ง "${rec.current_position || '-'}" ได้`
+            }), { headers: corsHeaders });
+          }
+          assumedVacantRow = vacRow;
+          normPositionNo = normalizeSpaces(vacRow.position_no || normPositionNo);
+          lifecycleEventNote = `สวมเลขตำแหน่งว่างเดิมของ รพ.สต. เดียวกัน (${normPositionNo})`;
+        } else if (isEmptyPositionNoValue(normPositionNo)) {
+          // ไม่มีเลขตำแหน่งที่กรอก: ค้นหาอัตราว่างใน รพ.สต. เดียวกันและตำแหน่งเดียวกันก่อนเสมอ
+          const sameHospVacants = allowAutoAssumeVacant
+            ? await findVacantPositionsInHospital(db, preSmlSeq, preHname, rec.current_position, prePersonnelType)
+            : [];
+          if (sameHospVacants.length > 0 && (!prevData70Row || isEmptyPositionNoValue(prevData70Row.position_no))) {
+            assumedVacantRow = sameHospVacants[0];
+            normPositionNo = normalizeSpaces(assumedVacantRow.position_no);
+            lifecycleEventNote = `สวมเลขตำแหน่งว่างเดิมใน รพ.สต. เดียวกันอัตโนมัติ (${normPositionNo})`;
+          } else if (autoGeneratePositionNo) {
+            const genInfo = await computeNextPositionNoForRule(db, preRule);
+            if (genInfo.nextPositionNo) {
+              normPositionNo = genInfo.nextPositionNo;
+              lifecycleEventNote = `ออกเลขตำแหน่งใหม่อัตโนมัติ MAX+1 (${normPositionNo})`;
+            }
+          } else if (!normPositionNo || normPositionNo === '-') {
+            // ไม่พบอัตราว่างใน รพ.สต. นี้ -> บันทึกไว้ในสถานะ "รอเลขตำแหน่ง" (จัดเรียงอยู่กลุ่มย่อยที่ 2)
+            normPositionNo = 'รอเลขตำแหน่ง';
+          }
+        }
+      }
 
       // ตรวจสอบ เลข 13 หลัก, ชื่อ-สกุล และ เลขตำแหน่งปัจจุบัน ห้ามซ้ำกับคนอื่น พร้อมแจ้งข้อมูลติดต่อของคู่กรณี
-      const { duplicateCid, duplicateName, duplicatePosNo, autoHealPlaceholderCid } = await checkData70Duplicates(db, cid, normFullname, normPositionNo, originalCid, isNewRecord);
+      const { duplicateCid, duplicateName, duplicatePosNo, autoHealPlaceholderCid } = await checkData70Duplicates(
+        db,
+        cid,
+        normFullname,
+        normPositionNo,
+        originalCid,
+        isNewRecord,
+        assumedVacantRow ? assumedVacantRow.cid : ''
+      );
       if (duplicateCid || duplicateName || duplicatePosNo) {
         db.close();
         const fmtOwner = (d) => `ชื่อ-สกุล: ${d.fullname || '-'} | เลข 13 หลัก: ${d.cid || '-'} | สังกัด: ${d.hname || '-'} | ตำแหน่ง: ${d.current_position || ''} ${d.current_level || ''} | เลขตำแหน่ง: ${d.position_no || '-'} | 📞 เบอร์โทรติดต่อ: ${d.phone || 'ไม่พบเบอร์โทรในระบบ'} | อีเมล: ${d.email || '-'}`;
@@ -3895,13 +4408,11 @@ export async function onRequest(context) {
         }
       }
 
-      // ดึงข้อมูลเดิมก่อนบันทึก (เพื่อตรวจสอบว่าเป็น ADD หรือ EDIT และสร้าง diff เปรียบเทียบค่าเดิม -> ค่าใหม่)
-      const qPrevData70 = await db.query(`SELECT * FROM personnel_data70 WHERE cid = ${sqlEsc(cid)} LIMIT 1;`);
-      const prevData70Row = qPrevData70.rows && qPrevData70.rows.length > 0 ? qPrevData70.rows[0] : null;
-
       let seqNo = Number(rec.seq_no || 0);
       if (!seqNo || seqNo <= 0) {
-        if (prevData70Row && Number(prevData70Row.seq_no) > 0) {
+        if (assumedVacantRow && Number(assumedVacantRow.seq_no) > 0) {
+          seqNo = Number(assumedVacantRow.seq_no);
+        } else if (prevData70Row && Number(prevData70Row.seq_no) > 0) {
           seqNo = Number(prevData70Row.seq_no);
         } else {
           const qMax = await db.query("SELECT COALESCE(MAX(seq_no), 0) + 1 AS next_seq FROM personnel_data70;");
@@ -3996,7 +4507,62 @@ export async function onRequest(context) {
       const stdTransferDate = formatThaiDateISO(rec.transfer_date || '');
       const stdFirstAppointDate = formatThaiDateISO(rec.first_appoint_date || '');
 
-      await db.query(`
+      // กฎส่วนที่ 3.1 (คงเลขตำแหน่งเดิมเป็น "อัตราว่าง" เมื่อพ้นจากตำแหน่ง: เกษียณอายุ / ย้ายไปต่างจังหวัด / เสียชีวิต)
+      const keepPositionNo = normPositionNo || normalizeSpaces(prevData70Row?.position_no || '');
+      let convertedToVacantCid = '';
+      if (empStatus && !isEmptyPositionNoValue(keepPositionNo) && !isTempMaintenanceType(personnelType)) {
+        const vacCid = await generateUniqueVacantCid(db);
+        const vacNoteText = `อัตราว่าง (เดิม: ${normFullname || cid} | ${empStatus} วันที่ ${empStatusDate}${empStatusNote ? ' | ' + empStatusNote : ''})`.slice(0, 255);
+        // แปลงแถวเดิมเป็นแถว "อัตราว่าง" โดยคง seq_no, รพ.สต., กลุ่มงาน, ตำแหน่ง และเลขตำแหน่งเดิมไว้ครบถ้วน (ห้ามลบเลขตำแหน่ง)
+        if (prevData70Row) {
+          await db.query(`DELETE FROM personnel_data70 WHERE cid = ${sqlEsc(cid)};`);
+        }
+        await db.query(`
+          INSERT INTO personnel_data70 (
+            seq_no, sml_seq, hname, sml_size, cid, bank_account, fullname, birth_date, transfer_date,
+            current_position, current_level, work_group, position_no, edu_degree, edu_major,
+            salary, allowance, position_allowance, pts_allowance, psr_allowance, house_rent, child_tuition,
+            gpf_member, gpf_amount, ch11_allowance, total_income, coop_member,
+            first_appoint_date, first_position, first_level,
+            phone, email,
+            employment_status, employment_status_date, employment_status_note,
+            personnel_type, contract_type, wage_pay_type, contract_start_date, contract_end_date
+          ) VALUES (
+            ${seqNo},
+            ${smlSeq},
+            ${sqlEsc(String(rec.hname || prevData70Row?.hname || '').trim())},
+            ${sqlEsc(String(rec.sml_size || prevData70Row?.sml_size || '').trim().toUpperCase())},
+            ${sqlEsc(vacCid)},
+            '',
+            'อัตราว่าง',
+            '',
+            '',
+            ${sqlEsc(String(rec.current_position || prevData70Row?.current_position || '').trim())},
+            ${sqlEsc(String(rec.current_level || prevData70Row?.current_level || '').trim())},
+            ${sqlEsc(String(rec.work_group || prevData70Row?.work_group || '').trim())},
+            ${sqlEsc(keepPositionNo)},
+            '',
+            '',
+            0, 0, 0, 0, 0, 0, 0,
+            'ไม่เป็น', 0, 0, 0, 'ไม่ได้เป็นสมาชิกสหกรณ์',
+            '', '', '',
+            '', '',
+            ${sqlEsc(empStatus)},
+            ${sqlEsc(empStatusDate)},
+            ${sqlEsc(vacNoteText)},
+            ${sqlEsc(personnelType)},
+            '', '', '', ''
+          );
+        `);
+        convertedToVacantCid = vacCid;
+        lifecycleEventNote = `คงเลขตำแหน่ง "${keepPositionNo}" ไว้ใน ${String(rec.hname || prevData70Row?.hname || '').trim()} (${String(rec.work_group || prevData70Row?.work_group || '').trim()}) และเปลี่ยนชื่อ-สกุลเป็น "อัตราว่าง" อัตโนมัติ`;
+      } else {
+        // กรณีสวมเลขตำแหน่งว่างเดิม: ลบแถวอัตราว่างต้นทางออกแล้วบันทึกทับด้วยผู้มาใหม่ (ไม่สร้างแถวซ้ำซ้อนและไม่เปลี่ยนเลขตำแหน่ง)
+        if (assumedVacantRow && assumedVacantRow.cid && assumedVacantRow.cid !== cid) {
+          await db.query(`DELETE FROM personnel_data70 WHERE cid = ${sqlEsc(assumedVacantRow.cid)};`);
+        }
+
+        await db.query(`
         INSERT INTO personnel_data70 (
           seq_no, sml_seq, hname, sml_size, cid, bank_account, fullname, birth_date, transfer_date,
           current_position, current_level, work_group, position_no, edu_degree, edu_major,
@@ -4113,6 +4679,7 @@ export async function onRequest(context) {
           contract_start_date = VALUES(contract_start_date),
           contract_end_date = VALUES(contract_end_date);
       `);
+      }
 
       // ซิงก์ข้อมูลประเภท 3 (พ.ก.ส. สัญญา 4 ปี) และประเภท 4 (ลูกจ้างชั่วคราวเงินบำรุง สัญญา 1 ปี) ลงตารางฐานข้อมูลเฉพาะ temp_maintenance_personnel อัตโนมัติ
       await syncTempMaintenanceTable(db, {
@@ -4260,13 +4827,20 @@ export async function onRequest(context) {
       const syncedFullPos = buildFullPosition(rec.current_position, rec.current_level);
 
       const statusMsgExtra = empStatus
-        ? ` และปรับสถานะพ้นจากตำแหน่ง "${empStatus}" พร้อมซิงก์ปลดช่องเดิมในกรอบอัตรากำลัง (Manpower Framework - 133 รพ.สต.) เป็น [อัตราว่าง]${autoHistSlotUsed > 0 ? ` และบันทึกประวัติครั้งที่ ${autoHistSlotUsed}` : ''} เรียบร้อยแล้ว!`
-        : '';
+        ? (convertedToVacantCid
+          ? ` และคงเลขตำแหน่ง "${keepPositionNo}" ไว้ใน รพ.สต. และกลุ่มงานเดิมโดยเปลี่ยนชื่อ-สกุลเป็น "อัตราว่าง" อัตโนมัติ (สถานะ: ${empStatus}) พร้อมปลดกรอบอัตรากำลัง 133 รพ.สต. เรียบร้อยแล้ว!`
+          : ` และปรับสถานะพ้นจากตำแหน่ง "${empStatus}" พร้อมซิงก์ปลดช่องเดิมในกรอบอัตรากำลัง (Manpower Framework - 133 รพ.สต.) เป็น [อัตราว่าง] เรียบร้อยแล้ว!`)
+        : (lifecycleEventNote ? ` (${lifecycleEventNote}) เรียบร้อยแล้ว!` : '');
 
       db.close();
       return new Response(JSON.stringify({
         success: true,
-        cid,
+        cid: convertedToVacantCid || cid,
+        original_person_cid: cid,
+        converted_to_vacant: Boolean(convertedToVacantCid),
+        assumed_vacant_cid: assumedVacantRow ? assumedVacantRow.cid : '',
+        position_no: convertedToVacantCid ? keepPositionNo : normPositionNo,
+        lifecycle_note: lifecycleEventNote,
         seq_no: seqNo,
         total_income: totalIncome,
         employment_status: empStatus,
@@ -4283,7 +4857,7 @@ export async function onRequest(context) {
           mbphone: normP || rawPhone,
           email: rawEmail,
           work_group: String(rec.work_group || '').trim(),
-          position_no: normPositionNo
+          position_no: convertedToVacantCid ? keepPositionNo : normPositionNo
         },
         message: 'บันทึกข้อมูลบุคลากร (data70) และซิงก์ชื่อ-สกุล ตำแหน่ง รพ.สต. เลขบัญชี เบอร์โทร/อีเมล กับตารางใบแจ้งเงินเดือน (tbmain / tbdetail)' + (statusMsgExtra || ' เรียบร้อยแล้ว!')
       }), { headers: corsHeaders });
@@ -4311,6 +4885,10 @@ export async function onRequest(context) {
       }
       if (personnelTypeFilter === 'TEMP_ALL') {
         conds.push(`TRIM(COALESCE(d.personnel_type, '')) IN ('พนักงานกระทรวงสาธารณสุข(พ.ก.ส)', 'ลูกจ้างชั่วคราวเงินบำรุง(รายวัน/รายคาบ/รายเดือน)')`);
+      } else if (personnelTypeFilter === 'VACANT_ONLY') {
+        conds.push(`(UPPER(TRIM(d.cid)) LIKE 'VAC%' OR TRIM(COALESCE(d.fullname, '')) IN ('', 'ว่าง', 'อัตราว่าง', 'ตำแหน่งว่าง') OR TRIM(COALESCE(d.fullname, '')) LIKE 'อัตราว่าง%' OR TRIM(COALESCE(d.employment_status, '')) IN ('เสียชีวิต', 'ย้ายไปต่างจังหวัด', 'เกษียณอายุ', 'ย้ายไปหน่วยงานอื่น'))`);
+      } else if (personnelTypeFilter === 'WAITING_POSNO') {
+        conds.push(`(UPPER(TRIM(d.cid)) NOT LIKE 'VAC%' AND TRIM(COALESCE(d.fullname, '')) NOT IN ('', 'ว่าง', 'อัตราว่าง', 'ตำแหน่งว่าง') AND TRIM(COALESCE(d.fullname, '')) NOT LIKE 'อัตราว่าง%' AND (TRIM(COALESCE(d.position_no, '')) IN ('', '-', 'ไม่มี', 'รอเลขตำแหน่ง', 'รอเลขที่ตำแหน่ง')))`);
       } else if (personnelTypeFilter) {
         conds.push(`TRIM(COALESCE(d.personnel_type, 'ข้าราชการ')) = ${sqlEsc(personnelTypeFilter)}`);
       }
@@ -4334,14 +4912,14 @@ export async function onRequest(context) {
       const qCountAll = await db.query("SELECT COUNT(*) AS cnt FROM personnel_data70;");
       const qCountMain = await db.query("SELECT COUNT(*) AS cnt FROM tbmain;");
 
-      const formattedRows = (qRows.rows || []).map((r) => {
+      const formattedRows = sortPersonnelForReport((qRows.rows || []).map((r) => {
         const cleanRow = standardizeData70RecordDates(r);
         const resolvedPhone = resolveContactPhone(cleanRow.phone, r._tbmain_phone, r._person_phone);
         cleanRow.phone = resolvedPhone.formatted;
         delete cleanRow._tbmain_phone;
         delete cleanRow._person_phone;
         return cleanRow;
-      });
+      }));
 
       db.close();
       return new Response(JSON.stringify({
@@ -4367,10 +4945,11 @@ export async function onRequest(context) {
         return auth.response;
       }
       await ensureData70Table(db);
-      const cid = cleanCid13(body.cid || url.searchParams.get('cid') || '');
-      if (cid.length !== 13) {
+      const rawDelCid = String(body.cid || url.searchParams.get('cid') || '').trim();
+      const cid = /^VAC[0-9]{6,10}$/i.test(rawDelCid) ? rawDelCid.toUpperCase() : cleanCid13(rawDelCid);
+      if (cid.length !== 13 && !/^VAC[0-9]{6,10}$/i.test(cid)) {
         db.close();
-        return new Response(JSON.stringify({ success: false, message: 'เลข 13 หลักไม่ถูกต้อง' }), { headers: corsHeaders });
+        return new Response(JSON.stringify({ success: false, message: 'เลข 13 หลักหรือรหัสอัตราว่างไม่ถูกต้อง' }), { headers: corsHeaders });
       }
       // ดึงข้อมูลเดิมก่อนลบ เพื่อเก็บชื่อ-สกุลและสังกัดเดิมไว้เป็นหลักฐานใน admin_audit_log
       const qBeforeDel = await db.query(`
@@ -5412,6 +5991,7 @@ export async function onRequest(context) {
       const qRows = await db.query(`
         SELECT d.seq_no, d.sml_seq, d.sml_size, d.hname, d.cid, d.fullname,
                d.position_no, d.current_position, d.current_level, d.work_group,
+               d.employment_status,
                d.first_appoint_date, d.transfer_date,
                d.salary, d.allowance, d.position_allowance, d.pts_allowance, d.psr_allowance,
                d.house_rent, d.child_tuition, d.gpf_member, d.gpf_amount, d.ch11_allowance,
@@ -5426,7 +6006,14 @@ export async function onRequest(context) {
         FROM personnel_data70 d
         LEFT JOIN tbmain m ON REPLACE(TRIM(d.cid), '-', '') COLLATE utf8_general_ci = REPLACE(TRIM(m.idno), '-', '') COLLATE utf8_general_ci
         LEFT JOIN person p ON REPLACE(TRIM(d.cid), '-', '') COLLATE utf8_general_ci = REPLACE(TRIM(p.idno), '-', '') COLLATE utf8_general_ci
-        WHERE TRIM(COALESCE(d.employment_status, '')) NOT IN ('เสียชีวิต', 'ย้ายไปต่างจังหวัด', 'ย้ายไปหน่วยงานอื่น', 'เกษียณอายุ')
+        WHERE (
+            TRIM(COALESCE(d.employment_status, '')) NOT IN ('เสียชีวิต', 'ย้ายไปต่างจังหวัด', 'ย้ายไปหน่วยงานอื่น', 'เกษียณอายุ')
+            OR (
+              (UPPER(TRIM(d.cid)) LIKE 'VAC%' OR TRIM(COALESCE(d.fullname, '')) IN ('', 'ว่าง', 'อัตราว่าง', 'ตำแหน่งว่าง') OR TRIM(COALESCE(d.fullname, '')) LIKE 'อัตราว่าง%')
+              AND TRIM(COALESCE(d.position_no, '')) <> ''
+              AND TRIM(COALESCE(d.position_no, '')) <> '-'
+            )
+          )
           AND TRIM(COALESCE(d.personnel_type, 'ข้าราชการ')) IN ('', 'ข้าราชการ', 'ลูกจ้างประจำ')
         ORDER BY CASE WHEN d.sml_seq > 0 THEN d.sml_seq ELSE 999999 END ASC,
                  TRIM(COALESCE(NULLIF(TRIM(d.fullname), ''), m.nname, '')) ASC,
@@ -5434,25 +6021,30 @@ export async function onRequest(context) {
       `);
 
       const effectiveMaskCidBudget = resolveEffectiveMaskCid(auth, body, url);
-      const rows = (qRows.rows || []).map((r) => ({
-        ...r,
-        cid: effectiveMaskCidBudget ? maskCidPdpa(r.cid) : cleanCid13(r.cid),
-        sml_seq: Number(r.sml_seq || 0),
-        first_appoint_date: formatThaiDateISO(r.first_appoint_date || ''),
-        transfer_date: formatThaiDateISO(r.transfer_date || ''),
-        salary: Number(r.salary || 0),
-        allowance: Number(r.allowance || 0),
-        position_allowance: Number(r.position_allowance || 0),
-        pts_allowance: Number(r.pts_allowance || 0),
-        psr_allowance: Number(r.psr_allowance || 0),
-        house_rent: Number(r.house_rent || 0),
-        child_tuition: Number(r.child_tuition || 0),
-        gpf_member: normalizeGpfMemberValue(r.gpf_member),
-        gpf_amount: Number(r.gpf_amount || 0),
-        ch11_allowance: Number(r.ch11_allowance || 0),
-        child1_tuition: Number(r.child1_tuition || 0),
-        child2_tuition: Number(r.child2_tuition || 0),
-        child3_tuition: Number(r.child3_tuition || 0)
+      const rows = sortPersonnelForReport((qRows.rows || []).map((r) => {
+        const isVac = isVacantPersonnelRow(r);
+        return {
+          ...r,
+          is_vacant: isVac,
+          cid: isVac ? '' : (effectiveMaskCidBudget ? maskCidPdpa(r.cid) : cleanCid13(r.cid)),
+          fullname: isVac ? 'อัตราว่าง' : normalizeSpaces(r.fullname || r.tbmain_nname || ''),
+          sml_seq: Number(r.sml_seq || 0),
+          first_appoint_date: formatThaiDateISO(r.first_appoint_date || ''),
+          transfer_date: formatThaiDateISO(r.transfer_date || ''),
+          salary: isVac ? 0 : Number(r.salary || 0),
+          allowance: isVac ? 0 : Number(r.allowance || 0),
+          position_allowance: isVac ? 0 : Number(r.position_allowance || 0),
+          pts_allowance: isVac ? 0 : Number(r.pts_allowance || 0),
+          psr_allowance: isVac ? 0 : Number(r.psr_allowance || 0),
+          house_rent: isVac ? 0 : Number(r.house_rent || 0),
+          child_tuition: isVac ? 0 : Number(r.child_tuition || 0),
+          gpf_member: isVac ? '' : normalizeGpfMemberValue(r.gpf_member),
+          gpf_amount: isVac ? 0 : Number(r.gpf_amount || 0),
+          ch11_allowance: isVac ? 0 : Number(r.ch11_allowance || 0),
+          child1_tuition: isVac ? 0 : Number(r.child1_tuition || 0),
+          child2_tuition: isVac ? 0 : Number(r.child2_tuition || 0),
+          child3_tuition: isVac ? 0 : Number(r.child3_tuition || 0)
+        };
       }));
 
       const todayIso = new Date(Date.now() + (7 * 60 * 60 * 1000)).toISOString().slice(0, 10);
@@ -6986,16 +7578,18 @@ export async function onRequest(context) {
           }
         }
 
+        const isVacRow = isVacantPersonnelRow(r);
         return {
           seq_no: Number(r.seq_no || 0),
           sml_seq: Number(r.sml_seq || 0),
           sml_size: String(r.sml_size || '').trim().toUpperCase(),
           hname: normalizeSpaces(r.hname || ''),
-          cid: cleanCid13(r.cid || ''),
-          bank_account: normalizeSpaces(r.bank_account || r.tbmain_nobank || ''),
-          fullname: normalizeSpaces(r.fullname || r.tbmain_nname || ''),
-          birth_date: formatThaiDateISO(r.birth_date || ''),
-          transfer_date: formatThaiDateISO(r.transfer_date || ''),
+          is_vacant: isVacRow,
+          cid: isVacRow ? String(r.cid || '').trim() : cleanCid13(r.cid || ''),
+          bank_account: isVacRow ? '' : normalizeSpaces(r.bank_account || r.tbmain_nobank || ''),
+          fullname: isVacRow ? 'อัตราว่าง' : normalizeSpaces(r.fullname || r.tbmain_nname || ''),
+          birth_date: isVacRow ? '' : formatThaiDateISO(r.birth_date || ''),
+          transfer_date: isVacRow ? '' : formatThaiDateISO(r.transfer_date || ''),
           current_position: normalizeSpaces(r.current_position || r.tbmain_nposit || ''),
           current_level: normalizeSpaces(r.current_level || ''),
           work_group: normalizeSpaces(r.work_group || ''),
@@ -7035,13 +7629,14 @@ export async function onRequest(context) {
           child3_tuition: Number(r.child3_tuition || 0)
         };
       });
+      const sortedPersonnel = sortPersonnelForReport(personnel);
 
       db.close();
       return new Response(JSON.stringify({
         success: true,
         fetched_at: new Date().toISOString(),
-        total_personnel: personnel.length,
-        personnel,
+        total_personnel: sortedPersonnel.length,
+        personnel: sortedPersonnel,
         framework_saved_rows: (qFw.rows || []).map((r) => ({
           sml_seq: Number(r.sml_seq || 0),
           hname: r.hname || '',
