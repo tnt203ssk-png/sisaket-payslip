@@ -2420,6 +2420,210 @@ async function confirmBatchAssignPositionNumbers() {
   }
 }
 
+// ============================================================================
+// ปรับมาตรฐานเลขตำแหน่งเดิมทั้งระบบ (Normalize Existing Position Numbers)
+// ============================================================================
+let normalizePosNoLastPreview = null;
+
+async function openNormalizePositionNoModal() {
+  if (!hasData70AdminPermission()) {
+    alert('⛔ ไม่มีสิทธิ์เข้าถึงเมนูนี้ เฉพาะผู้ดูแลระบบเท่านั้น');
+    return;
+  }
+  const modal = document.getElementById('normalizePosNoModal');
+  if (!modal) return;
+  modal.style.display = 'flex';
+  await loadNormalizePositionNoPreview();
+}
+
+function closeNormalizePositionNoModal() {
+  const modal = document.getElementById('normalizePosNoModal');
+  if (modal) modal.style.display = 'none';
+}
+
+function renderNormalizePositionNoResult(res, isCommitted = false) {
+  const tbody = document.getElementById('normPosPreviewTbody');
+  const sumBox = document.getElementById('normPosSummaryBox');
+  const anomWrap = document.getElementById('normPosAnomalyWrap');
+  const anomTitle = document.getElementById('normPosAnomalyTitle');
+  const anomTbody = document.getElementById('normPosAnomalyTbody');
+  const confirmBtn = document.getElementById('btnConfirmNormalizePosNo');
+
+  const updates = Array.isArray(res.updates) ? res.updates : [];
+  const anomalies = Array.isArray(res.anomalies) ? res.anomalies : [];
+
+  if (sumBox) {
+    const statusBanner = isCommitted
+      ? `<div style="background:#dcfce7; border:1px solid #86efac; color:#14532d; padding:7px 10px; border-radius:5px; font-weight:bold; margin-bottom:8px;">✅ ${escapeHtml(res.message || '')}</div>`
+      : '';
+    sumBox.innerHTML = `${statusBanner}
+      <div style="display:flex; flex-wrap:wrap; gap:8px;">
+        <span style="background:#e0f2fe; color:#0369a1; border:1px solid #7dd3fc; padding:4px 10px; border-radius:5px; font-weight:bold;">🔧 ${isCommitted ? 'ปรับรูปแบบแล้ว' : 'รายการที่จะปรับรูปแบบ'}: ${res.update_count || 0} รายการ</span>
+        <span style="background:#dcfce7; color:#166534; border:1px solid #86efac; padding:4px 10px; border-radius:5px; font-weight:bold;">✅ เป็นมาตรฐานอยู่แล้ว: ${res.already_standard_count || 0} รายการ</span>
+        <span style="background:#f1f5f9; color:#334155; border:1px solid #cbd5e1; padding:4px 10px; border-radius:5px; font-weight:bold;">⏳ ข้าม (รอเลขตำแหน่ง/ว่าง): ${res.skipped_waiting_count || 0} รายการ</span>
+        <span style="background:#fef3c7; color:#b45309; border:1px solid #fcd34d; padding:4px 10px; border-radius:5px; font-weight:bold;">⚠️ รูปแบบไม่ตรงเงื่อนไข: ${res.anomaly_count || 0} รายการ</span>
+      </div>
+    `;
+  }
+
+  if (tbody) {
+    if (updates.length === 0) {
+      tbody.innerHTML = '<tr><td colspan="8" align="center" style="padding:18px; color:#15803d; font-weight:bold;">✅ เลขตำแหน่งที่เข้าเงื่อนไขทั้งหมดในระบบเป็นรูปแบบมีขีดคั่นมาตรฐานเรียบร้อยแล้ว ไม่มีรายการต้องปรับเพิ่มเติม</td></tr>';
+    } else {
+      const maxPreviewRows = 300;
+      const shown = updates.slice(0, maxPreviewRows);
+      const rowsHtml = shown.map((u, idx) => `
+        <tr style="border-bottom:1px solid #e2e8f0; background:${idx % 2 === 0 ? '#fff' : '#f8fafc'};">
+          <td align="center">${idx + 1}</td>
+          <td align="center">${u.sml_seq || '-'}</td>
+          <td align="left">${escapeHtml(u.hname || '-')}</td>
+          <td align="left"><b>${escapeHtml(u.fullname || '-')}</b></td>
+          <td align="left">${escapeHtml(u.current_position || '-')}</td>
+          <td align="center"><span style="background:#eff6ff; color:#1e40af; padding:2px 6px; border-radius:4px; font-size:11px; font-weight:bold;">${escapeHtml(u.group_label || '-')}</span></td>
+          <td align="center" style="font-family:Consolas,monospace; color:#991b1b;">${escapeHtml(u.old_position_no)}</td>
+          <td align="center" style="font-family:Consolas,monospace; font-weight:bold; color:#15803d;">${escapeHtml(u.new_position_no)}</td>
+        </tr>
+      `).join('');
+      const moreRow = updates.length > maxPreviewRows
+        ? `<tr><td colspan="8" align="center" style="padding:8px; background:#f8fafc; color:#475569; font-size:12px;">... แสดงตัวอย่าง ${maxPreviewRows} รายการแรก จากทั้งหมด ${updates.length} รายการ (เมื่อกดยืนยัน ระบบจะอัปเดตครบทุก ${updates.length} รายการ) ...</td></tr>`
+        : '';
+      tbody.innerHTML = rowsHtml + moreRow;
+    }
+  }
+
+  if (confirmBtn) {
+    if (!isCommitted && updates.length > 0) {
+      confirmBtn.disabled = false;
+      confirmBtn.textContent = `🚀 ยืนยันปรับมาตรฐานเลขตำแหน่ง ${updates.length} รายการ ลงฐานข้อมูล`;
+    } else {
+      confirmBtn.disabled = true;
+      confirmBtn.textContent = isCommitted ? '✅ อัปเดตฐานข้อมูลเรียบร้อยแล้ว' : '✅ ไม่พบรายการที่ต้องปรับรูปแบบ';
+    }
+  }
+
+  if (anomWrap && anomTbody) {
+    if (anomalies.length === 0) {
+      anomWrap.style.display = 'none';
+    } else {
+      anomWrap.style.display = 'block';
+      if (anomTitle) {
+        anomTitle.textContent = `⚠️ พบข้อมูลรูปแบบไม่ตรงเงื่อนไข ${anomalies.length} รายการ (ระบบไม่บังคับแก้เพื่อป้องกันข้อมูลเสียหาย — แอดมินสามารถกด ✏️ เพื่อตรวจสอบแก้ไขเอง):`;
+      }
+      anomTbody.innerHTML = anomalies.map((a, idx) => {
+        const cleanCid = String(a.cid || '').replace(/[^0-9]/g, '').trim();
+        const isVac = String(a.cid || '').toUpperCase().startsWith('VAC');
+        const editBtn = (!isVac && cleanCid.length === 13)
+          ? `<button type="button" onclick="openData70Modal('${cleanCid}', false, true)" style="background:#2563eb; color:#fff; border:none; padding:3px 7px; border-radius:4px; font-size:11px; cursor:pointer; font-weight:bold;">✏️ แก้ไข</button>`
+          : `<span style="color:#94a3b8; font-size:11px;">อัตราว่าง</span>`;
+        return `
+          <tr style="border-bottom:1px solid #fde68a;">
+            <td align="center">${idx + 1}</td>
+            <td align="left">${escapeHtml(a.hname || '-')}</td>
+            <td align="left"><b>${escapeHtml(a.fullname || '-')}</b></td>
+            <td align="left">${escapeHtml(a.current_position || '-')}</td>
+            <td align="center" style="font-family:Consolas,monospace; font-weight:bold; color:#b91c1c;">${escapeHtml(a.old_position_no)}</td>
+            <td align="left" style="color:#92400e;">${escapeHtml(a.reason || '-')}</td>
+            <td align="center">${editBtn}</td>
+          </tr>
+        `;
+      }).join('');
+    }
+  }
+}
+
+async function loadNormalizePositionNoPreview() {
+  const tbody = document.getElementById('normPosPreviewTbody');
+  const sumBox = document.getElementById('normPosSummaryBox');
+  const anomWrap = document.getElementById('normPosAnomalyWrap');
+  const confirmBtn = document.getElementById('btnConfirmNormalizePosNo');
+
+  normalizePosNoLastPreview = null;
+  if (confirmBtn) {
+    confirmBtn.disabled = true;
+    confirmBtn.textContent = '🚀 ยืนยันปรับมาตรฐานเลขตำแหน่งลงฐานข้อมูล';
+  }
+  if (tbody) tbody.innerHTML = '<tr><td colspan="8" align="center" style="padding:18px; color:#64748b;">⏳ กำลังสแกนตรวจสอบเลขตำแหน่งทั้งหมดในตาราง personnel_data70...</td></tr>';
+  if (sumBox) sumBox.innerHTML = '';
+  if (anomWrap) anomWrap.style.display = 'none';
+
+  try {
+    const actorCid = getActiveActorCid();
+    const res = await apiPost({
+      action: 'normalize_all_position_numbers',
+      requester_cid: actorCid,
+      admin_cid: actorCid,
+      dry_run: true
+    });
+    if (!res || !res.success) {
+      if (tbody) tbody.innerHTML = `<tr><td colspan="8" align="center" style="padding:16px; color:#dc2626;">❌ ${escapeHtml((res && res.message) || 'สแกนข้อมูลไม่สำเร็จ')}</td></tr>`;
+      return;
+    }
+    normalizePosNoLastPreview = res;
+    renderNormalizePositionNoResult(res, false);
+  } catch (err) {
+    if (tbody) tbody.innerHTML = `<tr><td colspan="8" align="center" style="padding:16px; color:#dc2626;">❌ เกิดข้อผิดพลาด: ${escapeHtml(err.message)}</td></tr>`;
+  }
+}
+
+async function confirmNormalizeAllPositionNumbers() {
+  if (!hasData70AdminPermission()) {
+    alert('⛔ เฉพาะผู้ดูแลระบบเท่านั้น');
+    return;
+  }
+  if (!normalizePosNoLastPreview || !Array.isArray(normalizePosNoLastPreview.updates) || normalizePosNoLastPreview.updates.length === 0) {
+    alert('ไม่มีรายการที่ต้องปรับรูปแบบเลขตำแหน่ง');
+    return;
+  }
+  const uCnt = normalizePosNoLastPreview.update_count || normalizePosNoLastPreview.updates.length;
+  const skipCnt = normalizePosNoLastPreview.skipped_waiting_count || 0;
+  const anomCnt = normalizePosNoLastPreview.anomaly_count || 0;
+  const sample0 = normalizePosNoLastPreview.updates[0];
+  const sampleLine = sample0 ? `\n• ตัวอย่างการแปลง: ${sample0.old_position_no} → ${sample0.new_position_no}` : '';
+  if (!confirm(
+    `⚙️ ยืนยันปรับมาตรฐานเลขตำแหน่งเดิมทั้งระบบลงฐานข้อมูล personnel_data70 หรือไม่?\n\n` +
+    `• รายการที่จะปรับเป็นรูปแบบมีขีดคั่น: ${uCnt} รายการ${sampleLine}\n` +
+    `• ข้ามรายการรอเลขตำแหน่ง/ค่าว่าง: ${skipCnt} รายการ\n` +
+    `• ข้อมูลรูปแบบไม่ตรงเงื่อนไข (ไม่บังคับแก้): ${anomCnt} รายการ\n\n` +
+    `ระบบจะอัปเดตฐานข้อมูลและบันทึก Audit Log อัตโนมัติ`
+  )) return;
+
+  const confirmBtn = document.getElementById('btnConfirmNormalizePosNo');
+  if (confirmBtn) {
+    confirmBtn.disabled = true;
+    confirmBtn.textContent = '⏳ กำลังปรับมาตรฐานเลขตำแหน่งลงฐานข้อมูล...';
+  }
+  try {
+    const actorCid = getActiveActorCid();
+    const res = await apiPost({
+      action: 'normalize_all_position_numbers',
+      requester_cid: actorCid,
+      admin_cid: actorCid,
+      dry_run: false
+    });
+    if (!res || !res.success) {
+      alert('❌ ' + ((res && res.message) || 'อัปเดตฐานข้อมูลไม่สำเร็จ'));
+      if (confirmBtn) {
+        confirmBtn.disabled = false;
+        confirmBtn.textContent = `🚀 ยืนยันปรับมาตรฐานเลขตำแหน่ง ${uCnt} รายการ ลงฐานข้อมูล`;
+      }
+      return;
+    }
+    if (typeof prState !== 'undefined' && prState) {
+      prState.data1Loaded = false;
+      prState.liveDataLoaded = false;
+    }
+    renderNormalizePositionNoResult(res, true);
+    await loadAdminData70List();
+    alert('✅ ' + res.message);
+    if ((res.anomaly_count || 0) === 0) {
+      closeNormalizePositionNoModal();
+    }
+  } catch (err) {
+    alert('❌ เกิดข้อผิดพลาด: ' + err.message);
+    if (confirmBtn) confirmBtn.disabled = false;
+  }
+}
+
 function openTempMaintenanceStaffEntry() {
   if (hasData70AdminPermission()) {
     // สำหรับ Admin / Super Admin: เปิดหน้าจัดการฐานข้อมูลกรองเฉพาะ พ.ก.ส. + ลูกจ้างชั่วคราวเงินบำรุง ทันที

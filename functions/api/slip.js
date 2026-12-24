@@ -4453,6 +4453,183 @@ export async function onRequest(context) {
       }), { headers: corsHeaders });
     }
 
+    // ========================================================================
+    // ปรับมาตรฐานเลขตำแหน่งเดิมทั้งระบบ (Normalize Existing Position Numbers)
+    // แปลง 551063601031(ถ) / 551063601031 -> 55-1-06-3601-031(ถ) และ 01-0-1(-ถ)-XXX
+    // รองรับ dry_run Preview ก่อนบันทึกจริง + แยกรายการรูปแบบผิดปกติแจ้งเตือนแอดมินโดยไม่บังคับแก้
+    // ========================================================================
+    if (action === 'normalize_all_position_numbers') {
+      await ensureAdminUsersTable(db);
+      await ensureData70Table(db);
+      await ensureAdminAuditLogTable(db);
+      const auth = await requireAdminAuth(db, body, url, corsHeaders);
+      if (!auth.ok) {
+        db.close();
+        return auth.response;
+      }
+
+      const dryRun = body.dry_run !== false;
+
+      const classifyPositionNoForNorm = (rawVal, personnelType) => {
+        const trimmed = String(rawVal ?? '').replace(/\s+/g, ' ').trim();
+        if (!trimmed || trimmed === '-' || trimmed === 'ไม่มี' || trimmed === 'รอเลขตำแหน่ง' || trimmed === 'รอเลขที่ตำแหน่ง' || /^รอเลข/.test(trimmed)) {
+          return { status: 'SKIP_WAITING', normalized: trimmed, group: '' };
+        }
+
+        // 1. กลุ่มลูกจ้างประจำ: 01-0-1(-ถ)-XXX (เติมเลข 0 ด้านหน้าให้ครบ 3 หลักหากมีเลขรัน)
+        const mPermStrict = trimmed.match(/^01[\s-]*0[\s-]*1\s*\(\s*-?\s*ถ\s*\)[\s-]*(\d{1,3})?$/i);
+        const mPermLoose = (personnelType === 'ลูกจ้างประจำ')
+          ? trimmed.match(/^01[\s-]*0[\s-]*1[\s-]*(?:\(\s*-?\s*ถ\s*\))?[\s-]*(\d{1,3})?$/i)
+          : null;
+        const mPerm = mPermStrict || mPermLoose;
+        if (mPerm) {
+          const runDigits = mPerm[1] ? parseInt(mPerm[1], 10) : 0;
+          const normalized = (mPerm[1] && Number.isFinite(runDigits) && runDigits > 0)
+            ? `01-0-1(-ถ)-${String(runDigits).padStart(3, '0')}`
+            : '01-0-1(-ถ)-';
+          return {
+            status: trimmed === normalized ? 'ALREADY_STANDARD' : 'NEEDS_UPDATE',
+            normalized,
+            group: 'ลูกจ้างประจำ'
+          };
+        }
+
+        // 2. กลุ่มข้าราชการถ่ายโอน: ตัวเลข 12 หลัก (พร้อมหรือไม่มี (ถ)/(อ)) -> XX-X-XX-XXXX-XXX(ถ)
+        const allowedCharsOnly = /^[0-9\s\-()ถอ]+$/.test(trimmed);
+        const digitsOnly = trimmed.replace(/[^0-9]/g, '');
+        if (allowedCharsOnly && digitsOnly && !/^0+$/.test(digitsOnly)) {
+          if (digitsOnly.length === 12 && (digitsOnly.startsWith('55106') || trimmed.includes('ถ') || trimmed.includes('(อ)') || /^\d{12}$/.test(trimmed))) {
+            const suffix = trimmed.includes('(อ)') ? '(อ)' : '(ถ)';
+            const normalized = `${digitsOnly.slice(0, 2)}-${digitsOnly.slice(2, 3)}-${digitsOnly.slice(3, 5)}-${digitsOnly.slice(5, 9)}-${digitsOnly.slice(9, 12)}${suffix}`;
+            return {
+              status: trimmed === normalized ? 'ALREADY_STANDARD' : 'NEEDS_UPDATE',
+              normalized,
+              group: 'ข้าราชการถ่ายโอน'
+            };
+          }
+          // กรณีมีขีดคั่นครบ 55-1-06-XXXX-N(ถ) แต่เลขท้ายยังไม่ครบ 3 หลัก (1-2 หลัก)
+          const mDashShort = trimmed.match(/^55[\s-]*1[\s-]*06[\s-]*(\d{4})[\s-]*(\d{1,3})\s*(?:\((ถ|อ)\))?$/);
+          if (mDashShort) {
+            const runVal = parseInt(mDashShort[2], 10);
+            if (Number.isFinite(runVal) && runVal > 0 && runVal < 1000) {
+              const suffix = mDashShort[3] === 'อ' ? '(อ)' : '(ถ)';
+              const normalized = `55-1-06-${mDashShort[1]}-${String(runVal).padStart(3, '0')}${suffix}`;
+              return {
+                status: trimmed === normalized ? 'ALREADY_STANDARD' : 'NEEDS_UPDATE',
+                normalized,
+                group: 'ข้าราชการถ่ายโอน'
+              };
+            }
+          }
+        }
+
+        // 3. รายการรูปแบบผิดปกติ (ไม่เข้าพวก) -> ไม่บังคับแก้ แต่เก็บรายงานแจ้งเตือนแอดมิน
+        let reason = 'รูปแบบไม่ตรงโครงสร้างข้าราชการถ่ายโอน 12 หลัก (XX-X-XX-XXXX-XXX(ถ)) หรือลูกจ้างประจำ (01-0-1(-ถ)-XXX)';
+        if (/^0+$/.test(digitsOnly)) {
+          reason = 'เป็นเลขศูนย์ทั้งหมด (ข้อมูลไม่ถูกต้อง)';
+        } else if (digitsOnly.length > 0 && digitsOnly.length <= 7) {
+          reason = `เป็นเลขตำแหน่งเดิม ${digitsOnly.length} หลัก (ไม่ใช่รหัสถ่ายโอน 12 หลัก)`;
+        } else if (digitsOnly.length >= 8 && digitsOnly.length !== 12) {
+          reason = `จำนวนตัวเลข ${digitsOnly.length} หลัก (ขาด/เกินจาก 12 หลัก — ควรตรวจสอบตัวเลขที่ตกหล่น)`;
+        }
+        return { status: 'ANOMALOUS', normalized: trimmed, group: 'ผิดปกติ', reason };
+      };
+
+      const qAll = await db.query(`
+        SELECT cid, seq_no, sml_seq, sml_size, hname, fullname,
+               current_position, current_level, work_group, position_no, personnel_type,
+               COALESCE(employment_status, '') AS employment_status
+        FROM personnel_data70;
+      `);
+
+      const allRows = sortPersonnelForReport(qAll.rows || []);
+      const updates = [];
+      const anomalies = [];
+      let alreadyStandardCount = 0;
+      let skippedWaitingCount = 0;
+
+      for (const r of allRows) {
+        const rawPos = String(r.position_no ?? '');
+        const ptype = normalizePersonnelType(r.personnel_type, r.current_position);
+        const cls = classifyPositionNoForNorm(rawPos, ptype);
+
+        if (cls.status === 'SKIP_WAITING') {
+          skippedWaitingCount++;
+        } else if (cls.status === 'ALREADY_STANDARD') {
+          alreadyStandardCount++;
+        } else if (cls.status === 'NEEDS_UPDATE') {
+          updates.push({
+            cid: String(r.cid || '').trim(),
+            sml_seq: Number(r.sml_seq || 0),
+            hname: normalizeSpaces(r.hname || ''),
+            work_group: normalizeSpaces(r.work_group || ''),
+            fullname: isVacantPersonnelRow(r) ? 'อัตราว่าง' : normalizeSpaces(r.fullname || ''),
+            current_position: normalizeSpaces(r.current_position || ''),
+            group_label: cls.group,
+            old_position_no: rawPos.trim(),
+            new_position_no: cls.normalized
+          });
+        } else {
+          anomalies.push({
+            cid: String(r.cid || '').trim(),
+            sml_seq: Number(r.sml_seq || 0),
+            hname: normalizeSpaces(r.hname || ''),
+            work_group: normalizeSpaces(r.work_group || ''),
+            fullname: isVacantPersonnelRow(r) ? 'อัตราว่าง' : normalizeSpaces(r.fullname || ''),
+            current_position: normalizeSpaces(r.current_position || ''),
+            old_position_no: rawPos.trim(),
+            reason: cls.reason
+          });
+        }
+      }
+
+      // อัปเดตจริงแบบแบ่งชุดละ 100 แถวต่อ 1 คำสั่ง SQL (CASE WHEN) เพื่อความเร็วสูงสุดและไม่เกิด Timeout
+      if (!dryRun && updates.length > 0) {
+        const CHUNK_SIZE = 100;
+        for (let i = 0; i < updates.length; i += CHUNK_SIZE) {
+          const chunk = updates.slice(i, i + CHUNK_SIZE);
+          const caseLines = chunk.map((u) => `WHEN ${sqlEsc(u.cid)} THEN ${sqlEsc(u.new_position_no)}`).join(' ');
+          const inList = chunk.map((u) => sqlEsc(u.cid)).join(', ');
+          await db.query(`
+            UPDATE personnel_data70
+            SET position_no = CASE cid ${caseLines} ELSE position_no END
+            WHERE cid IN (${inList});
+          `);
+        }
+
+        const actorDisplayName = auth.status?.fullname || await resolvePersonNameByCid(db, auth.adminCid, auth.adminCid);
+        const sampleText = updates.slice(0, 6).map((u) => `${u.old_position_no} -> ${u.new_position_no}`).join(' , ');
+        await writeAuditLog(db, {
+          actorCid: auth.adminCid,
+          actorName: actorDisplayName,
+          actorRole: auth.status?.role || 'admin',
+          actionType: 'NORMALIZE_POSITION_NUMBERS',
+          targetCid: 'BATCH',
+          targetName: 'personnel_data70 (ทั้งระบบ)',
+          changedFields: `ปรับมาตรฐานเลขตำแหน่งแบบมีขีดคั่นสำเร็จ ${updates.length} รายการ | เป็นมาตรฐานเดิมอยู่แล้ว ${alreadyStandardCount} รายการ | ข้ามรอเลขตำแหน่ง ${skippedWaitingCount} รายการ | รูปแบบไม่ตรงเงื่อนไข ${anomalies.length} รายการ | ตัวอย่าง: ${sampleText}`.slice(0, 1000),
+          ipAddress: clientIp
+        });
+      }
+
+      const summaryMessage = dryRun
+        ? `พบรายการที่ต้องปรับรูปแบบ ${updates.length} รายการ (เป็นมาตรฐานอยู่แล้ว ${alreadyStandardCount} รายการ) / ข้ามรายการรอเลขตำแหน่ง ${skippedWaitingCount} รายการ / พบข้อมูลรูปแบบไม่ตรงเงื่อนไข ${anomalies.length} รายการ`
+        : `ปรับมาตรฐานเลขตำแหน่งสำเร็จทั้งหมด ${updates.length} รายการ / ข้ามรายการรอเลขตำแหน่ง ${skippedWaitingCount} รายการ / พบข้อมูลรูปแบบไม่ตรงเงื่อนไข ${anomalies.length} รายการ`;
+
+      db.close();
+      return new Response(JSON.stringify({
+        success: true,
+        dry_run: dryRun,
+        total_rows: allRows.length,
+        update_count: updates.length,
+        already_standard_count: alreadyStandardCount,
+        skipped_waiting_count: skippedWaitingCount,
+        anomaly_count: anomalies.length,
+        updates,
+        anomalies,
+        message: summaryMessage
+      }), { headers: corsHeaders });
+    }
+
     if (action === 'save_data70') {
       await ensureData70Table(db);
       await ensureAdminUsersTable(db);

@@ -466,3 +466,17 @@
   - ตรวจสอบ Security: `Public IP hits = 0`
   - ตรวจสอบการเชื่อมโยงกับ `sortPersonnelForReport` (ต่อท้ายกลุ่มงานบนหน้าเว็บ), `filterActivePersonnelForExport` + `export_budget_salary_data` (กรองตัดออกทุกไฟล์ส่งออก), `findVacantPositionsInHospital` (พร้อมให้ผู้มาใหม่ใน รพ.สต. เดียวกันสวมใช้), และ `buildMaxRunningMapByDigits9` (นับรวมในการคำนวณ `MAX+1` เพื่อไม่ให้เลขซ้ำ)
   - Deploy ขึ้น Cloudflare Pages และยืนยัน Live HTTP 200
+
+
+---
+
+## #024 — ปุ่มและระบบ "ปรับมาตรฐานเลขตำแหน่งเดิมทั้งระบบ" (Normalize Existing Position Numbers)
+- **วันที่/เวลา:** 2026-12-24 23:18 (+07:00)
+- **สรุปคำสั่ง/วัตถุประสงค์:** เพิ่มปุ่มและฟังก์ชัน **`⚙️ ปรับมาตรฐานเลขตำแหน่งเดิมทั้งระบบ`** ในหน้าจัดการฐานข้อมูลบุคลากร (`personnel_data70`) เพื่อล้างและแปลงรูปแบบเลขตำแหน่งเก่าทั้งหมดในฐานข้อมูลให้เป็นแบบมีขีดคั่นมาตรฐาน (`XX-X-XX-XXXX-XXX(ถ)` และลูกจ้างประจำ `01-0-1(-ถ)-XXX`) พร้อมหน้าต่าง Preview ก่อนกดยืนยันจริง และรวบรวมรายการรูปแบบผิดปกติแจ้งเตือนแอดมินโดยไม่บังคับแก้
+- **ไฟล์ที่แก้ไข:**
+  - `functions/api/slip.js`: เพิ่ม API `action=normalize_all_position_numbers` (รองรับ `dry_run: true` Preview และ `dry_run: false` อัปเดตจริงด้วยคำสั่ง SQL `CASE WHEN` แบ่งชุดละ 100 แถวเพื่อความเร็วสูงสุดไม่ Timeout) ครอบคลุมทั้งบุคลากรที่มีตัวตนและอัตราว่าง, ข้ามรายการรอเลขตำแหน่ง/ค่าว่าง, แยกรายการรูปแบบไม่ตรงเงื่อนไข (`anomalies`), และบันทึก `admin_audit_log` (`NORMALIZE_POSITION_NUMBERS`)
+  - `index.html`: เพิ่มปุ่ม `⚙️ ปรับมาตรฐานเลขตำแหน่งเดิมทั้งระบบ` ในแถบเครื่องมือ `#adminData70Modal`, เพิ่มหน้าต่าง `#normalizePosNoModal` (แสดง KPI, ตัวอย่างการแปลง, ตาราง Preview และตารางรายการรูปแบบผิดปกติพร้อมปุ่ม `✏️ แก้ไข` รายบุคคล), อัปเดต `data70.js?v=20261224f`
+  - `data70.js`: เพิ่ม `openNormalizePositionNoModal()`, `closeNormalizePositionNoModal()`, `loadNormalizePositionNoPreview()`, `renderNormalizePositionNoResult()`, และ `confirmNormalizeAllPositionNumbers()` (รีเฟรชตาราง `personnel_data70` ทันทีและสรุปผลครบถ้วนหลังบันทึก)
+- **ผลการตรวจสอบ (Verification):**
+  - ตรวจสอบ Security: `Public IP hits = 0`
+  - ทดสอบ Live API `normalize_all_position_numbers` (`dry_run: true`) บน `https://sisaket-payslip.pages.dev/` ตรวจสอบจำนวนรายการที่จะแปลง, รายการข้ามรอเลขตำแหน่ง และรายงานรายการรูปแบบผิดปกติได้ครบถ้วนโดยไม่กระทบข้อมูลจริง
