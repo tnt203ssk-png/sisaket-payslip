@@ -414,3 +414,21 @@
 - **ผลการตรวจสอบ (Verification):**
   - ตรวจสอบ Security: `Public IP hits = 0` ในไฟล์หน้าบ้านทุกไฟล์
   - Deploy ขึ้น Cloudflare Pages และทดสอบ Live API (`check_position_lifecycle`, `generate_next_position_no`, `list_data70`, `export_budget_salary_data`, `get_report_data1`) ผ่านครบทุกข้อ
+
+
+---
+
+## #021 — จัดรูปแบบเลขที่ตำแหน่งแบบมีขีดคั่นทั้งระบบ (`formatPositionNumber`) + ห้ามส่งออกอัตราว่างในรายงาน Export
+- **วันที่/เวลา:** 2026-12-24 20:22 (+07:00)
+- **สรุปคำสั่ง/วัตถุประสงค์:**
+  1. สร้างฟังก์ชันกลาง `formatPositionNumber(pos)` จัดรูปแบบเลขตำแหน่งเป็นแบบมีขีดคั่นทั้งระบบ (`XX-X-XX-XXXX-XXX(ถ)` เช่น `551063601031(ถ)` / `551063601031` → `55-1-06-3601-031(ถ)` และลูกจ้างประจำ `01-0-1(-ถ)-XXX`) ใช้ทั้งตอนบันทึก แสดงผลในตารางเว็บ และส่งออกรายงานทุกไฟล์ (รวมคอลัมน์ F ของรายงานคำนวณเงินเดือน)
+  2. คงรายการ `"อัตราว่าง"` ไว้ในฐานข้อมูลหลัก `personnel_data70` ตามกฎวงจรเลขตำแหน่ง แต่กรองตัดแถว `"อัตราว่าง"` ออกทั้งหมด (`filterActivePersonnelForExport`) เมื่อกดส่งออกรายงาน Excel (`.xlsx`), คำนวณเงินเดือน (รพ.สต.), และ CSV (`.csv`) เพื่อให้มีเฉพาะบุคลากรที่มีตัวตนปฏิบัติงานจริงเท่านั้น
+  3. คงการจัดเรียงลำดับในไฟล์ส่งออกตามมาตรฐานกลาง `sortPersonnelForReport`: รพ.สต. → ผอ.รพ.สต. (รวมผู้รักษาการ) ขึ้นที่ 1 → กลุ่มงาน → ผู้มีตัวตนและมีเลขตำแหน่ง (มีขีดคั่น) → คนมาใหม่ที่ยังไม่มีเลขตำแหน่ง
+- **ไฟล์ที่แก้ไข:**
+  - `functions/api/slip.js`: เพิ่ม `formatPositionNumber(pos)` และ `filterActivePersonnelForExport(records)` ใช้งานใน `get_data70`, `check_position_lifecycle`, `save_data70`, `list_data70`, `import_data70_batch`, `export_budget_salary_data` (กรองตัดอัตราว่างทั้งหมด + แปลงเลขตำแหน่งมีขีดคั่น), และ `get_report_data1`
+  - `data70.js`: เพิ่ม `window.formatPositionNumber(pos)` และ `window.filterActivePersonnelForExport(records)`, ปรับ `formatPositionNoForExcel`, ฟอร์มบันทึก (`populateData70Form`, `collectData70FormRecord`, `triggerD70DuplicateCheck`), ตารางแสดงผลเว็บ (`loadAdminData70List`, `renderReportData1`, `renderPersonnelReportDrilldown`) และปุ่มส่งออก `exportData70Excel()`, `exportData70Csv()`, `buildBudgetSalaryWorkbook()`
+  - `index.html`: อัปเดต `data70.js?v=20261224c`
+  - `.antigravityrules`: เพิ่มกฎ `formatPositionNumber` และ `filterActivePersonnelForExport` ในข้อที่ 6
+- **ผลการตรวจสอบ (Verification):**
+  - ตรวจสอบ Security: `Public IP hits = 0`
+  - ทดสอบ Live API บน `https://sisaket-payslip.pages.dev/`: `list_data70` และ `export_budget_salary_data` ส่งออกเลขตำแหน่งแบบมีขีดคั่นครบถ้วน (เช่น `55-1-06-3617-107(ถ)`), ไม่มีรายการ `"อัตราว่าง"` หลุดออกในไฟล์ส่งออก, และเรียงลำดับตรงมาตรฐาน

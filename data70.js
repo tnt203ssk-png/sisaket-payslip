@@ -1426,6 +1426,12 @@ async function triggerD70DuplicateCheck(fieldType) {
       nameEl.value = cleaned;
     }
   }
+  if (fieldType === 'position_no' && typeof formatPositionNumber === 'function') {
+    const formattedPos = formatPositionNumber(posEl.value);
+    if (document.activeElement !== posEl && posEl.value !== formattedPos) {
+      posEl.value = formattedPos;
+    }
+  }
 
   const cid = cidEl.value.replace(/[^0-9]/g, '').trim();
   const fullname = normalizeFullnameSpaces(nameEl.value);
@@ -1819,6 +1825,48 @@ function isVacantPersonnelRow(row) {
 function isEmptyPositionNoValue(rawPosNo) {
   return extractPositionNoParts(rawPosNo).isEmpty;
 }
+
+function formatPositionNumber(pos) {
+  const raw = String(pos ?? '').replace(/\s+/g, ' ').trim();
+  if (!raw || raw === '-' || raw === 'ไม่มี' || raw === 'รอเลขตำแหน่ง' || raw === 'รอเลขที่ตำแหน่ง' || /^รอเลข/.test(raw)) {
+    return raw;
+  }
+  // ลูกจ้างประจำ: 01-0-1(-ถ)-XXX (หรือ 01-0-1(-ถ)- หากยังไม่มีเลขต่อท้าย)
+  const mPerm = raw.match(/^01[\s-]*0[\s-]*1\s*\(\s*-?\s*ถ\s*\)[\s-]*(\d{1,4})?/i);
+  if (mPerm) {
+    return mPerm[1] ? `01-0-1(-ถ)-${String(parseInt(mPerm[1], 10)).padStart(3, '0')}` : '01-0-1(-ถ)-';
+  }
+  const digitsOnly = raw.replace(/[^0-9]/g, '');
+  if (digitsOnly.startsWith('0101') && raw.includes('ถ')) {
+    const tail = digitsOnly.slice(4);
+    return tail ? `01-0-1(-ถ)-${String(parseInt(tail, 10)).padStart(3, '0')}` : '01-0-1(-ถ)-';
+  }
+  // ข้าราชการถ่ายโอน: XX-X-XX-XXXX-XXX(ถ) (เช่น 551063601031(ถ) หรือ 551063601031 -> 55-1-06-3601-031(ถ))
+  if (digitsOnly.startsWith('55106') && digitsOnly.length >= 10 && digitsOnly.length <= 12) {
+    const p9 = digitsOnly.slice(0, 9);
+    const runStr = String(parseInt(digitsOnly.slice(9), 10)).padStart(3, '0');
+    const suffix = raw.includes('(อ)') ? '(อ)' : '(ถ)';
+    return `${p9.slice(0, 2)}-${p9.slice(2, 3)}-${p9.slice(3, 5)}-${p9.slice(5, 9)}-${runStr}${suffix}`;
+  }
+  // กรณีเลขตำแหน่ง 12 หลักทั่วไปที่มีวงเล็บ (ถ) หรือ (อ)
+  if (digitsOnly.length === 12 && (raw.includes('ถ') || raw.includes('(อ)'))) {
+    const suffix = raw.includes('(อ)') ? '(อ)' : '(ถ)';
+    return `${digitsOnly.slice(0, 2)}-${digitsOnly.slice(2, 3)}-${digitsOnly.slice(3, 5)}-${digitsOnly.slice(5, 9)}-${digitsOnly.slice(9, 12)}${suffix}`;
+  }
+  return raw;
+}
+window.formatPositionNumber = formatPositionNumber;
+
+function filterActivePersonnelForExport(records) {
+  if (!Array.isArray(records)) return [];
+  return records.filter((row) => {
+    if (!row) return false;
+    if (isVacantPersonnelRow(row)) return false;
+    if (typeof isSeparatedEmploymentStatus === 'function' && isSeparatedEmploymentStatus(row.employment_status)) return false;
+    return true;
+  });
+}
+window.filterActivePersonnelForExport = filterActivePersonnelForExport;
 
 function getDirectorRankInfo(row) {
   const wg = String(row.work_group || row.group || '').replace(/\s+/g, ' ').trim();
@@ -2511,7 +2559,7 @@ function populateData70Form(r) {
   document.getElementById('d70_phone').value = r.phone || '';
   document.getElementById('d70_email').value = r.email || '';
   document.getElementById('d70_transfer_date').value = stdTransfer;
-  document.getElementById('d70_position_no').value = r.position_no || '';
+  document.getElementById('d70_position_no').value = formatPositionNumber(r.position_no || '');
   const assumeElReset = document.getElementById('d70_assume_vacant_cid');
   if (assumeElReset) assumeElReset.value = '';
   if (stdBirth) {
@@ -2686,7 +2734,7 @@ function collectData70FormRecord() {
   calcD70TotalIncome();
   const normName = normalizeFullnameSpaces(document.getElementById('d70_fullname').value);
   document.getElementById('d70_fullname').value = normName;
-  const normPosNo = normalizeFullnameSpaces(document.getElementById('d70_position_no').value);
+  const normPosNo = formatPositionNumber(normalizeFullnameSpaces(document.getElementById('d70_position_no').value));
   document.getElementById('d70_position_no').value = normPosNo;
 
   const isAdminUser = hasData70AdminPermission();
@@ -3052,7 +3100,7 @@ async function loadAdminData70List() {
         : `<button type="button" onclick="openData70Modal('${escAttr(cleanRowCid)}', false, true)" style="background:#2563eb; color:#fff; border:none; padding:4px 8px; border-radius:4px; font-size:12px; cursor:pointer; font-weight:bold;">✏️ แก้ไข</button>${deleteBtnHtml}`;
       const posNoCellHtml = isWaitingPosNo
         ? `<span style="background:#fef3c7; color:#92400e; border:1px solid #fcd34d; padding:2px 6px; border-radius:4px; font-size:11px; font-weight:bold;">⏳ รอเลขตำแหน่ง</span>`
-        : `<span style="font-family:Consolas, monospace;">${escapeHtml(r.position_no || '-')}</span>`;
+        : `<span style="font-family:Consolas, monospace;">${escapeHtml(formatPositionNumber(r.position_no) || '-')}</span>`;
       const cidCellHtml = isVacantRow
         ? `<span style="background:#fee2e2; color:#b91c1c; padding:2px 6px; border-radius:4px; font-size:11px; font-weight:bold;">⭕ อัตราว่าง</span>`
         : `<span style="font-family:Consolas, monospace; font-weight:bold; color:#1e3a8a;">${cleanRowCid || r.cid}</span>`;
@@ -3161,7 +3209,7 @@ async function deleteAdminData70Row(cid, fullname) {
 // รักษาเลข 13 หลัก (cid) และเลขบัญชี (bank_account) เป็น Text ไม่ให้เพี้ยนเป็น E+12
 // ============================================================================
 function formatPositionNoForExcel(rawVal) {
-  return String(rawVal ?? '').replace(/\s+/g, ' ').trim();
+  return formatPositionNumber(rawVal);
 }
 
 async function exportData70Excel() {
@@ -3180,27 +3228,30 @@ async function exportData70Excel() {
     return;
   }
 
-  const sortedRows = sortPersonnelForReport(adminData70List);
+  // กรองตัดรายการ "อัตราว่าง" ออกทั้งหมด และจัดเรียงตามกฎมาตรฐานกลาง sortPersonnelForReport
+  const sortedRows = sortPersonnelForReport(filterActivePersonnelForExport(adminData70List));
+  if (sortedRows.length === 0) {
+    alert('ไม่พบบุคลากรที่มีตัวตนปฏิบัติงานจริงสำหรับส่งออก (รายการอัตราว่างถูกกรองออกอัตโนมัติตามกฎการส่งออก)');
+    return;
+  }
   const headers = DATA70_EXPORT_COLUMNS.map(c => c.header);
   const aoa = [headers];
 
   sortedRows.forEach((row, idx) => {
-    const isVac = isVacantPersonnelRow(row);
     const rArr = DATA70_EXPORT_COLUMNS.map(col => {
       let val = row[col.key];
       if (col.key === 'seq_no') return idx + 1;
-      if (col.key === 'cid') return isVac ? '' : formatCidForExcelExport(val);
-      if (col.key === 'fullname') return isVac ? 'อัตราว่าง' : String(val ?? '').trim();
-      if (col.key === 'gpf_member') return isVac ? '' : normalizeGpfMemberValue(val);
+      if (col.key === 'cid') return formatCidForExcelExport(val);
+      if (col.key === 'fullname') return String(val ?? '').trim();
+      if (col.key === 'gpf_member') return normalizeGpfMemberValue(val);
       if (col.key === 'position_no') return formatPositionNoForExcel(val);
       if (col.isDate) {
-        return isVac ? '' : formatThaiDateISO(val);
+        return formatThaiDateISO(val);
       }
       if (col.isText) {
         return String(val ?? '').trim();
       }
       if (col.isNum) {
-        if (isVac) return 0;
         const n = Number(String(val ?? 0).replace(/,/g, ''));
         return Number.isFinite(n) ? n : 0;
       }
@@ -3253,24 +3304,27 @@ async function exportData70Csv() {
     return s;
   };
 
-  const sortedCsvRows = sortPersonnelForReport(adminData70List);
+  // กรองตัดรายการ "อัตราว่าง" ออกทั้งหมด และจัดเรียงตามกฎมาตรฐานกลาง sortPersonnelForReport
+  const sortedCsvRows = sortPersonnelForReport(filterActivePersonnelForExport(adminData70List));
+  if (sortedCsvRows.length === 0) {
+    alert('ไม่พบบุคลากรที่มีตัวตนปฏิบัติงานจริงสำหรับส่งออก CSV (รายการอัตราว่างถูกกรองออกอัตโนมัติตามกฎการส่งออก)');
+    return;
+  }
   const lines = [];
   lines.push(DATA70_EXPORT_COLUMNS.map(c => escCsv(c.header, false)).join(','));
 
   sortedCsvRows.forEach((row, idx) => {
-    const isVac = isVacantPersonnelRow(row);
     const vals = DATA70_EXPORT_COLUMNS.map(col => {
       let val = row[col.key];
       if (col.key === 'seq_no') return String(idx + 1);
-      if (col.key === 'cid') return isVac ? '' : escCsv(formatCidForExcelExport(val), true);
-      if (col.key === 'fullname') return escCsv(isVac ? 'อัตราว่าง' : val, false);
-      if (col.key === 'gpf_member') val = isVac ? '' : normalizeGpfMemberValue(val);
+      if (col.key === 'cid') return escCsv(formatCidForExcelExport(val), true);
+      if (col.key === 'fullname') return escCsv(val, false);
+      if (col.key === 'gpf_member') val = normalizeGpfMemberValue(val);
       if (col.key === 'position_no') val = formatPositionNoForExcel(val);
       if (col.isDate) {
-        return isVac ? '' : escCsv(formatThaiDateISO(val), false);
+        return escCsv(formatThaiDateISO(val), false);
       }
       if (col.isNum) {
-        if (isVac) return '0';
         const n = Number(String(val ?? 0).replace(/,/g, ''));
         return Number.isFinite(n) ? (Number.isInteger(n) ? String(n) : n.toFixed(2)) : '0';
       }
@@ -5207,7 +5261,8 @@ function buildBudgetSalaryWorkbook(rows, xlsxLib) {
   const X = xlsxLib || (typeof XLSX !== 'undefined' ? XLSX : null);
   if (!X) throw new Error('ไม่พบไลบรารี SheetJS (XLSX)');
 
-  const dataRows = sortPersonnelForReport(Array.isArray(rows) ? rows : []);
+  // กรองตัดแถว "อัตราว่าง" ออกทั้งหมด และจัดเรียงตามกฎมาตรฐานกลาง (รพ.สต. -> ผอ. -> กลุ่มงาน -> มีเลขตำแหน่ง -> รอเลขตำแหน่ง)
+  const dataRows = sortPersonnelForReport(filterActivePersonnelForExport(Array.isArray(rows) ? rows : []));
   const startDataRow = 13; // Excel row 13 (1-based) ตามแบบฟอร์ม 755VK_5_1_07
   const endDataRow = Math.max(startDataRow, startDataRow + dataRows.length - 1);
   const ws = {};
@@ -5336,11 +5391,10 @@ function buildBudgetSalaryWorkbook(rows, xlsxLib) {
 
   dataRows.forEach((rec, idx) => {
     const r = startDataRow + idx;
-    const isVacRow = isVacantPersonnelRow(rec);
     const loc = parseBudgetHnameParts(rec.hname, rec.person_hosp1, rec.person_tam1, rec.person_amp1);
-    const fullname = isVacRow ? 'อัตราว่าง' : String(rec.fullname || rec.tbmain_nname || '').replace(/\s+/g, ' ').trim();
-    const posNoClean = formatPositionNoForExcel(rec.position_no || '');
-    const statusLabel = isVacRow ? 'อัตราว่าง' : (fullname ? 'อัตราคนครอง' : 'อัตราว่าง');
+    const fullname = String(rec.fullname || rec.tbmain_nname || '').replace(/\s+/g, ' ').trim();
+    const posNoClean = formatPositionNumber(rec.position_no || '');
+    const statusLabel = fullname ? 'อัตราคนครอง' : '';
     const posInfo = parseBudgetPositionAndLevel(rec.current_position, rec.current_level, rec.tbmain_nposit);
     // คอลัมน์ K ใช้ข้อมูลจากช่อง "วันที่ย้ายมาสังกัด/บรรจุที่ อบจ.ศรีสะเกษ" (transfer_date) เป็นหลัก
     const appointDate = formatBudgetThaiDateSlash(rec.transfer_date || rec.first_appoint_date || '');
@@ -8963,7 +9017,7 @@ function renderPersonnelReportDrilldown() {
         <td style="padding:5px 6px; border:1px solid #e2e8f0;">${escapeHtml(s.group)}</td>
         <td style="padding:5px 8px; border:1px solid #e2e8f0; font-weight:bold;">${escapeHtml(s.pos)}${s.sub_pos ? ` <span style="color:#475569; font-weight:normal;">(${escapeHtml(s.sub_pos)})</span>` : ''}</td>
         <td style="padding:5px 6px; border:1px solid #e2e8f0; text-align:center;">${escapeHtml(s.level || '-')}</td>
-        <td style="padding:5px 8px; border:1px solid #e2e8f0; font-family:Consolas, monospace; font-size:11.5px;">${escapeHtml(s.pos_no || '-')}</td>
+        <td style="padding:5px 8px; border:1px solid #e2e8f0; font-family:Consolas, monospace; font-size:11.5px;">${escapeHtml(formatPositionNumber(s.pos_no) || '-')}</td>
         <td style="padding:5px 6px; border:1px solid #e2e8f0; text-align:center;">${statusHtml}</td>
         <td style="padding:5px 8px; border:1px solid #e2e8f0; font-weight:${s.filled ? 'bold' : 'normal'}; color:${s.filled ? '#0f172a' : '#dc2626'};">${s.filled ? escapeHtml(s.name) : 'ว่าง'}</td>
       </tr>
@@ -9551,7 +9605,7 @@ function renderReportData1(filteredHospitals, rows) {
         <td style="padding:5px 8px; border:1px solid #e2e8f0; min-width:165px;">${nameCell}</td>
         <td style="padding:5px 8px; border:1px solid #e2e8f0; min-width:155px;">${posCell}</td>
         <td style="padding:5px 6px; border:1px solid #e2e8f0; text-align:center;">${escapeHtml(r.current_level)}</td>
-        <td style="padding:5px 6px; border:1px solid #e2e8f0; font-family:Consolas, monospace; font-size:11.5px;">${escapeHtml(r.position_no)}</td>
+        <td style="padding:5px 6px; border:1px solid #e2e8f0; font-family:Consolas, monospace; font-size:11.5px;">${escapeHtml(formatPositionNumber(r.position_no) || '-')}</td>
         <td style="padding:5px 6px; border:1px solid #e2e8f0; font-family:Consolas, monospace; font-size:11.5px;">${escapeHtml(r.cid || '-')}</td>
         <td style="padding:5px 6px; border:1px solid #e2e8f0; text-align:center;">${escapeHtml(r.age_text || '-')}</td>
         <td style="padding:5px 6px; border:1px solid #e2e8f0; text-align:right;">${fmtNum(r.salary)}</td>
