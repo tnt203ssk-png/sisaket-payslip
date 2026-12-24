@@ -546,6 +546,9 @@
                   <button type="button" id="btnOpenDirectorPortalMain" onclick="openDirectorPortalModal()" style="display:none; background:linear-gradient(135deg,#0f766e,#0d9488); color:#ffffff; border:1px solid #115e59; padding:8px 14px; border-radius:6px; font-size:13.5px; font-weight:bold; cursor:pointer; margin-left:4px; margin-top:4px; box-shadow:0 2px 6px rgba(15,118,110,0.28);">
                     🏥 จัดการบุคลากรและข้อมูลทั่วไป รพ.สต. (ผอ./รักษาการ ผอ.)
                   </button>
+                  <button type="button" id="btnOpenV42SimulatorMain" onclick="openV42SimulatorModal()" style="display:none; background:linear-gradient(135deg,#4338ca,#6366f1); color:#ffffff; border:1px solid #3730a3; padding:8px 14px; border-radius:6px; font-size:13.5px; font-weight:bold; cursor:pointer; margin-left:4px; margin-top:4px; box-shadow:0 2px 6px rgba(67,56,202,0.28);">
+                    📐 วางแผนกรอบอัตรากำลัง (ตามเกณฑ์ ก.จ. ว 42)
+                  </button>
                 </div>
                 <font face="ms sans serif" size="3" color="#FF3333">
                   <b>&lt;&lt; <a href="javascript:void(0)" onclick="openChangePasswordView()">เปลี่ยนรหัสผ่าน (ยืนยัน OTP เบอร์โทรศัพท์ / อีเมล)</a> &gt;&gt;</b>
@@ -1773,8 +1776,11 @@
           <button type="button" id="btnOpenDupPosAuditModal" onclick="openDuplicatePosAuditModal()" style="background:#dc2626; color:#fff; border:none; padding:6px 12px; border-radius:5px; font-weight:bold; font-size:12.5px; cursor:pointer;" title="สแกนตรวจสอบเลขที่ตำแหน่งซ้ำซ้อนทั่วทั้งฐานข้อมูล personnel_data70 (รวมผู้มีตัวตนและอัตราว่าง)">
             🔎 ตรวจสอบเลขตำแหน่งซ้ำ (Duplicate Audit)
           </button>
-          <button type="button" id="btnExportMasterAuditReport" onclick="exportMasterAuditReportExcel()" style="background:#7e22ce; color:#fff; border:none; padding:6px 12px; border-radius:5px; font-weight:bold; font-size:12.5px; cursor:pointer;" title="เฉพาะ Admin/Super Admin: ส่งออกรายงานตรวจสอบภาพรวมครบทั้ง 3 กลุ่ม (มีเลขตำแหน่ง + รอเลขตำแหน่ง + อัตราว่าง) พร้อมไฮไลต์สีและชีตสรุปยอดแยกตาม รพ.สต. และตำแหน่ง (.xlsx)">
+          <button type="button" id="btnExportMasterAuditReport" onclick="exportMasterAuditReportExcel()" style="background:#7e22ce; color:#fff; border:none; padding:6px 12px; border-radius:5px; font-weight:bold; font-size:12.5px; cursor:pointer;" title="เฉพาะ Admin/Super Admin: ส่งออกรายงานตรวจสอบภาพรวมครบทั้ง 3 กลุ่ม (มีเลขตำแหน่ง + รอเลขตำแหน่ง + อัตราว่าง) พร้อมประวัติที่มาของเลขตำแหน่ง ไฮไลต์สี และชีตสรุปเทียบกรอบ ว 42 (S/M/L) (.xlsx)">
             📋 ส่งออกรายงานตรวจสอบภาพรวม (Master Audit)
+          </button>
+          <button type="button" id="btnOpenV42SimulatorAdmin" onclick="openV42SimulatorModal()" style="background:#4338ca; color:#fff; border:none; padding:6px 12px; border-radius:5px; font-weight:bold; font-size:12.5px; cursor:pointer;" title="วางแผนและจำลองกรอบอัตรากำลังตามหนังสือสำนักงาน ก.จ. ที่ มท 0809.2/ว 42 (S=7, M=12, L=14 อัตรา) + คำขอเสนอปรับตำแหน่ง">
+            📐 วางแผนกรอบ ว 42 (Simulator)
           </button>
           <label class="excel-cid-mask-toggle" title="ปิดบังเลขประจำตัวประชาชนในไฟล์ Excel/CSV (เช่น 333XXXXX669XX) — เฉพาะ Super Admin เท่านั้นที่เลือกไม่ปิดบังได้">
             <input type="checkbox" class="excel-cid-mask-checkbox" checked onchange="onToggleExcelCidMask(this)">
@@ -3507,9 +3513,167 @@
     </div>
   </div>
 
-  <script src="app.js?v=20261224a"></script>
+  <!-- Modal: วางแผนกรอบอัตรากำลัง (ตามเกณฑ์ ก.จ. ที่ มท 0809.2/ว 42 — Simulator & Proposals) -->
+  <div id="v42SimulatorModal" style="display:none; position:fixed; inset:0; background:rgba(15,23,42,0.75); z-index:10048; justify-content:center; align-items:flex-start; overflow-y:auto; padding:16px 10px;">
+    <div style="background:#fff; width:100%; max-width:1180px; border-radius:10px; box-shadow:0 20px 50px rgba(0,0,0,0.38); overflow:hidden; font-family:Tahoma,sans-serif;">
+      <div style="background:linear-gradient(135deg,#312e81,#4338ca); color:#fff; padding:13px 16px; display:flex; justify-content:space-between; align-items:center; gap:10px;">
+        <div>
+          <div style="font-size:16px; font-weight:bold;">📐 วางแผนกรอบอัตรากำลัง (ตามเกณฑ์หนังสือสำนักงาน ก.จ. ที่ มท 0809.2/ว 42)</div>
+          <div style="font-size:12px; opacity:0.93; margin-top:2px;">วิเคราะห์อัตรากำลังจริง (รวมอัตราว่างมีเลขตำแหน่ง) เทียบเกณฑ์ขนาด รพ.สต. S = 7 / M = 12 / L = 14 อัตรา แยก ผอ.รพ.สต. และ 3 กลุ่มงานหลัก + จำลองเสนอปรับตำแหน่ง ว 42</div>
+        </div>
+        <button type="button" onclick="closeV42SimulatorModal()" style="background:rgba(255,255,255,0.2); color:#fff; border:none; padding:5px 11px; border-radius:5px; font-weight:bold; cursor:pointer; font-size:14px;">✕</button>
+      </div>
+
+      <div style="padding:12px 16px;">
+        <!-- แถบเลือกแท็บ -->
+        <div style="display:flex; gap:8px; flex-wrap:wrap; margin-bottom:10px; border-bottom:2px solid #e2e8f0; padding-bottom:8px;">
+          <button type="button" id="v42TabBtn1" onclick="switchV42Tab(1)" style="background:#4338ca; color:#fff; border:none; padding:7px 14px; border-radius:5px; font-weight:bold; font-size:13px; cursor:pointer;">📊 1. ตารางเทียบกรอบ ว 42 &amp; จำลองปรับตำแหน่ง</button>
+          <button type="button" id="v42TabBtn2" onclick="switchV42Tab(2)" style="background:#f1f5f9; color:#334155; border:1px solid #cbd5e1; padding:7px 14px; border-radius:5px; font-weight:bold; font-size:13px; cursor:pointer;">📋 2. คำขอเสนอปรับตำแหน่งตามกรอบ ว 42 (<span id="v42PendingCountBadge">0</span>)</button>
+        </div>
+
+        <!-- แท็บ 1: วิเคราะห์และจำลองกรอบ ว 42 -->
+        <div id="v42TabPanel1">
+          <div style="display:flex; flex-wrap:wrap; gap:8px; align-items:flex-end; justify-content:space-between; background:#f8fafc; border:1px solid #cbd5e1; border-radius:6px; padding:10px 12px; margin-bottom:10px;">
+            <div style="flex:1; min-width:260px;">
+              <label for="v42HospSelect" style="font-size:12px; font-weight:bold; color:#1e293b; display:block; margin-bottom:3px;">🏥 เลือก รพ.สต. ที่ต้องการตรวจสอบกรอบอัตรากำลัง (ว 42):</label>
+              <select id="v42HospSelect" onchange="loadV42FrameworkAnalysis()" style="width:100%; padding:6px 8px; font-size:13px; border:1px solid #94a3b8; border-radius:4px; background:#fff;"></select>
+            </div>
+            <div id="v42FacilitySizeControl" style="display:flex; align-items:center; gap:6px; flex-wrap:wrap;">
+              <span id="v42SizeBadge" style="background:#e0e7ff; color:#312e81; border:1px solid #a5b4fc; padding:5px 10px; border-radius:5px; font-weight:bold; font-size:12.5px;">ขนาด: -</span>
+              <select id="v42EditSizeSelect" style="display:none; padding:5px 8px; font-size:12.5px; border:1px solid #6366f1; border-radius:4px; font-weight:bold;">
+                <option value="S">ขนาด S (7 อัตรา)</option>
+                <option value="M">ขนาด M (12 อัตรา)</option>
+                <option value="L">ขนาด L (14 อัตรา)</option>
+              </select>
+              <button type="button" id="btnV42SaveSize" onclick="saveV42FacilitySize()" style="display:none; background:#4338ca; color:#fff; border:none; padding:6px 10px; border-radius:4px; font-size:12px; font-weight:bold; cursor:pointer;">💾 ปรับขนาด</button>
+              <button type="button" onclick="loadV42FrameworkAnalysis()" style="background:#e0f2fe; color:#0369a1; border:1px solid #7dd3fc; padding:6px 11px; border-radius:4px; font-size:12px; font-weight:bold; cursor:pointer;">🔄 รีเฟรชข้อมูล</button>
+            </div>
+          </div>
+
+          <!-- กล่องแจ้งเตือนอัตโนมัติ ข้อ 2.2 (3) ว 42 (ผอ.รพ.สต. ประเภททั่วไปว่างลง) -->
+          <div id="v42Rule223AlertBox" style="display:none; margin-bottom:10px;"></div>
+
+          <!-- ตารางเปรียบเทียบอัตรากำลังจริง vs เกณฑ์ ว 42 -->
+          <div style="font-size:13px; font-weight:bold; color:#1e1b4b; margin-bottom:5px;">📈 ตารางเปรียบเทียบอัตรากำลังที่มีอยู่จริง (รวมอัตราว่างมีเลขตำแหน่ง) เทียบกับเกณฑ์มาตรฐาน ว 42:</div>
+          <div style="overflow-x:auto; border:1px solid #cbd5e1; border-radius:6px; margin-bottom:12px;">
+            <table width="100%" border="1" cellpadding="6" cellspacing="0" style="border-collapse:collapse; font-size:12.5px;">
+              <thead style="background:#312e81; color:#fff;">
+                <tr>
+                  <th>กลุ่มงานตามโครงสร้าง ว 42</th>
+                  <th width="95">เกณฑ์ ว 42</th>
+                  <th width="90">มีผู้ครอง</th>
+                  <th width="95">รอเลขตำแหน่ง</th>
+                  <th width="105">อัตราว่างมีเลข</th>
+                  <th width="100">รวมจริงทั้งหมด</th>
+                  <th width="80">ส่วนต่าง</th>
+                  <th width="215">สถานะเทียบกรอบ ว 42</th>
+                </tr>
+              </thead>
+              <tbody id="v42ComparisonTbody">
+                <tr><td colspan="8" align="center" style="padding:16px; color:#64748b;">⏳ กำลังวิเคราะห์กรอบอัตรากำลังตามเกณฑ์ ว 42...</td></tr>
+              </tbody>
+            </table>
+          </div>
+
+          <!-- กล่องจำลองเสนอปรับตำแหน่งตามกรอบ ว 42 -->
+          <div id="v42ProposalFormBox" style="display:none; background:#eef2ff; border:2px solid #818cf8; border-radius:7px; padding:11px 13px; margin-bottom:12px;">
+            <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:8px;">
+              <strong style="color:#312e81; font-size:13.5px;">📝 จำลองและเสนอปรับตำแหน่งตามกรอบ ว 42 (ส่งคำขอให้แอดมิน อบจ. ตรวจสอบ)</strong>
+              <button type="button" onclick="document.getElementById('v42ProposalFormBox').style.display='none'" style="background:#fff; border:1px solid #a5b4fc; color:#312e81; padding:2px 8px; border-radius:4px; font-size:12px; cursor:pointer; font-weight:bold;">ปิดฟอร์ม</button>
+            </div>
+            <input type="hidden" id="v42PropTargetCid" value="">
+            <input type="hidden" id="v42PropPosNo" value="">
+            <input type="hidden" id="v42PropCurPos" value="">
+            <input type="hidden" id="v42PropCurLvl" value="">
+            <input type="hidden" id="v42PropRuleRef" value="">
+            <div id="v42PropContextBanner" style="background:#fff; border:1px solid #c7d2fe; border-radius:5px; padding:7px 9px; font-size:12px; color:#1e293b; margin-bottom:8px;"></div>
+            <div style="display:grid; grid-template-columns:repeat(auto-fit, minmax(210px, 1fr)); gap:8px;">
+              <div>
+                <label style="font-size:12px; font-weight:bold; color:#312e81; display:block; margin-bottom:2px;">กลุ่มงานเป้าหมาย (ว 42):</label>
+                <select id="v42PropWorkGroup" onchange="populateV42ProposedPositionChoices()" style="width:100%; padding:6px; font-size:12.5px; border:1px solid #818cf8; border-radius:4px; background:#fff;">
+                  <option value="ผอ.รพ.สต.">ผอ.รพ.สต. (ประเภทวิชาการ ชำนาญการขึ้นไป)</option>
+                  <option value="กลุ่มบริหารสาธารณสุข">กลุ่มบริหารสาธารณสุข</option>
+                  <option value="กลุ่มส่งเสริมป้องกันควบคุมโรค">กลุ่มส่งเสริมป้องกันควบคุมโรค</option>
+                  <option value="กลุ่มเวชปฏิบัติครอบครัว">กลุ่มเวชปฏิบัติครอบครัว</option>
+                </select>
+              </div>
+              <div>
+                <label style="font-size:12px; font-weight:bold; color:#312e81; display:block; margin-bottom:2px;">ตำแหน่งที่เสนอปรับ (ตามทางเลือก ว 42):</label>
+                <select id="v42PropNewPos" style="width:100%; padding:6px; font-size:12.5px; border:1px solid #818cf8; border-radius:4px; background:#fff;"></select>
+              </div>
+              <div>
+                <label style="font-size:12px; font-weight:bold; color:#312e81; display:block; margin-bottom:2px;">ระดับตำแหน่งที่เสนอ:</label>
+                <select id="v42PropNewLvl" style="width:100%; padding:6px; font-size:12.5px; border:1px solid #818cf8; border-radius:4px; background:#fff;">
+                  <option value="ชำนาญการ">ชำนาญการ</option>
+                  <option value="ชำนาญการพิเศษ">ชำนาญการพิเศษ</option>
+                  <option value="ปฏิบัติการ">ปฏิบัติการ</option>
+                  <option value="ปฏิบัติงาน">ปฏิบัติงาน</option>
+                  <option value="ชำนาญงาน">ชำนาญงาน</option>
+                </select>
+              </div>
+              <div>
+                <label style="font-size:12px; font-weight:bold; color:#312e81; display:block; margin-bottom:2px;">เหตุผลความจำเป็น / ภาระงาน:</label>
+                <input type="text" id="v42PropReason" placeholder="เช่น ปรับตำแหน่งว่างให้สอดคล้องภาระงานตาม ว 42" style="width:100%; padding:6px; font-size:12.5px; border:1px solid #818cf8; border-radius:4px; box-sizing:border-box;">
+              </div>
+            </div>
+            <div style="margin-top:9px; text-align:right;">
+              <button type="button" id="btnSubmitV42Proposal" onclick="submitV42ProposalForm()" style="background:#4338ca; color:#fff; border:none; padding:7px 16px; border-radius:5px; font-weight:bold; font-size:13px; cursor:pointer;">📤 ส่งคำขอปรับตำแหน่งให้แอดมิน อบจ. ตรวจสอบ</button>
+            </div>
+          </div>
+
+          <!-- ตารางรายชื่อและตำแหน่งว่างของ รพ.สต. ที่เลือก พร้อมประวัติที่มาของเลขตำแหน่ง -->
+          <div style="display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:6px; margin-bottom:5px;">
+            <span style="font-size:13px; font-weight:bold; color:#1e1b4b;">👥 รายการบุคลากรและอัตราว่างใน รพ.สต. นี้ (พร้อมประวัติที่มาของเลขตำแหน่ง):</span>
+            <button type="button" onclick="openV42ProposalForm(null)" style="background:#4f46e5; color:#fff; border:none; padding:5px 11px; border-radius:4px; font-size:12px; font-weight:bold; cursor:pointer;">📝 เสนอปรับตำแหน่งตามกรอบ ว 42 (จำลองใหม่)</button>
+          </div>
+          <div style="max-height:300px; overflow:auto; border:1px solid #cbd5e1; border-radius:6px;">
+            <table width="100%" border="1" cellpadding="5" cellspacing="0" style="border-collapse:collapse; font-size:12px;">
+              <thead style="background:#eef2ff; color:#1e1b4b; position:sticky; top:0; z-index:2;">
+                <tr>
+                  <th width="36">#</th>
+                  <th width="145">กลุ่มงาน</th>
+                  <th width="155">เลขที่ตำแหน่ง</th>
+                  <th>ชื่อ-สกุล / สถานะ</th>
+                  <th>ตำแหน่งปัจจุบัน / ระดับ</th>
+                  <th>ประวัติที่มาของเลขตำแหน่ง (position_history)</th>
+                  <th width="155">เสนอปรับ ว 42</th>
+                </tr>
+              </thead>
+              <tbody id="v42StaffDetailTbody"></tbody>
+            </table>
+          </div>
+        </div>
+
+        <!-- แท็บ 2: รายการคำขอเสนอปรับตำแหน่งตามกรอบ ว 42 -->
+        <div id="v42TabPanel2" style="display:none;">
+          <div style="font-size:12.5px; color:#475569; margin-bottom:8px;">
+            📋 รายการคำขอเสนอปรับตำแหน่งตามกรอบ ว 42 จาก รพ.สต. — เมื่อแอดมิน อบจ. กด <b>"✅ อนุมัติ"</b> ระบบจะปรับปรุงตำแหน่งใน <code>personnel_data70</code> และบันทึกประวัติ <code>ปรับปรุงตำแหน่งตาม ว 42</code> อัตโนมัติ
+          </div>
+          <div style="max-height:460px; overflow:auto; border:1px solid #cbd5e1; border-radius:6px;">
+            <table width="100%" border="1" cellpadding="5" cellspacing="0" style="border-collapse:collapse; font-size:12px;">
+              <thead style="background:#312e81; color:#fff; position:sticky; top:0; z-index:2;">
+                <tr>
+                  <th width="42">#</th>
+                  <th>รพ.สต. (ขนาด)</th>
+                  <th width="135">กลุ่มงาน</th>
+                  <th width="145">เลขที่ตำแหน่ง</th>
+                  <th>ตำแหน่งเดิม → เสนอปรับใหม่ (ว 42)</th>
+                  <th>เหตุผล / ผู้เสนอ</th>
+                  <th width="95">สถานะ</th>
+                  <th width="165">การพิจารณา (Admin อบจ.)</th>
+                </tr>
+              </thead>
+              <tbody id="v42ProposalsTbody"></tbody>
+            </table>
+          </div>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <script src="app.js?v=20261224b"></script>
   <script src="chospital_sisaket.js?v=20261222b"></script>
   <script src="manpower_plan2570.js?v=20261130j"></script>
-  <script src="data70.js?v=20261224g"></script>
+  <script src="data70.js?v=20261224h"></script>
 </BODY>
 </HTML>

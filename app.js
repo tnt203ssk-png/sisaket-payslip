@@ -399,6 +399,10 @@ function populateMemberHeader() {
       btnDirectorMain.style.display = 'none';
     }
   }
+  const btnV42Main = document.getElementById('btnOpenV42SimulatorMain');
+  if (btnV42Main) {
+    btnV42Main.style.display = (isDirector || isAdmin) ? 'inline-block' : 'none';
+  }
 
   // ปุ่ม "🔐 จัดการสิทธิ์แอดมิน" ภายในหน้าต่าง data70: แสดงเฉพาะ Super Admin (3330100466968) เท่านั้น
   const btnOpenRoles = document.getElementById('btnOpenAdminRolesModal');
@@ -987,9 +991,11 @@ function handleLogout() {
   if (btnMainMasterCascade) btnMainMasterCascade.style.display = 'none';
   const btnDirectorMain = document.getElementById('btnOpenDirectorPortalMain');
   if (btnDirectorMain) btnDirectorMain.style.display = 'none';
+  const btnV42Main = document.getElementById('btnOpenV42SimulatorMain');
+  if (btnV42Main) btnV42Main.style.display = 'none';
   const btnOpenRoles = document.getElementById('btnOpenAdminRolesModal');
   if (btnOpenRoles) btnOpenRoles.style.display = 'none';
-  ['data70Modal', 'adminData70Modal', 'adminRolesModal', 'adminAuditLogModal', 'adminBackupModal', 'preActionBackupModal', 'manpowerFrameworkModal', 'personnelReportModal', 'updateContactsModal', 'emailConfigModal', 'masterCascadeEditModal', 'directorPortalModal'].forEach((id) => {
+  ['data70Modal', 'adminData70Modal', 'adminRolesModal', 'adminAuditLogModal', 'adminBackupModal', 'preActionBackupModal', 'manpowerFrameworkModal', 'personnelReportModal', 'updateContactsModal', 'emailConfigModal', 'masterCascadeEditModal', 'directorPortalModal', 'batchPositionNoModal', 'normalizePosNoModal', 'duplicatePosAuditModal', 'v42SimulatorModal'].forEach((id) => {
     const el = document.getElementById(id);
     if (el) el.style.display = 'none';
   });

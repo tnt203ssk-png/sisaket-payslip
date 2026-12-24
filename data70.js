@@ -2877,7 +2877,7 @@ async function exportMasterAuditReportExcel() {
       return;
     }
 
-    const colLetters = ['A','B','C','D','E','F','G','H','I','J','K','L','M','N','O','P'];
+    const colLetters = ['A','B','C','D','E','F','G','H','I','J','K','L','M','N','O','P','Q'];
     const cellStr = (cIdx, rNum, val, styleId) => `<c r="${colLetters[cIdx]}${rNum}" s="${styleId}" t="inlineStr"><is><t>${ooxmlEsc(String(val ?? ''))}</t></is></c>`;
     const cellNum = (cIdx, rNum, val, styleId) => `<c r="${colLetters[cIdx]}${rNum}" s="${styleId}"><v>${Number(val || 0)}</v></c>`;
     const cellFormula = (cIdx, rNum, formula, cachedVal, styleId) => `<c r="${colLetters[cIdx]}${rNum}" s="${styleId}"><f>${ooxmlEsc(formula)}</f><v>${Number(cachedVal || 0)}</v></c>`;
@@ -2888,16 +2888,24 @@ async function exportMasterAuditReportExcel() {
     const fileDate = `${now.getFullYear()}-${pad2(now.getMonth() + 1)}-${pad2(now.getDate())}`;
     const counts = res.counts || { has_pos_no: 0, waiting_pos_no: 0, vacant: 0 };
 
+    // เกณฑ์กรอบอัตรากำลังมาตรฐาน ก.จ. ว 42 แยกตามขนาด รพ.สต. (S=7, M=12, L=14)
+    const V42_QUOTAS = {
+      S: { total: 7, dir: 1, admin: 2, promo: 2, fam: 2 },
+      M: { total: 12, dir: 1, admin: 3, promo: 3, fam: 5 },
+      L: { total: 14, dir: 1, admin: 3, promo: 4, fam: 6 }
+    };
+
     // =========================================================================
-    // ชีตที่ 1: รายงานตรวจสอบภาพรวม (ครบทั้ง 3 กลุ่ม + ไฮไลต์สีพื้นหลังแยกสถานะ)
+    // ชีตที่ 1: รายงานตรวจสอบภาพรวม (ครบทั้ง 3 กลุ่ม + ประวัติที่มาของเลขตำแหน่ง + ไฮไลต์สี)
     // =========================================================================
     const s1Headers = [
-      'ลำดับ', 'SML', 'รพ.สต. / หน่วยบริการ', 'ขนาด', 'กลุ่มงาน',
+      'ลำดับ', 'SML', 'รพ.สต. / หน่วยบริการ', 'ขนาด (S/M/L)', 'กลุ่มงาน',
       'สถานะตำแหน่ง', 'เลขที่ตำแหน่ง', 'ชื่อ-สกุล', 'เลข 13 หลัก',
       'ตำแหน่งปัจจุบัน', 'ระดับปัจจุบัน', 'ประเภทบุคลากร',
-      'เงินเดือน (บาท)', 'รวมรายรับ (บาท)', 'เบอร์โทรศัพท์', 'หมายเหตุ / สถานะ'
+      'เงินเดือน (บาท)', 'รวมรายรับ (บาท)', 'เบอร์โทรศัพท์',
+      'ประวัติที่มาของเลขตำแหน่ง (position_history)', 'หมายเหตุ / สถานะ'
     ];
-    const s1Cols = [7, 7, 42, 7, 26, 16, 22, 26, 16, 24, 15, 16, 14, 15, 15, 34];
+    const s1Cols = [7, 7, 42, 11, 26, 16, 22, 26, 16, 24, 15, 16, 14, 15, 15, 40, 30];
     const s1 = [];
     s1.push('<?xml version="1.0" encoding="UTF-8" standalone="yes"?><worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main">');
     s1.push('<sheetViews><sheetView tabSelected="1" workbookViewId="0"><pane ySplit="2" topLeftCell="A3" activePane="bottomLeft" state="frozen"/></sheetView></sheetViews>');
@@ -2907,7 +2915,7 @@ async function exportMasterAuditReportExcel() {
     s1.push(`<row r="1" ht="28" customHeight="1">${cellStr(0, 1, title1, 1)}${s1Headers.slice(1).map((_, i) => `<c r="${colLetters[i + 1]}1" s="1"/>`).join('')}</row>`);
     s1.push(`<row r="2" ht="24" customHeight="1">${s1Headers.map((h, i) => cellStr(i, 2, h, 2)).join('')}</row>`);
 
-    // เก็บสถิติสำหรับชีตที่ 2 (แยกตาม รพ.สต.) และชีตที่ 3 (แยกตามตำแหน่ง)
+    // เก็บสถิติสำหรับชีตที่ 2 (เทียบกรอบ ว 42 ตามขนาด S/M/L), ชีตที่ 3 (แยกตาม รพ.สต.), ชีตที่ 4 (แยกตามตำแหน่ง)
     const hospMap = new Map();
     const posMap = new Map();
 
@@ -2917,8 +2925,9 @@ async function exportMasterAuditReportExcel() {
       const isVac = st === 'อัตราว่าง';
       const isWait = st === 'รอเลขตำแหน่ง';
       const isDir = !isVac && !isWait && Boolean(r.is_director);
+      const effSize = String(r.facility_size || r.sml_size || 'M').trim().toUpperCase();
+      const normSize = ['S', 'M', 'L'].includes(effSize) ? effSize : 'M';
 
-      // เลือกชุด Style ตามกลุ่มสี: ฟ้าอ่อน (ผอ.), เหลืองอ่อน (รอเลขตำแหน่ง), แดงอ่อน (อัตราว่าง), ขาว/เขียว (มีเลขตำแหน่ง)
       const sLeft = isVac ? 13 : (isWait ? 10 : (isDir ? 7 : 3));
       const sCenter = isVac ? 14 : (isWait ? 11 : (isDir ? 8 : 4));
       const sNum = isVac ? 15 : (isWait ? 12 : (isDir ? 9 : 5));
@@ -2926,11 +2935,12 @@ async function exportMasterAuditReportExcel() {
       const sStatus = isVac ? 14 : (isWait ? 11 : 6);
 
       const noteText = [r.employment_status, r.employment_status_note].filter(Boolean).join(' : ');
+      const histText = String(r.position_history || '').trim();
       s1.push(`<row r="${rNum}">`);
       s1.push(cellNum(0, rNum, idx + 1, sCenter));
       s1.push(cellNum(1, rNum, r.sml_seq || 0, sCenter));
       s1.push(cellStr(2, rNum, r.hname || '-', sLeft));
-      s1.push(cellStr(3, rNum, r.sml_size || '-', sCenter));
+      s1.push(cellStr(3, rNum, normSize, sCenter));
       s1.push(cellStr(4, rNum, r.work_group || '-', sLeft));
       s1.push(cellStr(5, rNum, st, sStatus));
       s1.push(cellStr(6, rNum, formatPositionNumber(r.position_no || ''), sTextAt));
@@ -2942,20 +2952,42 @@ async function exportMasterAuditReportExcel() {
       s1.push(cellNum(12, rNum, r.salary || 0, sNum));
       s1.push(cellNum(13, rNum, r.total_income || 0, sNum));
       s1.push(cellStr(14, rNum, r.phone || '', sTextAt));
-      s1.push(cellStr(15, rNum, noteText, sLeft));
+      s1.push(cellStr(15, rNum, histText, sLeft));
+      s1.push(cellStr(16, rNum, noteText, sLeft));
       s1.push('</row>');
 
-      // สะสมสรุปแยกตาม รพ.สต.
       const hKey = `${String(r.sml_seq || 999999).padStart(6, '0')}|${r.hname || 'ไม่ระบุ รพ.สต.'}`;
       if (!hospMap.has(hKey)) {
-        hospMap.set(hKey, { sml_seq: r.sml_seq || 0, hname: r.hname || 'ไม่ระบุ รพ.สต.', sml_size: r.sml_size || '-', hasPos: 0, waitPos: 0, vacant: 0 });
+        hospMap.set(hKey, {
+          sml_seq: r.sml_seq || 0,
+          hname: r.hname || 'ไม่ระบุ รพ.สต.',
+          sml_size: normSize,
+          hasPos: 0, waitPos: 0, vacant: 0,
+          wgDir: 0, wgAdmin: 0, wgPromo: 0, wgFam: 0,
+          v42DirAlert: false
+        });
       }
       const hRec = hospMap.get(hKey);
       if (isVac) hRec.vacant++;
       else if (isWait) hRec.waitPos++;
       else hRec.hasPos++;
 
-      // สะสมสรุปแยกตามตำแหน่ง
+      const dirInfo = getDirectorRankInfo(r);
+      const wgLabel = dirInfo.isDirector ? 'ผอ.รพ.สต.' : (getCanonicalWorkGroupOrder(r.work_group).label || 'กลุ่มเวชปฏิบัติครอบครัว');
+      if (wgLabel === 'ผอ.รพ.สต.') hRec.wgDir++;
+      else if (wgLabel === 'กลุ่มบริหารสาธารณสุข') hRec.wgAdmin++;
+      else if (wgLabel === 'กลุ่มส่งเสริมป้องกันควบคุมโรค') hRec.wgPromo++;
+      else hRec.wgFam++;
+
+      if (dirInfo.isDirector && isVac) {
+        const pStr = String(r.current_position || '');
+        const lStr = String(r.current_level || '');
+        const pParts = extractPositionNoParts(r.position_no || '');
+        if (pStr.includes('เจ้าพนักงานสาธารณสุข') || /ปฏิบัติงาน|ชำนาญงาน|อาวุโส/.test(lStr) || pParts.digits9 === '551064601') {
+          hRec.v42DirAlert = true;
+        }
+      }
+
       const pName = String(r.current_position || '').trim() || 'ไม่ระบุตำแหน่ง';
       if (!posMap.has(pName)) {
         const rule = getPositionPrefixRule(pName, r.personnel_type);
@@ -2968,14 +3000,91 @@ async function exportMasterAuditReportExcel() {
     });
 
     s1.push('</sheetData>');
-    s1.push(`<autoFilter ref="A2:P${rows.length + 2}"/>`);
-    s1.push('<mergeCells count="1"><mergeCell ref="A1:P1"/></mergeCells>');
+    s1.push(`<autoFilter ref="A2:Q${rows.length + 2}"/>`);
+    s1.push('<mergeCells count="1"><mergeCell ref="A1:Q1"/></mergeCells>');
     s1.push('</worksheet>');
 
     // =========================================================================
-    // ชีตที่ 2: สรุปยอดรวม แยกตาม รพ.สต. (Summary by Hospital)
+    // ชีตที่ 2: สรุปเทียบกรอบตามขนาด รพ.สต. (S / M / L) ตามหนังสือ ก.จ. ว 42
     // =========================================================================
     const hospSummary = Array.from(hospMap.values()).sort((a, b) => ((a.sml_seq || 999999) - (b.sml_seq || 999999)) || a.hname.localeCompare(b.hname, 'th'));
+    const sV42Headers = [
+      'ลำดับ', 'SML', 'ชื่อ รพ.สต.', 'ขนาด', 'เกณฑ์ ว 42 (7/12/14)',
+      'ผอ.รพ.สต. (จริง/เกณฑ์)', 'กลุ่มบริหารฯ (จริง/เกณฑ์)', 'กลุ่มส่งเสริมฯ (จริง/เกณฑ์)', 'กลุ่มเวชปฏิบัติฯ (จริง/เกณฑ์)',
+      'มีเลขตำแหน่ง', 'รอเลขตำแหน่ง', 'อัตราว่างมีเลข', 'รวมจริงทั้งหมด', 'ส่วนต่าง (+/-)',
+      'สถานะเทียบกรอบ ว 42', 'แจ้งเตือนข้อ 2.2 (3) ว 42'
+    ];
+    const sV42Cols = [7, 7, 42, 7, 16, 17, 18, 18, 19, 13, 13, 13, 14, 13, 24, 34];
+    const sV42 = [];
+    sV42.push('<?xml version="1.0" encoding="UTF-8" standalone="yes"?><worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main">');
+    sV42.push('<sheetViews><sheetView workbookViewId="0"><pane ySplit="2" topLeftCell="A3" activePane="bottomLeft" state="frozen"/></sheetView></sheetViews>');
+    sV42.push('<cols>' + sV42Cols.map((w, i) => `<col min="${i + 1}" max="${i + 1}" width="${w}" customWidth="1"/>`).join('') + '</cols>');
+    sV42.push('<sheetData>');
+    sV42.push(`<row r="1" ht="26" customHeight="1">${cellStr(0, 1, `สรุปเทียบกรอบอัตรากำลังตามขนาด รพ.สต. (S = 7 / M = 12 / L = 14 อัตรา) ตามหนังสือสำนักงาน ก.จ. ที่ มท 0809.2/ว 42 ณ วันที่ ${thTs}`, 1)}${sV42Headers.slice(1).map((_, i) => `<c r="${colLetters[i + 1]}1" s="1"/>`).join('')}</row>`);
+    sV42.push(`<row r="2" ht="24" customHeight="1">${sV42Headers.map((h, i) => cellStr(i, 2, h, 2)).join('')}</row>`);
+
+    let sumV42Quota = 0, sumV42Has = 0, sumV42Wait = 0, sumV42Vac = 0, sumV42Actual = 0;
+    hospSummary.forEach((h, idx) => {
+      const rNum = idx + 3;
+      const q = V42_QUOTAS[h.sml_size] || V42_QUOTAS.M;
+      const actualTot = h.hasPos + h.waitPos + h.vacant;
+      const diff = actualTot - q.total;
+      const statusText = diff === 0
+        ? 'ครบตามกรอบ'
+        : (diff < 0 ? `ขาดตามกรอบ (ขอทดแทนได้ ${Math.abs(diff)})` : `เกินกรอบ (+${diff})`);
+      const statusStyle = diff === 0 ? 6 : (diff < 0 ? 11 : 14);
+      const alertText = h.v42DirAlert ? 'ต้องปรับ ผอ. เป็นวิชาการ (ชำนาญการขึ้นไป) ข้อ 2.2(3)' : '-';
+
+      sumV42Quota += q.total;
+      sumV42Has += h.hasPos;
+      sumV42Wait += h.waitPos;
+      sumV42Vac += h.vacant;
+      sumV42Actual += actualTot;
+
+      sV42.push(`<row r="${rNum}">`);
+      sV42.push(cellNum(0, rNum, idx + 1, 4));
+      sV42.push(cellNum(1, rNum, h.sml_seq || 0, 4));
+      sV42.push(cellStr(2, rNum, h.hname, 3));
+      sV42.push(cellStr(3, rNum, h.sml_size, 4));
+      sV42.push(cellNum(4, rNum, q.total, 18));
+      sV42.push(cellStr(5, rNum, `${h.wgDir} / ${q.dir}`, h.wgDir < q.dir ? 11 : (h.wgDir > q.dir ? 14 : 4)));
+      sV42.push(cellStr(6, rNum, `${h.wgAdmin} / ${q.admin}`, h.wgAdmin < q.admin ? 11 : (h.wgAdmin > q.admin ? 14 : 4)));
+      sV42.push(cellStr(7, rNum, `${h.wgPromo} / ${q.promo}`, h.wgPromo < q.promo ? 11 : (h.wgPromo > q.promo ? 14 : 4)));
+      sV42.push(cellStr(8, rNum, `${h.wgFam} / ${q.fam}`, h.wgFam < q.fam ? 11 : (h.wgFam > q.fam ? 14 : 4)));
+      sV42.push(cellNum(9, rNum, h.hasPos, 18));
+      sV42.push(cellNum(10, rNum, h.waitPos, h.waitPos > 0 ? 11 : 18));
+      sV42.push(cellNum(11, rNum, h.vacant, h.vacant > 0 ? 14 : 18));
+      sV42.push(cellFormula(12, rNum, `SUM(J${rNum}:L${rNum})`, actualTot, 17));
+      sV42.push(cellFormula(13, rNum, `M${rNum}-E${rNum}`, diff, statusStyle));
+      sV42.push(cellStr(14, rNum, statusText, statusStyle));
+      sV42.push(cellStr(15, rNum, alertText, h.v42DirAlert ? 14 : 4));
+      sV42.push('</row>');
+    });
+    const v42TotRow = hospSummary.length + 3;
+    sV42.push(`<row r="${v42TotRow}">`);
+    sV42.push(cellStr(0, v42TotRow, '', 16));
+    sV42.push(cellStr(1, v42TotRow, '', 16));
+    sV42.push(cellStr(2, v42TotRow, `รวมทั้งหมด (${hospSummary.length} รพ.สต.)`, 16));
+    sV42.push(cellStr(3, v42TotRow, '', 16));
+    sV42.push(cellFormula(4, v42TotRow, `SUM(E3:E${v42TotRow - 1})`, sumV42Quota, 17));
+    sV42.push(cellStr(5, v42TotRow, '', 16));
+    sV42.push(cellStr(6, v42TotRow, '', 16));
+    sV42.push(cellStr(7, v42TotRow, '', 16));
+    sV42.push(cellStr(8, v42TotRow, '', 16));
+    sV42.push(cellFormula(9, v42TotRow, `SUM(J3:J${v42TotRow - 1})`, sumV42Has, 17));
+    sV42.push(cellFormula(10, v42TotRow, `SUM(K3:K${v42TotRow - 1})`, sumV42Wait, 17));
+    sV42.push(cellFormula(11, v42TotRow, `SUM(L3:L${v42TotRow - 1})`, sumV42Vac, 17));
+    sV42.push(cellFormula(12, v42TotRow, `SUM(M3:M${v42TotRow - 1})`, sumV42Actual, 17));
+    sV42.push(cellFormula(13, v42TotRow, `M${v42TotRow}-E${v42TotRow}`, sumV42Actual - sumV42Quota, 17));
+    sV42.push(cellStr(14, v42TotRow, '', 16));
+    sV42.push(cellStr(15, v42TotRow, '', 16));
+    sV42.push('</row></sheetData>');
+    sV42.push('<mergeCells count="1"><mergeCell ref="A1:P1"/></mergeCells>');
+    sV42.push('</worksheet>');
+
+    // =========================================================================
+    // ชีตที่ 3: สรุปยอดรวม แยกตาม รพ.สต. (Summary by Hospital)
+    // =========================================================================
     const s2Headers = ['ลำดับ', 'SML', 'ชื่อ รพ.สต. / หน่วยบริการ', 'ขนาด', 'มีเลขตำแหน่ง (คน)', 'รอเลขตำแหน่ง (คน)', 'อัตราว่าง (อัตรา)', 'รวมทั้งหมด (อัตรา)'];
     const s2Cols = [8, 8, 46, 8, 18, 18, 18, 18];
     const s2 = [];
@@ -3060,8 +3169,9 @@ async function exportMasterAuditReportExcel() {
 <workbook xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships">
   <sheets>
     <sheet name="รายงานตรวจสอบภาพรวม" sheetId="1" r:id="rId1"/>
-    <sheet name="สรุปแยกตาม_รพสต" sheetId="2" r:id="rId2"/>
-    <sheet name="สรุปแยกตามตำแหน่ง" sheetId="3" r:id="rId3"/>
+    <sheet name="สรุปเทียบกรอบ_SML_ว42" sheetId="2" r:id="rId2"/>
+    <sheet name="สรุปแยกตาม_รพสต" sheetId="3" r:id="rId3"/>
+    <sheet name="สรุปแยกตามตำแหน่ง" sheetId="4" r:id="rId4"/>
   </sheets>
   <calcPr calcId="191029" fullCalcOnLoad="1"/>
 </workbook>`;
@@ -3074,6 +3184,7 @@ async function exportMasterAuditReportExcel() {
   <Override PartName="/xl/worksheets/sheet1.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.worksheet+xml"/>
   <Override PartName="/xl/worksheets/sheet2.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.worksheet+xml"/>
   <Override PartName="/xl/worksheets/sheet3.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.worksheet+xml"/>
+  <Override PartName="/xl/worksheets/sheet4.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.worksheet+xml"/>
 </Types>`;
     const rootRelsXml = `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
 <Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">
@@ -3084,7 +3195,8 @@ async function exportMasterAuditReportExcel() {
   <Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/worksheet" Target="worksheets/sheet1.xml"/>
   <Relationship Id="rId2" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/worksheet" Target="worksheets/sheet2.xml"/>
   <Relationship Id="rId3" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/worksheet" Target="worksheets/sheet3.xml"/>
-  <Relationship Id="rId4" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/styles" Target="styles.xml"/>
+  <Relationship Id="rId4" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/worksheet" Target="worksheets/sheet4.xml"/>
+  <Relationship Id="rId5" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/styles" Target="styles.xml"/>
 </Relationships>`;
 
     const blob = await buildOoxmlZipBlob([
@@ -3094,8 +3206,9 @@ async function exportMasterAuditReportExcel() {
       { name: 'xl/_rels/workbook.xml.rels', content: wbRelsXml },
       { name: 'xl/styles.xml', content: buildMasterAuditStylesXml() },
       { name: 'xl/worksheets/sheet1.xml', content: s1.join('') },
-      { name: 'xl/worksheets/sheet2.xml', content: s2.join('') },
-      { name: 'xl/worksheets/sheet3.xml', content: s3.join('') }
+      { name: 'xl/worksheets/sheet2.xml', content: sV42.join('') },
+      { name: 'xl/worksheets/sheet3.xml', content: s2.join('') },
+      { name: 'xl/worksheets/sheet4.xml', content: s3.join('') }
     ]);
 
     const outName = `Master_Audit_Report_${fileDate}.xlsx`;
@@ -3111,13 +3224,14 @@ async function exportMasterAuditReportExcel() {
     }, 1000);
 
     alert(
-      `✅ ส่งออกรายงานตรวจสอบภาพรวม "${outName}" สำเร็จ!\n\n` +
-      `• ชีตที่ 1: รายงานตรวจสอบภาพรวม (${rows.length} รายการ — ไฮไลต์สีแยกกลุ่มครบถ้วน)\n` +
+      `✅ ส่งออกรายงานตรวจสอบภาพรวม "${outName}" (ครบ 4 ชีต) สำเร็จ!\n\n` +
+      `• ชีตที่ 1: รายงานตรวจสอบภาพรวม (${rows.length} รายการ — มีคอลัมน์ประวัติที่มาของเลขตำแหน่ง + ไฮไลต์สีแยกกลุ่ม)\n` +
       `   - มีเลขตำแหน่ง: ${counts.has_pos_no} คน (ผอ.รพ.สต. พื้นหลังฟ้าอ่อน)\n` +
       `   - รอเลขตำแหน่ง: ${counts.waiting_pos_no} คน (พื้นหลังสีเหลืองอ่อน)\n` +
       `   - อัตราว่าง: ${counts.vacant} อัตรา (พื้นหลังสีแดงอ่อน)\n` +
-      `• ชีตที่ 2: สรุปแยกตาม รพ.สต. (${hospSummary.length} แห่ง)\n` +
-      `• ชีตที่ 3: สรุปแยกตามตำแหน่ง (${posSummary.length} ตำแหน่ง)`
+      `• ชีตที่ 2: สรุปเทียบกรอบตามขนาด รพ.สต. (S=7 / M=12 / L=14 ตาม ก.จ. ว 42)\n` +
+      `• ชีตที่ 3: สรุปแยกตาม รพ.สต. (${hospSummary.length} แห่ง)\n` +
+      `• ชีตที่ 4: สรุปแยกตามตำแหน่ง (${posSummary.length} ตำแหน่ง)`
     );
   } catch (err) {
     alert('❌ เกิดข้อผิดพลาดในการสร้างรายงานตรวจสอบภาพรวม: ' + err.message);
@@ -3126,6 +3240,475 @@ async function exportMasterAuditReportExcel() {
       btn.disabled = false;
       btn.textContent = origLabel || '📋 ส่งออกรายงานตรวจสอบภาพรวม (Master Audit)';
     }
+  }
+}
+
+// ============================================================================
+// ระบบวิเคราะห์กรอบอัตรากำลังและจำลองปรับตำแหน่งตามหนังสือ ก.จ. ที่ มท 0809.2/ว 42
+// ============================================================================
+const V42_WORKGROUP_POSITION_CHOICES = {
+  'ผอ.รพ.สต.': [
+    'นักวิชาการสาธารณสุข',
+    'นักสาธารณสุข',
+    'พยาบาลวิชาชีพ'
+  ],
+  'กลุ่มบริหารสาธารณสุข': [
+    'นักวิชาการสาธารณสุข',
+    'นักสาธารณสุข',
+    'เจ้าพนักงานการเงินและบัญชี',
+    'เจ้าพนักงานธุรการ'
+  ],
+  'กลุ่มส่งเสริมป้องกันควบคุมโรค': [
+    'พยาบาลวิชาชีพ',
+    'นักวิชาการสาธารณสุข',
+    'นักสาธารณสุข',
+    'เจ้าพนักงานสาธารณสุข',
+    'เจ้าพนักงานทันตสาธารณสุข'
+  ],
+  'กลุ่มเวชปฏิบัติครอบครัว': [
+    'พยาบาลวิชาชีพ',
+    'นักสาธารณสุข',
+    'นักวิชาการสาธารณสุข',
+    'แพทย์แผนไทย',
+    'เจ้าพนักงานทันตสาธารณสุข',
+    'เจ้าพนักงานเภสัชกรรม',
+    'นักกายภาพบำบัด',
+    'เภสัชกร'
+  ]
+};
+
+const V42_STANDARD_QUOTAS = {
+  S: { total: 7, 'ผอ.รพ.สต.': 1, 'กลุ่มบริหารสาธารณสุข': 2, 'กลุ่มส่งเสริมป้องกันควบคุมโรค': 2, 'กลุ่มเวชปฏิบัติครอบครัว': 2 },
+  M: { total: 12, 'ผอ.รพ.สต.': 1, 'กลุ่มบริหารสาธารณสุข': 3, 'กลุ่มส่งเสริมป้องกันควบคุมโรค': 3, 'กลุ่มเวชปฏิบัติครอบครัว': 5 },
+  L: { total: 14, 'ผอ.รพ.สต.': 1, 'กลุ่มบริหารสาธารณสุข': 3, 'กลุ่มส่งเสริมป้องกันควบคุมโรค': 4, 'กลุ่มเวชปฏิบัติครอบครัว': 6 }
+};
+
+let v42SimState = {
+  isAdmin: false,
+  currentSmlSeq: 1,
+  currentHname: '',
+  currentSize: 'M',
+  rows: [],
+  proposals: []
+};
+
+function switchV42Tab(tabNum) {
+  const p1 = document.getElementById('v42TabPanel1');
+  const p2 = document.getElementById('v42TabPanel2');
+  const b1 = document.getElementById('v42TabBtn1');
+  const b2 = document.getElementById('v42TabBtn2');
+  if (p1) p1.style.display = tabNum === 1 ? 'block' : 'none';
+  if (p2) p2.style.display = tabNum === 2 ? 'block' : 'none';
+  if (b1) {
+    b1.style.background = tabNum === 1 ? '#4338ca' : '#f1f5f9';
+    b1.style.color = tabNum === 1 ? '#fff' : '#334155';
+    b1.style.border = tabNum === 1 ? 'none' : '1px solid #cbd5e1';
+  }
+  if (b2) {
+    b2.style.background = tabNum === 2 ? '#4338ca' : '#f1f5f9';
+    b2.style.color = tabNum === 2 ? '#fff' : '#334155';
+    b2.style.border = tabNum === 2 ? 'none' : '1px solid #cbd5e1';
+  }
+}
+
+async function openV42SimulatorModal() {
+  const modal = document.getElementById('v42SimulatorModal');
+  const hospSel = document.getElementById('v42HospSelect');
+  if (!modal || !hospSel) return;
+
+  const isAdmin = hasData70AdminPermission();
+  const dirScope = (typeof currentMember !== 'undefined' && currentMember && currentMember.director_scope) ? currentMember.director_scope : null;
+  if (!isAdmin && !(dirScope && dirScope.is_director)) {
+    alert('⛔ เมนูนี้เปิดใช้งานเฉพาะผู้ดูแลระบบ (Admin/Super Admin) หรือ ผอ.รพ.สต./รักษาการ ผอ.รพ.สต. เท่านั้น');
+    return;
+  }
+
+  let opts = '';
+  if (isAdmin) {
+    const curFilter = document.getElementById('admD70FilterHosp') ? document.getElementById('admD70FilterHosp').value : '';
+    for (const h of DATA70_HOSPITALS) {
+      const sel = (curFilter && h.hname === curFilter) || (!curFilter && h.sml_seq === 1) ? ' selected' : '';
+      opts += `<option value="${h.sml_seq}" data-hname="${escapeHtml(h.hname)}" data-size="${h.sml_size}"${sel}>${h.sml_seq}. ${escapeHtml(h.hname)} (ขนาด ${h.sml_size} = ${(V42_STANDARD_QUOTAS[h.sml_size] || V42_STANDARD_QUOTAS.M).total} อัตรา)</option>`;
+    }
+    hospSel.disabled = false;
+  } else {
+    const dSeq = Number(dirScope.sml_seq || 0) || 1;
+    const found = DATA70_HOSPITALS.find((h) => Number(h.sml_seq) === dSeq) || { sml_seq: dSeq, hname: dirScope.hname || dirScope.hosp1 || 'รพ.สต. สังกัดตน', sml_size: 'M' };
+    opts = `<option value="${found.sml_seq}" data-hname="${escapeHtml(found.hname)}" data-size="${found.sml_size}" selected>${found.sml_seq}. ${escapeHtml(found.hname)} (ขนาด ${found.sml_size})</option>`;
+    hospSel.disabled = true;
+  }
+  hospSel.innerHTML = opts;
+  switchV42Tab(1);
+  const propBox = document.getElementById('v42ProposalFormBox');
+  if (propBox) propBox.style.display = 'none';
+  modal.style.display = 'flex';
+  await loadV42FrameworkAnalysis();
+}
+
+function closeV42SimulatorModal() {
+  const modal = document.getElementById('v42SimulatorModal');
+  if (modal) modal.style.display = 'none';
+}
+
+async function loadV42FrameworkAnalysis() {
+  const hospSel = document.getElementById('v42HospSelect');
+  const cmpBody = document.getElementById('v42ComparisonTbody');
+  const staffBody = document.getElementById('v42StaffDetailTbody');
+  const alertBox = document.getElementById('v42Rule223AlertBox');
+  if (!hospSel) return;
+
+  const selOpt = hospSel.options[hospSel.selectedIndex];
+  const smlSeq = Number(hospSel.value || 1) || 1;
+  const hname = selOpt ? (selOpt.getAttribute('data-hname') || '') : '';
+  const defaultSize = selOpt ? (selOpt.getAttribute('data-size') || 'M') : 'M';
+
+  if (cmpBody) cmpBody.innerHTML = '<tr><td colspan="8" align="center" style="padding:16px; color:#64748b;">⏳ กำลังดึงข้อมูลและวิเคราะห์กรอบตามเกณฑ์ ก.จ. ว 42...</td></tr>';
+  if (staffBody) staffBody.innerHTML = '';
+  if (alertBox) alertBox.style.display = 'none';
+
+  try {
+    const actorCid = getActiveActorCid();
+    const res = await apiPost({
+      action: 'get_v42_framework_analysis',
+      requester_cid: actorCid,
+      admin_cid: actorCid,
+      sml_seq: smlSeq,
+      hname
+    });
+    if (!res || !res.success) {
+      if (cmpBody) cmpBody.innerHTML = `<tr><td colspan="8" align="center" style="padding:16px; color:#dc2626;">❌ ${escapeHtml((res && res.message) || 'โหลดข้อมูลไม่สำเร็จ')}</td></tr>`;
+      return;
+    }
+
+    const rows = Array.isArray(res.rows) ? res.rows : [];
+    const proposals = Array.isArray(res.proposals) ? res.proposals : [];
+    const detectedSize = (rows.find((r) => ['S', 'M', 'L'].includes(r.facility_size)) || {}).facility_size || defaultSize;
+
+    v42SimState = {
+      isAdmin: Boolean(res.is_admin),
+      currentSmlSeq: smlSeq,
+      currentHname: hname || (rows[0] ? rows[0].hname : ''),
+      currentSize: ['S', 'M', 'L'].includes(detectedSize) ? detectedSize : 'M',
+      rows,
+      proposals
+    };
+    renderV42SimulatorUI();
+  } catch (err) {
+    if (cmpBody) cmpBody.innerHTML = `<tr><td colspan="8" align="center" style="padding:16px; color:#dc2626;">❌ เกิดข้อผิดพลาด: ${escapeHtml(err.message)}</td></tr>`;
+  }
+}
+
+function renderV42SimulatorUI() {
+  const sz = v42SimState.currentSize || 'M';
+  const quota = V42_STANDARD_QUOTAS[sz] || V42_STANDARD_QUOTAS.M;
+  const rows = v42SimState.rows || [];
+  const proposals = v42SimState.proposals || [];
+
+  const sizeBadge = document.getElementById('v42SizeBadge');
+  if (sizeBadge) sizeBadge.textContent = `ขนาด รพ.สต.: ${sz} (เกณฑ์ ว 42 = ${quota.total} อัตรา)`;
+  const editSzSel = document.getElementById('v42EditSizeSelect');
+  const saveSzBtn = document.getElementById('btnV42SaveSize');
+  if (editSzSel && saveSzBtn) {
+    editSzSel.style.display = v42SimState.isAdmin ? 'inline-block' : 'none';
+    saveSzBtn.style.display = v42SimState.isAdmin ? 'inline-block' : 'none';
+    editSzSel.value = sz;
+  }
+
+  // 1. แจ้งเตือนอัตโนมัติ ข้อ 2.2 (3) ว 42: ผอ.รพ.สต. ประเภททั่วไป (เจ้าพนักงานสาธารณสุข) ว่างลง
+  const alertBox = document.getElementById('v42Rule223AlertBox');
+  const dirUpgradeRows = rows.filter((r) => r.v42_director_upgrade_alert);
+  if (alertBox) {
+    if (dirUpgradeRows.length > 0) {
+      const r0 = dirUpgradeRows[0];
+      const safeCid = String(r0.cid || '').replace(/['"\\]/g, '');
+      alertBox.style.display = 'block';
+      alertBox.innerHTML = `
+        <div style="background:#fef2f2; border:2px solid #f87171; border-radius:7px; padding:10px 12px; color:#991b1b; display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:8px;">
+          <div style="font-size:12.5px; line-height:1.5;">
+            🚨 <b>แจ้งเตือนอัตโนมัติตามข้อ 2.2 (3) ของหนังสือ ก.จ. ที่ มท 0809.2/ว 42:</b><br>
+            พบตำแหน่ง <b>ผอ.รพ.สต.</b> เดิมที่เป็นประเภททั่วไป (<code>${escapeHtml(r0.current_position || 'เจ้าพนักงานสาธารณสุข')}</code> เลขตำแหน่ง <code>${escapeHtml(r0.position_no || '-')}</code>) มีสถานะ <b>ว่างลงแล้ว</b> →
+            <b>ต้องปรับปรุงเป็นประเภทวิชาการ (ระดับชำนาญการขึ้นไป)</b>
+          </div>
+          <button type="button" onclick="openV42ProposalForm('${safeCid}', true)" style="background:#dc2626; color:#fff; border:none; padding:7px 12px; border-radius:5px; font-weight:bold; font-size:12px; cursor:pointer; white-space:nowrap;">📝 เสนอปรับเป็นวิชาการ (ชำนาญการ+) ทันที</button>
+        </div>
+      `;
+    } else {
+      alertBox.style.display = 'none';
+    }
+  }
+
+  // 2. ตารางเปรียบเทียบอัตรากำลังจริง vs เกณฑ์มาตรฐาน ว 42 แยก 4 กลุ่ม
+  const groups = ['ผอ.รพ.สต.', 'กลุ่มบริหารสาธารณสุข', 'กลุ่มส่งเสริมป้องกันควบคุมโรค', 'กลุ่มเวชปฏิบัติครอบครัว'];
+  let totQuota = 0, totOcc = 0, totWait = 0, totVac = 0;
+  const cmpRowsHtml = groups.map((g) => {
+    const gQuota = quota[g] || 0;
+    const gRows = rows.filter((r) => r.work_group === g);
+    const occ = gRows.filter((r) => !r.is_vacant && !r.is_waiting_posno).length;
+    const wait = gRows.filter((r) => !r.is_vacant && r.is_waiting_posno).length;
+    const vac = gRows.filter((r) => r.is_vacant).length;
+    const actual = occ + wait + vac;
+    const diff = actual - gQuota;
+    totQuota += gQuota; totOcc += occ; totWait += wait; totVac += vac;
+
+    const statusBadge = diff === 0
+      ? `<span style="background:#dcfce7; color:#166534; border:1px solid #86efac; padding:2px 8px; border-radius:4px; font-weight:bold; font-size:11.5px;">✅ ครบตามกรอบ</span>`
+      : (diff < 0
+        ? `<span style="background:#fef3c7; color:#92400e; border:1px solid #fcd34d; padding:2px 8px; border-radius:4px; font-weight:bold; font-size:11.5px;">🟡 ขาดตามกรอบ (ขออัตราทดแทนได้ ${Math.abs(diff)} อัตรา)</span>`
+        : `<span style="background:#fee2e2; color:#991b1b; border:1px solid #fca5a5; padding:2px 8px; border-radius:4px; font-weight:bold; font-size:11.5px;">🔴 เกินกรอบ (+${diff} อัตรา)</span>`);
+
+    return `
+      <tr style="border-bottom:1px solid #e2e8f0;">
+        <td align="left" style="font-weight:bold; color:#1e293b;">${escapeHtml(g)}</td>
+        <td align="center" style="font-weight:bold; color:#312e81;">${gQuota}</td>
+        <td align="center" style="color:#15803d; font-weight:bold;">${occ}</td>
+        <td align="center" style="color:#b45309; font-weight:bold;">${wait}</td>
+        <td align="center" style="color:#dc2626; font-weight:bold;">${vac}</td>
+        <td align="center" style="font-weight:bold; background:#f8fafc;">${actual}</td>
+        <td align="center" style="font-weight:bold; color:${diff === 0 ? '#15803d' : (diff < 0 ? '#b45309' : '#dc2626')};">${diff > 0 ? '+' + diff : diff}</td>
+        <td align="center">${statusBadge}</td>
+      </tr>
+    `;
+  }).join('');
+
+  const totActual = totOcc + totWait + totVac;
+  const totDiff = totActual - totQuota;
+  const totStatusBadge = totDiff === 0
+    ? `<span style="background:#dcfce7; color:#166534; padding:2px 8px; border-radius:4px; font-weight:bold; font-size:11.5px;">✅ ครบตามกรอบรวม (${totQuota} อัตรา)</span>`
+    : (totDiff < 0
+      ? `<span style="background:#fef3c7; color:#92400e; padding:2px 8px; border-radius:4px; font-weight:bold; font-size:11.5px;">🟡 ขาดรวม ${Math.abs(totDiff)} อัตรา (ขอทดแทนได้)</span>`
+      : `<span style="background:#fee2e2; color:#991b1b; padding:2px 8px; border-radius:4px; font-weight:bold; font-size:11.5px;">🔴 เกินกรอบรวม +${totDiff} อัตรา</span>`);
+
+  const cmpBody = document.getElementById('v42ComparisonTbody');
+  if (cmpBody) {
+    cmpBody.innerHTML = cmpRowsHtml + `
+      <tr style="background:#eef2ff; font-weight:bold; border-top:2px solid #4338ca;">
+        <td align="right" style="color:#312e81;">รวมทั้งสิ้น (ขนาด ${sz})</td>
+        <td align="center" style="color:#312e81;">${totQuota}</td>
+        <td align="center" style="color:#15803d;">${totOcc}</td>
+        <td align="center" style="color:#b45309;">${totWait}</td>
+        <td align="center" style="color:#dc2626;">${totVac}</td>
+        <td align="center">${totActual}</td>
+        <td align="center" style="color:${totDiff === 0 ? '#15803d' : (totDiff < 0 ? '#b45309' : '#dc2626')};">${totDiff > 0 ? '+' + totDiff : totDiff}</td>
+        <td align="center">${totStatusBadge}</td>
+      </tr>
+    `;
+  }
+
+  // 3. ตารางรายชื่อและอัตราว่างใน รพ.สต. นี้ พร้อมประวัติที่มาของเลขตำแหน่ง
+  const staffBody = document.getElementById('v42StaffDetailTbody');
+  if (staffBody) {
+    if (rows.length === 0) {
+      staffBody.innerHTML = '<tr><td colspan="7" align="center" style="padding:16px; color:#64748b;">ยังไม่มีข้อมูลบุคลากรหรืออัตราว่างใน รพ.สต. นี้</td></tr>';
+    } else {
+      staffBody.innerHTML = rows.map((r, idx) => {
+        const bg = r.is_vacant ? '#fef2f2' : (r.is_waiting_posno ? '#fefce8' : (r.is_director ? '#eff6ff' : '#fff'));
+        const safeCid = String(r.cid || '').replace(/['"\\]/g, '');
+        const btnHtml = r.is_vacant
+          ? `<button type="button" onclick="openV42ProposalForm('${safeCid}', ${r.v42_director_upgrade_alert ? 'true' : 'false'})" style="background:#4338ca; color:#fff; border:none; padding:4px 8px; border-radius:4px; font-size:11px; font-weight:bold; cursor:pointer;">📝 เสนอปรับตำแหน่ง ว 42</button>`
+          : `<span style="color:#94a3b8; font-size:11px;">มีผู้ครองตำแหน่ง</span>`;
+        return `
+          <tr style="border-bottom:1px solid #e2e8f0; background:${bg};">
+            <td align="center">${idx + 1}</td>
+            <td align="center"><span style="background:#eff6ff; color:#1e40af; padding:2px 5px; border-radius:4px; font-size:11px; font-weight:bold;">${escapeHtml(r.work_group || '-')}</span></td>
+            <td align="center" style="font-family:Consolas,monospace; font-size:11.5px;">${escapeHtml(r.position_no || '-')}</td>
+            <td align="left">${r.is_vacant ? '<b style="color:#dc2626;">⭕ อัตราว่าง</b>' : `<b>${escapeHtml(r.fullname || '-')}</b>`}</td>
+            <td align="left">${escapeHtml(r.current_position || '-')}${r.current_level ? ' ' + escapeHtml(r.current_level) : ''}${r.v42_director_upgrade_alert ? ' <span style="background:#dc2626; color:#fff; padding:1px 5px; border-radius:3px; font-size:10.5px;">ข้อ 2.2(3) ว 42</span>' : ''}</td>
+            <td align="left" style="font-size:11px; color:#475569;">${escapeHtml(r.position_history || '-')}</td>
+            <td align="center">${btnHtml}</td>
+          </tr>
+        `;
+      }).join('');
+    }
+  }
+
+  // 4. แท็บ 2: รายการคำขอเสนอปรับตำแหน่งตามกรอบ ว 42
+  const pendingCnt = proposals.filter((p) => p.status === 'PENDING').length;
+  const badgeEl = document.getElementById('v42PendingCountBadge');
+  if (badgeEl) badgeEl.textContent = String(pendingCnt);
+
+  const propBody = document.getElementById('v42ProposalsTbody');
+  if (propBody) {
+    if (proposals.length === 0) {
+      propBody.innerHTML = '<tr><td colspan="8" align="center" style="padding:18px; color:#64748b;">ยังไม่มีรายการคำขอเสนอปรับตำแหน่งตามกรอบ ว 42</td></tr>';
+    } else {
+      propBody.innerHTML = proposals.map((p, idx) => {
+        const stBadge = p.status === 'APPROVED'
+          ? '<span style="background:#dcfce7; color:#166534; padding:2px 7px; border-radius:4px; font-weight:bold; font-size:11px;">✅ อนุมัติแล้ว</span>'
+          : (p.status === 'REJECTED'
+            ? '<span style="background:#fee2e2; color:#991b1b; padding:2px 7px; border-radius:4px; font-weight:bold; font-size:11px;">❌ ไม่อนุมัติ</span>'
+            : '<span style="background:#fef3c7; color:#92400e; padding:2px 7px; border-radius:4px; font-weight:bold; font-size:11px;">⏳ รอพิจารณา</span>');
+        const reviewBtns = (v42SimState.isAdmin && p.status === 'PENDING')
+          ? `<button type="button" onclick="reviewV42ProposalAction(${p.id}, 'APPROVED')" style="background:#16a34a; color:#fff; border:none; padding:4px 8px; border-radius:4px; font-size:11px; font-weight:bold; cursor:pointer;">✅ อนุมัติ</button> <button type="button" onclick="reviewV42ProposalAction(${p.id}, 'REJECTED')" style="background:#dc2626; color:#fff; border:none; padding:4px 8px; border-radius:4px; font-size:11px; font-weight:bold; cursor:pointer;">❌ ไม่อนุมัติ</button>`
+          : `<span style="font-size:11px; color:#475569;">${p.reviewed_by_name ? escapeHtml(p.reviewed_by_name) + (p.review_note ? '<br>' + escapeHtml(p.review_note) : '') : '-'}</span>`;
+        return `
+          <tr style="border-bottom:1px solid #e2e8f0; background:${p.status === 'PENDING' ? '#fffbeb' : '#fff'};">
+            <td align="center">${idx + 1}</td>
+            <td align="left">${p.sml_seq ? `${p.sml_seq}. ` : ''}${escapeHtml(p.hname || '-')} <b>(${escapeHtml(p.facility_size || 'M')})</b></td>
+            <td align="center">${escapeHtml(p.work_group || '-')}</td>
+            <td align="center" style="font-family:Consolas,monospace; font-size:11.5px;">${escapeHtml(p.position_no || '-')}</td>
+            <td align="left"><span style="color:#991b1b;">${escapeHtml(p.current_position || '(ว่าง)')}</span> → <b style="color:#166534;">${escapeHtml(p.proposed_position || '-')} ${escapeHtml(p.proposed_level || '')}</b><div style="font-size:10.5px; color:#4338ca;">${escapeHtml(p.v42_rule_ref || '')}</div></td>
+            <td align="left" style="font-size:11.5px;">${escapeHtml(p.reason || '-')}<div style="font-size:10.5px; color:#64748b;">โดย: ${escapeHtml(p.submitted_by_name || '-')} (${escapeHtml(p.created_at || '')})</div></td>
+            <td align="center">${stBadge}</td>
+            <td align="center" style="white-space:nowrap;">${reviewBtns}</td>
+          </tr>
+        `;
+      }).join('');
+    }
+  }
+}
+
+function populateV42ProposedPositionChoices() {
+  const wgSel = document.getElementById('v42PropWorkGroup');
+  const posSel = document.getElementById('v42PropNewPos');
+  const lvlSel = document.getElementById('v42PropNewLvl');
+  if (!wgSel || !posSel) return;
+  const wg = wgSel.value;
+  const list = V42_WORKGROUP_POSITION_CHOICES[wg] || V42_WORKGROUP_POSITION_CHOICES['กลุ่มเวชปฏิบัติครอบครัว'];
+  posSel.innerHTML = list.map((p) => `<option value="${escapeHtml(p)}">${escapeHtml(p)}</option>`).join('');
+  if (lvlSel) {
+    if (wg === 'ผอ.รพ.สต.') {
+      lvlSel.innerHTML = '<option value="ชำนาญการ">ชำนาญการ (ประเภทวิชาการ - ว 42 ข้อ 2.2(3))</option><option value="ชำนาญการพิเศษ">ชำนาญการพิเศษ (ประเภทวิชาการ - ว 42 ข้อ 2.2(3))</option>';
+    } else {
+      lvlSel.innerHTML = '<option value="ปฏิบัติการ">ปฏิบัติการ</option><option value="ชำนาญการ">ชำนาญการ</option><option value="ชำนาญการพิเศษ">ชำนาญการพิเศษ</option><option value="ปฏิบัติงาน">ปฏิบัติงาน</option><option value="ชำนาญงาน">ชำนาญงาน</option>';
+    }
+  }
+}
+
+function openV42ProposalForm(targetCid, forceRule223 = false) {
+  const box = document.getElementById('v42ProposalFormBox');
+  const banner = document.getElementById('v42PropContextBanner');
+  if (!box || !banner) return;
+
+  const targetRow = targetCid ? (v42SimState.rows || []).find((r) => r.cid === targetCid) : null;
+  document.getElementById('v42PropTargetCid').value = targetRow ? targetRow.cid : '';
+  document.getElementById('v42PropPosNo').value = targetRow ? (targetRow.position_no || '') : '';
+  document.getElementById('v42PropCurPos').value = targetRow ? (targetRow.current_position || '') : '';
+  document.getElementById('v42PropCurLvl').value = targetRow ? (targetRow.current_level || '') : '';
+  document.getElementById('v42PropRuleRef').value = forceRule223
+    ? 'ข้อ 2.2 (3) หนังสือ ก.จ. ที่ มท 0809.2/ว 42 (ปรับ ผอ.รพ.สต. ประเภททั่วไปที่ว่างลง เป็นประเภทวิชาการระดับชำนาญการขึ้นไป)'
+    : 'หนังสือ ก.จ. ที่ มท 0809.2/ว 42 (ปรับปรุงตำแหน่งว่างตามโครงสร้างกลุ่มงาน)';
+
+  const wgSel = document.getElementById('v42PropWorkGroup');
+  if (wgSel) {
+    wgSel.value = forceRule223 ? 'ผอ.รพ.สต.' : (targetRow && targetRow.work_group ? targetRow.work_group : 'กลุ่มเวชปฏิบัติครอบครัว');
+  }
+  populateV42ProposedPositionChoices();
+
+  const reasonEl = document.getElementById('v42PropReason');
+  if (reasonEl) {
+    reasonEl.value = forceRule223
+      ? 'ตำแหน่ง ผอ.รพ.สต. เดิมเป็นประเภททั่วไป (เจ้าพนักงานสาธารณสุข) และว่างลง จึงขอปรับปรุงเป็นประเภทวิชาการระดับชำนาญการขึ้นไป ตามข้อ 2.2 (3) ว 42'
+      : '';
+  }
+
+  banner.innerHTML = targetRow
+    ? `🏥 <b>${escapeHtml(v42SimState.currentHname)}</b> (ขนาด ${v42SimState.currentSize}) | ตำแหน่งว่างเดิม: <b>${escapeHtml(targetRow.current_position || '-')}</b> (เลขตำแหน่ง: <code>${escapeHtml(targetRow.position_no || '-')}</code>)`
+    : `🏥 <b>${escapeHtml(v42SimState.currentHname)}</b> (ขนาด ${v42SimState.currentSize}) | จำลองเสนอปรับปรุง/ขอจัดสรรตำแหน่งตามเกณฑ์ ว 42`;
+
+  box.style.display = 'block';
+  box.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
+}
+
+async function submitV42ProposalForm() {
+  const btn = document.getElementById('btnSubmitV42Proposal');
+  const proposedPos = document.getElementById('v42PropNewPos') ? document.getElementById('v42PropNewPos').value.trim() : '';
+  const proposedLvl = document.getElementById('v42PropNewLvl') ? document.getElementById('v42PropNewLvl').value.trim() : '';
+  const workGroup = document.getElementById('v42PropWorkGroup') ? document.getElementById('v42PropWorkGroup').value.trim() : '';
+  const reason = document.getElementById('v42PropReason') ? document.getElementById('v42PropReason').value.trim() : '';
+  if (!proposedPos) {
+    alert('กรุณาเลือกตำแหน่งที่ต้องการเสนอปรับ');
+    return;
+  }
+  if (btn) { btn.disabled = true; btn.textContent = '⏳ กำลังส่งคำขอ...'; }
+  try {
+    const actorCid = getActiveActorCid();
+    const res = await apiPost({
+      action: 'submit_v42_proposal',
+      requester_cid: actorCid,
+      admin_cid: actorCid,
+      sml_seq: v42SimState.currentSmlSeq,
+      hname: v42SimState.currentHname,
+      facility_size: v42SimState.currentSize,
+      work_group: workGroup,
+      target_cid: document.getElementById('v42PropTargetCid').value.trim(),
+      position_no: document.getElementById('v42PropPosNo').value.trim(),
+      current_position: document.getElementById('v42PropCurPos').value.trim(),
+      current_level: document.getElementById('v42PropCurLvl').value.trim(),
+      proposed_position: proposedPos,
+      proposed_level: proposedLvl,
+      v42_rule_ref: document.getElementById('v42PropRuleRef').value.trim(),
+      reason
+    });
+    if (!res || !res.success) {
+      alert('❌ ' + ((res && res.message) || 'ส่งคำขอไม่สำเร็จ'));
+      return;
+    }
+    alert('✅ ' + res.message);
+    document.getElementById('v42ProposalFormBox').style.display = 'none';
+    await loadV42FrameworkAnalysis();
+    switchV42Tab(2);
+  } catch (err) {
+    alert('❌ เกิดข้อผิดพลาด: ' + err.message);
+  } finally {
+    if (btn) { btn.disabled = false; btn.textContent = '📤 ส่งคำขอปรับตำแหน่งให้แอดมิน อบจ. ตรวจสอบ'; }
+  }
+}
+
+async function reviewV42ProposalAction(proposalId, decision) {
+  if (!hasData70AdminPermission()) {
+    alert('⛔ เฉพาะแอดมิน อบจ. เท่านั้น');
+    return;
+  }
+  const label = decision === 'APPROVED' ? 'อนุมัติและปรับปรุงตำแหน่งตาม ว 42' : 'ไม่อนุมัติคำขอนี้';
+  const note = prompt(`ยืนยันการ "${label}" (คำขอ #${proposalId})\nกรอกหมายเหตุผลการพิจารณา (ถ้ามี):`, decision === 'APPROVED' ? 'อนุมัติปรับปรุงตำแหน่งตามเกณฑ์หนังสือ ก.จ. ว 42' : '');
+  if (note === null) return;
+  try {
+    const actorCid = getActiveActorCid();
+    const res = await apiPost({
+      action: 'review_v42_proposal',
+      requester_cid: actorCid,
+      admin_cid: actorCid,
+      proposal_id: proposalId,
+      decision,
+      review_note: note
+    });
+    if (!res || !res.success) {
+      alert('❌ ' + ((res && res.message) || 'บันทึกผลไม่สำเร็จ'));
+      return;
+    }
+    alert('✅ ' + res.message);
+    await loadV42FrameworkAnalysis();
+    if (document.getElementById('adminData70Modal') && document.getElementById('adminData70Modal').style.display === 'flex') {
+      await loadAdminData70List();
+    }
+  } catch (err) {
+    alert('❌ เกิดข้อผิดพลาด: ' + err.message);
+  }
+}
+
+async function saveV42FacilitySize() {
+  if (!hasData70AdminPermission()) return;
+  const newSize = document.getElementById('v42EditSizeSelect') ? document.getElementById('v42EditSizeSelect').value : '';
+  if (!['S', 'M', 'L'].includes(newSize)) return;
+  if (!confirm(`ยืนยันปรับขนาด รพ.สต. "${v42SimState.currentHname}" เป็นขนาด ${newSize} (${V42_STANDARD_QUOTAS[newSize].total} อัตราตามเกณฑ์ ว 42) หรือไม่?`)) return;
+  try {
+    const actorCid = getActiveActorCid();
+    const res = await apiPost({
+      action: 'update_facility_size',
+      requester_cid: actorCid,
+      admin_cid: actorCid,
+      sml_seq: v42SimState.currentSmlSeq,
+      hname: v42SimState.currentHname,
+      facility_size: newSize
+    });
+    if (!res || !res.success) {
+      alert('❌ ' + ((res && res.message) || 'ปรับขนาดไม่สำเร็จ'));
+      return;
+    }
+    alert('✅ ' + res.message);
+    await loadV42FrameworkAnalysis();
+  } catch (err) {
+    alert('❌ เกิดข้อผิดพลาด: ' + err.message);
   }
 }
 

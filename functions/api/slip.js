@@ -9,7 +9,8 @@ const _ensuredTablesCache = {
   adminUsers: false,
   hospitalProfile: false,
   auditLog: false,
-  manpower: false
+  manpower: false,
+  v42Proposals: false
 };
 
 // ============================================================================
@@ -2335,10 +2336,31 @@ function sanitizeData70CurrentPosition(rawPos, rawLevel, rawPersonnelType, rawWa
 async function ensureData70Table(db) {
   if (_ensuredTablesCache.data70) return;
 
-  // Fast-Path: ตรวจสอบคอลัมน์ล่าสุด (contract_end_date) เพียง 1 query — หากตารางและคอลัมน์ครบแล้ว ข้าม Full-Table Migration ทันทีเพื่อป้องกัน Worker Timeout (HTTP 503)
+  // Fast-Path 1: ตรวจสอบคอลัมน์ล่าสุด (position_history) เพียง 1 query — หากครบแล้วข้าม Migration ทันที
   try {
-    const qFast = await db.query("SHOW COLUMNS FROM personnel_data70 LIKE 'contract_end_date';");
-    if (qFast.rows && qFast.rows.length > 0) {
+    const qFastLatest = await db.query("SHOW COLUMNS FROM personnel_data70 LIKE 'position_history';");
+    if (qFastLatest.rows && qFastLatest.rows.length > 0) {
+      await ensureTempMaintenanceTable(db);
+      _ensuredTablesCache.data70 = true;
+      return;
+    }
+  } catch (_) {}
+
+  // Fast-Path 2: หากมี contract_end_date แล้ว เติมเฉพาะ 2 คอลัมน์ใหม่ (facility_size, position_history) อย่างรวดเร็วไม่ให้ Timeout
+  try {
+    const qFastPrev = await db.query("SHOW COLUMNS FROM personnel_data70 LIKE 'contract_end_date';");
+    if (qFastPrev.rows && qFastPrev.rows.length > 0) {
+      const qCols = await db.query("SHOW COLUMNS FROM personnel_data70;");
+      const colNames = new Set((qCols.rows || []).map((r) => String(r.Field || '').toLowerCase()));
+      if (!colNames.has('facility_size')) {
+        await db.query("ALTER TABLE personnel_data70 ADD COLUMN facility_size VARCHAR(10) DEFAULT '' AFTER sml_size;");
+      }
+      if (!colNames.has('position_history')) {
+        await db.query("ALTER TABLE personnel_data70 ADD COLUMN position_history TEXT AFTER position_no;");
+      }
+      try {
+        await db.query("UPDATE personnel_data70 SET facility_size = UPPER(TRIM(sml_size)) WHERE TRIM(COALESCE(facility_size, '')) = '' AND TRIM(COALESCE(sml_size, '')) <> '';");
+      } catch (_) {}
       await ensureTempMaintenanceTable(db);
       _ensuredTablesCache.data70 = true;
       return;
@@ -4410,13 +4432,21 @@ export async function onRequest(context) {
       }
 
       if (!dryRun && items.length > 0) {
+        const nowThBatch = new Date(Date.now() + (7 * 60 * 60 * 1000));
+        const batchBeDate = `${nowThBatch.getUTCFullYear() + 543}-${String(nowThBatch.getUTCMonth() + 1).padStart(2, '0')}-${String(nowThBatch.getUTCDate()).padStart(2, '0')}`;
         for (const it of items) {
+          let histEntry = `[${batchBeDate}] ออกเลขใหม่ (ขยายกรอบ/ถ่ายโอนใหม่): ${it.assigned_position_no}`;
           if (it.mode === 'ASSUME_VACANT' && it.assumed_vacant_cid && it.assumed_vacant_cid !== it.cid) {
+            histEntry = `[${batchBeDate}] สวมเลขว่างใน รพ.สต. เดียวกัน (${it.assigned_position_no})`;
             await db.query(`DELETE FROM personnel_data70 WHERE cid = ${sqlEsc(it.assumed_vacant_cid)};`);
           }
           await db.query(`
             UPDATE personnel_data70
-            SET position_no = ${sqlEsc(it.assigned_position_no)}
+            SET position_no = ${sqlEsc(it.assigned_position_no)},
+                position_history = CASE
+                  WHEN TRIM(COALESCE(position_history, '')) = '' THEN ${sqlEsc(histEntry)}
+                  ELSE CONCAT(position_history, ' | ', ${sqlEsc(histEntry)})
+                END
             WHERE cid = ${sqlEsc(it.cid)};
           `);
         }
@@ -4728,8 +4758,10 @@ export async function onRequest(context) {
       }
 
       const qRows = await db.query(`
-        SELECT d.seq_no, d.sml_seq, d.sml_size, d.hname, d.cid, d.bank_account, d.fullname,
+        SELECT d.seq_no, d.sml_seq, d.sml_size, COALESCE(NULLIF(TRIM(d.facility_size), ''), d.sml_size, '') AS facility_size,
+               d.hname, d.cid, d.bank_account, d.fullname,
                d.current_position, d.current_level, d.work_group, d.position_no,
+               COALESCE(d.position_history, '') AS position_history,
                d.personnel_type, d.salary, d.total_income, d.phone, d.email,
                COALESCE(d.employment_status, '') AS employment_status,
                COALESCE(d.employment_status_date, '') AS employment_status_date,
@@ -4758,9 +4790,13 @@ export async function onRequest(context) {
 
         const phoneRes = resolveContactPhone(r.phone, r._tbmain_phone, r._person_phone);
         const dirInfo = getDirectorRankInfo(r);
+        const effSize = String(r.facility_size || r.sml_size || '').trim().toUpperCase();
+        const autoHistFallback = String(r.position_history || '').trim()
+          || (isVac && r.employment_status_note ? r.employment_status_note : (isVac && r.employment_status ? `ว่างจากการ${r.employment_status}` : ''));
         return {
           sml_seq: Number(r.sml_seq || 0),
-          sml_size: String(r.sml_size || '').trim().toUpperCase(),
+          sml_size: effSize,
+          facility_size: effSize,
           hname: normalizeSpaces(r.hname || ''),
           work_group: normalizeSpaces(r.work_group || ''),
           is_director: dirInfo.isDirector,
@@ -4772,6 +4808,7 @@ export async function onRequest(context) {
           current_position: normalizeSpaces(r.current_position || ''),
           current_level: normalizeSpaces(r.current_level || ''),
           position_no: isWait ? 'รอเลขตำแหน่ง' : stdPosNo,
+          position_history: autoHistFallback,
           personnel_type: normalizePersonnelType(r.personnel_type, r.current_position),
           salary: isVac ? 0 : Number(r.salary || 0),
           total_income: isVac ? 0 : Number(r.total_income || 0),
@@ -4806,6 +4843,323 @@ export async function onRequest(context) {
           vacant: vacantCount
         },
         rows: sortedRows
+      }), { headers: corsHeaders });
+    }
+
+    // ========================================================================
+    // ระบบวิเคราะห์กรอบอัตรากำลังตามหนังสือสำนักงาน ก.จ. ที่ มท 0809.2/ว 42
+    // (S = 7 อัตรา, M = 12 อัตรา, L = 14 อัตรา) + คำขอเสนอปรับตำแหน่ง ว 42
+    // ========================================================================
+    if (
+      action === 'get_v42_framework_analysis' ||
+      action === 'submit_v42_proposal' ||
+      action === 'review_v42_proposal' ||
+      action === 'update_facility_size'
+    ) {
+      await ensureAdminUsersTable(db);
+      await ensureData70Table(db);
+      await ensureAdminAuditLogTable(db);
+
+      if (!_ensuredTablesCache.v42Proposals) {
+        await db.query(`
+          CREATE TABLE IF NOT EXISTS v42_position_proposals (
+            id INT AUTO_INCREMENT PRIMARY KEY,
+            sml_seq INT DEFAULT 0,
+            hname VARCHAR(255) DEFAULT '',
+            facility_size VARCHAR(10) DEFAULT 'M',
+            work_group VARCHAR(100) DEFAULT '',
+            target_cid VARCHAR(13) DEFAULT '',
+            position_no VARCHAR(60) DEFAULT '',
+            current_position VARCHAR(150) DEFAULT '',
+            current_level VARCHAR(100) DEFAULT '',
+            proposed_position VARCHAR(150) DEFAULT '',
+            proposed_level VARCHAR(100) DEFAULT '',
+            v42_rule_ref VARCHAR(255) DEFAULT '',
+            reason TEXT,
+            status VARCHAR(30) DEFAULT 'PENDING',
+            submitted_by_cid VARCHAR(13) DEFAULT '',
+            submitted_by_name VARCHAR(255) DEFAULT '',
+            reviewed_by_cid VARCHAR(13) DEFAULT '',
+            reviewed_by_name VARCHAR(255) DEFAULT '',
+            review_note VARCHAR(255) DEFAULT '',
+            created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+            updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
+            INDEX idx_v42_sml (sml_seq),
+            INDEX idx_v42_status (status)
+          ) ENGINE=InnoDB DEFAULT CHARSET=utf8 COLLATE=utf8_general_ci;
+        `);
+        _ensuredTablesCache.v42Proposals = true;
+      }
+
+      const requesterCid = extractActorCid(body, url);
+      if (requesterCid.length !== 13) {
+        db.close();
+        return new Response(JSON.stringify({ success: false, code: 'FORBIDDEN', message: '⛔ ไม่พบข้อมูลยืนยันตัวตนผู้ใช้งาน' }), { status: 403, headers: corsHeaders });
+      }
+      const actorStatus = await getAdminStatus(db, requesterCid);
+      const dirScope = !actorStatus.isAdmin ? await getDirectorScope(db, requesterCid) : null;
+      const canAccessV42 = actorStatus.isAdmin || Boolean(dirScope && dirScope.isDirector);
+      if (!canAccessV42) {
+        db.close();
+        return new Response(JSON.stringify({ success: false, code: 'FORBIDDEN', message: '⛔ เฉพาะผู้ดูแลระบบ (Admin/Super Admin) หรือ ผอ.รพ.สต./รักษาการ ผอ.รพ.สต. เท่านั้น' }), { status: 403, headers: corsHeaders });
+      }
+
+      const V42_QUOTAS = {
+        S: { total: 7, 'ผอ.รพ.สต.': 1, 'กลุ่มบริหารสาธารณสุข': 2, 'กลุ่มส่งเสริมป้องกันควบคุมโรค': 2, 'กลุ่มเวชปฏิบัติครอบครัว': 2 },
+        M: { total: 12, 'ผอ.รพ.สต.': 1, 'กลุ่มบริหารสาธารณสุข': 3, 'กลุ่มส่งเสริมป้องกันควบคุมโรค': 3, 'กลุ่มเวชปฏิบัติครอบครัว': 5 },
+        L: { total: 14, 'ผอ.รพ.สต.': 1, 'กลุ่มบริหารสาธารณสุข': 3, 'กลุ่มส่งเสริมป้องกันควบคุมโรค': 4, 'กลุ่มเวชปฏิบัติครอบครัว': 6 }
+      };
+      const getQuotaBySize = (sz) => {
+        const u = String(sz || 'M').trim().toUpperCase();
+        return V42_QUOTAS[u] || V42_QUOTAS.M;
+      };
+      const isGeneralCategoryDirectorVacant = (row) => {
+        const dirInfo = getDirectorRankInfo(row);
+        if (!dirInfo.isDirector) return false;
+        const isVac = isVacantPersonnelRow(row) || isSeparatedStatusValue(row.employment_status);
+        if (!isVac) return false;
+        const pos = normalizeSpaces(row.current_position || '');
+        const lvl = normalizeSpaces(row.current_level || '');
+        const pParts = extractPositionNoParts(row.position_no || '');
+        return pos.includes('เจ้าพนักงานสาธารณสุข')
+          || /ปฏิบัติงาน|ชำนาญงาน|อาวุโส/.test(lvl)
+          || pParts.digits9 === '551064601';
+      };
+
+      if (action === 'update_facility_size') {
+        if (!actorStatus.isAdmin) {
+          db.close();
+          return new Response(JSON.stringify({ success: false, code: 'FORBIDDEN', message: '⛔ เฉพาะ Admin/Super Admin เท่านั้นที่ปรับขนาด รพ.สต. ได้' }), { status: 403, headers: corsHeaders });
+        }
+        const targetSmlSeq = Number(body.sml_seq || 0) || 0;
+        const targetHname = normalizeSpaces(body.hname || '');
+        const newSize = String(body.facility_size || '').trim().toUpperCase();
+        if (!['S', 'M', 'L'].includes(newSize) || (targetSmlSeq <= 0 && !targetHname)) {
+          db.close();
+          return new Response(JSON.stringify({ success: false, message: 'กรุณาระบุ รพ.สต. และขนาด (S / M / L) ให้ถูกต้อง' }), { headers: corsHeaders });
+        }
+        const hospWhere = targetSmlSeq > 0
+          ? `sml_seq = ${targetSmlSeq}`
+          : `TRIM(hname) COLLATE utf8_general_ci = ${sqlEsc(targetHname)} COLLATE utf8_general_ci`;
+        await db.query(`UPDATE personnel_data70 SET facility_size = ${sqlEsc(newSize)}, sml_size = ${sqlEsc(newSize)} WHERE ${hospWhere};`);
+        await writeAuditLog(db, {
+          actorCid: requesterCid,
+          actorName: actorStatus.fullname || '',
+          actorRole: actorStatus.role || 'admin',
+          actionType: 'UPDATE_FACILITY_SIZE',
+          targetCid: `SML_${targetSmlSeq || 'HOSP'}`,
+          targetName: targetHname || `รพ.สต. ลำดับที่ ${targetSmlSeq}`,
+          changedFields: `ปรับขนาด รพ.สต. (facility_size / sml_size) เป็นขนาด ${newSize} (เกณฑ์ ว 42 = ${getQuotaBySize(newSize).total} อัตรา)`,
+          ipAddress: clientIp
+        });
+        db.close();
+        return new Response(JSON.stringify({ success: true, facility_size: newSize, quota: getQuotaBySize(newSize), message: `ปรับขนาด รพ.สต. เป็นขนาด ${newSize} (${getQuotaBySize(newSize).total} อัตราตาม ว 42) เรียบร้อยแล้ว` }), { headers: corsHeaders });
+      }
+
+      if (action === 'submit_v42_proposal') {
+        const reqSmlSeq = actorStatus.isAdmin ? (Number(body.sml_seq || 0) || 0) : Number(dirScope.smlSeq || 0);
+        const reqHname = actorStatus.isAdmin ? normalizeSpaces(body.hname || '') : normalizeSpaces(dirScope.hname || body.hname || '');
+        const reqSize = String(body.facility_size || 'M').trim().toUpperCase();
+        const workGroup = normalizeSpaces(body.work_group || '');
+        const targetCid = String(body.target_cid || '').trim();
+        const posNo = formatPositionNumber(body.position_no || '');
+        const curPos = normalizeSpaces(body.current_position || '');
+        const curLvl = normalizeSpaces(body.current_level || '');
+        const propPos = normalizeSpaces(body.proposed_position || '');
+        const propLvl = normalizeSpaces(body.proposed_level || '');
+        const v42RuleRef = normalizeSpaces(body.v42_rule_ref || 'หนังสือ ก.จ. ที่ มท 0809.2/ว 42');
+        const reason = normalizeSpaces(body.reason || '');
+
+        if (!reqHname || !propPos) {
+          db.close();
+          return new Response(JSON.stringify({ success: false, message: 'กรุณาเลือก รพ.สต. และตำแหน่งที่ต้องการเสนอปรับตามกรอบ ว 42' }), { headers: corsHeaders });
+        }
+        const submitterName = actorStatus.fullname || await resolvePersonNameByCid(db, requesterCid, requesterCid);
+        await db.query(`
+          INSERT INTO v42_position_proposals (
+            sml_seq, hname, facility_size, work_group, target_cid, position_no,
+            current_position, current_level, proposed_position, proposed_level,
+            v42_rule_ref, reason, status, submitted_by_cid, submitted_by_name
+          ) VALUES (
+            ${reqSmlSeq}, ${sqlEsc(reqHname)}, ${sqlEsc(['S','M','L'].includes(reqSize) ? reqSize : 'M')},
+            ${sqlEsc(workGroup)}, ${sqlEsc(targetCid)}, ${sqlEsc(posNo)},
+            ${sqlEsc(curPos)}, ${sqlEsc(curLvl)}, ${sqlEsc(propPos)}, ${sqlEsc(propLvl)},
+            ${sqlEsc(v42RuleRef)}, ${sqlEsc(reason)}, 'PENDING',
+            ${sqlEsc(requesterCid)}, ${sqlEsc(submitterName)}
+          );
+        `);
+        await writeAuditLog(db, {
+          actorCid: requesterCid,
+          actorName: submitterName,
+          actorRole: actorStatus.isAdmin ? (actorStatus.role || 'admin') : 'director',
+          actionType: 'SUBMIT_V42_PROPOSAL',
+          targetCid: targetCid || `SML_${reqSmlSeq}`,
+          targetName: reqHname,
+          changedFields: `เสนอปรับตำแหน่งตามกรอบ ว 42 (${workGroup}): ${curPos || '(ตำแหน่งว่าง)'} ${posNo ? '[' + posNo + ']' : ''} → ${propPos} ${propLvl} | เหตุผล: ${reason || '-'}`.slice(0, 1000),
+          ipAddress: clientIp
+        });
+        db.close();
+        return new Response(JSON.stringify({ success: true, message: 'ส่งคำขอเสนอปรับตำแหน่งตามกรอบ ว 42 ให้แอดมิน อบจ. ตรวจสอบเรียบร้อยแล้ว' }), { headers: corsHeaders });
+      }
+
+      if (action === 'review_v42_proposal') {
+        if (!actorStatus.isAdmin) {
+          db.close();
+          return new Response(JSON.stringify({ success: false, code: 'FORBIDDEN', message: '⛔ เฉพาะ Admin/Super Admin อบจ. เท่านั้นที่อนุมัติคำขอ ว 42 ได้' }), { status: 403, headers: corsHeaders });
+        }
+        const propId = Number(body.proposal_id || 0) || 0;
+        const decision = String(body.decision || '').trim().toUpperCase();
+        const reviewNote = normalizeSpaces(body.review_note || '').slice(0, 255);
+        if (propId <= 0 || !['APPROVED', 'REJECTED'].includes(decision)) {
+          db.close();
+          return new Response(JSON.stringify({ success: false, message: 'ระบุรหัสคำขอและผลการพิจารณา (APPROVED / REJECTED) ไม่ถูกต้อง' }), { headers: corsHeaders });
+        }
+        const qProp = await db.query(`SELECT * FROM v42_position_proposals WHERE id = ${propId} LIMIT 1;`);
+        const prop = qProp.rows && qProp.rows[0];
+        if (!prop) {
+          db.close();
+          return new Response(JSON.stringify({ success: false, message: 'ไม่พบคำขอที่ระบุ' }), { headers: corsHeaders });
+        }
+        const reviewerName = actorStatus.fullname || await resolvePersonNameByCid(db, requesterCid, requesterCid);
+        const nowThRev = new Date(Date.now() + (7 * 60 * 60 * 1000));
+        const revBeDate = `${nowThRev.getUTCFullYear() + 543}-${String(nowThRev.getUTCMonth() + 1).padStart(2, '0')}-${String(nowThRev.getUTCDate()).padStart(2, '0')}`;
+
+        let updatedPosNo = formatPositionNumber(prop.position_no || '');
+        if (decision === 'APPROVED' && prop.target_cid) {
+          const qT = await db.query(`SELECT * FROM personnel_data70 WHERE cid = ${sqlEsc(prop.target_cid)} LIMIT 1;`);
+          const tRow = qT.rows && qT.rows[0];
+          if (tRow) {
+            const newRule = getPositionPrefixRule(prop.proposed_position, tRow.personnel_type);
+            const oldParts = extractPositionNoParts(tRow.position_no);
+            if (newRule && oldParts.digits9 && oldParts.digits9 !== newRule.digits9) {
+              const gen = await computeNextPositionNoForRule(db, newRule);
+              if (gen.nextPositionNo) updatedPosNo = gen.nextPositionNo;
+            }
+            const histEntry = `[${revBeDate}] ปรับปรุงตำแหน่งตาม ว 42: ${prop.current_position || '-'} → ${prop.proposed_position} ${prop.proposed_level || ''}${updatedPosNo && updatedPosNo !== formatPositionNumber(tRow.position_no) ? ' (เลขใหม่: ' + updatedPosNo + ')' : ''}`.trim();
+            await db.query(`
+              UPDATE personnel_data70
+              SET current_position = ${sqlEsc(prop.proposed_position)},
+                  current_level = ${sqlEsc(prop.proposed_level || '')},
+                  work_group = ${sqlEsc(prop.work_group || tRow.work_group || '')},
+                  position_no = ${sqlEsc(updatedPosNo || formatPositionNumber(tRow.position_no || ''))},
+                  position_history = CASE
+                    WHEN TRIM(COALESCE(position_history, '')) = '' THEN ${sqlEsc(histEntry)}
+                    ELSE CONCAT(position_history, ' | ', ${sqlEsc(histEntry)})
+                  END
+              WHERE cid = ${sqlEsc(prop.target_cid)};
+            `);
+          }
+        }
+
+        await db.query(`
+          UPDATE v42_position_proposals
+          SET status = ${sqlEsc(decision)},
+              reviewed_by_cid = ${sqlEsc(requesterCid)},
+              reviewed_by_name = ${sqlEsc(reviewerName)},
+              review_note = ${sqlEsc(reviewNote)},
+              position_no = ${sqlEsc(updatedPosNo || prop.position_no || '')}
+          WHERE id = ${propId};
+        `);
+
+        await writeAuditLog(db, {
+          actorCid: requesterCid,
+          actorName: reviewerName,
+          actorRole: actorStatus.role || 'admin',
+          actionType: decision === 'APPROVED' ? 'APPROVE_V42_PROPOSAL' : 'REJECT_V42_PROPOSAL',
+          targetCid: prop.target_cid || `PROP_${propId}`,
+          targetName: prop.hname || '',
+          changedFields: `${decision === 'APPROVED' ? 'อนุมัติปรับปรุงตำแหน่งตาม ว 42' : 'ไม่อนุมัติคำขอ ว 42'} (#${propId}): ${prop.current_position} → ${prop.proposed_position} ${prop.proposed_level} | เลขตำแหน่ง: ${updatedPosNo || '-'} | หมายเหตุ: ${reviewNote || '-'}`.slice(0, 1000),
+          ipAddress: clientIp
+        });
+
+        db.close();
+        return new Response(JSON.stringify({
+          success: true,
+          status: decision,
+          updated_position_no: updatedPosNo,
+          message: decision === 'APPROVED'
+            ? `อนุมัติและปรับปรุงตำแหน่งตามเกณฑ์ ว 42 เรียบร้อยแล้ว${updatedPosNo ? ' (เลขตำแหน่ง: ' + updatedPosNo + ')' : ''}`
+            : 'บันทึกผลไม่อนุมัติคำขอเรียบร้อยแล้ว'
+        }), { headers: corsHeaders });
+      }
+
+      // action === 'get_v42_framework_analysis'
+      const reqSmlSeq = actorStatus.isAdmin ? (Number(body.sml_seq || url.searchParams.get('sml_seq') || 0) || 0) : Number(dirScope.smlSeq || 0);
+      const reqHname = actorStatus.isAdmin ? normalizeSpaces(body.hname || url.searchParams.get('hname') || '') : normalizeSpaces(dirScope.hname || '');
+
+      const whereConds = [`TRIM(COALESCE(personnel_type, 'ข้าราชการ')) IN ('', 'ข้าราชการ', 'ลูกจ้างประจำ')`];
+      if (reqSmlSeq > 0) {
+        whereConds.push(`sml_seq = ${reqSmlSeq}`);
+      } else if (reqHname) {
+        whereConds.push(`TRIM(hname) COLLATE utf8_general_ci = ${sqlEsc(reqHname)} COLLATE utf8_general_ci`);
+      }
+
+      const qStaff = await db.query(`
+        SELECT cid, seq_no, sml_seq, sml_size, COALESCE(NULLIF(TRIM(facility_size), ''), sml_size, '') AS facility_size,
+               hname, fullname, current_position, current_level, work_group, position_no,
+               COALESCE(position_history, '') AS position_history,
+               personnel_type,
+               COALESCE(employment_status, '') AS employment_status,
+               COALESCE(employment_status_date, '') AS employment_status_date,
+               COALESCE(employment_status_note, '') AS employment_status_note
+        FROM personnel_data70
+        WHERE ${whereConds.join(' AND ')};
+      `);
+
+      const staffRows = sortPersonnelForReport((qStaff.rows || []).map((r) => {
+        const isVac = isVacantPersonnelRow(r) || isSeparatedStatusValue(r.employment_status);
+        const stdPos = formatPositionNumber(r.position_no || '');
+        const isWait = !isVac && isEmptyPositionNoValue(stdPos);
+        const effSize = String(r.facility_size || r.sml_size || 'M').trim().toUpperCase();
+        const dirInfo = getDirectorRankInfo(r);
+        const wgCanon = dirInfo.isDirector ? 'ผอ.รพ.สต.' : (getCanonicalWorkGroupOrder(r.work_group).label || 'กลุ่มเวชปฏิบัติครอบครัว');
+        const histText = String(r.position_history || '').trim()
+          || (isVac && r.employment_status_note ? r.employment_status_note : (isVac && r.employment_status ? `ว่างจากการ${r.employment_status}` : ''));
+        return {
+          cid: String(r.cid || '').trim(),
+          sml_seq: Number(r.sml_seq || 0),
+          facility_size: ['S', 'M', 'L'].includes(effSize) ? effSize : 'M',
+          hname: normalizeSpaces(r.hname || ''),
+          work_group: wgCanon,
+          raw_work_group: normalizeSpaces(r.work_group || ''),
+          fullname: isVac ? 'อัตราว่าง' : normalizeSpaces(r.fullname || ''),
+          current_position: normalizeSpaces(r.current_position || ''),
+          current_level: normalizeSpaces(r.current_level || ''),
+          position_no: isWait ? 'รอเลขตำแหน่ง' : stdPos,
+          position_history: histText,
+          is_vacant: isVac,
+          is_waiting_posno: isWait,
+          is_director: dirInfo.isDirector,
+          is_acting_director: dirInfo.isDirector && dirInfo.directorSubRank === 1,
+          v42_director_upgrade_alert: isGeneralCategoryDirectorVacant(r),
+          employment_status: normalizeSpaces(r.employment_status || ''),
+          employment_status_note: normalizeSpaces(r.employment_status_note || '')
+        };
+      }));
+
+      const propWhere = (!actorStatus.isAdmin && reqSmlSeq > 0)
+        ? `WHERE sml_seq = ${reqSmlSeq}`
+        : (reqSmlSeq > 0 ? `WHERE sml_seq = ${reqSmlSeq}` : '');
+      const qProps = await db.query(`
+        SELECT id, sml_seq, hname, facility_size, work_group, target_cid, position_no,
+               current_position, current_level, proposed_position, proposed_level,
+               v42_rule_ref, reason, status, submitted_by_cid, submitted_by_name,
+               reviewed_by_cid, reviewed_by_name, review_note,
+               DATE_FORMAT(created_at, '%Y-%m-%d %H:%i') AS created_at
+        FROM v42_position_proposals
+        ${propWhere}
+        ORDER BY FIELD(status, 'PENDING', 'APPROVED', 'REJECTED'), id DESC
+        LIMIT 200;
+      `);
+
+      db.close();
+      return new Response(JSON.stringify({
+        success: true,
+        is_admin: actorStatus.isAdmin,
+        director_scope: dirScope ? { sml_seq: dirScope.smlSeq, hname: dirScope.hname } : null,
+        quotas: V42_QUOTAS,
+        rows: staffRows,
+        proposals: qProps.rows || []
       }), { headers: corsHeaders });
     }
 
@@ -5157,18 +5511,26 @@ export async function onRequest(context) {
 
       // กฎส่วนที่ 3.1 (คงเลขตำแหน่งเดิมเป็น "อัตราว่าง" เมื่อพ้นจากตำแหน่ง: เกษียณอายุ / ย้ายไปต่างจังหวัด / เสียชีวิต)
       const keepPositionNo = formatPositionNumber(normPositionNo || prevData70Row?.position_no || '');
+      const effectiveFacilitySize = String(rec.facility_size || rec.sml_size || prevData70Row?.facility_size || prevData70Row?.sml_size || '').trim().toUpperCase();
+      const appendHist = (oldHist, entry) => {
+        const prev = String(oldHist || '').trim();
+        const add = String(entry || '').trim();
+        if (!add) return prev;
+        return prev ? `${prev} | ${add}` : add;
+      };
       let convertedToVacantCid = '';
       if (empStatus && !isEmptyPositionNoValue(keepPositionNo) && !isTempMaintenanceType(personnelType)) {
         const vacCid = await generateUniqueVacantCid(db);
         const vacNoteText = `อัตราว่าง (เดิม: ${normFullname || cid} | ${empStatus} วันที่ ${empStatusDate}${empStatusNote ? ' | ' + empStatusNote : ''})`.slice(0, 255);
+        const vacHistText = appendHist(prevData70Row?.position_history, `[${empStatusDate || defaultBeToday}] ว่างจากการ${empStatus}ของ ${normFullname || cid}`);
         // แปลงแถวเดิมเป็นแถว "อัตราว่าง" โดยคง seq_no, รพ.สต., กลุ่มงาน, ตำแหน่ง และเลขตำแหน่งเดิมไว้ครบถ้วน (ห้ามลบเลขตำแหน่ง)
         if (prevData70Row) {
           await db.query(`DELETE FROM personnel_data70 WHERE cid = ${sqlEsc(cid)};`);
         }
         await db.query(`
           INSERT INTO personnel_data70 (
-            seq_no, sml_seq, hname, sml_size, cid, bank_account, fullname, birth_date, transfer_date,
-            current_position, current_level, work_group, position_no, edu_degree, edu_major,
+            seq_no, sml_seq, hname, sml_size, facility_size, cid, bank_account, fullname, birth_date, transfer_date,
+            current_position, current_level, work_group, position_no, position_history, edu_degree, edu_major,
             salary, allowance, position_allowance, pts_allowance, psr_allowance, house_rent, child_tuition,
             gpf_member, gpf_amount, ch11_allowance, total_income, coop_member,
             first_appoint_date, first_position, first_level,
@@ -5179,7 +5541,8 @@ export async function onRequest(context) {
             ${seqNo},
             ${smlSeq},
             ${sqlEsc(String(rec.hname || prevData70Row?.hname || '').trim())},
-            ${sqlEsc(String(rec.sml_size || prevData70Row?.sml_size || '').trim().toUpperCase())},
+            ${sqlEsc(effectiveFacilitySize)},
+            ${sqlEsc(effectiveFacilitySize)},
             ${sqlEsc(vacCid)},
             '',
             'อัตราว่าง',
@@ -5189,6 +5552,7 @@ export async function onRequest(context) {
             ${sqlEsc(String(rec.current_level || prevData70Row?.current_level || '').trim())},
             ${sqlEsc(String(rec.work_group || prevData70Row?.work_group || '').trim())},
             ${sqlEsc(keepPositionNo)},
+            ${sqlEsc(vacHistText)},
             '',
             '',
             0, 0, 0, 0, 0, 0, 0,
@@ -5205,6 +5569,19 @@ export async function onRequest(context) {
         convertedToVacantCid = vacCid;
         lifecycleEventNote = `คงเลขตำแหน่ง "${keepPositionNo}" ไว้ใน ${String(rec.hname || prevData70Row?.hname || '').trim()} (${String(rec.work_group || prevData70Row?.work_group || '').trim()}) และเปลี่ยนชื่อ-สกุลเป็น "อัตราว่าง" อัตโนมัติ`;
       } else {
+        // สร้างประวัติที่มาของเลขตำแหน่ง (position_history) อัตโนมัติตามเหตุการณ์ที่เกิดขึ้น
+        let nextPosHistory = String(prevData70Row?.position_history || '').trim();
+        if (assumedVacantRow) {
+          const prevVacDesc = normalizeSpaces(assumedVacantRow.employment_status_note || assumedVacantRow.position_history || 'อัตราว่างเดิม');
+          nextPosHistory = appendHist(assumedVacantRow.position_history || nextPosHistory, `[${defaultBeToday}] สวมเลขว่าง (${normPositionNo}) แทน [${prevVacDesc.slice(0, 80)}]`);
+        } else if (positionChangedAutoReassigned) {
+          nextPosHistory = appendHist(nextPosHistory, `[${defaultBeToday}] ออกเลขใหม่จากการเปลี่ยนตำแหน่ง (${normalizeSpaces(prevData70Row?.current_position || '-')} → ${normalizeSpaces(rec.current_position || '-')}) เลขใหม่: ${normPositionNo}`);
+        } else if (autoGeneratePositionNo && !isEmptyPositionNoValue(normPositionNo)) {
+          nextPosHistory = appendHist(nextPosHistory, `[${defaultBeToday}] ออกเลขใหม่ (ขยายกรอบ/ถ่ายโอนใหม่): ${normPositionNo}`);
+        } else if (!prevData70Row && !isEmptyPositionNoValue(normPositionNo)) {
+          nextPosHistory = appendHist(nextPosHistory, `[${defaultBeToday}] บันทึกเลขตำแหน่งใหม่: ${normPositionNo}`);
+        }
+
         // กรณีสวมเลขตำแหน่งว่างเดิม: ลบแถวอัตราว่างต้นทางออกแล้วบันทึกทับด้วยผู้มาใหม่ (ไม่สร้างแถวซ้ำซ้อนและไม่เปลี่ยนเลขตำแหน่ง)
         if (assumedVacantRow && assumedVacantRow.cid && assumedVacantRow.cid !== cid) {
           await db.query(`DELETE FROM personnel_data70 WHERE cid = ${sqlEsc(assumedVacantRow.cid)};`);
@@ -5212,8 +5589,8 @@ export async function onRequest(context) {
 
         await db.query(`
         INSERT INTO personnel_data70 (
-          seq_no, sml_seq, hname, sml_size, cid, bank_account, fullname, birth_date, transfer_date,
-          current_position, current_level, work_group, position_no, edu_degree, edu_major,
+          seq_no, sml_seq, hname, sml_size, facility_size, cid, bank_account, fullname, birth_date, transfer_date,
+          current_position, current_level, work_group, position_no, position_history, edu_degree, edu_major,
           salary, allowance, position_allowance, pts_allowance, psr_allowance, house_rent, child_tuition,
           gpf_member, gpf_amount, ch11_allowance, total_income, coop_member,
           first_appoint_date, first_position, first_level,
@@ -5228,7 +5605,8 @@ export async function onRequest(context) {
           ${seqNo},
           ${smlSeq},
           ${sqlEsc(String(rec.hname || '').trim())},
-          ${sqlEsc(String(rec.sml_size || '').trim().toUpperCase())},
+          ${sqlEsc(effectiveFacilitySize)},
+          ${sqlEsc(effectiveFacilitySize)},
           ${sqlEsc(cid)},
           ${sqlEsc(String(rec.bank_account || '').trim())},
           ${sqlEsc(normFullname)},
@@ -5238,6 +5616,7 @@ export async function onRequest(context) {
           ${sqlEsc(String(rec.current_level || '').trim())},
           ${sqlEsc(String(rec.work_group || '').trim())},
           ${sqlEsc(normPositionNo)},
+          ${sqlEsc(nextPosHistory)},
           ${sqlEsc(String(rec.edu_degree || '').trim())},
           ${sqlEsc(String(rec.edu_major || '').trim())},
           ${sqlNum(salary)},
@@ -5281,6 +5660,7 @@ export async function onRequest(context) {
           sml_seq = VALUES(sml_seq),
           hname = VALUES(hname),
           sml_size = VALUES(sml_size),
+          facility_size = VALUES(facility_size),
           bank_account = VALUES(bank_account),
           fullname = VALUES(fullname),
           birth_date = VALUES(birth_date),
@@ -5289,6 +5669,7 @@ export async function onRequest(context) {
           current_level = VALUES(current_level),
           work_group = VALUES(work_group),
           position_no = VALUES(position_no),
+          position_history = VALUES(position_history),
           edu_degree = VALUES(edu_degree),
           edu_major = VALUES(edu_major),
           salary = VALUES(salary),
@@ -5348,9 +5729,10 @@ export async function onRequest(context) {
           const oldVacCid = await generateUniqueVacantCid(db);
           const oldHolderName = normalizeSpaces(prevData70Row?.fullname || normFullname || cid);
           const oldVacNote = `ว่างจากการเปลี่ยนตำแหน่งของ ${oldHolderName}`.slice(0, 255);
+          const oldVacHist = appendHist(prevData70Row?.position_history, `[${defaultBeToday}] ว่างจากการเปลี่ยนตำแหน่งของ ${oldHolderName}`);
           const oldSmlSeq = Number(prevData70Row?.sml_seq || smlSeq || 0) || 0;
           const oldHname = normalizeSpaces(prevData70Row?.hname || rec.hname || '');
-          const oldSmlSize = String(prevData70Row?.sml_size || rec.sml_size || '').trim().toUpperCase();
+          const oldSmlSize = String(prevData70Row?.facility_size || prevData70Row?.sml_size || rec.sml_size || '').trim().toUpperCase();
           const oldWorkGroup = normalizeSpaces(prevData70Row?.work_group || rec.work_group || '');
           const oldPosName = normalizeSpaces(prevData70Row?.current_position || '');
           const oldPosLevel = normalizeSpaces(prevData70Row?.current_level || '');
@@ -5360,8 +5742,8 @@ export async function onRequest(context) {
 
           await db.query(`
             INSERT INTO personnel_data70 (
-              seq_no, sml_seq, hname, sml_size, cid, bank_account, fullname, birth_date, transfer_date,
-              current_position, current_level, work_group, position_no, edu_degree, edu_major,
+              seq_no, sml_seq, hname, sml_size, facility_size, cid, bank_account, fullname, birth_date, transfer_date,
+              current_position, current_level, work_group, position_no, position_history, edu_degree, edu_major,
               salary, allowance, position_allowance, pts_allowance, psr_allowance, house_rent, child_tuition,
               gpf_member, gpf_amount, ch11_allowance, total_income, coop_member,
               first_appoint_date, first_position, first_level,
@@ -5373,6 +5755,7 @@ export async function onRequest(context) {
               ${oldSmlSeq},
               ${sqlEsc(oldHname)},
               ${sqlEsc(oldSmlSize)},
+              ${sqlEsc(oldSmlSize)},
               ${sqlEsc(oldVacCid)},
               '',
               'อัตราว่าง',
@@ -5382,6 +5765,7 @@ export async function onRequest(context) {
               ${sqlEsc(oldPosLevel)},
               ${sqlEsc(oldWorkGroup)},
               ${sqlEsc(previousPositionNoOnChange)},
+              ${sqlEsc(oldVacHist)},
               '',
               '',
               0, 0, 0, 0, 0, 0, 0,

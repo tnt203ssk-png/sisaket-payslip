@@ -496,3 +496,22 @@
 - **ผลการตรวจสอบ (Verification):**
   - ตรวจสอบ Security: `Public IP hits = 0`
   - ทดสอบ Live API `audit_duplicate_position_numbers` และ `export_master_audit_report_data` บน `https://sisaket-payslip.pages.dev/` ผ่าน HTTP 200
+
+
+---
+
+## #026 — ระบบวิเคราะห์กรอบอัตรากำลังตามหนังสือ ก.จ. ที่ มท 0809.2/ว 42 (Simulator) + `position_history` / `facility_size` + Master Audit Report 4 ชีต
+- **วันที่/เวลา:** 2026-12-25 00:00 (+07:00)
+- **สรุปคำสั่ง/วัตถุประสงค์:** พัฒนาระบบวิเคราะห์และจำลองกรอบอัตรากำลังตามหนังสือสำนักงาน ก.จ. ที่ มท 0809.2/ว 42 (S = 7 / M = 12 / L = 14 อัตรา), เพิ่มฟิลด์ `facility_size` และ `position_history` บันทึกประวัติที่มาของเลขตำแหน่งอัตโนมัติใน `personnel_data70`, สร้างหน้าเมนูวางแผนกรอบ ว 42 พร้อมระบบแจ้งเตือนข้อ 2.2 (3) และคำขอเสนอปรับตำแหน่งให้แอดมิน อบจ. อนุมัติ, และอัปเกรดรายงาน Master Audit Report เป็น 4 ชีต
+- **ไฟล์ที่แก้ไข:**
+  - `functions/api/slip.js`:
+    - อัปเกรด `ensureData70Table(db)` ด้วย Fast-Path เพิ่ม 2 คอลัมน์ใหม่ (`facility_size`, `position_history`) และซิงก์ค่าเริ่มต้นจาก `sml_size` โดยไม่เกิด Timeout
+    - เพิ่มตาราง `v42_position_proposals` และ 4 API Endpoints: `get_v42_framework_analysis`, `submit_v42_proposal`, `review_v42_proposal`, `update_facility_size`
+    - บันทึก `position_history` อัตโนมัติใน `save_data70`, `batch_assign_position_numbers`, และ `review_v42_proposal` (ครอบคลุม ว่างจากการเกษียณ/ย้าย/เสียชีวิต, ว่างจากการเปลี่ยนตำแหน่ง, สวมเลขว่าง, ออกเลขใหม่, และปรับปรุงตำแหน่งตาม ว 42)
+    - อัปเดต `export_master_audit_report_data` ให้ส่งคืน `facility_size` และ `position_history` ครบทุกรายการ
+  - `index.html`: เพิ่มปุ่ม `📐 วางแผนกรอบอัตรากำลัง (ตามเกณฑ์ ก.จ. ว 42)` ในหน้าหลัก (สำหรับ ผอ.รพ.สต. และ Admin) และแถบเครื่องมือ `#adminData70Modal`, เพิ่ม Modal `#v42SimulatorModal` ครบ 2 แท็บ (ตารางเทียบกรอบ+แจ้งเตือนข้อ 2.2(3)+ฟอร์มเสนอปรับตำแหน่ง และคิวพิจารณาคำขอ), อัปเดต `app.js?v=20261224b` และ `data70.js?v=20261224h`
+  - `app.js`: จัดการแสดง/ซ่อนปุ่ม `#btnOpenV42SimulatorMain` สำหรับ Admin และ ผอ.รพ.สต.
+  - `data70.js`: เพิ่ม `V42_WORKGROUP_POSITION_CHOICES`, `V42_STANDARD_QUOTAS`, ระบบ Simulator & Proposal Review, และอัปเกรด `exportMasterAuditReportExcel()` เป็น 4 ชีต (เพิ่มคอลัมน์ `ประวัติที่มาของเลขตำแหน่ง` ในชีตที่ 1 และเพิ่มชีตที่ 2 `สรุปเทียบกรอบ_SML_ว42`)
+- **ผลการตรวจสอบ (Verification):**
+  - ตรวจสอบ Security: `Public IP hits = 0`
+  - ทดสอบ Live API `get_v42_framework_analysis` และ `export_master_audit_report_data` บน `https://sisaket-payslip.pages.dev/` ผ่าน HTTP 200 (ยืนยันคอลัมน์ `facility_size` และ `position_history` พร้อมใช้งานจริง)
