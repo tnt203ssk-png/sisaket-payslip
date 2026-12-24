@@ -432,3 +432,21 @@
 - **ผลการตรวจสอบ (Verification):**
   - ตรวจสอบ Security: `Public IP hits = 0`
   - ทดสอบ Live API บน `https://sisaket-payslip.pages.dev/`: `list_data70` และ `export_budget_salary_data` ส่งออกเลขตำแหน่งแบบมีขีดคั่นครบถ้วน (เช่น `55-1-06-3617-107(ถ)`), ไม่มีรายการ `"อัตราว่าง"` หลุดออกในไฟล์ส่งออก, และเรียงลำดับตรงมาตรฐาน
+
+
+---
+
+## #022 — กฎการออกเลขตำแหน่งใหม่ต่อเนื่องจากเลขล่าสุดของระบบ (Sequential Position Numbering: MAX+1 แบบกลุ่มและเมื่อเปลี่ยนตำแหน่ง)
+- **วันที่/เวลา:** 2026-12-24 22:45 (+07:00)
+- **สรุปคำสั่ง/วัตถุประสงค์:** เพิ่มกฎและระบบออกเลขที่ตำแหน่งต่อเนื่อง (`MAX + 1` รูปแบบมีขีดคั่น `XX-X-XX-XXXX-XXX(ถ)` / `01-0-1(-ถ)-XXX`) สำหรับกรณีที่มีการกำหนดตำแหน่งใหม่, รับ รพ.สต. ถ่ายโอนมาใหม่ (ออกเลขแบบกลุ่ม), หรือแอดมินเข้าไปแก้ไข/เปลี่ยนตำแหน่งรายบุคคลใน `personnel_data70` โดยยังคงทำงานร่วมกับกฎสวมเลขว่างเดิมใน รพ.สต. เดียวกันก่อนเสมอ
+- **ไฟล์ที่แก้ไข:**
+  - `functions/api/slip.js`:
+    - เพิ่ม `buildMaxRunningMapByDigits9(db)` คำนวณเลขรันสูงสุด (`001–999`) ของแต่ละรหัส 9 หลักทั่วทั้งระบบ (นับรวมทุก รพ.สต. ทั้งผู้มีตัวตนและ `"อัตราว่าง"` โดยแปลงด้วย `formatPositionNumber` ก่อนเทียบค่าสูงสุดเสมอ)
+    - เพิ่ม API `action=batch_assign_position_numbers` (รองรับ `dry_run: true` Preview และ `dry_run: false` บันทึกจริง + กรองตาม รพ.สต. ได้): เรียงผู้รอเลขตำแหน่งตาม `sortPersonnelForReport` (รพ.สต. → ผอ.รพ.สต. ลำดับแรก → กลุ่มงาน), สวมเลขว่างใน รพ.สต. เดียวกันก่อนเสมอ หากไม่มีจึงรัน `MAX + 1, MAX + 2, ...` ต่อเนื่อง พร้อมบันทึก `admin_audit_log` (`BATCH_ASSIGN_POSITION_NO`)
+    - อัปเกรด `save_data70`: ตรวจจับกรณีแอดมินเปลี่ยนตำแหน่งรายบุคคลจนรหัส 9 หลักเปลี่ยน → สวมเลขว่างของตำแหน่งใหม่ใน รพ.สต. เดียวกันก่อน หากไม่มีรันเลขใหม่ต่อเนื่อง `MAX + 1` ทันทีตามลำดับที่กดบันทึก พร้อมเก็บประวัติเลขตำแหน่งเดิมใน `admin_audit_log` (`POSITION_CHANGE_AUTO_NO`)
+  - `index.html`: เพิ่มปุ่ม `🔢 รันเลขตำแหน่งแบบกลุ่ม (MAX+1)` ในแถบเครื่องมือ `#adminData70Modal`, เพิ่มหน้าต่าง Preview `#batchPositionNoModal`, อัปเดต `data70.js?v=20261224d`
+  - `data70.js`: เพิ่ม `openBatchPositionNoModal()`, `closeBatchPositionNoModal()`, `loadBatchPositionNoPreview()`, `confirmBatchAssignPositionNumbers()`, ติดตามตำแหน่ง/เลขเดิม (`d70LoadedOriginalPosition`, `d70LoadedOriginalPosNo`) เพื่อแสดงแถบแจ้งเตือน `🔄 ตรวจพบการเปลี่ยนตำแหน่ง (รหัส 9 หลักเปลี่ยน)` ในฟอร์ม, และอัปเดต `#d70_position_no` ทันทีหลังบันทึก
+  - `.antigravityrules`: เพิ่มกฎข้อที่ 7 (Sequential Position Numbering Rule)
+- **ผลการตรวจสอบ (Verification):**
+  - ตรวจสอบ Security: `Public IP hits = 0`
+  - ทดสอบ Live API `batch_assign_position_numbers` (`dry_run: true`) บน `https://sisaket-payslip.pages.dev/` ยืนยันการเรียงลำดับ รพ.สต. → ผอ.รพ.สต. → กลุ่มงาน และการรันเลขต่อเนื่อง `MAX+1, MAX+2, ...` รูปแบบมีขีดคั่นครบถ้วน

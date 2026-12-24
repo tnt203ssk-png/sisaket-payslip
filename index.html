@@ -1764,6 +1764,9 @@
           <button type="button" onclick="openMasterCascadeEditModal()" style="background:#d97706; color:#fff; border:none; padding:6px 12px; border-radius:5px; font-weight:bold; font-size:12.5px; cursor:pointer;" title="แก้ไขชื่อ รพ.สต./ตำบล/อำเภอ/ชื่อบุคคล/เลข 13 หลัก/บัญชีเงินฝาก พร้อมซิงก์ทุกตารางที่เชื่อมโยง (Admin/Super Admin)">
             🛠️ แก้ไขข้อมูลหลัก &amp; ซิงก์ทุกตาราง
           </button>
+          <button type="button" id="btnOpenBatchPosNoModal" onclick="openBatchPositionNoModal()" style="background:#4f46e5; color:#fff; border:none; padding:6px 12px; border-radius:5px; font-weight:bold; font-size:12.5px; cursor:pointer;" title="รันเลขตำแหน่งแบบกลุ่มต่อเนื่อง (MAX+1) สำหรับกลุ่มที่รอเลขตำแหน่ง หรือ รพ.สต. ถ่ายโอนมาใหม่ (สวมเลขว่างใน รพ.สต. เดียวกันก่อนเสมอ)">
+            🔢 รันเลขตำแหน่งแบบกลุ่ม (MAX+1)
+          </button>
           <label class="excel-cid-mask-toggle" title="ปิดบังเลขประจำตัวประชาชนในไฟล์ Excel/CSV (เช่น 333XXXXX669XX) — เฉพาะ Super Admin เท่านั้นที่เลือกไม่ปิดบังได้">
             <input type="checkbox" class="excel-cid-mask-checkbox" checked onchange="onToggleExcelCidMask(this)">
             <span class="excel-cid-mask-label">🔒 ปิดบังเลขบัตรประชาชน</span>
@@ -3356,9 +3359,57 @@
     </div>
   </div>
 
+  <!-- Modal: ออกเลขตำแหน่งแบบกลุ่มต่อเนื่อง (Sequential MAX+1 / สวมเลขว่างใน รพ.สต. เดียวกันก่อนเสมอ) -->
+  <div id="batchPositionNoModal" style="display:none; position:fixed; inset:0; background:rgba(15,23,42,0.72); z-index:10040; justify-content:center; align-items:flex-start; overflow-y:auto; padding:18px 10px;">
+    <div style="background:#fff; width:100%; max-width:1120px; border-radius:10px; box-shadow:0 20px 50px rgba(0,0,0,0.35); overflow:hidden; font-family:Tahoma,sans-serif;">
+      <div style="background:linear-gradient(135deg,#312e81,#4f46e5); color:#fff; padding:13px 16px; display:flex; justify-content:space-between; align-items:center; gap:10px;">
+        <div>
+          <div style="font-size:16px; font-weight:bold;">🔢 ออกเลขที่ตำแหน่งแบบกลุ่มต่อเนื่อง (Sequential MAX + 1)</div>
+          <div style="font-size:12px; opacity:0.92; margin-top:2px;">เรียงลำดับตาม รพ.สต. → ผอ.รพ.สต. (ลำดับแรก) → กลุ่มงาน | สวมเลขว่างใน รพ.สต. เดียวกันก่อนเสมอ หากไม่มีจึงรัน MAX+1 แบบมีขีดคั่น</div>
+        </div>
+        <button type="button" onclick="closeBatchPositionNoModal()" style="background:rgba(255,255,255,0.2); color:#fff; border:none; padding:5px 11px; border-radius:5px; font-weight:bold; cursor:pointer; font-size:14px;">✕</button>
+      </div>
+      <div style="padding:14px 16px;">
+        <div style="display:flex; flex-wrap:wrap; gap:8px; align-items:flex-end; justify-content:space-between; background:#f8fafc; border:1px solid #cbd5e1; border-radius:6px; padding:10px 12px; margin-bottom:10px;">
+          <div style="flex:1; min-width:260px;">
+            <label for="batchPosScopeHosp" style="font-size:12px; font-weight:bold; color:#1e293b; display:block; margin-bottom:3px;">🏥 ขอบเขต รพ.สต. ที่ต้องการรันเลขตำแหน่ง:</label>
+            <select id="batchPosScopeHosp" onchange="loadBatchPositionNoPreview()" style="width:100%; padding:6px 8px; font-size:13px; border:1px solid #94a3b8; border-radius:4px; background:#fff;"></select>
+          </div>
+          <div style="display:flex; gap:8px; flex-wrap:wrap;">
+            <button type="button" onclick="loadBatchPositionNoPreview()" style="background:#e0e7ff; color:#312e81; border:1px solid #a5b4fc; padding:7px 12px; border-radius:5px; font-weight:bold; font-size:12.5px; cursor:pointer;">🔍 คำนวณตัวอย่างใหม่</button>
+            <button type="button" id="btnConfirmBatchPosNo" onclick="confirmBatchAssignPositionNumbers()" disabled style="background:#16a34a; color:#fff; border:none; padding:7px 16px; border-radius:5px; font-weight:bold; font-size:13px; cursor:pointer;">🚀 ยืนยันรันเลขตำแหน่งทั้งหมดลงฐานข้อมูล</button>
+          </div>
+        </div>
+
+        <div id="batchPosSummaryBox" style="margin-bottom:10px; font-size:12.5px; color:#1e293b;"></div>
+
+        <div style="max-height:430px; overflow:auto; border:1px solid #cbd5e1; border-radius:6px;">
+          <table width="100%" border="1" cellpadding="5" cellspacing="0" style="border-collapse:collapse; font-size:12.5px;">
+            <thead style="background:#eef2ff; color:#1e1b4b; position:sticky; top:0; z-index:2;">
+              <tr>
+                <th width="42">#</th>
+                <th width="55">SML</th>
+                <th>รพ.สต.</th>
+                <th>กลุ่มงาน</th>
+                <th>ชื่อ-สกุล</th>
+                <th>ตำแหน่งปัจจุบัน</th>
+                <th width="205">วิธีออกเลขตำแหน่ง</th>
+                <th width="175">เลขที่ตำแหน่งที่จะได้รับ</th>
+              </tr>
+            </thead>
+            <tbody id="batchPosPreviewTbody">
+              <tr><td colspan="8" align="center" style="padding:18px; color:#64748b;">⏳ กำลังคำนวณลำดับเลขตำแหน่ง...</td></tr>
+            </tbody>
+          </table>
+        </div>
+        <div id="batchPosSkippedBox" style="display:none; margin-top:10px; background:#fffbeb; border:1px solid #fcd34d; border-radius:6px; padding:8px 10px; font-size:12px; color:#92400e;"></div>
+      </div>
+    </div>
+  </div>
+
   <script src="app.js?v=20261224a"></script>
   <script src="chospital_sisaket.js?v=20261222b"></script>
   <script src="manpower_plan2570.js?v=20261130j"></script>
-  <script src="data70.js?v=20261224c"></script>
+  <script src="data70.js?v=20261224d"></script>
 </BODY>
 </HTML>

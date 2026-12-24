@@ -1989,6 +1989,8 @@ function sortPersonnelForReport(records) {
 window.sortPersonnelForReport = sortPersonnelForReport;
 
 let d70LifecycleCheckSeq = 0;
+let d70LoadedOriginalPosition = '';
+let d70LoadedOriginalPosNo = '';
 
 async function refreshD70PositionLifecycleHint(callServer = false) {
   const box = document.getElementById('d70PositionLifecycleBox');
@@ -2054,6 +2056,17 @@ async function refreshD70PositionLifecycleHint(callServer = false) {
     }
 
     const vacants = Array.isArray(res.vacant_matches) ? res.vacant_matches : [];
+    const curPosParts = extractPositionNoParts(curPosNo);
+    const origPosRule = d70LoadedOriginalPosition ? getPositionPrefixRule(d70LoadedOriginalPosition, ptype) : null;
+    const origDigits9 = extractPositionNoParts(d70LoadedOriginalPosNo).digits9 || (origPosRule ? origPosRule.digits9 : '');
+    const isPositionPrefixChanged = Boolean(
+      !d70IsNewRecord &&
+      origDigits9 &&
+      rule.digits9 &&
+      origDigits9 !== rule.digits9 &&
+      (curPosParts.isEmpty || curPosParts.digits9 !== rule.digits9)
+    );
+
     if (vacants.length > 0) {
       const btns = vacants.map((v) => {
         const safeCid = String(v.cid || '').replace(/['"\\]/g, '');
@@ -2067,10 +2080,21 @@ async function refreshD70PositionLifecycleHint(callServer = false) {
           </div>
         `;
       }).join('');
+      const changePrefixNote = isPositionPrefixChanged
+        ? `<div style="margin-bottom:4px; color:#0f766e;">🔄 <b>ตรวจพบการเปลี่ยนตำแหน่ง</b> (${escapeHtml(d70LoadedOriginalPosition)} → ${escapeHtml(rule.position)}) — เมื่อกดบันทึก ระบบจะสวมเลขว่างเดิมใน รพ.สต. นี้ก่อนเสมอ พร้อมบันทึกเลขเดิม (${escapeHtml(d70LoadedOriginalPosNo || '-')}) ไว้ใน Audit Log</div>`
+        : '';
       bannerEl.innerHTML = `
         <div style="background:#f0fdf4; border:1px solid #86efac; color:#14532d; padding:6px 8px; border-radius:4px;">
+          ${changePrefixNote}
           <b>♻️ พบอัตราว่างตำแหน่งเดียวกันใน รพ.สต. นี้ (${vacants.length} อัตรา) — ควรสวมใช้เลขเดิมแทนการออกเลขใหม่:</b>
           ${btns}
+        </div>
+      `;
+    } else if (isPositionPrefixChanged) {
+      bannerEl.innerHTML = `
+        <div style="background:#eef2ff; border:1px solid #818cf8; color:#312e81; padding:6px 8px; border-radius:4px; line-height:1.45;">
+          🔄 <b>ตรวจพบการเปลี่ยนตำแหน่ง (รหัส 9 หลักเปลี่ยน):</b> <code>${escapeHtml(d70LoadedOriginalPosition)}</code> (${escapeHtml(d70LoadedOriginalPosNo || '-')}) → <b>${escapeHtml(rule.position)}</b><br>
+          ✨ ไม่พบอัตราว่างตำแหน่งใหม่ใน รพ.สต. นี้ — <b>เมื่อกดบันทึก ระบบจะออกเลขตำแหน่งใหม่ต่อเนื่อง (MAX+1) เช่น <code>${escapeHtml(res.next_position_no || '-')}</code> ให้อัตโนมัติ</b> พร้อมเก็บประวัติเลขเดิมไว้ใน Audit Log
         </div>
       `;
     } else {
@@ -2219,6 +2243,180 @@ async function openAssumeVacantForNewPerson(vacCid, posNo, hname, smlSeq, smlSiz
     setSelectOrAddOption('d70_work_group', workGroup);
   }
   assumeVacantPositionIntoForm(vacCid, posNo, workGroup, currentLvl);
+}
+
+// ============================================================================
+// ออกเลขตำแหน่งแบบกลุ่มต่อเนื่อง (Sequential MAX+1 / สวมเลขว่าง รพ.สต. เดียวกันก่อนเสมอ)
+// ============================================================================
+let batchPosNoLastPreview = null;
+
+async function openBatchPositionNoModal() {
+  if (!hasData70AdminPermission()) {
+    alert('⛔ ไม่มีสิทธิ์เข้าถึงเมนูนี้ เฉพาะผู้ดูแลระบบเท่านั้น');
+    return;
+  }
+  const modal = document.getElementById('batchPositionNoModal');
+  const scopeSel = document.getElementById('batchPosScopeHosp');
+  if (!modal || !scopeSel) return;
+
+  const currentFilterHosp = document.getElementById('admD70FilterHosp') ? document.getElementById('admD70FilterHosp').value : '';
+  let optsHtml = '<option value="">-- ทุก รพ.สต. ที่มีบุคลากรยังไม่มีเลขตำแหน่ง --</option>';
+  if (typeof DATA70_HOSPITALS !== 'undefined' && Array.isArray(DATA70_HOSPITALS)) {
+    for (const h of DATA70_HOSPITALS) {
+      const sel = h.hname === currentFilterHosp ? ' selected' : '';
+      optsHtml += `<option value="${escapeHtml(h.hname)}"${sel}>${h.sml_seq}. ${escapeHtml(h.hname)} (${h.sml_size})</option>`;
+    }
+  }
+  if (currentFilterHosp && !DATA70_HOSPITALS.some((h) => h.hname === currentFilterHosp)) {
+    optsHtml += `<option value="${escapeHtml(currentFilterHosp)}" selected>${escapeHtml(currentFilterHosp)}</option>`;
+  }
+  scopeSel.innerHTML = optsHtml;
+  modal.style.display = 'flex';
+  await loadBatchPositionNoPreview();
+}
+
+function closeBatchPositionNoModal() {
+  const modal = document.getElementById('batchPositionNoModal');
+  if (modal) modal.style.display = 'none';
+}
+
+async function loadBatchPositionNoPreview() {
+  const tbody = document.getElementById('batchPosPreviewTbody');
+  const sumBox = document.getElementById('batchPosSummaryBox');
+  const skipBox = document.getElementById('batchPosSkippedBox');
+  const confirmBtn = document.getElementById('btnConfirmBatchPosNo');
+  const scopeHosp = document.getElementById('batchPosScopeHosp') ? document.getElementById('batchPosScopeHosp').value.trim() : '';
+
+  batchPosNoLastPreview = null;
+  if (confirmBtn) {
+    confirmBtn.disabled = true;
+    confirmBtn.textContent = '🚀 ยืนยันรันเลขตำแหน่งทั้งหมดลงฐานข้อมูล';
+  }
+  if (tbody) tbody.innerHTML = '<tr><td colspan="8" align="center" style="padding:18px; color:#64748b;">⏳ กำลังตรวจสอบอัตราว่างและคำนวณเลขตำแหน่งต่อเนื่อง MAX+1...</td></tr>';
+  if (sumBox) sumBox.innerHTML = '';
+  if (skipBox) skipBox.style.display = 'none';
+
+  try {
+    const actorCid = getActiveActorCid();
+    const res = await apiPost({
+      action: 'batch_assign_position_numbers',
+      requester_cid: actorCid,
+      admin_cid: actorCid,
+      hname: scopeHosp,
+      dry_run: true
+    });
+    if (!res || !res.success) {
+      if (tbody) tbody.innerHTML = `<tr><td colspan="8" align="center" style="padding:16px; color:#dc2626;">❌ ${escapeHtml((res && res.message) || 'คำนวณตัวอย่างไม่สำเร็จ')}</td></tr>`;
+      return;
+    }
+
+    batchPosNoLastPreview = res;
+    if (sumBox) {
+      sumBox.innerHTML = `
+        <div style="display:flex; flex-wrap:wrap; gap:8px;">
+          <span style="background:#eef2ff; color:#312e81; border:1px solid #c7d2fe; padding:4px 10px; border-radius:5px; font-weight:bold;">⏳ รอเลขตำแหน่งทั้งหมด: ${res.total_waiting || 0} ราย</span>
+          <span style="background:#dcfce7; color:#166534; border:1px solid #86efac; padding:4px 10px; border-radius:5px; font-weight:bold;">♻️ สวมเลขว่างเดิม (รพ.สต. เดียวกัน): ${res.assume_vacant_count || 0} ราย</span>
+          <span style="background:#dbeafe; color:#1e40af; border:1px solid #93c5fd; padding:4px 10px; border-radius:5px; font-weight:bold;">✨ ออกเลขใหม่ต่อเนื่อง (MAX+1): ${res.max_plus_1_count || 0} ราย</span>
+          <span style="background:#fef3c7; color:#92400e; border:1px solid #fcd34d; padding:4px 10px; border-radius:5px; font-weight:bold;">⚠️ ข้าม (ไม่มีรหัสตำแหน่งมาตรฐาน): ${res.skipped_count || 0} ราย</span>
+        </div>
+      `;
+    }
+
+    const items = Array.isArray(res.items) ? res.items : [];
+    if (items.length === 0) {
+      if (tbody) tbody.innerHTML = '<tr><td colspan="8" align="center" style="padding:18px; color:#15803d; font-weight:bold;">✅ ไม่พบบุคลากรที่ยังรอเลขตำแหน่งตามขอบเขตที่เลือก (มีเลขตำแหน่งครบแล้ว หรือยังไม่ได้ระบุตำแหน่งมาตรฐาน)</td></tr>';
+    } else {
+      if (tbody) {
+        tbody.innerHTML = items.map((it, idx) => {
+          const isVacMode = it.mode === 'ASSUME_VACANT';
+          const badge = isVacMode
+            ? `<span style="background:#dcfce7; color:#166534; border:1px solid #86efac; padding:2px 6px; border-radius:4px; font-size:11px; font-weight:bold;">♻️ สวมเลขว่างเดิม</span>`
+            : `<span style="background:#dbeafe; color:#1e40af; border:1px solid #93c5fd; padding:2px 6px; border-radius:4px; font-size:11px; font-weight:bold;">✨ ${escapeHtml(it.mode_label)}</span>`;
+          return `
+            <tr style="border-bottom:1px solid #e2e8f0; background:${idx % 2 === 0 ? '#fff' : '#f8fafc'};">
+              <td align="center">${idx + 1}</td>
+              <td align="center">${it.sml_seq || '-'}</td>
+              <td align="left">${escapeHtml(it.hname || '-')}</td>
+              <td align="center"><span style="background:#eff6ff; color:#1e40af; padding:2px 5px; border-radius:4px; font-size:11px; font-weight:bold;">${escapeHtml(it.work_group || '-')}</span></td>
+              <td align="left"><b>${escapeHtml(it.fullname || '-')}</b></td>
+              <td align="left">${escapeHtml(it.current_position || '-')}${it.current_level ? ' ' + escapeHtml(it.current_level) : ''}</td>
+              <td align="center">${badge}</td>
+              <td align="center" style="font-family:Consolas,monospace; font-weight:bold; color:#0f766e;">${escapeHtml(it.assigned_position_no)}</td>
+            </tr>
+          `;
+        }).join('');
+      }
+      if (confirmBtn) {
+        confirmBtn.disabled = false;
+        confirmBtn.textContent = `🚀 ยืนยันรันเลขตำแหน่งจำนวน ${items.length} ราย ลงฐานข้อมูล`;
+      }
+    }
+
+    const skipped = Array.isArray(res.skipped) ? res.skipped : [];
+    if (skipBox && skipped.length > 0) {
+      skipBox.style.display = 'block';
+      skipBox.innerHTML = `<b>⚠️ รายการที่ระบบข้าม (${skipped.length} ราย):</b> ` +
+        skipped.slice(0, 10).map((s) => `${escapeHtml(s.fullname)} (${escapeHtml(s.reason)})`).join(' | ') +
+        (skipped.length > 10 ? ` ... และอีก ${skipped.length - 10} ราย` : '');
+    }
+  } catch (err) {
+    if (tbody) tbody.innerHTML = `<tr><td colspan="8" align="center" style="padding:16px; color:#dc2626;">❌ เกิดข้อผิดพลาด: ${escapeHtml(err.message)}</td></tr>`;
+  }
+}
+
+async function confirmBatchAssignPositionNumbers() {
+  if (!hasData70AdminPermission()) {
+    alert('⛔ เฉพาะผู้ดูแลระบบเท่านั้น');
+    return;
+  }
+  if (!batchPosNoLastPreview || !Array.isArray(batchPosNoLastPreview.items) || batchPosNoLastPreview.items.length === 0) {
+    alert('ไม่มีรายการที่จะออกเลขตำแหน่ง');
+    return;
+  }
+  const cnt = batchPosNoLastPreview.items.length;
+  const vacCnt = batchPosNoLastPreview.assume_vacant_count || 0;
+  const newCnt = batchPosNoLastPreview.max_plus_1_count || 0;
+  if (!confirm(
+    `ยืนยันรันเลขที่ตำแหน่งแบบกลุ่มลงฐานข้อมูล personnel_data70 จำนวน ${cnt} ราย หรือไม่?\n\n` +
+    `• สวมเลขว่างเดิมใน รพ.สต. เดียวกัน: ${vacCnt} ราย\n` +
+    `• ออกเลขใหม่ต่อเนื่อง (MAX+1 แบบมีขีดคั่น): ${newCnt} ราย\n\n` +
+    `ระบบจะบันทึกประวัติลง Audit Log อัตโนมัติ`
+  )) return;
+
+  const confirmBtn = document.getElementById('btnConfirmBatchPosNo');
+  const scopeHosp = document.getElementById('batchPosScopeHosp') ? document.getElementById('batchPosScopeHosp').value.trim() : '';
+  if (confirmBtn) {
+    confirmBtn.disabled = true;
+    confirmBtn.textContent = '⏳ กำลังบันทึกเลขตำแหน่งลงฐานข้อมูล...';
+  }
+  try {
+    const actorCid = getActiveActorCid();
+    const res = await apiPost({
+      action: 'batch_assign_position_numbers',
+      requester_cid: actorCid,
+      admin_cid: actorCid,
+      hname: scopeHosp,
+      dry_run: false
+    });
+    if (!res || !res.success) {
+      alert('❌ ' + ((res && res.message) || 'บันทึกไม่สำเร็จ'));
+      if (confirmBtn) {
+        confirmBtn.disabled = false;
+        confirmBtn.textContent = `🚀 ยืนยันรันเลขตำแหน่งจำนวน ${cnt} ราย ลงฐานข้อมูล`;
+      }
+      return;
+    }
+    if (typeof prState !== 'undefined' && prState) {
+      prState.data1Loaded = false;
+      prState.liveDataLoaded = false;
+    }
+    alert('✅ ' + res.message);
+    closeBatchPositionNoModal();
+    await loadAdminData70List();
+  } catch (err) {
+    alert('❌ เกิดข้อผิดพลาด: ' + err.message);
+    if (confirmBtn) confirmBtn.disabled = false;
+  }
 }
 
 function openTempMaintenanceStaffEntry() {
@@ -2559,7 +2757,10 @@ function populateData70Form(r) {
   document.getElementById('d70_phone').value = r.phone || '';
   document.getElementById('d70_email').value = r.email || '';
   document.getElementById('d70_transfer_date').value = stdTransfer;
-  document.getElementById('d70_position_no').value = formatPositionNumber(r.position_no || '');
+  const formattedInitialPosNo = formatPositionNumber(r.position_no || '');
+  document.getElementById('d70_position_no').value = formattedInitialPosNo;
+  d70LoadedOriginalPosition = String(r.current_position || '').trim();
+  d70LoadedOriginalPosNo = formattedInitialPosNo;
   const assumeElReset = document.getElementById('d70_assume_vacant_cid');
   if (assumeElReset) assumeElReset.value = '';
   if (stdBirth) {
@@ -2936,6 +3137,16 @@ async function saveData70Form(e) {
 
     d70OriginalCid = rec.cid;
     d70IsNewRecord = false;
+    if (res.position_no !== undefined) {
+      const savedStdPosNo = formatPositionNumber(res.position_no || '');
+      const posInputAfterSave = document.getElementById('d70_position_no');
+      if (posInputAfterSave) posInputAfterSave.value = savedStdPosNo;
+      d70LoadedOriginalPosNo = savedStdPosNo;
+      rec.position_no = savedStdPosNo;
+    }
+    d70LoadedOriginalPosition = String(rec.current_position || '').trim();
+    const assumeAfterSave = document.getElementById('d70_assume_vacant_cid');
+    if (assumeAfterSave) assumeAfterSave.value = '';
     // ล้างแคชรายงานบุคลากรเพื่อให้ทุกรายงานดึงข้อมูลที่เพิ่งบันทึกใหม่เสมอ
     if (typeof prState !== 'undefined' && prState) {
       prState.data1Loaded = false;

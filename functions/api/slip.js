@@ -2051,25 +2051,30 @@ async function findVacantPositionsInHospital(db, smlSeq, hname, positionName, pe
   });
 }
 
-async function computeNextPositionNoForRule(db, rule) {
-  if (!rule) return { maxRun: 0, nextRun: 1, nextPositionNo: '' };
-  let maxRun = 0;
+async function buildMaxRunningMapByDigits9(db) {
+  const maxMap = new Map();
+  const recordPosNo = (rawPosNo) => {
+    const std = formatPositionNumber(rawPosNo || '');
+    const p = extractPositionNoParts(std);
+    if (!p.isEmpty && p.digits9 && p.runNum !== null && p.runNum >= 0 && p.runNum < 1000) {
+      const prev = maxMap.get(p.digits9) || 0;
+      if (p.runNum > prev) maxMap.set(p.digits9, p.runNum);
+    }
+  };
 
-  // นับรวมทั้งคนที่มีตัวตนและรายการ "อัตราว่าง" ใน personnel_data70
+  // นับรวมทุก รพ.สต. ทั้งผู้มีตัวตนและสถานะ "อัตราว่าง" ใน personnel_data70
   const qD70 = await db.query(`
     SELECT position_no
     FROM personnel_data70
     WHERE TRIM(COALESCE(position_no, '')) <> ''
-      AND TRIM(COALESCE(position_no, '')) <> '-';
+      AND TRIM(COALESCE(position_no, '')) <> '-'
+      AND TRIM(COALESCE(position_no, '')) <> 'รอเลขตำแหน่ง';
   `);
   for (const r of (qD70.rows || [])) {
-    const p = extractPositionNoParts(r.position_no);
-    if (!p.isEmpty && p.digits9 === rule.digits9 && p.runNum !== null && p.runNum > maxRun && p.runNum < 1000) {
-      maxRun = p.runNum;
-    }
+    recordPosNo(r.position_no);
   }
 
-  // ตรวจสอบร่วมกับ manpower_framework ด้วยเพื่อไม่ให้เลขรันชนกันทั้งฐานข้อมูล
+  // ตรวจสอบร่วมกับ manpower_framework เพื่อป้องกันเลขรันชนกันทั้งฐานข้อมูล
   try {
     await ensureManpowerFrameworkTable(db);
     const qMf = await db.query(`
@@ -2078,15 +2083,18 @@ async function computeNextPositionNoForRule(db, rule) {
       WHERE TRIM(COALESCE(old_position_no, '')) <> '' OR TRIM(COALESCE(new_position_no, '')) <> '';
     `);
     for (const r of (qMf.rows || [])) {
-      for (const rawNo of [r.old_position_no, r.new_position_no]) {
-        const p = extractPositionNoParts(rawNo);
-        if (!p.isEmpty && p.digits9 === rule.digits9 && p.runNum !== null && p.runNum > maxRun && p.runNum < 1000) {
-          maxRun = p.runNum;
-        }
-      }
+      recordPosNo(r.old_position_no);
+      recordPosNo(r.new_position_no);
     }
   } catch (_) {}
 
+  return maxMap;
+}
+
+async function computeNextPositionNoForRule(db, rule) {
+  if (!rule) return { maxRun: 0, nextRun: 1, nextPositionNo: '' };
+  const maxMap = await buildMaxRunningMapByDigits9(db);
+  const maxRun = maxMap.get(rule.digits9) || 0;
   const nextRun = maxRun + 1;
   return {
     maxRun,
@@ -4253,6 +4261,198 @@ export async function onRequest(context) {
       }), { headers: corsHeaders });
     }
 
+    // ========================================================================
+    // ออกเลขตำแหน่งแบบกลุ่ม (Sequential MAX+1 / สวมเลขว่างใน รพ.สต. เดียวกันก่อนเสมอ)
+    // สำหรับกลุ่มที่ยังไม่มีเลขตำแหน่ง หรือ รพ.สต. ถ่ายโอนมาใหม่ (รองรับ dry_run Preview ก่อนบันทึกจริง)
+    // ========================================================================
+    if (action === 'batch_assign_position_numbers') {
+      await ensureAdminUsersTable(db);
+      await ensureData70Table(db);
+      await ensureAdminAuditLogTable(db);
+      const auth = await requireAdminAuth(db, body, url, corsHeaders);
+      if (!auth.ok) {
+        db.close();
+        return auth.response;
+      }
+
+      const dryRun = body.dry_run !== false;
+      const filterHname = normalizeSpaces(body.hname || url.searchParams.get('hname') || '');
+      const filterSmlSeq = Number(body.sml_seq || url.searchParams.get('sml_seq') || 0) || 0;
+
+      const conds = [
+        `UPPER(TRIM(cid)) NOT LIKE 'VAC%'`,
+        `TRIM(COALESCE(fullname, '')) NOT IN ('', '-', 'ว่าง', 'อัตราว่าง', 'ตำแหน่งว่าง')`,
+        `TRIM(COALESCE(fullname, '')) NOT LIKE 'อัตราว่าง%'`,
+        `TRIM(COALESCE(fullname, '')) NOT LIKE 'ตำแหน่งว่าง%'`,
+        `TRIM(COALESCE(employment_status, '')) NOT IN ('เสียชีวิต', 'ย้ายไปต่างจังหวัด', 'ย้ายไปหน่วยงานอื่น', 'เกษียณอายุ')`,
+        `TRIM(COALESCE(personnel_type, 'ข้าราชการ')) IN ('', 'ข้าราชการ', 'ลูกจ้างประจำ')`,
+        `TRIM(COALESCE(position_no, '')) IN ('', '-', 'ไม่มี', 'รอเลขตำแหน่ง', 'รอเลขที่ตำแหน่ง')`
+      ];
+      if (filterSmlSeq > 0) {
+        conds.push(`sml_seq = ${filterSmlSeq}`);
+      } else if (filterHname) {
+        conds.push(`TRIM(hname) COLLATE utf8_general_ci = ${sqlEsc(filterHname)} COLLATE utf8_general_ci`);
+      }
+
+      const qWaiting = await db.query(`
+        SELECT cid, seq_no, sml_seq, sml_size, hname, fullname,
+               current_position, current_level, work_group, position_no, personnel_type
+        FROM personnel_data70
+        WHERE ${conds.join(' AND ')};
+      `);
+
+      // เรียงลำดับตามมาตรฐานกลาง: ชื่อ/รหัส รพ.สต. -> ผอ.รพ.สต. ขึ้นลำดับแรก -> กลุ่มงาน
+      const waitingSorted = sortPersonnelForReport(qWaiting.rows || []);
+
+      // โหลดรายการ "อัตราว่าง" ทั้งหมดในระบบ (เพื่อใช้สวมเลขว่างเฉพาะ รพ.สต. เดียวกันและตำแหน่งเดียวกันก่อนเสมอ)
+      const qAllVacant = await db.query(`
+        SELECT cid, sml_seq, hname, fullname, current_position, current_level, work_group, position_no, personnel_type, employment_status
+        FROM personnel_data70
+        WHERE TRIM(COALESCE(position_no, '')) <> ''
+          AND TRIM(COALESCE(position_no, '')) <> '-'
+          AND TRIM(COALESCE(position_no, '')) <> 'รอเลขตำแหน่ง'
+          AND (
+            UPPER(TRIM(cid)) LIKE 'VAC%'
+            OR TRIM(COALESCE(fullname, '')) IN ('', '-', 'ว่าง', 'อัตราว่าง', 'ตำแหน่งว่าง')
+            OR TRIM(COALESCE(fullname, '')) LIKE 'อัตราว่าง%'
+            OR TRIM(COALESCE(fullname, '')) LIKE 'ตำแหน่งว่าง%'
+            OR TRIM(COALESCE(employment_status, '')) IN ('เสียชีวิต', 'ย้ายไปต่างจังหวัด', 'เกษียณอายุ', 'ย้ายไปหน่วยงานอื่น')
+          )
+        ORDER BY position_no ASC;
+      `);
+
+      const vacantPool = (qAllVacant.rows || []).map((v) => {
+        const stdNo = formatPositionNumber(v.position_no || '');
+        const parts = extractPositionNoParts(stdNo);
+        const vRule = getPositionPrefixRule(v.current_position, v.personnel_type);
+        return {
+          ...v,
+          std_position_no: stdNo,
+          digits9: parts.digits9 || (vRule ? vRule.digits9 : ''),
+          consumed: false
+        };
+      });
+
+      // แผนที่เลขรันสูงสุด (MAX) ของแต่ละรหัส 9 หลักทั่วทั้งระบบ (นับรวมทั้งผู้มีตัวตนและอัตราว่าง)
+      const maxMap = await buildMaxRunningMapByDigits9(db);
+
+      const items = [];
+      const skipped = [];
+      let assumeVacantCount = 0;
+      let maxPlus1Count = 0;
+
+      for (const person of waitingSorted) {
+        const ptype = normalizePersonnelType(person.personnel_type, person.current_position);
+        const rule = getPositionPrefixRule(person.current_position, ptype);
+        if (!rule) {
+          skipped.push({
+            cid: cleanCid13(person.cid),
+            sml_seq: Number(person.sml_seq || 0),
+            hname: normalizeSpaces(person.hname || ''),
+            work_group: normalizeSpaces(person.work_group || ''),
+            fullname: normalizeSpaces(person.fullname || ''),
+            current_position: normalizeSpaces(person.current_position || ''),
+            reason: person.current_position ? `ตำแหน่ง "${person.current_position}" ไม่มีรหัส 9 หลักในตารางมาตรฐานถ่ายโอน` : 'ยังไม่ได้ระบุตำแหน่งปัจจุบัน'
+          });
+          continue;
+        }
+
+        const pSml = Number(person.sml_seq || 0) || 0;
+        const pHname = normalizeSpaces(person.hname || '');
+
+        // กฎข้อ 3: ตรวจสอบอัตราว่างใน รพ.สต. เดียวกันและตำแหน่งเดียวกันก่อนเสมอ (ห้ามข้าม รพ.สต.)
+        const matchVac = vacantPool.find((v) => {
+          if (v.consumed) return false;
+          const sameHosp = (pSml > 0 && Number(v.sml_seq || 0) === pSml)
+            || (pHname && normalizeSpaces(v.hname || '') === pHname);
+          if (!sameHosp) return false;
+          return v.digits9 && v.digits9 === rule.digits9;
+        });
+
+        if (matchVac) {
+          matchVac.consumed = true;
+          assumeVacantCount++;
+          items.push({
+            cid: cleanCid13(person.cid),
+            sml_seq: pSml,
+            hname: pHname,
+            work_group: normalizeSpaces(person.work_group || ''),
+            fullname: normalizeSpaces(person.fullname || ''),
+            current_position: normalizeSpaces(person.current_position || ''),
+            current_level: normalizeSpaces(person.current_level || ''),
+            prefix: rule.prefix,
+            mode: 'ASSUME_VACANT',
+            mode_label: 'สวมเลขว่างเดิม (รพ.สต. เดียวกัน)',
+            assumed_vacant_cid: matchVac.cid,
+            assigned_position_no: matchVac.std_position_no
+          });
+        } else {
+          const prevMax = maxMap.get(rule.digits9) || 0;
+          const nextRun = prevMax + 1;
+          maxMap.set(rule.digits9, nextRun);
+          const newPosNo = formatStandardPositionNo(rule, nextRun);
+          maxPlus1Count++;
+          items.push({
+            cid: cleanCid13(person.cid),
+            sml_seq: pSml,
+            hname: pHname,
+            work_group: normalizeSpaces(person.work_group || ''),
+            fullname: normalizeSpaces(person.fullname || ''),
+            current_position: normalizeSpaces(person.current_position || ''),
+            current_level: normalizeSpaces(person.current_level || ''),
+            prefix: rule.prefix,
+            mode: 'MAX_PLUS_1',
+            mode_label: `ออกเลขใหม่ต่อเนื่อง (MAX+1 = ${String(nextRun).padStart(3, '0')})`,
+            assumed_vacant_cid: '',
+            assigned_position_no: newPosNo
+          });
+        }
+      }
+
+      if (!dryRun && items.length > 0) {
+        for (const it of items) {
+          if (it.mode === 'ASSUME_VACANT' && it.assumed_vacant_cid && it.assumed_vacant_cid !== it.cid) {
+            await db.query(`DELETE FROM personnel_data70 WHERE cid = ${sqlEsc(it.assumed_vacant_cid)};`);
+          }
+          await db.query(`
+            UPDATE personnel_data70
+            SET position_no = ${sqlEsc(it.assigned_position_no)}
+            WHERE cid = ${sqlEsc(it.cid)};
+          `);
+        }
+
+        const actorDisplayName = auth.status?.fullname || await resolvePersonNameByCid(db, auth.adminCid, auth.adminCid);
+        const sampleSummary = items.slice(0, 8).map((it) => `${it.fullname} -> ${it.assigned_position_no} (${it.mode})`).join(' ; ');
+        await writeAuditLog(db, {
+          actorCid: auth.adminCid,
+          actorName: actorDisplayName,
+          actorRole: auth.status?.role || 'admin',
+          actionType: 'BATCH_ASSIGN_POSITION_NO',
+          targetCid: 'BATCH',
+          targetName: filterHname || 'ทุก รพ.สต. ที่รอเลขตำแหน่ง',
+          changedFields: `ออกเลขตำแหน่งแบบกลุ่มรวม ${items.length} ราย (สวมเลขว่างเดิม ${assumeVacantCount} ราย | ออกเลขใหม่ MAX+1 จำนวน ${maxPlus1Count} ราย | ข้าม ${skipped.length} ราย) | ตัวอย่าง: ${sampleSummary}`.slice(0, 1000),
+          ipAddress: clientIp
+        });
+      }
+
+      db.close();
+      return new Response(JSON.stringify({
+        success: true,
+        dry_run: dryRun,
+        filter_hname: filterHname,
+        total_waiting: waitingSorted.length,
+        assigned_count: items.length,
+        assume_vacant_count: assumeVacantCount,
+        max_plus_1_count: maxPlus1Count,
+        skipped_count: skipped.length,
+        items,
+        skipped,
+        message: dryRun
+          ? `ตรวจสอบพบผู้รอเลขตำแหน่ง ${waitingSorted.length} ราย (พร้อมออกเลข ${items.length} ราย: สวมเลขว่าง ${assumeVacantCount} + ออกเลขใหม่ MAX+1 ${maxPlus1Count} | ข้าม ${skipped.length} ราย)`
+          : `ออกเลขตำแหน่งแบบกลุ่มสำเร็จ ${items.length} ราย (สวมเลขว่างเดิม ${assumeVacantCount} ราย + ออกเลขใหม่ต่อเนื่อง MAX+1 จำนวน ${maxPlus1Count} ราย)`
+      }), { headers: corsHeaders });
+    }
+
     if (action === 'save_data70') {
       await ensureData70Table(db);
       await ensureAdminUsersTable(db);
@@ -4342,8 +4542,25 @@ export async function onRequest(context) {
 
       let assumedVacantRow = null;
       let lifecycleEventNote = '';
+      let previousPositionNoOnChange = '';
+      let positionChangedAutoReassigned = false;
 
       if (!preEmpStatus && !isTempMaintenanceType(prePersonnelType) && preRule) {
+        // กรณีที่ 2 (Sequential MAX+1 เมื่อแอดมินแก้ไข/เปลี่ยนตำแหน่งรายบุคคลในระบบ):
+        // ตรวจสอบว่ารหัส 9 หลักแรกเปลี่ยนจากเดิมหรือไม่ และผู้ใช้ยังไม่ได้กรอกเลขใหม่ที่ตรงรหัสตำแหน่งใหม่
+        const prevPosRule = prevData70Row ? getPositionPrefixRule(prevData70Row.current_position, prevData70Row.personnel_type) : null;
+        const prevPosParts = prevData70Row ? extractPositionNoParts(prevData70Row.position_no) : { isEmpty: true, digits9: '' };
+        const inputPosParts = extractPositionNoParts(normPositionNo);
+        const prevDigits9 = prevPosParts.digits9 || (prevPosRule ? prevPosRule.digits9 : '');
+        const positionPrefixChanged = Boolean(
+          prevData70Row &&
+          actorStatus.isAdmin &&
+          prevDigits9 &&
+          preRule.digits9 &&
+          prevDigits9 !== preRule.digits9
+        );
+        const inputAlreadyMatchesNewPrefix = Boolean(!inputPosParts.isEmpty && inputPosParts.digits9 === preRule.digits9);
+
         if (requestedAssumeVacantCid) {
           // ตรวจสอบเข้มงวดฝั่ง Server: แถวที่ขอสวมต้องเป็นอัตราว่างใน รพ.สต. เดียวกันและตำแหน่งเดียวกันเท่านั้น
           const qVacTarget = await db.query(`SELECT * FROM personnel_data70 WHERE cid = ${sqlEsc(requestedAssumeVacantCid)} LIMIT 1;`);
@@ -4379,7 +4596,35 @@ export async function onRequest(context) {
           }
           assumedVacantRow = vacRow;
           normPositionNo = formatPositionNumber(vacRow.position_no || normPositionNo);
-          lifecycleEventNote = `สวมเลขตำแหน่งว่างเดิมของ รพ.สต. เดียวกัน (${normPositionNo})`;
+          if (positionPrefixChanged) {
+            previousPositionNoOnChange = formatPositionNumber(prevData70Row.position_no || '');
+            positionChangedAutoReassigned = true;
+            lifecycleEventNote = `เปลี่ยนตำแหน่ง ${normalizeSpaces(prevData70Row.current_position || '-')} (${previousPositionNoOnChange || '-'}) → ${normalizeSpaces(rec.current_position || '-')} | สวมเลขตำแหน่งว่างเดิมใน รพ.สต. เดียวกัน: ${normPositionNo}`;
+          } else {
+            lifecycleEventNote = `สวมเลขตำแหน่งว่างเดิมของ รพ.สต. เดียวกัน (${normPositionNo})`;
+          }
+        } else if (positionPrefixChanged && !inputAlreadyMatchesNewPrefix) {
+          // แอดมินเปลี่ยนชื่อตำแหน่งให้บุคลากรจนรหัส 9 หลักแรกเปลี่ยน:
+          // กฎข้อ 3: ตรวจหาอัตราว่างตำแหน่งใหม่ใน รพ.สต. เดียวกันก่อนเสมอ -> หากไม่มี รันเลขใหม่ MAX+1 ต่อเนื่องทันที
+          previousPositionNoOnChange = formatPositionNumber(prevData70Row.position_no || '');
+          const oldPosName = normalizeSpaces(prevData70Row.current_position || '-');
+          const newPosName = normalizeSpaces(rec.current_position || '-');
+          const sameHospVacants = allowAutoAssumeVacant
+            ? await findVacantPositionsInHospital(db, preSmlSeq, preHname, rec.current_position, prePersonnelType)
+            : [];
+          if (sameHospVacants.length > 0) {
+            assumedVacantRow = sameHospVacants[0];
+            normPositionNo = formatPositionNumber(assumedVacantRow.position_no);
+            positionChangedAutoReassigned = true;
+            lifecycleEventNote = `เปลี่ยนตำแหน่ง ${oldPosName} (เลขเดิม: ${previousPositionNoOnChange || '-'}) → ${newPosName} | สวมเลขตำแหน่งว่างเดิมใน รพ.สต. เดียวกัน: ${normPositionNo}`;
+          } else {
+            const genInfo = await computeNextPositionNoForRule(db, preRule);
+            if (genInfo.nextPositionNo) {
+              normPositionNo = genInfo.nextPositionNo;
+              positionChangedAutoReassigned = true;
+              lifecycleEventNote = `เปลี่ยนตำแหน่ง ${oldPosName} (เลขเดิม: ${previousPositionNoOnChange || '-'}) → ${newPosName} | รันเลขตำแหน่งใหม่ต่อเนื่อง MAX+1: ${normPositionNo}`;
+            }
+          }
         } else if (isEmptyPositionNoValue(normPositionNo)) {
           // ไม่มีเลขตำแหน่งที่กรอก: ค้นหาอัตราว่างใน รพ.สต. เดียวกันและตำแหน่งเดียวกันก่อนเสมอ
           const sameHospVacants = allowAutoAssumeVacant
@@ -4850,10 +5095,15 @@ export async function onRequest(context) {
         newRowSnapshot[`change_pos_${i}`] = String(rec[`change_pos_${i}`] || 'ยังไม่ได้ปรับเปลี่ยนตำแหน่ง').trim() || 'ยังไม่ได้ปรับเปลี่ยนตำแหน่ง';
         newRowSnapshot[`change_level_${i}`] = String(rec[`change_level_${i}`] || 'ยังไม่ได้ปรับระดับ').trim() || 'ยังไม่ได้ปรับระดับ';
       }
-      const auditActionType = prevData70Row ? 'EDIT_PERSONNEL' : 'ADD_PERSONNEL';
-      const auditDiffText = prevData70Row
+      const auditActionType = positionChangedAutoReassigned
+        ? 'POSITION_CHANGE_AUTO_NO'
+        : (convertedToVacantCid ? 'VACATE_POSITION_KEEP_NO' : (prevData70Row ? 'EDIT_PERSONNEL' : 'ADD_PERSONNEL'));
+      const baseAuditDiffText = prevData70Row
         ? buildData70DiffSummary(prevData70Row, newRowSnapshot)
         : buildData70AddSummary(newRowSnapshot);
+      const auditDiffText = lifecycleEventNote
+        ? `[วงจรเลขตำแหน่ง] ${lifecycleEventNote} | ${baseAuditDiffText}`
+        : baseAuditDiffText;
       await writeAuditLog(db, {
         actorCid: requesterCid,
         actorName: actorStatus.fullname || '',
@@ -4881,6 +5131,8 @@ export async function onRequest(context) {
         converted_to_vacant: Boolean(convertedToVacantCid),
         assumed_vacant_cid: assumedVacantRow ? assumedVacantRow.cid : '',
         position_no: convertedToVacantCid ? keepPositionNo : normPositionNo,
+        previous_position_no: previousPositionNoOnChange,
+        position_changed_auto_reassigned: positionChangedAutoReassigned,
         lifecycle_note: lifecycleEventNote,
         seq_no: seqNo,
         total_income: totalIncome,
