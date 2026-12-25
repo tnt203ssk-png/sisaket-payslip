@@ -3,6 +3,9 @@
 <HEAD>
   <META content="text/html; charset=utf-8" http-equiv="Content-Type">
   <META name="viewport" content="width=device-width, initial-scale=1.0">
+  <META http-equiv="Cache-Control" content="no-cache, no-store, must-revalidate">
+  <META http-equiv="Pragma" content="no-cache">
+  <META http-equiv="Expires" content="0">
   <META NAME="KEYWORDS" CONTENT="ระบบแจ้งเงินเดือนออนไลน์, อบจ.ศรีสะเกษ, กองสาธารณสุข, รพ.สต.">
   <META NAME="AUTHOR" CONTENT="ระบบแจ้งเงินเดือน อบจ.ศรีสะเกษ">
   <TITLE>ระบบแจ้งเงินเดือนออนไลน์ PaySlip &amp; ระบบข้อมูลบุคลากร รพ.สต.อบจ.ศรีสะเกษ</TITLE>
@@ -401,6 +404,21 @@
 
 <BODY background="images/bkgnd05.png">
 
+  <!-- แถบแจ้งเตือนอัตโนมัติเฉพาะเมื่อตรวจพบการเปิดผ่านแอป LINE / Facebook In-App Browser -->
+  <div id="inAppBrowserBanner" style="display:none; max-width:768px; margin:0 auto 8px auto; background:linear-gradient(135deg,#fffbeb,#fef3c7); border:2px solid #f59e0b; border-radius:8px; padding:10px 12px; color:#78350f; font-size:13px; line-height:1.5; box-shadow:0 3px 10px rgba(245,158,11,0.22); position:relative; z-index:9990;">
+    <div style="display:flex; justify-content:space-between; align-items:flex-start; gap:8px;">
+      <div>
+        <div style="font-weight:bold; color:#92400e; font-size:13.5px;">📱 ตรวจพบว่าท่านกำลังเปิดผ่านแอป <span id="inAppBrowserName">LINE / In-App Browser</span></div>
+        <div style="font-size:12.5px; margin-top:2px;">เพื่อป้องกันหน้าเว็บจำไฟล์เก่า ปุ่มกดค้าง หรือไม่สามารถส่งออกไฟล์ได้ แนะนำให้กดปุ่มด้านล่างเพื่อเปิดใน <b>Chrome / Safari</b> (หรือแตะเมนู <b>⋮ / ⋯</b> มุมขวาบน แล้วเลือก <b>"เปิดในเบราว์เซอร์เริ่มต้น"</b>)</div>
+      </div>
+      <button type="button" onclick="document.getElementById('inAppBrowserBanner').style.display='none'" title="ปิดแถบแจ้งเตือน" style="background:transparent; border:none; color:#92400e; font-weight:bold; font-size:16px; cursor:pointer; padding:0 4px;">✕</button>
+    </div>
+    <div style="display:flex; flex-wrap:wrap; gap:6px; margin-top:8px;">
+      <button type="button" onclick="openInExternalBrowser()" style="background:#0f766e; color:#ffffff; border:none; padding:6px 12px; border-radius:5px; font-weight:bold; font-size:12.5px; cursor:pointer;">🌐 เปิดในเบราว์เซอร์เริ่มต้น (Chrome / Safari)</button>
+      <button type="button" onclick="copyCurrentSiteUrlForBrowser()" style="background:#ffffff; color:#92400e; border:1px solid #f59e0b; padding:6px 11px; border-radius:5px; font-weight:bold; font-size:12px; cursor:pointer;">📋 คัดลอกลิงก์เว็บไซต์</button>
+    </div>
+  </div>
+
   <!-- ==================================================================== -->
   <!-- VIEW 1: หน้าแรกเข้าสู่ระบบ (frmin.php) -->
   <!-- ==================================================================== -->
@@ -566,10 +584,10 @@
             <tr>
               <td align="center"><br>
                 <div id="memberMainActionBar" style="position:relative; z-index:20; pointer-events:auto; margin-bottom:8px;">
-                  <button type="button" id="btnOpenData70Main" onclick="safeOpenMainData70Modal(event)" style="position:relative; z-index:21; pointer-events:auto; background:linear-gradient(135deg,#1e40af,#2563eb); color:#ffffff; border:1px solid #1d4ed8; padding:8px 16px; border-radius:6px; font-size:14px; font-weight:bold; cursor:pointer; box-shadow:0 2px 6px rgba(37,99,235,0.25);">
+                  <button type="button" id="btnOpenData70Main" onclick="if(typeof safeOpenMainData70Modal==='function'){safeOpenMainData70Modal(event);}else if(typeof openData70Modal==='function'){openData70Modal();}else{alert('⚠️ ระบบกำลังโหลดโมดูลข้อมูลส่วนบุคคล กรุณากดรีเฟรชหน้าเว็บ หรือเปิดผ่าน Chrome / Safari แล้วลองใหม่อีกครั้งครับ');}" style="position:relative; z-index:21; pointer-events:auto; background:linear-gradient(135deg,#1e40af,#2563eb); color:#ffffff; border:1px solid #1d4ed8; padding:8px 16px; border-radius:6px; font-size:14px; font-weight:bold; cursor:pointer; box-shadow:0 2px 6px rgba(37,99,235,0.25);">
                     👤 ข้อมูลส่วนบุคคล / ประวัติรับราชการ (บันทึกข้อมูล data70)
                   </button>
-                  <button type="button" id="btnOpenTempStaffMain" onclick="safeOpenMainTempStaffModal(event)" style="position:relative; z-index:21; pointer-events:auto; background:linear-gradient(135deg,#0f766e,#14b8a6); color:#ffffff; border:1px solid #0d9488; padding:8px 14px; border-radius:6px; font-size:13.5px; font-weight:bold; cursor:pointer; margin-left:4px; margin-top:4px; box-shadow:0 2px 6px rgba(13,148,136,0.25);">
+                  <button type="button" id="btnOpenTempStaffMain" onclick="if(typeof safeOpenMainTempStaffModal==='function'){safeOpenMainTempStaffModal(event);}else if(typeof openTempMaintenanceStaffEntry==='function'){openTempMaintenanceStaffEntry();}else{alert('⚠️ ระบบกำลังโหลดโมดูลบันทึกข้อมูล พ.ก.ส./ลูกจ้างชั่วคราว กรุณากดรีเฟรชหน้าเว็บ หรือเปิดผ่าน Chrome / Safari แล้วลองใหม่อีกครั้งครับ');}" style="position:relative; z-index:21; pointer-events:auto; background:linear-gradient(135deg,#0f766e,#14b8a6); color:#ffffff; border:1px solid #0d9488; padding:8px 14px; border-radius:6px; font-size:13.5px; font-weight:bold; cursor:pointer; margin-left:4px; margin-top:4px; box-shadow:0 2px 6px rgba(13,148,136,0.25);">
                     🧑‍⚕️ บันทึกข้อมูล พ.ก.ส. / ลูกจ้างชั่วคราวเงินบำรุง
                   </button>
                   <button type="button" id="btnOpenAdminData70Main" onclick="openAdminData70Modal()" style="display:none; background:#f0fdf4; color:#15803d; border:1px solid #86efac; padding:8px 14px; border-radius:6px; font-size:13.5px; font-weight:bold; cursor:pointer; margin-left:4px;">
@@ -3805,9 +3823,9 @@
     </div>
   </div>
 
-  <script src="app.js?v=20261225a"></script>
-  <script src="chospital_sisaket.js?v=20261222b"></script>
-  <script src="manpower_plan2570.js?v=20261130j"></script>
-  <script src="data70.js?v=20261225g"></script>
+  <script src="app.js?v=20261225b"></script>
+  <script src="chospital_sisaket.js?v=20261225b"></script>
+  <script src="manpower_plan2570.js?v=20261225b"></script>
+  <script src="data70.js?v=20261225h"></script>
 </BODY>
 </HTML>

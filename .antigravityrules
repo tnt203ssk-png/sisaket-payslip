@@ -109,3 +109,12 @@
 - **การตรวจสอบอัตโนมัติบังคับหลังแก้ไขโค้ดทุกครั้ง:**
   1. รันตรวจสอบ V8 Syntax + Combined Global Load (`chospital_sisaket.js`, `manpower_plan2570.js`, `app.js`, `data70.js`, `functions/api/slip.js`) ทุกครั้งก่อน `git push` เพื่อรับประกัน `0 SyntaxError`
   2. ทดสอบเรียกเปิดข้อมูลจริงทั้ง **บัญชีข้าราชการ** และ **บัญชี พ.ก.ส./ลูกจ้างชั่วคราวที่ไม่มีสลิปเงินเดือน (0 รายการ)** เพื่อยืนยันว่าปุ่มทั้ง 2 ปุ่มสามารถเปิดฟอร์มและโหลดข้อมูลได้จริงทุกครั้งหลัง Deploy
+
+
+## 10. Cache Busting, LINE/In-App Browser Compatibility & User/Admin Session Parity (กฎอัปเดตเวอร์ชัน Cache, รองรับ LINE มือถือ และความเท่าเทียมของ Session)
+- **กฎบังคับถาวร:**
+  > ทุกครั้งที่มีการอัปเดตโค้ด JS/HTML ต้องอัปเดตเลขเวอร์ชัน Cache Busting (`?v=YYYYMMDDx`) ใน `index.html` เสมอ (และคงไฟล์ `_headers` ตั้งค่า `Cache-Control: no-cache, no-store, must-revalidate` สำหรับ `index.html` และ `no-cache, must-revalidate` สำหรับ `/*.js`, `/*.css`), ห้ามใช้คำสั่งเปิดหน้าต่าง (`window.open()` Pop-up) ที่ถูกบล็อกใน LINE In-App Browser สำหรับปุ่มหลักบนหน้า Dashboard (ต้องเปิดเป็น Modal ภายในหน้าเดิมหรือมี `<iframe>` Fallback สำหรับงานพิมพ์), และห้ามผูกปุ่มหน้า Member Dashboard กับตัวแปรที่มีเฉพาะใน Admin Session
+- **ความครบถ้วนของ Session สมาชิกทั่วไป vs แอดมิน:**
+  - `saveAuthStateToStorage()` ต้องบันทึกข้อมูล Session ให้ครบชุดเหมือนกันทั้งสิทธิ์ `user`, `admin` และ `super_admin` (`cid`, `idno`, `user_role`, `role`, `hospital_code`, `hname`, `hosp1`, `personnel_type`, `nname`, `nposit`, `token`) ลงทั้ง `localStorage`, `sessionStorage` และ `window.currentUser` โดยห่อหุ้มด้วย `try/catch` เพื่อไม่ให้ WebView Private Mode ทำให้การล็อกอินล้มเหลว
+- **แถบแนะนำ LINE / In-App Browser:**
+  - คงระบบตรวจจับ `LINE / Facebook / Instagram / WebView` (`detectAndShowInAppBrowserBanner()`) แสดงแถบแนะนำปุ่ม **"🌐 เปิดในเบราว์เซอร์เริ่มต้น (Chrome / Safari)"** (`?openExternalBrowser=1`) อัตโนมัติเฉพาะเมื่อเปิดผ่าน In-App Browser เท่านั้น

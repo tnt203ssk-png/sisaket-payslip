@@ -657,3 +657,26 @@
   - รัน V8 Engine (`mini-racer`) ตรวจ Syntax + Combined Global Load ครบทั้ง 5 ไฟล์ (`V8_SYNTAX_OK`, `safeOpenMainData70Modal = function`, `safeOpenMainTempStaffModal = function`, `openData70Modal = function`, `openTempMaintenanceStaffEntry = function`)
   - ทดสอบเปิดโหลดข้อมูลจริงทั้งบัญชีข้าราชการ (`3330100466968`) และบัญชี พ.ก.ส. สัญญา 4 ปี ที่ไม่มีสลิปเงินเดือน (`1339900063886` นางณัฐสุรางค์ บุญเมาะ) ผ่าน 100%
   - ตรวจสอบ Security: `Public IP hits = 0`
+
+
+---
+
+## #035 — แก้ปัญหา Browser/Cloudflare Cache บนเครื่องสมาชิก (`_headers` + Cache Busting) + รองรับ LINE In-App Browser + Parity Session สมาชิกทั่วไป vs แอดมิน + กฎข้อ 10
+- **วันที่/เวลา:** 2026-12-25 12:42 (+07:00)
+- **สรุปคำสั่ง/วัตถุประสงค์:** แก้ปัญหากรณีเครื่องแอดมินกดปุ่มทั้ง 2 ปุ่มได้ปกติแต่เครื่องสมาชิกทั่วไปกดไม่ได้ โดยแก้ปัญหา Cache ค้างบน Cloudflare/มือถือ, เพิ่มระบบรองรับ LINE/Facebook In-App Browser พร้อมแถบแนะนำเปิดใน Chrome/Safari, ปรับ Session สมาชิกทั่วไปให้บันทึกครบถ้วนเท่าเทียมกับ Admin และเพิ่มกฎถาวรข้อ 10 ใน `.antigravityrules`
+- **ไฟล์ที่แก้ไข:**
+  - `_headers` (สร้างใหม่): ตั้งค่า HTTP `Cache-Control: no-cache, no-store, must-revalidate`, `Pragma: no-cache`, `Expires: 0` ให้ `/` และ `/index.html`, และ `Cache-Control: no-cache, must-revalidate` ให้ `/*.js`, `/*.css` บน Cloudflare Pages
+  - `index.html`:
+    - เพิ่ม Meta `Cache-Control`, `Pragma`, `Expires`
+    - เพิ่มแถบแจ้งเตือน `#inAppBrowserBanner` (แสดงอัตโนมัติเฉพาะเมื่อเปิดผ่าน LINE/Facebook/Instagram/WebView) พร้อมปุ่ม `🌐 เปิดในเบราว์เซอร์เริ่มต้น (Chrome / Safari)` (`?openExternalBrowser=1`) และ `📋 คัดลอกลิงก์เว็บไซต์`
+    - เพิ่ม inline fallback guard บนปุ่ม `#btnOpenData70Main` และ `#btnOpenTempStaffMain` ป้องกัน Silent Fail แม้โมดูลยังโหลดไม่เสร็จ
+    - อัปเดต Query String Cache Busting ครบทุกไฟล์ (`app.js?v=20261225b`, `chospital_sisaket.js?v=20261225b`, `manpower_plan2570.js?v=20261225b`, `data70.js?v=20261225h`)
+  - `app.js`:
+    - ปรับ `saveAuthStateToStorage()` / `loadAuthStateFromStorage()` ให้บันทึกและอ่านฟิลด์ครบชุดเหมือนกันทั้ง User และ Admin (`cid`, `idno`, `user_role`, `role`, `hospital_code`, `hname`, `hosp1`, `personnel_type`, `nname`, `nposit`, `token`) ลงทั้ง `localStorage` และ `sessionStorage` พร้อมห่อหุ้ม `sessionStorage.setItem` ด้วย `try/catch`
+    - เพิ่ม `detectAndShowInAppBrowserBanner()`, `openInExternalBrowser()`, และ `copyCurrentSiteUrlForBrowser()`
+  - `data70.js`: เพิ่ม `sessionStorage` fallback ใน `getActiveActorCid()` และเพิ่ม hidden `<iframe>` print fallback ใน `printV42ActiveDataset()` เพื่อรองรับ LINE/มือถือที่บล็อก `window.open()`
+  - `.antigravityrules`: เพิ่ม **กฎข้อ 10** (`Cache Busting, LINE/In-App Browser Compatibility & User/Admin Session Parity`)
+- **ผลการตรวจสอบ (Verification):**
+  - ผ่าน V8 Engine Check ครบทั้ง 5 ไฟล์ + ทดสอบจำลองปุ่มหลัก 2 ปุ่มทั้ง User และ Admin + ทดสอบตรวจจับ LINE UA ผ่าน 100%
+  - ตรวจสอบ Security: `Public IP hits = 0`
+  - ตรวจสอบ HTTP `Cache-Control` Header จริงจาก `https://sisaket-payslip.pages.dev/` และทดสอบบัญชีข้าราชการ + พ.ก.ส. บนระบบจริง

@@ -1580,8 +1580,13 @@ function getActiveActorCid() {
   if (typeof currentMember !== 'undefined' && currentMember) {
     return String(currentMember.cid || currentMember.idno || '').replace(/[^0-9]/g, '').trim();
   }
+  if (typeof window !== 'undefined' && window.currentUser) {
+    return String(window.currentUser.cid || window.currentUser.idno || '').replace(/[^0-9]/g, '').trim();
+  }
   try {
-    const raw = typeof localStorage !== 'undefined' ? localStorage.getItem('SISAKET_SLIP_AUTH') : null;
+    const raw = (typeof sessionStorage !== 'undefined' && sessionStorage.getItem('SISAKET_SLIP_AUTH'))
+      || (typeof localStorage !== 'undefined' && localStorage.getItem('SISAKET_SLIP_AUTH'))
+      || null;
     if (raw) {
       const parsed = JSON.parse(raw);
       return String(parsed.cid || parsed.idno || '').replace(/[^0-9]/g, '').trim();
@@ -4169,11 +4174,31 @@ function printV42ActiveDataset() {
   const title = mode === 'temp'
     ? `ชุดที่ 2: บัญชีสรุปอัตรากำลัง พ.ก.ส. และลูกจ้างชั่วคราวเงินบำรุง (ประกอบปรับเกลี่ย ว 42)`
     : `ชุดที่ 1: ตารางเปรียบเทียบกรอบอัตรากำลังตามเกณฑ์ ว 42 (ข้าราชการ/ลูกจ้างประจำ) — ${v42SimState.currentSmlSeq}. ${v42SimState.currentHname}`;
-  const w = window.open('', '_blank', 'width=1020,height=780');
-  if (!w) { alert('กรุณาอนุญาต Pop-up เพื่อพิมพ์รายงาน'); return; }
-  w.document.write(`<!DOCTYPE html><html lang="th"><head><meta charset="utf-8"><title>${escapeHtml(title)}</title>
+  const printHtmlDoc = `<!DOCTYPE html><html lang="th"><head><meta charset="utf-8"><title>${escapeHtml(title)}</title>
     <style>@page{size:A4 landscape;margin:10mm;}body{font-family:Tahoma,sans-serif;font-size:12px;color:#0f172a;margin:12px;}table{width:100%;border-collapse:collapse;}th,td{border:1px solid #94a3b8;padding:5px 6px;}button,select{display:none!important;}</style>
-    </head><body><h3 style="margin:0 0 8px;">${escapeHtml(title)}</h3>${targetEl.innerHTML}<script>window.onload=function(){setTimeout(function(){window.print();},250);};<\/script></body></html>`);
+    </head><body><h3 style="margin:0 0 8px;">${escapeHtml(title)}</h3>${targetEl.innerHTML}<script>window.onload=function(){setTimeout(function(){window.print();},250);};<\/script></body></html>`;
+  const w = window.open('', '_blank', 'width=1020,height=780');
+  if (!w) {
+    // Fallback สำหรับ LINE In-App Browser / มือถือที่บล็อก Pop-up: ใช้ iframe ซ่อนเพื่อสั่งพิมพ์โดยไม่ออกจากหน้าเดิม
+    const iframe = document.createElement('iframe');
+    iframe.style.position = 'fixed';
+    iframe.style.right = '0';
+    iframe.style.bottom = '0';
+    iframe.style.width = '0';
+    iframe.style.height = '0';
+    iframe.style.border = '0';
+    document.body.appendChild(iframe);
+    const doc = iframe.contentWindow.document;
+    doc.open();
+    doc.write(printHtmlDoc);
+    doc.close();
+    setTimeout(() => {
+      try { iframe.contentWindow.focus(); iframe.contentWindow.print(); } catch (_) {}
+      setTimeout(() => { try { document.body.removeChild(iframe); } catch (_) {} }, 1500);
+    }, 300);
+    return;
+  }
+  w.document.write(printHtmlDoc);
   w.document.close();
 }
 

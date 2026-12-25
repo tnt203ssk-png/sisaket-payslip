@@ -16,26 +16,47 @@ function saveAuthStateToStorage(memberObj, token) {
     if (!memberObj) return;
     const cid = String(memberObj.cid || memberObj.idno || '').replace(/[^0-9]/g, '').trim();
     const role = getUserRole(memberObj);
+    const hospitalCode = String(memberObj.hoscode || memberObj.hospital_code || (memberObj.director_scope && memberObj.director_scope.hoscode) || '').trim();
+    const hname = String(memberObj.hname || memberObj.d70_hname || (memberObj.director_scope && memberObj.director_scope.hname) || '').trim();
+    const hosp1 = String(memberObj.hosp1 || (memberObj.director_scope && memberObj.director_scope.hosp1) || '').trim();
     const payload = {
       cid,
       idno: cid || String(memberObj.idno || '').trim(),
+      user_role: role,
       role,
       admin_role: role,
       is_super_admin: role === 'super_admin',
       is_admin: role === 'super_admin' || role === 'admin',
+      hospital_code: hospitalCode,
+      hoscode: hospitalCode,
+      hname,
+      hosp1,
+      personnel_type: String(memberObj.personnel_type || '').trim(),
       token: String(token || memberObj.token || currentAuthToken || '').trim(),
-      nname: memberObj.nname || ''
+      nname: memberObj.nname || '',
+      nposit: memberObj.nposit || ''
     };
-    if (typeof localStorage !== 'undefined') {
-      localStorage.setItem(AUTH_STORAGE_KEY, JSON.stringify(payload));
-    }
+    const serialized = JSON.stringify(payload);
+    try {
+      if (typeof localStorage !== 'undefined') localStorage.setItem(AUTH_STORAGE_KEY, serialized);
+    } catch {}
+    try {
+      if (typeof sessionStorage !== 'undefined') sessionStorage.setItem(AUTH_STORAGE_KEY, serialized);
+    } catch {}
   } catch {}
 }
 
 function loadAuthStateFromStorage() {
   try {
-    if (typeof localStorage === 'undefined') return null;
-    const raw = localStorage.getItem(AUTH_STORAGE_KEY);
+    let raw = null;
+    try {
+      if (typeof sessionStorage !== 'undefined') raw = sessionStorage.getItem(AUTH_STORAGE_KEY);
+    } catch {}
+    if (!raw) {
+      try {
+        if (typeof localStorage !== 'undefined') raw = localStorage.getItem(AUTH_STORAGE_KEY);
+      } catch {}
+    }
     if (!raw) return null;
     const parsed = JSON.parse(raw);
     return parsed && typeof parsed === 'object' ? parsed : null;
@@ -47,9 +68,10 @@ function loadAuthStateFromStorage() {
 function clearAuthStateStorage() {
   currentAuthToken = '';
   try {
-    if (typeof localStorage !== 'undefined') {
-      localStorage.removeItem(AUTH_STORAGE_KEY);
-    }
+    if (typeof localStorage !== 'undefined') localStorage.removeItem(AUTH_STORAGE_KEY);
+  } catch {}
+  try {
+    if (typeof sessionStorage !== 'undefined') sessionStorage.removeItem(AUTH_STORAGE_KEY);
   } catch {}
 }
 
@@ -270,16 +292,22 @@ async function handleLogin(e) {
       currentMember.cid = cleanCid;
       currentMember.idno = cleanCid || String(currentMember.idno || '').trim();
       const resolvedRole = getUserRole(currentMember);
+      currentMember.user_role = resolvedRole;
       currentMember.role = resolvedRole;
       currentMember.admin_role = resolvedRole;
       currentMember.is_super_admin = resolvedRole === 'super_admin';
       currentMember.is_admin = resolvedRole === 'super_admin' || resolvedRole === 'admin';
+      currentMember.hospital_code = String(currentMember.hoscode || currentMember.hospital_code || (currentMember.director_scope && currentMember.director_scope.hoscode) || '').trim();
       currentMember.token = currentAuthToken;
     }
     window.currentUser = currentMember;
     currentMonths = data.months || [];
     saveAuthStateToStorage(currentMember, currentAuthToken);
-    sessionStorage.setItem('SISAKET_SLIP_USER', JSON.stringify({ idno, password }));
+    try {
+      if (typeof sessionStorage !== 'undefined') {
+        sessionStorage.setItem('SISAKET_SLIP_USER', JSON.stringify({ idno, password }));
+      }
+    } catch {}
 
     populateMemberHeader();
     try {
@@ -1525,7 +1553,52 @@ async function saveEmailGatewayConfig() {
   }
 }
 
+function detectAndShowInAppBrowserBanner() {
+  try {
+    const ua = String((typeof navigator !== 'undefined' && navigator.userAgent) || '');
+    let detectedName = '';
+    if (/\bLine\//i.test(ua)) detectedName = 'LINE';
+    else if (/FBAN|FBAV|FB_IAB/i.test(ua)) detectedName = 'Facebook';
+    else if (/Instagram/i.test(ua)) detectedName = 'Instagram';
+    else if (/; wv\)/i.test(ua)) detectedName = 'In-App Browser';
+    if (!detectedName) return;
+    const banner = document.getElementById('inAppBrowserBanner');
+    const nameEl = document.getElementById('inAppBrowserName');
+    if (nameEl) nameEl.textContent = `${detectedName} In-App Browser`;
+    if (banner) banner.style.display = 'block';
+  } catch {}
+}
+
+function openInExternalBrowser() {
+  try {
+    const urlObj = new URL(window.location.href);
+    urlObj.searchParams.set('openExternalBrowser', '1');
+    window.location.href = urlObj.toString();
+  } catch {
+    window.location.href = 'https://sisaket-payslip.pages.dev/?openExternalBrowser=1';
+  }
+}
+
+function copyCurrentSiteUrlForBrowser() {
+  const cleanUrl = 'https://sisaket-payslip.pages.dev/';
+  try {
+    if (navigator.clipboard && typeof navigator.clipboard.writeText === 'function') {
+      navigator.clipboard.writeText(cleanUrl).then(() => {
+        alert('✅ คัดลอกลิงก์ ' + cleanUrl + ' เรียบร้อยแล้ว\nกรุณานำไปวางเปิดในแอป Chrome หรือ Safari ครับ');
+      }).catch(() => {
+        prompt('คัดลอกลิงก์นี้ไปเปิดใน Chrome / Safari:', cleanUrl);
+      });
+      return;
+    }
+  } catch {}
+  prompt('คัดลอกลิงก์นี้ไปเปิดใน Chrome / Safari:', cleanUrl);
+}
+
+window.openInExternalBrowser = openInExternalBrowser;
+window.copyCurrentSiteUrlForBrowser = copyCurrentSiteUrlForBrowser;
+
 window.addEventListener('DOMContentLoaded', () => {
+  detectAndShowInAppBrowserBanner();
   loadLoginStats();
 });
 
