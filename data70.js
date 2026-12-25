@@ -1136,6 +1136,9 @@ function onD70HospitalChange() {
   }
   const assumeEl = document.getElementById('d70_assume_vacant_cid');
   if (assumeEl) assumeEl.value = '';
+  if (typeof checkAndAutoAssumeVacantOnTempToCivil === 'function' && isTempMaintenancePersonnelType(d70LoadedOriginalPersonnelType) && getSelectedD70PersonnelType() === 'ข้าราชการ') {
+    checkAndAutoAssumeVacantOnTempToCivil();
+  }
   if (typeof refreshD70PositionLifecycleHint === 'function') {
     refreshD70PositionLifecycleHint(true);
   }
@@ -1867,6 +1870,15 @@ function onD70PersonnelTypeChange(typeVal, preservePos, preserveLvl, isInitialLo
 
   // ประเภท 1: ข้าราชการ
   if (contractBox) contractBox.style.display = 'none';
+  if (!isInitialLoad) {
+    // ล้างข้อมูลสัญญาจ้างเดิมของ พ.ก.ส./ลูกจ้างชั่วคราวออกอัตโนมัติเมื่อเปลี่ยนเป็นข้าราชการ
+    if (contractSel) contractSel.value = '';
+    if (wageSel) wageSel.value = '';
+    const cStartEl = document.getElementById('d70_contract_start_date');
+    const cEndEl = document.getElementById('d70_contract_end_date');
+    if (cStartEl) cStartEl.value = '';
+    if (cEndEl) cEndEl.value = '';
+  }
   if (curPosSel) {
     populateSelectOptions(curPosSel, DATA70_CURRENT_POSITIONS, '-- เลือกตำแหน่งปัจจุบัน --');
     curPosSel.value = DATA70_CURRENT_POSITIONS.includes(prevPos) ? prevPos : '';
@@ -1876,6 +1888,103 @@ function onD70PersonnelTypeChange(typeVal, preservePos, preserveLvl, isInitialLo
     curLvlSel.value = DATA70_CURRENT_LEVELS.includes(prevLvl) ? prevLvl : '';
   }
   applyD70PersonnelTypeFieldRules(ptype);
+
+  // กฎอัตโนมัติ (#040): เมื่อเปลี่ยนจากประเภท 3 (พ.ก.ส.) หรือ 4 (ลูกจ้างชั่วคราวฯ) -> 1 (ข้าราชการ)
+  // ให้ค้นหาและสวม "อัตราว่าง" เฉพาะใน รพ.สต. เดียวกันและตำแหน่งเดียวกันให้อัตโนมัติทันที
+  if (!isInitialLoad && isTempMaintenancePersonnelType(d70LoadedOriginalPersonnelType)) {
+    checkAndAutoAssumeVacantOnTempToCivil();
+  }
+}
+
+let d70TempToCivilCheckSeq = 0;
+
+async function checkAndAutoAssumeVacantOnTempToCivil() {
+  if (!isTempMaintenancePersonnelType(d70LoadedOriginalPersonnelType)) return;
+  if (getSelectedD70PersonnelType() !== 'ข้าราชการ') return;
+
+  const posInput = document.getElementById('d70_position_no');
+  const assumeEl = document.getElementById('d70_assume_vacant_cid');
+  const hintEl = document.getElementById('d70PositionNoAutoClearHint');
+  const posName = document.getElementById('d70_current_position') ? document.getElementById('d70_current_position').value.trim() : '';
+  const hname = document.getElementById('d70_hname') ? document.getElementById('d70_hname').value.trim() : '';
+  const smlSeq = document.getElementById('d70_sml_seq') ? Number(document.getElementById('d70_sml_seq').value || 0) : 0;
+
+  if (!posName) {
+    if (posInput) posInput.value = '';
+    if (assumeEl) assumeEl.value = '';
+    if (hintEl) {
+      hintEl.style.display = 'block';
+      hintEl.style.background = '#eff6ff';
+      hintEl.style.borderColor = '#3b82f6';
+      hintEl.style.color = '#1e40af';
+      hintEl.innerHTML = '🎓 เปลี่ยนเป็นข้าราชการ: กรุณาเลือก <b>"ตำแหน่งปัจจุบัน"</b> เพื่อให้ระบบค้นหาและสวมอัตราว่างใน รพ.สต. นี้ให้อัตโนมัติ';
+    }
+    return;
+  }
+
+  const reqSeq = ++d70TempToCivilCheckSeq;
+  if (hintEl) {
+    hintEl.style.display = 'block';
+    hintEl.style.background = '#f8fafc';
+    hintEl.style.borderColor = '#94a3b8';
+    hintEl.style.color = '#475569';
+    hintEl.innerHTML = `⏳ กำลังตรวจสอบอัตราว่างตำแหน่ง <b>${escapeHtml(posName)}</b> ภายใน รพ.สต. นี้...`;
+  }
+
+  try {
+    const actorCid = getActiveActorCid();
+    const res = await apiPost({
+      action: 'check_position_lifecycle',
+      requester_cid: actorCid,
+      admin_cid: actorCid,
+      sml_seq: smlSeq,
+      hname,
+      current_position: posName,
+      personnel_type: 'ข้าราชการ'
+    });
+    if (reqSeq !== d70TempToCivilCheckSeq) return;
+    if (getSelectedD70PersonnelType() !== 'ข้าราชการ') return;
+
+    const vacants = (res && res.success && Array.isArray(res.vacant_matches)) ? res.vacant_matches : [];
+    if (vacants.length > 0) {
+      const bestVac = vacants[0];
+      const stdPosNo = formatPositionNumber(bestVac.position_no || '');
+      if (posInput) posInput.value = stdPosNo;
+      if (assumeEl) assumeEl.value = bestVac.cid || '';
+      const wgEl = document.getElementById('d70_work_group');
+      if (wgEl && !wgEl.value && bestVac.work_group) {
+        setSelectOrAddOption('d70_work_group', bestVac.work_group);
+      }
+      if (hintEl) {
+        hintEl.style.display = 'block';
+        hintEl.style.background = '#f0fdf4';
+        hintEl.style.borderColor = '#16a34a';
+        hintEl.style.color = '#166534';
+        hintEl.innerHTML = `✅ พบอัตราว่างตำแหน่งนี้ใน รพ.สต. ระบบดึงเลขตำแหน่ง <code style="font-family:Consolas,monospace; font-weight:bold;">${escapeHtml(stdPosNo)}</code> มาสวมให้อัตโนมัติ<div style="font-weight:normal; color:#14532d; margin-top:2px;">เมื่อกดบันทึก ระบบจะลบแถวอัตราว่างเดิมออกเพื่อป้องกันเลขซ้ำ พร้อมบันทึกประวัติ "บรรจุข้าราชการ (จาก พ.ก.ส./ลูกจ้าง) สวมเลขว่างเดิม"</div>`;
+      }
+      const dupMsg = document.getElementById('d70PositionNoDupMsg');
+      if (dupMsg) { dupMsg.style.display = 'none'; dupMsg.textContent = ''; }
+      if (typeof triggerD70DuplicateCheck === 'function') triggerD70DuplicateCheck('position_no');
+    } else {
+      if (posInput) posInput.value = '';
+      if (assumeEl) assumeEl.value = '';
+      if (hintEl) {
+        hintEl.style.display = 'block';
+        hintEl.style.background = '#fffbeb';
+        hintEl.style.borderColor = '#f59e0b';
+        hintEl.style.color = '#92400e';
+        hintEl.innerHTML = 'ℹ️ ไม่พบอัตราว่างในตำแหน่งนี้ของ รพ.สต. (ระบบจะบันทึกในสถานะรอเลขตำแหน่งต่อท้ายกลุ่มงาน)';
+      }
+    }
+  } catch (_) {
+    if (reqSeq === d70TempToCivilCheckSeq && hintEl) {
+      hintEl.style.display = 'block';
+      hintEl.style.background = '#fffbeb';
+      hintEl.style.borderColor = '#f59e0b';
+      hintEl.style.color = '#92400e';
+      hintEl.innerHTML = 'ℹ️ ไม่พบอัตราว่างในตำแหน่งนี้ของ รพ.สต. (ระบบจะบันทึกในสถานะรอเลขตำแหน่งต่อท้ายกลุ่มงาน)';
+    }
+  }
 }
 
 // ============================================================================
@@ -2091,6 +2200,9 @@ function onD70CurrentPositionChange() {
   }
   const assumeEl = document.getElementById('d70_assume_vacant_cid');
   if (assumeEl) assumeEl.value = '';
+  if (typeof checkAndAutoAssumeVacantOnTempToCivil === 'function' && isTempMaintenancePersonnelType(d70LoadedOriginalPersonnelType) && getSelectedD70PersonnelType() === 'ข้าราชการ') {
+    checkAndAutoAssumeVacantOnTempToCivil();
+  }
   if (typeof refreshD70PositionLifecycleHint === 'function') {
     refreshD70PositionLifecycleHint(true);
   }
@@ -8772,9 +8884,25 @@ function selectMfPersonForSlot(slotIdx, cid) {
   const cleanCid = String(cid || '').replace(/[^0-9]/g, '').trim();
   if (!mfState.slots[slotIdx] || cleanCid.length !== 13) return;
 
+  const slot = mfState.slots[slotIdx];
   const personCheck = mfState.personnelMap.get(cleanCid);
   if (personCheck && isTempMaintenancePersonnelType(personCheck.personnel_type || personCheck.current_level || '')) {
-    alert(`⛔ ไม่สามารถนำ "${personCheck.fullname || cleanCid}" (${personCheck.personnel_type || 'พ.ก.ส./ลูกจ้างชั่วคราวฯ'}) มาผูกในช่องกรอบอัตรากำลังข้าราชการ/ลูกจ้างประจำได้\n• บุคลากรประเภท 3 (พ.ก.ส.) และประเภท 4 (ลูกจ้างชั่วคราวเงินบำรุง) ไม่มีเลขตำแหน่งข้าราชการ/ลูกจ้างประจำ`);
+    const isSameHospital = Number(personCheck.sml_seq || 0) === Number(mfState.currentSmlSeq || 0);
+    if (isSameHospital) {
+      const wantPromote = confirm(
+        `🎓 "${personCheck.fullname || cleanCid}" ปัจจุบันเป็นประเภท ${personCheck.personnel_type || 'พ.ก.ส./ลูกจ้างชั่วคราวฯ'} (ยังไม่ใช่ข้าราชการ)\n\n` +
+        `ต้องการเปิดหน้าต่างแก้ไขข้อมูลบุคลากร (data70) เพื่อเปลี่ยนประเภทเป็น "1. ข้าราชการ" และดึงเลขตำแหน่งว่างของ รพ.สต. นี้มาสวมให้อัตโนมัติหรือไม่?`
+      );
+      if (wantPromote) {
+        const slotFwPos = String(slot.framework_position || '').trim();
+        openData70Modal(cleanCid, true).then(() => {
+          const matchedCivilPos = DATA70_CURRENT_POSITIONS.find((p) => slotFwPos && (slotFwPos === p || slotFwPos.startsWith(p))) || '';
+          onD70PersonnelTypeChange('ข้าราชการ', matchedCivilPos || undefined, undefined, false);
+        }).catch(() => {});
+      }
+      return;
+    }
+    alert(`⛔ ไม่สามารถนำ "${personCheck.fullname || cleanCid}" (${personCheck.personnel_type || 'พ.ก.ส./ลูกจ้างชั่วคราวฯ'}) มาผูกในช่องกรอบอัตรากำลังข้าราชการ/ลูกจ้างประจำข้าม รพ.สต. ได้\n• บุคลากรประเภท 3 (พ.ก.ส.) และประเภท 4 (ลูกจ้างชั่วคราวเงินบำรุง) ไม่มีเลขตำแหน่งข้าราชการ/ลูกจ้างประจำ`);
     return;
   }
 
@@ -8790,7 +8918,6 @@ function selectMfPersonForSlot(slotIdx, cid) {
     return;
   }
 
-  const slot = mfState.slots[slotIdx];
   const person = mfState.personnelMap.get(cleanCid);
   slot.assigned_cid = cleanCid;
   if (person) {
@@ -14856,6 +14983,7 @@ function selectDirectorStaff(cid) {
   dirState.loadedPersonnelType = resolvedDirPType;
   dirState.currentPersonnelType = resolvedDirPType;
   dirState.loadedPosNo = formatPositionNumber(s.position_no || '');
+  dirState.assumeVacantCid = '';
   setV('dirStPersonnelType', resolvedDirPType);
 
   const dirIsTemp = isTempMaintenancePersonnelType(resolvedDirPType);
@@ -14960,6 +15088,107 @@ function onDirStaffPersonnelTypeChange() {
       dirPosEl.title = nowTemp ? 'สิทธิ์ Admin/Super Admin: เพิ่มหรือแก้ไขเลขตำแหน่งได้ (เว้นว่างได้)' : '';
       if (dirPosEl.parentElement) dirPosEl.parentElement.removeAttribute('title');
     }
+
+    // กฎอัตโนมัติ (#040): เมื่อเปลี่ยนจากประเภท 3/4 -> 1 (ข้าราชการ) ในหน้า Director Portal
+    if (isTempMaintenancePersonnelType(dirState.loadedPersonnelType || '') && nextType === 'ข้าราชการ') {
+      if (dirLvlEl && (isTempMaintenancePersonnelType(dirLvlEl.value || '') || String(dirLvlEl.value || '').includes('สัญญา'))) {
+        dirLvlEl.value = '';
+      }
+      checkAndAutoAssumeVacantInDirectorPortal();
+    } else if (!nowTemp) {
+      dirState.assumeVacantCid = '';
+    }
+  }
+}
+
+let dirTempToCivilCheckSeq = 0;
+
+function onDirStaffPositionChange() {
+  const typeEl = document.getElementById('dirStPersonnelType');
+  if (!typeEl) return;
+  if (isTempMaintenancePersonnelType(dirState.loadedPersonnelType || '') && String(typeEl.value || '').trim() === 'ข้าราชการ') {
+    checkAndAutoAssumeVacantInDirectorPortal();
+  }
+}
+
+async function checkAndAutoAssumeVacantInDirectorPortal() {
+  const typeEl = document.getElementById('dirStPersonnelType');
+  const dirPosEl = document.getElementById('dirStPosNo');
+  const dirHintEl = document.getElementById('dirStPosNoAutoClearHint');
+  const posName = (document.getElementById('dirStPosition')?.value || '').trim();
+  if (!typeEl || String(typeEl.value || '').trim() !== 'ข้าราชการ') return;
+  if (!isTempMaintenancePersonnelType(dirState.loadedPersonnelType || '')) return;
+
+  if (!posName) {
+    if (dirPosEl) dirPosEl.value = '';
+    dirState.assumeVacantCid = '';
+    if (dirHintEl) {
+      dirHintEl.style.display = 'block';
+      dirHintEl.style.background = '#eff6ff';
+      dirHintEl.style.borderColor = '#3b82f6';
+      dirHintEl.style.color = '#1e40af';
+      dirHintEl.innerHTML = '🎓 เปลี่ยนเป็นข้าราชการ: กรุณาระบุตำแหน่ง (สายงาน) เพื่อให้ระบบตรวจหาและสวมอัตราว่างใน รพ.สต. นี้ให้อัตโนมัติ';
+    }
+    return;
+  }
+
+  const reqSeq = ++dirTempToCivilCheckSeq;
+  if (dirHintEl) {
+    dirHintEl.style.display = 'block';
+    dirHintEl.style.background = '#f8fafc';
+    dirHintEl.style.borderColor = '#94a3b8';
+    dirHintEl.style.color = '#475569';
+    dirHintEl.innerHTML = `⏳ กำลังตรวจสอบอัตราว่างตำแหน่ง <b>${escapeHtml(posName)}</b> ใน รพ.สต. นี้...`;
+  }
+
+  try {
+    const actorCid = getActiveActorCid();
+    const res = await apiPost({
+      action: 'check_position_lifecycle',
+      requester_cid: actorCid,
+      admin_cid: actorCid,
+      sml_seq: dirState.scope ? Number(dirState.scope.sml_seq || 0) : 0,
+      hname: dirState.scope ? (dirState.scope.hname || dirState.scope.hosp1 || '') : '',
+      current_position: posName,
+      personnel_type: 'ข้าราชการ'
+    });
+    if (reqSeq !== dirTempToCivilCheckSeq) return;
+    if (String(document.getElementById('dirStPersonnelType')?.value || '').trim() !== 'ข้าราชการ') return;
+
+    const vacants = (res && res.success && Array.isArray(res.vacant_matches)) ? res.vacant_matches : [];
+    if (vacants.length > 0) {
+      const bestVac = vacants[0];
+      const stdPosNo = formatPositionNumber(bestVac.position_no || '');
+      if (dirPosEl) dirPosEl.value = stdPosNo;
+      dirState.assumeVacantCid = bestVac.cid || '';
+      const wgEl = document.getElementById('dirStWorkGroup');
+      if (wgEl && !wgEl.value && bestVac.work_group) wgEl.value = bestVac.work_group;
+      if (dirHintEl) {
+        dirHintEl.style.display = 'block';
+        dirHintEl.style.background = '#f0fdf4';
+        dirHintEl.style.borderColor = '#16a34a';
+        dirHintEl.style.color = '#166534';
+        dirHintEl.innerHTML = `✅ พบอัตราว่างตำแหน่งนี้ใน รพ.สต. ระบบดึงเลขตำแหน่ง <code style="font-family:Consolas,monospace; font-weight:bold;">${escapeHtml(stdPosNo)}</code> มาสวมให้อัตโนมัติ`;
+      }
+    } else {
+      if (dirPosEl) dirPosEl.value = '';
+      dirState.assumeVacantCid = '';
+      if (dirHintEl) {
+        dirHintEl.style.display = 'block';
+        dirHintEl.style.background = '#fffbeb';
+        dirHintEl.style.borderColor = '#f59e0b';
+        dirHintEl.style.color = '#92400e';
+        dirHintEl.innerHTML = 'ℹ️ ไม่พบอัตราว่างในตำแหน่งนี้ของ รพ.สต. (ระบบจะบันทึกในสถานะรอเลขตำแหน่งต่อท้ายกลุ่มงาน)';
+      }
+    }
+  } catch (_) {
+    if (reqSeq === dirTempToCivilCheckSeq && dirHintEl) {
+      dirHintEl.style.display = 'block';
+      dirHintEl.style.background = '#fffbeb';
+      dirHintEl.style.borderColor = '#f59e0b';
+      dirHintEl.style.color = '#92400e';
+      dirHintEl.innerHTML = 'ℹ️ ไม่พบอัตราว่างในตำแหน่งนี้ของ รพ.สต. (ระบบจะบันทึกในสถานะรอเลขตำแหน่งต่อท้ายกลุ่มงาน)';
+    }
   }
 }
 
@@ -14989,6 +15218,7 @@ async function saveDirectorStaff() {
       current_level: (document.getElementById('dirStLevel')?.value || '').trim(),
       work_group: (document.getElementById('dirStWorkGroup')?.value || '').trim(),
       position_no: (document.getElementById('dirStPosNo')?.value || '').trim(),
+      assume_vacant_cid: dirState.assumeVacantCid || '',
       nobank: (document.getElementById('dirStNobank')?.value || '').trim(),
       mbphone: (document.getElementById('dirStPhone')?.value || '').trim(),
       email: (document.getElementById('dirStEmail')?.value || '').trim(),

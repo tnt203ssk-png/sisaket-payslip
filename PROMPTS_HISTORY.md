@@ -741,3 +741,23 @@
 - **ผลการตรวจสอบ (Verification):**
   - ผ่าน V8 Syntax & Global Load Verification ครบทั้ง 5 ไฟล์ (`V8_ALL_5_OK=True`) และ Security Check (`Public IP hits = 0`)
   - รัน `fix_type34_mismatched_positions` บนฐานข้อมูลจริงและตรวจสอบผลสำเร็จ (`นางสาวนีนาวัจน์ บริษัท` `position_no = NULL`, แถว `"อัตราว่าง"` เลข `01-0-1(-ถ)-001` สร้างใน `รพ.สต.บ้านหว้าน` ครบถ้วน, `MISMATCHED_TYPE34_WITH_POS = 0`)
+
+
+
+---
+
+## #040 — ระบบตรวจหาและสวม "อัตราว่าง" อัตโนมัติเมื่อเปลี่ยนประเภทบุคลากร 3/4 (พ.ก.ส./ลูกจ้างชั่วคราวฯ) → 1 (ข้าราชการ) ครบทั้ง 3 หน้าต่าง
+- **วันที่/เวลา:** 2026-12-25 15:43 (+07:00)
+- **สรุปคำสั่ง/วัตถุประสงค์:**
+  1. อัปเดตระบบจัดการเลขตำแหน่งอัตโนมัติครบทั้ง 3 หน้าต่าง (`data70`, `Director Portal`, `กรอบอัตรากำลัง 145 รพ.สต.`) สำหรับกรณีเปลี่ยนประเภทบุคลากรจาก `3. พ.ก.ส.` หรือ `4. ลูกจ้างชั่วคราวเงินบำรุง` → `1. ข้าราชการ` ให้ตรวจหา `"อัตราว่าง"` เฉพาะใน **รพ.สต. เดียวกัน** และ **ตำแหน่ง/รหัส 9 หลักแรกเดียวกัน** (ห้ามข้าม รพ.สต.)
+  2. กรณีพบอัตราว่าง: ดึงเลขตำแหน่งมาใส่ในช่อง `position_no` อัตโนมัติ พร้อมแจ้งเตือน `"พบอัตราว่างตำแหน่งนี้ใน รพ.สต. ระบบดึงเลขตำแหน่ง [เลขตำแหน่ง] มาสวมให้อัตโนมัติ"` และเมื่อบันทึกให้สวมแทนแถวอัตราว่าง (ลบแถวอัตราว่างเดิมออกเพื่อป้องกันเลขซ้ำ) พร้อมบันทึก `position_history` ว่า `"บรรจุข้าราชการ (จาก พ.ก.ส./ลูกจ้าง) สวมเลขว่างเดิม"`
+  3. กรณีไม่พบอัตราว่าง: ล้างช่องเป็นค่าว่างพร้อมแจ้งเตือน `"ไม่พบอัตราว่างในตำแหน่งนี้ของ รพ.สต. (ระบบจะบันทึกในสถานะรอเลขตำแหน่งต่อท้ายกลุ่มงาน)"`
+  4. ปลดล็อกฟิลด์ข้าราชการทั้งหมด (ค่าตอบแทน, เงินประจำตำแหน่ง, พ.ส.ร., ค่าเช่าบ้าน, กบข., ระดับบรรจุครั้งแรก, ค่าเล่าเรียนบุตร 1–3, ประวัติเปลี่ยนตำแหน่ง 1–14) ล้างข้อมูลสัญญาจ้างเดิมอัตโนมัติ และลบออกจากตาราง `temp_maintenance_personnel`
+  5. บันทึกกฎถาวรต่อยอดจากกฎข้อ 8 และ `#039` ใน `.antigravityrules`
+- **ไฟล์ที่แก้ไข:**
+  - `functions/api/slip.js`: อัปเกรด `findVacantPositionsInHospital` (ดึง `position_history`), ปลดล็อก `check_position_lifecycle` ให้ User ทั่วไปตรวจอัตราว่างเฉพาะ รพ.สต. ตนเองได้, อัปเกรด `save_data70` และ `director_save_staff` สำหรับ `isSwitchingTempToCivil` (สวมอัตราว่าง + ลบแถวอัตราว่างเดิม + ซิงก์ `manpower_framework` + บันทึก `position_history` + ล้างสัญญาจ้างและลบจาก `temp_maintenance_personnel` + Audit Log `TEMP_TO_CIVIL_ASSUME_VACANT` / `TEMP_TO_CIVIL_WAIT_POSNO`)
+  - `data70.js`: เพิ่ม `checkAndAutoAssumeVacantOnTempToCivil()`, `checkAndAutoAssumeVacantInDirectorPortal()`, `onDirStaffPositionChange()`, อัปเกรด `onD70PersonnelTypeChange()`, `onD70CurrentPositionChange()`, `onD70HospitalChange()`, `onDirStaffPersonnelTypeChange()`, `saveDirectorStaff()`, และเพิ่มทางลัดเปลี่ยนประเภทเป็นข้าราชการพร้อมสวมเลขว่างใน `selectMfPersonForSlot()` ของหน้ากรอบอัตรากำลัง 145 รพ.สต.
+  - `index.html`: ผูก `onchange`/`onblur="onDirStaffPositionChange()"` ที่ `#dirStPosition` และอัปเดต `data70.js?v=20261225l`
+  - `.antigravityrules`: เพิ่มกฎ Auto-Assume Same-Hospital Vacant Position on Type 3/4 → 1 ต่อยอดจากกฎข้อ 8
+- **ผลการตรวจสอบ (Verification):**
+  - ผ่าน V8 Syntax & Global Load Verification ครบ 5 ไฟล์ (`V8_ALL_5_OK=True`), Security Check (`Public IP hits = 0`), และทดสอบ Live API `check_position_lifecycle` ทั้งสิทธิ์ Admin และ User ทั่วไป + Rule #9 ผ่านครบทุกข้อ
