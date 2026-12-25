@@ -5250,6 +5250,69 @@ export async function onRequest(context) {
         LIMIT 200;
       `);
 
+      // ชุดที่ 2 (ว 42): ดึงข้อมูล พ.ก.ส. (ประเภท 3) และลูกจ้างชั่วคราวเงินบำรุง (ประเภท 4) เพื่อใช้ประกอบการพิจารณาปรับเกลี่ยอัตรากำลัง
+      const effectiveMaskCidV42 = resolveEffectiveMaskCid({ status: actorStatus }, body, url);
+      const tempWhereScope = (!actorStatus.isAdmin && reqSmlSeq > 0) ? `AND sml_seq = ${reqSmlSeq}` : '';
+      const qAllTempV42 = await db.query(`
+        SELECT cid, seq_no, sml_seq, sml_size, COALESCE(NULLIF(TRIM(facility_size), ''), sml_size, 'M') AS facility_size,
+               hname, bank_account, fullname, current_position, current_level, work_group, position_no,
+               personnel_type, contract_type, wage_pay_type, contract_start_date, contract_end_date,
+               edu_degree, edu_major, salary, pts_allowance, ch11_allowance, total_income, phone, email,
+               COALESCE(employment_status, '') AS employment_status
+        FROM personnel_data70
+        WHERE (
+          personnel_type LIKE '%พนักงานกระทรวง%'
+          OR personnel_type LIKE '%พ.ก.ส%'
+          OR personnel_type LIKE '%ลูกจ้างชั่วคราว%'
+          OR personnel_type LIKE '%เงินบำรุง%'
+        )
+        AND TRIM(COALESCE(employment_status, '')) NOT IN ('เสียชีวิต', 'ย้ายไปต่างจังหวัด', 'ย้ายไปหน่วยงานอื่น', 'เกษียณอายุ')
+        ${tempWhereScope}
+        ORDER BY CASE WHEN sml_seq > 0 THEN sml_seq ELSE 999999 END ASC, fullname ASC;
+      `);
+
+      const mapTempV42 = (r) => {
+        const effSize = String(r.facility_size || r.sml_size || 'M').trim().toUpperCase();
+        const wgCanon = getCanonicalWorkGroupOrder(r.work_group).label || 'กลุ่มเวชปฏิบัติครอบครัว';
+        const pnoClean = formatPositionNumber(r.position_no || '');
+        const sal = Number(r.salary || 0) || 0;
+        const pts = Number(r.pts_allowance || 0) || 0;
+        const ch11 = Number(r.ch11_allowance || 0) || 0;
+        const sso = sal > 0 ? Math.min(750, Math.round(sal * 0.05)) : 0;
+        return {
+          cid: effectiveMaskCidV42 ? maskCidPdpa(r.cid) : cleanCid13(r.cid),
+          bank_account: String(r.bank_account || '').trim() || '-',
+          sml_seq: Number(r.sml_seq || 0),
+          facility_size: ['S', 'M', 'L'].includes(effSize) ? effSize : 'M',
+          hname: normalizeSpaces(r.hname || '') || '-',
+          work_group: wgCanon,
+          raw_work_group: normalizeSpaces(r.work_group || '') || '-',
+          fullname: normalizeSpaces(r.fullname || '') || '-',
+          personnel_type: normalizePersonnelType(r.personnel_type, r.current_position),
+          contract_type: normalizeSpaces(r.contract_type || '') || '-',
+          wage_pay_type: normalizeSpaces(r.wage_pay_type || '') || '-',
+          contract_start_date: formatThaiDateISO(r.contract_start_date || '') || '-',
+          contract_end_date: formatThaiDateISO(r.contract_end_date || '') || '-',
+          current_position: normalizeSpaces(r.current_position || '') || '-',
+          current_level: normalizeSpaces(r.current_level || '') || '-',
+          position_no: pnoClean || '-',
+          edu_degree: normalizeSpaces(r.edu_degree || '') || '-',
+          edu_major: normalizeSpaces(r.edu_major || '') || '-',
+          salary: sal,
+          pts_allowance: pts,
+          ch11_allowance: ch11,
+          sso_amount: sso,
+          total_income: sal + pts + ch11,
+          phone: normalizeSpaces(r.phone || '') || '-',
+          email: normalizeSpaces(r.email || '') || '-'
+        };
+      };
+
+      const allTempRowsV42 = (qAllTempV42.rows || []).map(mapTempV42);
+      const unitTempRowsV42 = reqSmlSeq > 0
+        ? allTempRowsV42.filter((r) => r.sml_seq === reqSmlSeq)
+        : (reqHname ? allTempRowsV42.filter((r) => r.hname === reqHname) : allTempRowsV42);
+
       db.close();
       return new Response(JSON.stringify({
         success: true,
@@ -5257,6 +5320,8 @@ export async function onRequest(context) {
         director_scope: dirScope ? { sml_seq: dirScope.smlSeq, hname: dirScope.hname } : null,
         quotas: V42_QUOTAS,
         rows: staffRows,
+        temp_rows: unitTempRowsV42,
+        all_temp_rows: allTempRowsV42,
         proposals: qProps.rows || []
       }), { headers: corsHeaders });
     }
@@ -7562,7 +7627,69 @@ export async function onRequest(context) {
       }))));
 
       const todayIso = new Date(Date.now() + (7 * 60 * 60 * 1000)).toISOString().slice(0, 10);
-      const filename = `755VKรพสต_ข้อมูล_${todayIso}.xlsx`;
+      const filenameCivil = `755VKรพสต_คำนวณเงินเดือน_${todayIso}_ข้าราชการ_ลูกจ้างประจำ.xlsx`;
+      const filenameTemp = `755VKรพสต_คำนวณเงินเดือน_${todayIso}_พกส_ลูกจ้างชั่วคราว.xlsx`;
+
+      // ดึงข้อมูลไฟล์ที่ 2: พ.ก.ส. (ประเภท 3) และลูกจ้างชั่วคราวเงินบำรุง (ประเภท 4) แยกออกชัดเจน
+      const qTempBudget = await db.query(`
+        SELECT d.seq_no, d.sml_seq, d.sml_size, COALESCE(NULLIF(TRIM(d.facility_size), ''), d.sml_size, 'M') AS facility_size,
+               d.hname, d.cid, d.bank_account, d.fullname,
+               d.personnel_type, d.contract_type, d.wage_pay_type, d.contract_start_date, d.contract_end_date,
+               d.position_no, d.current_position, d.current_level, d.work_group,
+               d.edu_degree, d.edu_major, d.salary, d.pts_allowance, d.ch11_allowance, d.total_income,
+               d.phone, d.email, d.employment_status,
+               COALESCE(m.nname, '') AS tbmain_nname,
+               COALESCE(m.nobank, '') AS tbmain_nobank
+        FROM personnel_data70 d
+        LEFT JOIN tbmain m ON REPLACE(TRIM(d.cid), '-', '') COLLATE utf8_general_ci = REPLACE(TRIM(m.idno), '-', '') COLLATE utf8_general_ci
+        WHERE TRIM(COALESCE(d.employment_status, '')) NOT IN ('เสียชีวิต', 'ย้ายไปต่างจังหวัด', 'ย้ายไปหน่วยงานอื่น', 'เกษียณอายุ')
+          AND UPPER(TRIM(d.cid)) NOT LIKE 'VAC%'
+          AND TRIM(COALESCE(d.fullname, '')) NOT IN ('', '-', 'ว่าง', 'อัตราว่าง', 'ตำแหน่งว่าง')
+          AND (
+            d.personnel_type LIKE '%พนักงานกระทรวง%'
+            OR d.personnel_type LIKE '%พ.ก.ส%'
+            OR d.personnel_type LIKE '%ลูกจ้างชั่วคราว%'
+            OR d.personnel_type LIKE '%เงินบำรุง%'
+          )
+        ORDER BY CASE WHEN d.sml_seq > 0 THEN d.sml_seq ELSE 999999 END ASC,
+                 TRIM(COALESCE(NULLIF(TRIM(d.fullname), ''), m.nname, '')) ASC,
+                 d.cid ASC;
+      `);
+
+      const tempRows = (qTempBudget.rows || []).map((r) => {
+        const sal = Number(r.salary || 0) || 0;
+        const pts = Number(r.pts_allowance || 0) || 0;
+        const ch11 = Number(r.ch11_allowance || 0) || 0;
+        const sso = sal > 0 ? Math.min(750, Math.round(sal * 0.05)) : 0;
+        const effSize = String(r.facility_size || r.sml_size || 'M').trim().toUpperCase();
+        const pnoClean = formatPositionNumber(r.position_no || '');
+        const bankRaw = String(r.bank_account || r.tbmain_nobank || '').trim();
+        return {
+          sml_seq: Number(r.sml_seq || 0),
+          sml_size: ['S', 'M', 'L'].includes(effSize) ? effSize : 'M',
+          hname: normalizeSpaces(r.hname || '') || '-',
+          cid: effectiveMaskCidBudget ? maskCidPdpa(r.cid) : cleanCid13(r.cid),
+          bank_account: bankRaw || '-',
+          fullname: normalizeSpaces(r.fullname || r.tbmain_nname || '') || '-',
+          personnel_type: normalizePersonnelType(r.personnel_type, r.current_position),
+          contract_type: normalizeSpaces(r.contract_type || '') || '-',
+          wage_pay_type: normalizeSpaces(r.wage_pay_type || '') || '-',
+          contract_start_date: formatThaiDateISO(r.contract_start_date || '') || '-',
+          contract_end_date: formatThaiDateISO(r.contract_end_date || '') || '-',
+          current_position: normalizeSpaces(r.current_position || '') || '-',
+          current_level: normalizeSpaces(r.current_level || '') || '-',
+          work_group: normalizeSpaces(r.work_group || '') || '-',
+          position_no: pnoClean || '-',
+          edu_degree: normalizeSpaces(r.edu_degree || '') || '-',
+          salary: sal,
+          pts_allowance: pts,
+          ch11_allowance: ch11,
+          sso_amount: sso,
+          total_income: sal + pts + ch11,
+          phone: normalizeSpaces(r.phone || '') || '-',
+          email: normalizeSpaces(r.email || '') || '-'
+        };
+      });
 
       const actorDisplayName = auth.status?.fullname || await resolvePersonNameByCid(db, auth.adminCid, auth.adminCid);
       await writeAuditLog(db, {
@@ -7571,17 +7698,21 @@ export async function onRequest(context) {
         actorRole: auth.status?.role || 'admin',
         actionType: 'BACKUP_DATABASE',
         targetCid: 'BATCH',
-        targetName: filename,
-        changedFields: `ส่งออกแบบฟอร์มคำของบประมาณ ชีต คำนวณเงินเดือน(รพ.สต.) 55 คอลัมน์ (A-BC) | ไฟล์: ${filename} | จำนวนบุคลากรทั้งหมด: ${rows.length} คน`,
+        targetName: filenameCivil,
+        changedFields: `ส่งออกแบบฟอร์มคำนวณเงินเดือน (รพ.สต.) แยก 2 ประเภท | ข้าราชการ/ลูกจ้างประจำ: ${rows.length} คน | พ.ก.ส./ลูกจ้างชั่วคราว: ${tempRows.length} คน`,
         ipAddress: clientIp
       });
 
       db.close();
       return new Response(JSON.stringify({
         success: true,
-        filename,
+        filename: filenameCivil,
+        filename_civil: filenameCivil,
+        filename_temp: filenameTemp,
         total_rows: rows.length,
-        rows
+        total_temp_rows: tempRows.length,
+        rows,
+        temp_rows: tempRows
       }), { headers: corsHeaders });
     }
 
@@ -8747,6 +8878,90 @@ export async function onRequest(context) {
         duplicate_cids_skipped: duplicateCidsSkipped,
         message: `นำเข้ากรอบอัตรากำลังสำเร็จ ${bySml.size} รพ.สต. (รวม ${importedSlots} อัตรา | อัปเดต ${updateCount}, เพิ่มใหม่ ${insertCount}, อัตราว่าง ${vacantCount})` +
           (duplicateCidsSkipped > 0 ? ` | ข้ามเลข 13 หลักซ้ำ ${duplicateCidsSkipped} รายการ` : '')
+      }), { headers: corsHeaders });
+    }
+
+    // ดึงชุดข้อมูล พ.ก.ส. (ประเภท 3) และลูกจ้างชั่วคราวเงินบำรุง (ประเภท 4) สำหรับไฟล์ส่งออกแยกของเมนู กรอบอัตรากำลัง 145 รพ.สต. และ ว 42
+    if (action === 'get_temp_pks_staff_dataset') {
+      await ensureAdminUsersTable(db);
+      await ensureData70Table(db);
+      const auth = await requireAdminAuth(db, body, url, corsHeaders);
+      if (!auth.ok) {
+        db.close();
+        return auth.response;
+      }
+
+      const rawSeqs = Array.isArray(body.sml_seqs)
+        ? body.sml_seqs.map((n) => Number(n)).filter((n) => Number.isInteger(n) && n >= 1 && n <= 999)
+        : [];
+      const singleSeq = Number(body.sml_seq || 0) || 0;
+      const conds = [
+        `(d.personnel_type LIKE '%พนักงานกระทรวง%' OR d.personnel_type LIKE '%พ.ก.ส%' OR d.personnel_type LIKE '%ลูกจ้างชั่วคราว%' OR d.personnel_type LIKE '%เงินบำรุง%')`,
+        `TRIM(COALESCE(d.employment_status, '')) NOT IN ('เสียชีวิต', 'ย้ายไปต่างจังหวัด', 'ย้ายไปหน่วยงานอื่น', 'เกษียณอายุ')`,
+        `UPPER(TRIM(d.cid)) NOT LIKE 'VAC%'`
+      ];
+      if (rawSeqs.length > 0) {
+        conds.push(`d.sml_seq IN (${Array.from(new Set(rawSeqs)).join(',')})`);
+      } else if (singleSeq >= 1 && singleSeq <= 999) {
+        conds.push(`d.sml_seq = ${singleSeq}`);
+      }
+
+      const qTmp = await db.query(`
+        SELECT d.sml_seq, d.sml_size, COALESCE(NULLIF(TRIM(d.facility_size), ''), d.sml_size, 'M') AS facility_size,
+               d.hname, d.cid, d.bank_account, d.fullname,
+               d.personnel_type, d.contract_type, d.wage_pay_type, d.contract_start_date, d.contract_end_date,
+               d.current_position, d.current_level, d.work_group, d.position_no,
+               d.edu_degree, d.edu_major, d.salary, d.pts_allowance, d.ch11_allowance, d.total_income,
+               d.phone, d.email,
+               COALESCE(m.nobank, '') AS tbmain_nobank
+        FROM personnel_data70 d
+        LEFT JOIN tbmain m ON REPLACE(TRIM(d.cid), '-', '') COLLATE utf8_general_ci = REPLACE(TRIM(m.idno), '-', '') COLLATE utf8_general_ci
+        WHERE ${conds.join(' AND ')}
+        ORDER BY CASE WHEN d.sml_seq > 0 THEN d.sml_seq ELSE 999999 END ASC, d.work_group ASC, d.fullname ASC;
+      `);
+
+      const effectiveMask = resolveEffectiveMaskCid(auth, body, url);
+      const rows = (qTmp.rows || []).map((r) => {
+        const effSize = String(r.facility_size || r.sml_size || 'M').trim().toUpperCase();
+        const pnoClean = formatPositionNumber(r.position_no || '');
+        const sal = Number(r.salary || 0) || 0;
+        const pts = Number(r.pts_allowance || 0) || 0;
+        const ch11 = Number(r.ch11_allowance || 0) || 0;
+        const sso = sal > 0 ? Math.min(750, Math.round(sal * 0.05)) : 0;
+        const bankRaw = String(r.bank_account || r.tbmain_nobank || '').trim();
+        return {
+          sml_seq: Number(r.sml_seq || 0),
+          facility_size: ['S', 'M', 'L'].includes(effSize) ? effSize : 'M',
+          hname: normalizeSpaces(r.hname || '') || '-',
+          cid: effectiveMask ? maskCidPdpa(r.cid) : cleanCid13(r.cid),
+          bank_account: bankRaw || '-',
+          fullname: normalizeSpaces(r.fullname || '') || '-',
+          personnel_type: normalizePersonnelType(r.personnel_type, r.current_position),
+          contract_type: normalizeSpaces(r.contract_type || '') || '-',
+          wage_pay_type: normalizeSpaces(r.wage_pay_type || '') || '-',
+          contract_start_date: formatThaiDateISO(r.contract_start_date || '') || '-',
+          contract_end_date: formatThaiDateISO(r.contract_end_date || '') || '-',
+          current_position: normalizeSpaces(r.current_position || '') || '-',
+          current_level: normalizeSpaces(r.current_level || '') || '-',
+          work_group: getCanonicalWorkGroupOrder(r.work_group).label || normalizeSpaces(r.work_group || '') || '-',
+          position_no: pnoClean || '-',
+          edu_degree: normalizeSpaces(r.edu_degree || '') || '-',
+          edu_major: normalizeSpaces(r.edu_major || '') || '-',
+          salary: sal,
+          pts_allowance: pts,
+          ch11_allowance: ch11,
+          sso_amount: sso,
+          total_income: sal + pts + ch11,
+          phone: normalizeSpaces(r.phone || '') || '-',
+          email: normalizeSpaces(r.email || '') || '-'
+        };
+      });
+
+      db.close();
+      return new Response(JSON.stringify({
+        success: true,
+        total_rows: rows.length,
+        rows
       }), { headers: corsHeaders });
     }
 

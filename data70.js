@@ -3685,7 +3685,8 @@ async function loadV42FrameworkAnalysis() {
       requester_cid: actorCid,
       admin_cid: actorCid,
       sml_seq: smlSeq,
-      hname
+      hname,
+      mask_cid: shouldMaskExcelCid()
     });
     if (!res || !res.success) {
       if (cmpBody) cmpBody.innerHTML = `<tr><td colspan="8" align="center" style="padding:16px; color:#dc2626;">❌ ${escapeHtml((res && res.message) || 'โหลดข้อมูลไม่สำเร็จ')}</td></tr>`;
@@ -3693,6 +3694,8 @@ async function loadV42FrameworkAnalysis() {
     }
 
     const rows = Array.isArray(res.rows) ? res.rows : [];
+    const tempRows = Array.isArray(res.temp_rows) ? res.temp_rows : [];
+    const allTempRows = Array.isArray(res.all_temp_rows) ? res.all_temp_rows : tempRows;
     syncDynamicHospitalsFromRows(rows);
     const proposals = Array.isArray(res.proposals) ? res.proposals : [];
     const detectedSize = (rows.find((r) => ['S', 'M', 'L'].includes(r.facility_size)) || {}).facility_size || defaultSize;
@@ -3703,7 +3706,10 @@ async function loadV42FrameworkAnalysis() {
       currentHname: hname || (rows[0] ? rows[0].hname : ''),
       currentSize: ['S', 'M', 'L'].includes(detectedSize) ? detectedSize : 'M',
       rows,
-      proposals
+      tempRows,
+      allTempRows,
+      proposals,
+      datasetView: v42SimState.datasetView || 'civil'
     };
     renderV42SimulatorUI();
   } catch (err) {
@@ -3868,6 +3874,308 @@ function renderV42SimulatorUI() {
       }).join('');
     }
   }
+
+  // 5. อัปเดตชุดข้อมูลที่ 2: พ.ก.ส. และลูกจ้างชั่วคราวเงินบำรุง (ประกอบการพิจารณาปรับเกลี่ย)
+  const tempBadge = document.getElementById('v42TempCountBadge');
+  if (tempBadge) tempBadge.textContent = String((v42SimState.allTempRows || []).length);
+  renderV42TempDatasetUI();
+}
+
+function switchV42DatasetView(view) {
+  const mode = view === 'temp' ? 'temp' : 'civil';
+  v42SimState.datasetView = mode;
+  const p1 = document.getElementById('v42Dataset1Panel');
+  const p2 = document.getElementById('v42Dataset2Panel');
+  const b1 = document.getElementById('v42DatasetBtn1');
+  const b2 = document.getElementById('v42DatasetBtn2');
+  if (p1) p1.style.display = mode === 'civil' ? 'block' : 'none';
+  if (p2) p2.style.display = mode === 'temp' ? 'block' : 'none';
+  if (b1) {
+    b1.style.background = mode === 'civil' ? '#4338ca' : '#fff';
+    b1.style.color = mode === 'civil' ? '#fff' : '#312e81';
+    b1.style.border = mode === 'civil' ? 'none' : '1px solid #a5b4fc';
+  }
+  if (b2) {
+    b2.style.background = mode === 'temp' ? '#0f766e' : '#fff';
+    b2.style.color = mode === 'temp' ? '#fff' : '#0f766e';
+    b2.style.border = mode === 'temp' ? 'none' : '1px solid #5eead4';
+  }
+}
+
+function renderV42TempDatasetUI() {
+  const scopeSel = document.getElementById('v42TempScopeFilter');
+  const scope = scopeSel ? scopeSel.value : 'all';
+  const rows = scope === 'current' ? (v42SimState.tempRows || []) : (v42SimState.allTempRows || []);
+  const sumBody = document.getElementById('v42TempSummaryTbody');
+  const detBody = document.getElementById('v42TempDetailTbody');
+
+  const groups = ['ผอ.รพ.สต.', 'กลุ่มบริหารสาธารณสุข', 'กลุ่มส่งเสริมป้องกันควบคุมโรค', 'กลุ่มเวชปฏิบัติครอบครัว'];
+  let tS = 0, tM = 0, tL = 0, tPks = 0, tTmp = 0, tAll = 0;
+  if (sumBody) {
+    const gHtml = groups.map((g) => {
+      const gRows = rows.filter((r) => (r.work_group || 'กลุ่มเวชปฏิบัติครอบครัว') === g);
+      const cS = gRows.filter((r) => r.facility_size === 'S').length;
+      const cM = gRows.filter((r) => r.facility_size === 'M').length;
+      const cL = gRows.filter((r) => r.facility_size === 'L').length;
+      const cPks = gRows.filter((r) => String(r.personnel_type || '').includes('พ.ก.ส')).length;
+      const cTmp = gRows.length - cPks;
+      tS += cS; tM += cM; tL += cL; tPks += cPks; tTmp += cTmp; tAll += gRows.length;
+      return `
+        <tr style="border-bottom:1px solid #e2e8f0;">
+          <td align="left" style="font-weight:bold; color:#0f172a;">${escapeHtml(g)}</td>
+          <td align="center">${cS}</td>
+          <td align="center">${cM}</td>
+          <td align="center">${cL}</td>
+          <td align="center" style="color:#0f766e; font-weight:bold;">${cPks}</td>
+          <td align="center" style="color:#0369a1; font-weight:bold;">${cTmp}</td>
+          <td align="center" style="font-weight:bold; background:#f0fdfa;">${gRows.length}</td>
+        </tr>
+      `;
+    }).join('');
+    sumBody.innerHTML = gHtml + `
+      <tr style="background:#ccfbf1; font-weight:bold; border-top:2px solid #0f766e;">
+        <td align="right" style="color:#115e59;">รวมทั้งหมด (${scope === 'current' ? 'รพ.สต. ที่เลือก' : DATA70_HOSPITALS.length + ' รพ.สต.'})</td>
+        <td align="center">${tS}</td>
+        <td align="center">${tM}</td>
+        <td align="center">${tL}</td>
+        <td align="center" style="color:#0f766e;">${tPks}</td>
+        <td align="center" style="color:#0369a1;">${tTmp}</td>
+        <td align="center" style="color:#115e59;">${tAll}</td>
+      </tr>
+    `;
+  }
+
+  if (detBody) {
+    if (rows.length === 0) {
+      detBody.innerHTML = `<tr><td colspan="8" align="center" style="padding:16px; color:#64748b;">ไม่พบข้อมูล พ.ก.ส. / ลูกจ้างชั่วคราวเงินบำรุง${scope === 'current' ? ' ใน รพ.สต. ที่เลือก' : ' ในระบบ'}</td></tr>`;
+    } else {
+      detBody.innerHTML = rows.map((r, idx) => {
+        const isPks = String(r.personnel_type || '').includes('พ.ก.ส');
+        const pBadge = isPks
+          ? '<span style="background:#ccfbf1; color:#115e59; padding:1px 6px; border-radius:4px; font-size:10.5px; font-weight:bold;">พ.ก.ส.</span>'
+          : '<span style="background:#e0f2fe; color:#075985; padding:1px 6px; border-radius:4px; font-size:10.5px; font-weight:bold;">ลูกจ้างชั่วคราวฯ</span>';
+        const inc = Number(r.total_income || 0).toLocaleString('th-TH', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+        return `
+          <tr style="border-bottom:1px solid #e2e8f0;">
+            <td align="center">${idx + 1}</td>
+            <td align="left">${r.sml_seq ? `${r.sml_seq}. ` : ''}${escapeHtml(r.hname || '-')} <b>(${escapeHtml(r.facility_size || 'M')})</b></td>
+            <td align="center"><span style="background:#f0fdfa; color:#0f766e; padding:2px 5px; border-radius:4px; font-size:11px; font-weight:bold;">${escapeHtml(r.work_group || '-')}</span></td>
+            <td align="left"><b>${escapeHtml(r.fullname || '-')}</b><div style="font-size:10.5px; color:#64748b; font-family:Consolas,monospace;">${escapeHtml(r.cid || '-')}</div></td>
+            <td align="left">${pBadge}<div style="font-size:10.5px; color:#475569; margin-top:2px;">${escapeHtml(r.contract_type || '-')}</div></td>
+            <td align="left">${escapeHtml(r.current_position || '-')}<div style="font-size:10.5px; color:#64748b;">จ่าย: ${escapeHtml(r.wage_pay_type || '-')}</div></td>
+            <td align="center" style="font-family:Consolas,monospace; color:#64748b;">${escapeHtml(r.position_no || '-')}</td>
+            <td align="right" style="font-weight:bold; color:#15803d;">${inc}</td>
+          </tr>
+        `;
+      }).join('');
+    }
+  }
+}
+
+function formatXlsxTextCols(ws, aoa, colIndices, startRow = 1) {
+  for (let r = startRow; r < aoa.length; r++) {
+    for (const c of colIndices) {
+      const ref = XLSX.utils.encode_cell({ r, c });
+      const raw = aoa[r] ? aoa[r][c] : '';
+      const v = isNullishOrEmptyCell(raw) ? '-' : String(raw);
+      ws[ref] = { t: 's', v, z: '@' };
+    }
+  }
+}
+
+function buildV42CivilWorkbook(X) {
+  const sz = v42SimState.currentSize || 'M';
+  const quota = V42_STANDARD_QUOTAS[sz] || V42_STANDARD_QUOTAS.M;
+  const rows = v42SimState.rows || [];
+  const groups = ['ผอ.รพ.สต.', 'กลุ่มบริหารสาธารณสุข', 'กลุ่มส่งเสริมป้องกันควบคุมโรค', 'กลุ่มเวชปฏิบัติครอบครัว'];
+
+  const aoa1 = [
+    [`ชุดที่ 1: เปรียบเทียบกรอบอัตรากำลังตามเกณฑ์หนังสือ ก.จ. ว 42 (ข้าราชการ/ลูกจ้างประจำ) — ${v42SimState.currentSmlSeq}. ${v42SimState.currentHname} (ขนาด ${sz})`],
+    ['กลุ่มงานตามโครงสร้าง ว 42', 'เกณฑ์ ว 42', 'มีผู้ครองตำแหน่ง', 'รอเลขตำแหน่ง', 'อัตราว่างมีเลข', 'รวมจริงทั้งหมด', 'ส่วนต่าง (+/-)', 'สถานะเทียบกรอบ ว 42']
+  ];
+  let tQ = 0, tO = 0, tW = 0, tV = 0;
+  for (const g of groups) {
+    const gQ = quota[g] || 0;
+    const gRows = rows.filter((r) => r.work_group === g);
+    const o = gRows.filter((r) => !r.is_vacant && !r.is_waiting_posno).length;
+    const w = gRows.filter((r) => !r.is_vacant && r.is_waiting_posno).length;
+    const v = gRows.filter((r) => r.is_vacant).length;
+    const act = o + w + v;
+    const diff = act - gQ;
+    tQ += gQ; tO += o; tW += w; tV += v;
+    const st = diff === 0 ? 'ครบตามกรอบ' : (diff < 0 ? `ขาดตามกรอบ (ขอทดแทนได้ ${Math.abs(diff)} อัตรา)` : `เกินกรอบ (+${diff} อัตรา)`);
+    aoa1.push([g, gQ, o, w, v, act, diff, st]);
+  }
+  const tAct = tO + tW + tV;
+  const tDiff = tAct - tQ;
+  aoa1.push([`รวมทั้งสิ้น (ขนาด ${sz})`, tQ, tO, tW, tV, tAct, tDiff, tDiff === 0 ? 'ครบตามกรอบรวม' : (tDiff < 0 ? `ขาดรวม ${Math.abs(tDiff)} อัตรา` : `เกินรวม +${tDiff} อัตรา`)]);
+
+  const ws1 = X.utils.aoa_to_sheet(aoa1);
+  ws1['!merges'] = [{ s: { r: 0, c: 0 }, e: { r: 0, c: 7 } }];
+  ws1['!cols'] = [{ wch: 32 }, { wch: 12 }, { wch: 15 }, { wch: 14 }, { wch: 15 }, { wch: 14 }, { wch: 12 }, { wch: 34 }];
+
+  const aoa2 = [
+    [`รายชื่อบุคลากรและอัตราว่าง (ข้าราชการ/ลูกจ้างประจำ) — ${v42SimState.currentSmlSeq}. ${v42SimState.currentHname}`],
+    ['ลำดับ', 'ลำดับ SML', 'ขนาด', 'กลุ่มงาน', 'เลขที่ตำแหน่ง', 'เลขบัตร 13 หลัก', 'ชื่อ-สกุล / สถานะ', 'ตำแหน่งปัจจุบัน', 'ระดับ', 'ประวัติที่มาของเลขตำแหน่ง']
+  ];
+  rows.forEach((r, idx) => {
+    const cidDisp = r.is_vacant ? '-' : (formatCidForExcelExport(r.cid) || '-');
+    aoa2.push([
+      idx + 1,
+      r.sml_seq || v42SimState.currentSmlSeq || '-',
+      r.facility_size || sz,
+      r.work_group || '-',
+      formatPositionNoForExcel(r.position_no),
+      cidDisp,
+      r.is_vacant ? 'อัตราว่าง' : (r.fullname || '-'),
+      r.current_position || '-',
+      r.current_level || '-',
+      r.position_history || '-'
+    ]);
+  });
+  const ws2 = X.utils.aoa_to_sheet(aoa2);
+  ws2['!merges'] = [{ s: { r: 0, c: 0 }, e: { r: 0, c: 9 } }];
+  ws2['!cols'] = [{ wch: 8 }, { wch: 10 }, { wch: 8 }, { wch: 28 }, { wch: 22 }, { wch: 18 }, { wch: 28 }, { wch: 28 }, { wch: 16 }, { wch: 44 }];
+  formatXlsxTextCols(ws2, aoa2, [4, 5], 2);
+
+  const wb = X.utils.book_new();
+  X.utils.book_append_sheet(wb, ws1, 'เทียบกรอบ_ว42_ข้าราชการ');
+  X.utils.book_append_sheet(wb, ws2, 'รายชื่อในกรอบ_ว42');
+  return wb;
+}
+
+function buildV42TempWorkbook(X) {
+  const scopeSel = document.getElementById('v42TempScopeFilter');
+  const scope = scopeSel ? scopeSel.value : 'all';
+  const rows = scope === 'current' ? (v42SimState.tempRows || []) : (v42SimState.allTempRows || []);
+  const groups = ['ผอ.รพ.สต.', 'กลุ่มบริหารสาธารณสุข', 'กลุ่มส่งเสริมป้องกันควบคุมโรค', 'กลุ่มเวชปฏิบัติครอบครัว'];
+
+  const aoa1 = [
+    [`ชุดที่ 2: บัญชีสรุปอัตรากำลัง พ.ก.ส. และลูกจ้างชั่วคราวเงินบำรุง แยกตามกลุ่มงานและขนาด S/M/L (${scope === 'current' ? v42SimState.currentHname : DATA70_HOSPITALS.length + ' รพ.สต.'})`],
+    ['กลุ่มงาน', 'ขนาด S (คน)', 'ขนาด M (คน)', 'ขนาด L (คน)', 'พ.ก.ส. สัญญา 4 ปี (คน)', 'ลูกจ้างชั่วคราวฯ 1 ปี (คน)', 'รวมทั้งหมด (คน)']
+  ];
+  let tS = 0, tM = 0, tL = 0, tPks = 0, tTmp = 0, tAll = 0;
+  for (const g of groups) {
+    const gRows = rows.filter((r) => (r.work_group || 'กลุ่มเวชปฏิบัติครอบครัว') === g);
+    const cS = gRows.filter((r) => r.facility_size === 'S').length;
+    const cM = gRows.filter((r) => r.facility_size === 'M').length;
+    const cL = gRows.filter((r) => r.facility_size === 'L').length;
+    const cPks = gRows.filter((r) => String(r.personnel_type || '').includes('พ.ก.ส')).length;
+    const cTmp = gRows.length - cPks;
+    tS += cS; tM += cM; tL += cL; tPks += cPks; tTmp += cTmp; tAll += gRows.length;
+    aoa1.push([g, cS, cM, cL, cPks, cTmp, gRows.length]);
+  }
+  aoa1.push(['รวมทั้งหมด', tS, tM, tL, tPks, tTmp, tAll]);
+  const ws1 = X.utils.aoa_to_sheet(aoa1);
+  ws1['!merges'] = [{ s: { r: 0, c: 0 }, e: { r: 0, c: 6 } }];
+  ws1['!cols'] = [{ wch: 32 }, { wch: 13 }, { wch: 13 }, { wch: 13 }, { wch: 22 }, { wch: 24 }, { wch: 16 }];
+
+  // Sheet 2: สรุปราย รพ.สต. (145 แห่ง)
+  const aoa2 = [
+    [`สรุปจำนวน พ.ก.ส. และลูกจ้างชั่วคราวเงินบำรุง แยกราย รพ.สต. (${DATA70_HOSPITALS.length} แห่ง)`],
+    ['ลำดับ SML', 'รหัส 5 หลัก (hoscode)', 'ชื่อ รพ.สต.', 'ขนาด', 'โซน', 'พ.ก.ส. (คน)', 'ลูกจ้างชั่วคราวฯ (คน)', 'รวม (คน)', 'งบประมาณ/เดือน (บาท)']
+  ];
+  const bySeq = new Map();
+  for (const r of rows) {
+    const k = Number(r.sml_seq || 0);
+    if (!bySeq.has(k)) bySeq.set(k, []);
+    bySeq.get(k).push(r);
+  }
+  const targetHosps = scope === 'current'
+    ? DATA70_HOSPITALS.filter((h) => Number(h.sml_seq) === Number(v42SimState.currentSmlSeq))
+    : DATA70_HOSPITALS;
+  for (const h of targetHosps) {
+    const list = bySeq.get(Number(h.sml_seq)) || [];
+    const pks = list.filter((r) => String(r.personnel_type || '').includes('พ.ก.ส')).length;
+    const tmp = list.length - pks;
+    const sumInc = list.reduce((acc, r) => acc + (Number(r.total_income || 0) || 0), 0);
+    aoa2.push([h.sml_seq, MF_SML_SEQ_TO_HOSCODE[h.sml_seq] || '-', h.hname, h.sml_size, h.zone || '-', pks, tmp, list.length, sumInc]);
+  }
+  const ws2 = X.utils.aoa_to_sheet(aoa2);
+  ws2['!merges'] = [{ s: { r: 0, c: 0 }, e: { r: 0, c: 8 } }];
+  ws2['!cols'] = [{ wch: 10 }, { wch: 16 }, { wch: 44 }, { wch: 8 }, { wch: 10 }, { wch: 13 }, { wch: 18 }, { wch: 12 }, { wch: 18 }];
+  formatXlsxTextCols(ws2, aoa2, [1], 2);
+
+  // Sheet 3: บัญชีรายชื่อละเอียด
+  const aoa3 = [
+    ['บัญชีรายชื่อ พ.ก.ส. และลูกจ้างชั่วคราวเงินบำรุง (ประกอบการพิจารณาปรับเกลี่ยอัตรากำลัง ว 42)'],
+    ['ลำดับ', 'ลำดับ SML', 'ขนาด', 'ชื่อ รพ.สต.', 'กลุ่มงาน', 'เลขบัตร 13 หลัก', 'เลขบัญชีธนาคาร', 'ชื่อ-สกุล', 'ประเภทบุคลากร', 'ประเภทสัญญาจ้าง', 'รูปแบบการจ่าย', 'วันเริ่มสัญญา', 'วันสิ้นสุดสัญญา', 'ตำแหน่ง', 'เลขที่ตำแหน่ง', 'เงินเดือน/ค่าจ้าง', 'พ.ต.ส.', 'ฉ.11', 'รวมรายรับ/เดือน']
+  ];
+  rows.forEach((r, idx) => {
+    aoa3.push([
+      idx + 1,
+      r.sml_seq || '-',
+      r.facility_size || '-',
+      r.hname || '-',
+      r.work_group || '-',
+      r.cid || '-',
+      r.bank_account || '-',
+      r.fullname || '-',
+      r.personnel_type || '-',
+      r.contract_type || '-',
+      r.wage_pay_type || '-',
+      r.contract_start_date || '-',
+      r.contract_end_date || '-',
+      r.current_position || '-',
+      isNullishOrEmptyCell(r.position_no) ? '-' : r.position_no,
+      Number(r.salary || 0),
+      Number(r.pts_allowance || 0),
+      Number(r.ch11_allowance || 0),
+      Number(r.total_income || 0)
+    ]);
+  });
+  const ws3 = X.utils.aoa_to_sheet(aoa3);
+  ws3['!merges'] = [{ s: { r: 0, c: 0 }, e: { r: 0, c: 18 } }];
+  ws3['!cols'] = [{ wch: 7 }, { wch: 10 }, { wch: 7 }, { wch: 40 }, { wch: 24 }, { wch: 18 }, { wch: 16 }, { wch: 26 }, { wch: 28 }, { wch: 22 }, { wch: 14 }, { wch: 13 }, { wch: 13 }, { wch: 26 }, { wch: 14 }, { wch: 15 }, { wch: 11 }, { wch: 11 }, { wch: 16 }];
+  formatXlsxTextCols(ws3, aoa3, [5, 6, 11, 12, 14], 2);
+
+  const wb = X.utils.book_new();
+  X.utils.book_append_sheet(wb, ws1, 'สรุปกลุ่มงาน_SML_พกส_ลูกจ้าง');
+  X.utils.book_append_sheet(wb, ws2, 'สรุปราย_รพสต_145แห่ง');
+  X.utils.book_append_sheet(wb, ws3, 'บัญชีรายชื่อ_พกส_ลูกจ้าง');
+  return wb;
+}
+
+function exportV42ReportExcel(mode = 'both') {
+  if (typeof XLSX === 'undefined') {
+    alert('ไม่พบไลบรารี SheetJS (XLSX) กรุณารีเฟรชหน้าเว็บแล้วลองใหม่');
+    return;
+  }
+  const todayIso = new Date(Date.now() + (7 * 60 * 60 * 1000)).toISOString().slice(0, 10);
+  const seqTag = `รพสต${v42SimState.currentSmlSeq || 0}`;
+  const files = [];
+
+  if (mode === 'civil' || mode === 'both') {
+    const wb1 = buildV42CivilWorkbook(XLSX);
+    const fn1 = `วางแผนกรอบ_ว42_${seqTag}_${todayIso}_ข้าราชการ_ลูกจ้างประจำ.xlsx`;
+    XLSX.writeFile(wb1, fn1);
+    files.push(`• ไฟล์ที่ 1: ${fn1} (${(v42SimState.rows || []).length} รายการ)`);
+  }
+  if (mode === 'temp' || mode === 'both') {
+    const wb2 = buildV42TempWorkbook(XLSX);
+    const fn2 = `วางแผนกรอบ_ว42_สรุปอัตรากำลัง_${todayIso}_พกส_ลูกจ้างชั่วคราว.xlsx`;
+    const runTempWrite = () => XLSX.writeFile(wb2, fn2);
+    if (mode === 'both') setTimeout(runTempWrite, 450);
+    else runTempWrite();
+    files.push(`• ไฟล์ที่ 2: ${fn2} (${(v42SimState.allTempRows || []).length} คน)`);
+  }
+  alert(`✅ ส่งออกรายงานวางแผนกรอบ ว 42 สำเร็จ:\n\n${files.join('\n')}`);
+}
+
+function printV42ActiveDataset() {
+  const mode = v42SimState.datasetView || 'civil';
+  const targetEl = document.getElementById(mode === 'temp' ? 'v42Dataset2Panel' : 'v42Dataset1Panel');
+  if (!targetEl) return;
+  const title = mode === 'temp'
+    ? `ชุดที่ 2: บัญชีสรุปอัตรากำลัง พ.ก.ส. และลูกจ้างชั่วคราวเงินบำรุง (ประกอบปรับเกลี่ย ว 42)`
+    : `ชุดที่ 1: ตารางเปรียบเทียบกรอบอัตรากำลังตามเกณฑ์ ว 42 (ข้าราชการ/ลูกจ้างประจำ) — ${v42SimState.currentSmlSeq}. ${v42SimState.currentHname}`;
+  const w = window.open('', '_blank', 'width=1020,height=780');
+  if (!w) { alert('กรุณาอนุญาต Pop-up เพื่อพิมพ์รายงาน'); return; }
+  w.document.write(`<!DOCTYPE html><html lang="th"><head><meta charset="utf-8"><title>${escapeHtml(title)}</title>
+    <style>@page{size:A4 landscape;margin:10mm;}body{font-family:Tahoma,sans-serif;font-size:12px;color:#0f172a;margin:12px;}table{width:100%;border-collapse:collapse;}th,td{border:1px solid #94a3b8;padding:5px 6px;}button,select{display:none!important;}</style>
+    </head><body><h3 style="margin:0 0 8px;">${escapeHtml(title)}</h3>${targetEl.innerHTML}<script>window.onload=function(){setTimeout(function(){window.print();},250);};</script></body></html>`);
+  w.document.close();
+}
 }
 
 function populateV42ProposedPositionChoices() {
@@ -7452,7 +7760,132 @@ function buildBudgetSalaryWorkbook(rows, xlsxLib) {
   };
 }
 
-async function exportBudgetSalaryExcel() {
+function toggleBudgetSalaryExportMenu(e) {
+  if (e) e.stopPropagation();
+  const menu = document.getElementById('budgetSalaryExportMenu');
+  if (!menu) {
+    exportBudgetSalaryExcel('both');
+    return;
+  }
+  const willShow = menu.style.display !== 'block';
+  menu.style.display = willShow ? 'block' : 'none';
+  if (willShow && !window._budgetSalaryMenuOutsideBound) {
+    window._budgetSalaryMenuOutsideBound = true;
+    document.addEventListener('click', (ev) => {
+      const m = document.getElementById('budgetSalaryExportMenu');
+      const b = document.getElementById('btnExportBudgetSalaryExcel');
+      if (m && m.style.display === 'block' && !m.contains(ev.target) && (!b || !b.contains(ev.target))) {
+        m.style.display = 'none';
+      }
+    });
+  }
+}
+
+function buildBudgetSalaryTempWorkbook(tempRows, X) {
+  const aoa1 = [
+    ['บัญชีคำนวณค่าจ้างและงบประมาณ พนักงานกระทรวงสาธารณสุข (พ.ก.ส.) และลูกจ้างชั่วคราวเงินบำรุง (รพ.สต. อบจ.ศรีสะเกษ)'],
+    [
+      'ลำดับ', 'ลำดับ SML', 'ขนาด', 'ชื่อ รพ.สต.', 'เลขบัตร 13 หลัก', 'เลขบัญชีธนาคาร',
+      'ชื่อ - สกุล', 'ประเภทบุคลากร', 'ประเภทสัญญาจ้าง', 'รูปแบบการจ่าย',
+      'วันเริ่มสัญญา', 'วันสิ้นสุดสัญญา', 'ตำแหน่ง', 'กลุ่มงาน', 'เลขที่ตำแหน่ง',
+      'เงินเดือน/ค่าจ้าง (บาท/เดือน)', 'พ.ต.ส. (บาท/เดือน)', 'ฉ.11 (บาท/เดือน)',
+      'ประกันสังคม 5% (ประมาณการ/เดือน)', 'รวมรายรับ/เดือน (บาท)', 'รวมงบประมาณ/ปี 12 เดือน (บาท)'
+    ]
+  ];
+  let sumSal = 0, sumPts = 0, sumCh11 = 0, sumSso = 0, sumMonthly = 0, sumAnnual = 0;
+  const bySeq = new Map();
+
+  (tempRows || []).forEach((r, idx) => {
+    const sal = Number(r.salary || 0) || 0;
+    const pts = Number(r.pts_allowance || 0) || 0;
+    const ch11 = Number(r.ch11_allowance || 0) || 0;
+    const sso = Number(r.sso_amount || 0) || (sal > 0 ? Math.min(750, Math.round(sal * 0.05)) : 0);
+    const monthly = sal + pts + ch11;
+    const annual = monthly * 12;
+    sumSal += sal; sumPts += pts; sumCh11 += ch11; sumSso += sso; sumMonthly += monthly; sumAnnual += annual;
+
+    const seq = Number(r.sml_seq || 0);
+    const hKey = seq > 0 ? `SML_${String(seq).padStart(6, '0')}` : `NAME_${r.hname || '-'}`;
+    if (!bySeq.has(hKey)) {
+      bySeq.set(hKey, { sml_seq: seq, sml_size: r.sml_size || '-', hname: r.hname || '-', pks: 0, tmp: 0, monthly: 0, sso: 0, annual: 0 });
+    }
+    const hRec = bySeq.get(hKey);
+    if (String(r.personnel_type || '').includes('พ.ก.ส')) hRec.pks++;
+    else hRec.tmp++;
+    hRec.monthly += monthly;
+    hRec.sso += sso;
+    hRec.annual += annual;
+
+    aoa1.push([
+      idx + 1,
+      seq || '-',
+      r.sml_size || '-',
+      r.hname || '-',
+      isNullishOrEmptyCell(r.cid) ? '-' : String(r.cid),
+      isNullishOrEmptyCell(r.bank_account) ? '-' : String(r.bank_account),
+      r.fullname || '-',
+      r.personnel_type || '-',
+      r.contract_type || '-',
+      r.wage_pay_type || '-',
+      r.contract_start_date || '-',
+      r.contract_end_date || '-',
+      r.current_position || '-',
+      r.work_group || '-',
+      isNullishOrEmptyCell(r.position_no) ? '-' : String(r.position_no),
+      sal, pts, ch11, sso, monthly, annual
+    ]);
+  });
+
+  aoa1.push([
+    '', '', '', `รวมทั้งสิ้น (${(tempRows || []).length} คน)`, '-', '-', '-', '-', '-', '-', '-', '-', '-', '-', '-',
+    sumSal, sumPts, sumCh11, sumSso, sumMonthly, sumAnnual
+  ]);
+
+  const ws1 = X.utils.aoa_to_sheet(aoa1);
+  ws1['!merges'] = [{ s: { r: 0, c: 0 }, e: { r: 0, c: 20 } }];
+  ws1['!cols'] = [
+    { wch: 7 }, { wch: 10 }, { wch: 7 }, { wch: 40 }, { wch: 18 }, { wch: 16 },
+    { wch: 26 }, { wch: 28 }, { wch: 22 }, { wch: 14 },
+    { wch: 13 }, { wch: 13 }, { wch: 26 }, { wch: 22 }, { wch: 14 },
+    { wch: 18 }, { wch: 14 }, { wch: 14 }, { wch: 18 }, { wch: 18 }, { wch: 22 }
+  ];
+  formatXlsxTextCols(ws1, aoa1, [4, 5, 10, 11, 14], 2);
+  for (let r = 2; r < aoa1.length; r++) {
+    for (const c of [15, 16, 17, 18, 19, 20]) {
+      const ref = X.utils.encode_cell({ r, c });
+      if (ws1[ref] && typeof ws1[ref].v === 'number') ws1[ref].z = '#,##0.00';
+    }
+  }
+
+  // ชีตที่ 2: สรุปแยกตาม รพ.สต. และประเภทบุคลากร
+  const aoa2 = [
+    ['สรุปจำนวนและงบประมาณ พ.ก.ส. และลูกจ้างชั่วคราวเงินบำรุง แยกตาม รพ.สต.'],
+    ['ลำดับ SML', 'รหัส 5 หลัก (hoscode)', 'ชื่อ รพ.สต.', 'ขนาด', 'พ.ก.ส. (คน)', 'ลูกจ้างชั่วคราวฯ (คน)', 'รวม (คน)', 'รายรับรวม/เดือน (บาท)', 'ประกันสังคม/เดือน (บาท)', 'งบประมาณรวม/ปี (บาท)']
+  ];
+  const sortedH = Array.from(bySeq.values()).sort((a, b) => (a.sml_seq || 999999) - (b.sml_seq || 999999));
+  let sPks = 0, sTmp = 0, sM = 0, sSso = 0, sYr = 0;
+  for (const h of sortedH) {
+    sPks += h.pks; sTmp += h.tmp; sM += h.monthly; sSso += h.sso; sYr += h.annual;
+    aoa2.push([h.sml_seq || '-', MF_SML_SEQ_TO_HOSCODE[h.sml_seq] || '-', h.hname, h.sml_size, h.pks, h.tmp, h.pks + h.tmp, h.monthly, h.sso, h.annual]);
+  }
+  aoa2.push(['', '-', 'รวมทั้งสิ้น', '-', sPks, sTmp, sPks + sTmp, sM, sSso, sYr]);
+  const ws2 = X.utils.aoa_to_sheet(aoa2);
+  ws2['!merges'] = [{ s: { r: 0, c: 0 }, e: { r: 0, c: 9 } }];
+  ws2['!cols'] = [{ wch: 10 }, { wch: 16 }, { wch: 42 }, { wch: 8 }, { wch: 13 }, { wch: 18 }, { wch: 12 }, { wch: 18 }, { wch: 18 }, { wch: 20 }];
+  formatXlsxTextCols(ws2, aoa2, [1], 2);
+
+  const wb = X.utils.book_new();
+  X.utils.book_append_sheet(wb, ws1, 'คำนวณค่าจ้าง_พกส_ลูกจ้าง');
+  X.utils.book_append_sheet(wb, ws2, 'สรุปแยกตาม_รพสต_ประเภท');
+  return {
+    workbook: wb,
+    summary: { rowCount: (tempRows || []).length, totalMonthly: sumMonthly, totalSso: sumSso, totalAnnual: sumAnnual }
+  };
+}
+
+async function exportBudgetSalaryExcel(mode = 'both') {
+  const menu = document.getElementById('budgetSalaryExportMenu');
+  if (menu) menu.style.display = 'none';
   if (!hasData70AdminPermission()) {
     alert('⛔ ไม่มีสิทธิ์เข้าถึงเมนูนี้ เฉพาะผู้ดูแลระบบเท่านั้น');
     return;
@@ -7464,7 +7897,7 @@ async function exportBudgetSalaryExcel() {
   const btn = document.getElementById('btnExportBudgetSalaryExcel');
   if (btn) {
     btn.disabled = true;
-    btn.textContent = '⏳ กำลังดึงข้อมูลจริงและสร้างไฟล์ 55 คอลัมน์...';
+    btn.textContent = '⏳ กำลังดึงข้อมูลจริงและสร้างไฟล์แยกประเภท...';
   }
   try {
     const actorCid = getActiveActorCid();
@@ -7479,31 +7912,45 @@ async function exportBudgetSalaryExcel() {
       return;
     }
     const rows = res.rows || [];
-    if (rows.length === 0) {
+    const tempRows = res.temp_rows || [];
+    const todayIso = new Date(Date.now() + (7 * 60 * 60 * 1000)).toISOString().slice(0, 10);
+    const filenameCivil = res.filename_civil || `755VKรพสต_คำนวณเงินเดือน_${todayIso}_ข้าราชการ_ลูกจ้างประจำ.xlsx`;
+    const filenameTemp = res.filename_temp || `755VKรพสต_คำนวณเงินเดือน_${todayIso}_พกส_ลูกจ้างชั่วคราว.xlsx`;
+
+    const summaryLines = [];
+
+    if ((mode === 'civil' || mode === 'both') && rows.length > 0) {
+      const { workbook, summary } = buildBudgetSalaryWorkbook(rows, XLSX);
+      XLSX.writeFile(workbook, filenameCivil);
+      summaryLines.push(
+        `🏛️ ไฟล์ที่ 1 (ข้าราชการ / ลูกจ้างประจำ): ${filenameCivil}\n` +
+        `   • จำนวน ${summary.rowCount.toLocaleString('th-TH')} คน | เงินเดือน ณ 1 ต.ค. 69: ${summary.totalSalaryMonthly.toLocaleString('th-TH', { minimumFractionDigits: 2, maximumFractionDigits: 2 })} บาท | รวมทั้งปี: ${summary.grandTotalAnnual.toLocaleString('th-TH', { minimumFractionDigits: 2, maximumFractionDigits: 2 })} บาท`
+      );
+    }
+
+    if (mode === 'temp' || mode === 'both') {
+      const { workbook: wbTemp, summary: sumTemp } = buildBudgetSalaryTempWorkbook(tempRows, XLSX);
+      const writeTemp = () => XLSX.writeFile(wbTemp, filenameTemp);
+      if (mode === 'both' && rows.length > 0) setTimeout(writeTemp, 450);
+      else writeTemp();
+      summaryLines.push(
+        `🩺 ไฟล์ที่ 2 (พ.ก.ส. / ลูกจ้างชั่วคราวเงินบำรุง): ${filenameTemp}\n` +
+        `   • จำนวน ${sumTemp.rowCount.toLocaleString('th-TH')} คน | รายรับรวม/เดือน: ${sumTemp.totalMonthly.toLocaleString('th-TH', { minimumFractionDigits: 2, maximumFractionDigits: 2 })} บาท | ประกันสังคมประมาณการ/เดือน: ${sumTemp.totalSso.toLocaleString('th-TH', { minimumFractionDigits: 2, maximumFractionDigits: 2 })} บาท | รวมทั้งปี: ${sumTemp.totalAnnual.toLocaleString('th-TH', { minimumFractionDigits: 2, maximumFractionDigits: 2 })} บาท`
+      );
+    }
+
+    if (summaryLines.length === 0) {
       alert('ไม่พบข้อมูลบุคลากรในตาราง personnel_data70');
       return;
     }
 
-    const { workbook, summary } = buildBudgetSalaryWorkbook(rows, XLSX);
-    const todayIso = new Date(Date.now() + (7 * 60 * 60 * 1000)).toISOString().slice(0, 10);
-    const filename = res.filename || `755VKรพสต_ข้อมูล_${todayIso}.xlsx`;
-    XLSX.writeFile(workbook, filename);
-
-    alert(
-      `✅ ส่งออกไฟล์ "${filename}" สำเร็จ!\n\n` +
-      `• ชีต: คำนวณเงินเดือน(รพ.สต.) (ครบ 55 คอลัมน์ A–BC พร้อมสูตร Excel)\n` +
-      `• จำนวนบุคลากรจริงจากฐานข้อมูล: ${summary.rowCount.toLocaleString('th-TH')} คน\n` +
-      `• รวมเงินเดือน ณ 1 ต.ค. 69 (คอลัมน์ L): ${summary.totalSalaryMonthly.toLocaleString('th-TH', { minimumFractionDigits: 2, maximumFractionDigits: 2 })} บาท\n` +
-      `• รวมค่าเช่าบ้านทั้งปี (คอลัมน์ AP): ${summary.totalHouseRentAnnual.toLocaleString('th-TH', { minimumFractionDigits: 2, maximumFractionDigits: 2 })} บาท\n` +
-      `• รวมค่าการศึกษาบุตร (คอลัมน์ AZ): ${summary.totalChildTuition.toLocaleString('th-TH', { minimumFractionDigits: 2, maximumFractionDigits: 2 })} บาท\n` +
-      `• รวมทั้งสิ้นหนึ่งปีงบประมาณ (คอลัมน์ BC): ${summary.grandTotalAnnual.toLocaleString('th-TH', { minimumFractionDigits: 2, maximumFractionDigits: 2 })} บาท`
-    );
+    alert(`✅ ส่งออกไฟล์คำนวณเงินเดือน (รพ.สต.) สำเร็จ!\n\n${summaryLines.join('\n\n')}`);
   } catch (err) {
     alert('เกิดข้อผิดพลาดในการส่งออกไฟล์คำนวณเงินเดือน: ' + err.message);
   } finally {
     if (btn) {
       btn.disabled = false;
-      btn.textContent = '📑 ส่งออกคำนวณเงินเดือน (รพ.สต.) - ข้อมูลจริง';
+      btn.textContent = '📑 ส่งออกคำนวณเงินเดือน (รพ.สต.) - ข้อมูลจริง ▾';
     }
   }
 }
@@ -9828,7 +10275,15 @@ async function exportCurrentManpowerToEditableXlsx() {
       { name: 'xl/worksheets/sheet3.xml', content: sheet3Xml }
     ]);
 
-    const outName = `Export_Manpower_${fileTag}_${fileTs}.xlsx`;
+    const modeSel = document.getElementById('mfExportPersonnelMode');
+    const pMode = modeSel ? modeSel.value : 'both';
+    if (pMode === 'temp') {
+      const seqsForTemp = scope === 'zone' ? targetHospitals.map((h) => h.sml_seq) : null;
+      await exportManpowerTempStaffExcel(scope, seqsForTemp, false);
+      return;
+    }
+
+    const outName = `Export_Manpower_${fileTag}_${fileTs}_ข้าราชการ_ลูกจ้างประจำ.xlsx`;
     const urlObj = URL.createObjectURL(blob);
     const a = document.createElement('a');
     a.href = urlObj;
@@ -9840,13 +10295,23 @@ async function exportCurrentManpowerToEditableXlsx() {
       URL.revokeObjectURL(urlObj);
     }, 1000);
 
+    let extraTempMsg = '';
+    if (pMode === 'both') {
+      const seqsForTemp = scope === 'zone' ? targetHospitals.map((h) => h.sml_seq) : null;
+      const tmpRes = await exportManpowerTempStaffExcel(scope, seqsForTemp, true);
+      if (tmpRes && tmpRes.filename) {
+        extraTempMsg = `\n\n🩺 ไฟล์ที่ 2 (พ.ก.ส. / ลูกจ้างชั่วคราวเงินบำรุง): ${tmpRes.filename} (${tmpRes.count} คน)`;
+      }
+    }
+
     alert(
-      `✅ ส่งออกไฟล์แก้ไขสำเร็จ: ${outName}\n` +
+      `✅ ส่งออกไฟล์แก้ไขสำเร็จ:\n` +
+      `🏛️ ไฟล์ที่ 1 (ข้าราชการ / ลูกจ้างประจำ): ${outName}\n` +
       `• ขอบเขต: ${scopeLabel} (รวม ${exportDataRows.length.toLocaleString('th-TH')} อัตรา)\n` +
       `• ข้อมูลจากตารางกรอบฯ จริง: ${dbHospCount} แห่ง` +
       (planFallbackHospCount > 0 ? ` | ข้อมูลฐานแผนฯ 2570: ${planFallbackHospCount} แห่ง` : '') +
-      `\n• รายชื่อบุคลากรใน Dropdown: ${staffList.length.toLocaleString('th-TH')} คน (เผื่อเพิ่มแถวถึงแถวที่ ${targetLastRow.toLocaleString('th-TH')})\n` +
-      `• เมื่อแก้ไขใน Excel เสร็จแล้ว สามารถกดปุ่ม "📥 นำเข้ากรอบอัตรากำลังจาก Excel" เพื่ออัปเดตกลับเข้าสู่ระบบได้ทันที`
+      `\n• รายชื่อบุคลากรใน Dropdown: ${staffList.length.toLocaleString('th-TH')} คน (เผื่อเพิ่มแถวถึงแถวที่ ${targetLastRow.toLocaleString('th-TH')})` +
+      extraTempMsg
     );
   } catch (err) {
     alert('ส่งออกไฟล์แก้ไข (.xlsx) ไม่สำเร็จ: ' + err.message);
@@ -9855,9 +10320,142 @@ async function exportCurrentManpowerToEditableXlsx() {
   }
 }
 
+async function exportManpowerTempStaffExcel(scope = 'all', customSeqs = null, silent = false) {
+  if (!hasData70AdminPermission()) {
+    if (!silent) alert('⛔ ไม่มีสิทธิ์เข้าถึงเมนูนี้ เฉพาะผู้ดูแลระบบเท่านั้น');
+    return null;
+  }
+  if (typeof XLSX === 'undefined') {
+    if (!silent) alert('ไม่พบไลบรารี SheetJS (XLSX) กรุณารีเฟรชหน้าเว็บแล้วลองใหม่');
+    return null;
+  }
+  try {
+    const actorCid = getActiveActorCid();
+    const curHosp = getMfHospitalBySmlSeq(mfState.currentSmlSeq);
+    const reqBody = {
+      action: 'get_temp_pks_staff_dataset',
+      requester_cid: actorCid,
+      admin_cid: actorCid,
+      mask_cid: shouldMaskExcelCid()
+    };
+    let scopeTag = `${DATA70_HOSPITALS.length}รพสต`;
+    let targetHosps = DATA70_HOSPITALS.slice();
+    if (scope === 'current' && curHosp) {
+      reqBody.sml_seq = curHosp.sml_seq;
+      scopeTag = `รพสต_${curHosp.sml_seq}`;
+      targetHosps = [curHosp];
+    } else if (scope === 'zone' && Array.isArray(customSeqs) && customSeqs.length > 0) {
+      reqBody.sml_seqs = customSeqs;
+      scopeTag = (curHosp && curHosp.zone ? curHosp.zone : 'Zone').replace(/\s+/g, '');
+      targetHosps = DATA70_HOSPITALS.filter((h) => customSeqs.includes(h.sml_seq));
+    }
+
+    const res = await apiPost(reqBody);
+    if (!res || !res.success) {
+      if (!silent) alert((res && res.message) || 'ไม่สามารถดึงข้อมูล พ.ก.ส. และลูกจ้างชั่วคราวเงินบำรุงได้');
+      return null;
+    }
+    const rows = Array.isArray(res.rows) ? res.rows : [];
+    const aoa1 = [
+      [`บัญชีรายชื่อ พนักงานกระทรวงสาธารณสุข (พ.ก.ส.) และลูกจ้างชั่วคราวเงินบำรุง แยกตาม รพ.สต. (${targetHosps.length} แห่ง)`],
+      [
+        'ลำดับ', 'ลำดับ SML', 'รหัส 5 หลัก (hoscode)', 'ชื่อ รพ.สต.', 'ขนาด', 'โซน', 'กลุ่มงาน',
+        'เลขบัตร 13 หลัก', 'เลขบัญชีธนาคาร', 'ชื่อ - สกุล',
+        'ประเภทบุคลากร', 'ประเภทสัญญาจ้าง', 'รูปแบบการจ่าย', 'วันเริ่มสัญญา', 'วันสิ้นสุดสัญญา',
+        'ตำแหน่ง', 'ระดับ/ประเภทจ้าง', 'เลขที่ตำแหน่ง', 'วุฒิการศึกษา',
+        'เงินเดือน/ค่าจ้าง (บาท)', 'พ.ต.ส. (บาท)', 'ฉ.11 (บาท)', 'รวมรายรับ/เดือน (บาท)'
+      ]
+    ];
+    const bySeq = new Map();
+    rows.forEach((r, idx) => {
+      const seq = Number(r.sml_seq || 0);
+      const hObj = DATA70_HOSPITALS.find((h) => Number(h.sml_seq) === seq);
+      const hc = MF_SML_SEQ_TO_HOSCODE[seq] || '-';
+      if (!bySeq.has(seq)) bySeq.set(seq, []);
+      bySeq.get(seq).push(r);
+      aoa1.push([
+        idx + 1,
+        seq || '-',
+        hc,
+        r.hname || (hObj ? hObj.hname : '-'),
+        r.facility_size || (hObj ? hObj.sml_size : '-'),
+        hObj ? (hObj.zone || '-') : '-',
+        r.work_group || '-',
+        isNullishOrEmptyCell(r.cid) ? '-' : String(r.cid),
+        isNullishOrEmptyCell(r.bank_account) ? '-' : String(r.bank_account),
+        r.fullname || '-',
+        r.personnel_type || '-',
+        r.contract_type || '-',
+        r.wage_pay_type || '-',
+        r.contract_start_date || '-',
+        r.contract_end_date || '-',
+        r.current_position || '-',
+        r.current_level || '-',
+        isNullishOrEmptyCell(r.position_no) ? '-' : String(r.position_no),
+        r.edu_degree || '-',
+        Number(r.salary || 0),
+        Number(r.pts_allowance || 0),
+        Number(r.ch11_allowance || 0),
+        Number(r.total_income || 0)
+      ]);
+    });
+
+    const ws1 = XLSX.utils.aoa_to_sheet(aoa1);
+    ws1['!merges'] = [{ s: { r: 0, c: 0 }, e: { r: 0, c: 22 } }];
+    ws1['!cols'] = [
+      { wch: 7 }, { wch: 10 }, { wch: 16 }, { wch: 40 }, { wch: 7 }, { wch: 9 }, { wch: 24 },
+      { wch: 18 }, { wch: 16 }, { wch: 26 },
+      { wch: 28 }, { wch: 22 }, { wch: 14 }, { wch: 13 }, { wch: 13 },
+      { wch: 26 }, { wch: 26 }, { wch: 14 }, { wch: 16 },
+      { wch: 16 }, { wch: 12 }, { wch: 12 }, { wch: 18 }
+    ];
+    formatXlsxTextCols(ws1, aoa1, [2, 7, 8, 13, 14, 17], 2);
+
+    const aoa2 = [
+      [`สรุปจำนวน พ.ก.ส. และลูกจ้างชั่วคราวเงินบำรุง แยกราย รพ.สต. (${targetHosps.length} แห่ง)`],
+      ['ลำดับ SML', 'รหัส 5 หลัก (hoscode)', 'ชื่อ รพ.สต.', 'ขนาด', 'โซน', 'พ.ก.ส. (คน)', 'ลูกจ้างชั่วคราวฯ (คน)', 'รวม (คน)', 'งบประมาณ/เดือน (บาท)']
+    ];
+    let totPks = 0, totTmp = 0, totInc = 0;
+    for (const h of targetHosps) {
+      const list = bySeq.get(Number(h.sml_seq)) || [];
+      const pks = list.filter((x) => String(x.personnel_type || '').includes('พ.ก.ส')).length;
+      const tmp = list.length - pks;
+      const inc = list.reduce((acc, x) => acc + (Number(x.total_income || 0) || 0), 0);
+      totPks += pks; totTmp += tmp; totInc += inc;
+      aoa2.push([h.sml_seq, MF_SML_SEQ_TO_HOSCODE[h.sml_seq] || '-', h.hname, h.sml_size, h.zone || '-', pks, tmp, list.length, inc]);
+    }
+    aoa2.push(['', '-', `รวมทั้งสิ้น (${targetHosps.length} แห่ง)`, '-', '-', totPks, totTmp, totPks + totTmp, totInc]);
+    const ws2 = XLSX.utils.aoa_to_sheet(aoa2);
+    ws2['!merges'] = [{ s: { r: 0, c: 0 }, e: { r: 0, c: 8 } }];
+    ws2['!cols'] = [{ wch: 10 }, { wch: 16 }, { wch: 44 }, { wch: 8 }, { wch: 10 }, { wch: 13 }, { wch: 18 }, { wch: 12 }, { wch: 18 }];
+    formatXlsxTextCols(ws2, aoa2, [1], 2);
+
+    const wb = XLSX.utils.book_new();
+    XLSX.utils.book_append_sheet(wb, ws1, 'บัญชี_พกส_ลูกจ้างชั่วคราว');
+    XLSX.utils.book_append_sheet(wb, ws2, `สรุป_${targetHosps.length}_รพสต`);
+
+    const todayIso = new Date(Date.now() + (7 * 60 * 60 * 1000)).toISOString().slice(0, 10);
+    const filename = `บัญชีรายชื่อ_พกส_ลูกจ้างชั่วคราว_${scopeTag}_${todayIso}_พกส_ลูกจ้างชั่วคราว.xlsx`;
+    XLSX.writeFile(wb, filename);
+    if (!silent) {
+      alert(`✅ ส่งออกไฟล์ "${filename}" สำเร็จ!\n• รวม พ.ก.ส. ${totPks} คน + ลูกจ้างชั่วคราวเงินบำรุง ${totTmp} คน = ${rows.length} คน`);
+    }
+    return { filename, count: rows.length };
+  } catch (err) {
+    if (!silent) alert('ส่งออกบัญชี พ.ก.ส./ลูกจ้างชั่วคราวไม่สำเร็จ: ' + err.message);
+    return null;
+  }
+}
+
 async function exportManpowerFrameworkExcel(scope = 'current') {
   if (!hasData70AdminPermission()) {
     alert('⛔ ไม่มีสิทธิ์เข้าถึงเมนูนี้ เฉพาะผู้ดูแลระบบเท่านั้น');
+    return;
+  }
+  const modeSel = document.getElementById('mfExportPersonnelMode');
+  const pMode = modeSel ? modeSel.value : 'both';
+  if (pMode === 'temp') {
+    await exportManpowerTempStaffExcel(scope, null, false);
     return;
   }
   if (typeof XLSX === 'undefined') {
@@ -9966,19 +10564,19 @@ async function exportManpowerFrameworkExcel(scope = 'current') {
 
           aoa.push([
             runningSeq,
-            isOccupied ? (r.person_fullname || displayCidExcel) : 'ว่าง',
-            displayCidExcel,
-            isOccupied ? (r.person_edu_degree || '') : '',
+            isOccupied ? (r.person_fullname || displayCidExcel || '-') : 'ว่าง',
+            displayCidExcel || '-',
+            isOccupied ? (r.person_edu_degree || '-') : '-',
             formatPositionNoForExcel(r.old_position_no),
-            isOccupied ? (r.person_position || r.framework_position || '') : (r.framework_position || ''),
-            isOccupied ? (r.person_level || r.framework_level || '') : (r.framework_level || ''),
+            isOccupied ? (r.person_position || r.framework_position || '-') : (r.framework_position || '-'),
+            isOccupied ? (r.person_level || r.framework_level || '-') : (r.framework_level || '-'),
             formatPositionNoForExcel(r.new_position_no || r.old_position_no),
-            newPosDesc,
-            String(r.framework_level || ''),
+            newPosDesc || '-',
+            String(r.framework_level || '').trim() || '-',
             salaryYr,
             posAllowYr,
             otherAllowYr,
-            String(r.remark || '')
+            String(r.remark || '').trim() || '-'
           ]);
         }
       }
@@ -10014,9 +10612,15 @@ async function exportManpowerFrameworkExcel(scope = 'current') {
     XLSX.utils.book_append_sheet(wb, ws, 'บัญชีจัดคนลงสู่ตำแหน่ง');
     const todayIso = new Date(Date.now() + (7 * 60 * 60 * 1000)).toISOString().slice(0, 10);
     const fname = scope === 'all'
-      ? `บัญชีจัดคนลงสู่ตำแหน่ง_ทุก_รพสต_${todayIso}.xlsx`
-      : `บัญชีจัดคนลงสู่ตำแหน่ง_รพสต_${mfState.currentSmlSeq}_${todayIso}.xlsx`;
+      ? `บัญชีจัดคนลงสู่ตำแหน่ง_ทุก_รพสต_${todayIso}_ข้าราชการ_ลูกจ้างประจำ.xlsx`
+      : `บัญชีจัดคนลงสู่ตำแหน่ง_รพสต_${mfState.currentSmlSeq}_${todayIso}_ข้าราชการ_ลูกจ้างประจำ.xlsx`;
     XLSX.writeFile(wb, fname);
+
+    if (pMode === 'both') {
+      setTimeout(() => {
+        exportManpowerTempStaffExcel(scope, null, true);
+      }, 450);
+    }
   } catch (err) {
     alert('เกิดข้อผิดพลาดในการส่งออก Excel: ' + err.message);
   }

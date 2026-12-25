@@ -1834,9 +1834,23 @@
           <button type="button" onclick="exportData70Excel()" style="background:#16a34a; color:#fff; border:none; padding:6px 12px; border-radius:5px; font-weight:bold; font-size:12.5px; cursor:pointer;">
             📊 ส่งออกไฟล์ Excel (.xlsx)
           </button>
-          <button type="button" id="btnExportBudgetSalaryExcel" onclick="exportBudgetSalaryExcel()" style="background:#0f766e; color:#fff; border:none; padding:6px 12px; border-radius:5px; font-weight:bold; font-size:12.5px; cursor:pointer;">
-            📑 ส่งออกคำนวณเงินเดือน (รพ.สต.) - ข้อมูลจริง
-          </button>
+          <div style="position:relative; display:inline-block;">
+            <button type="button" id="btnExportBudgetSalaryExcel" onclick="toggleBudgetSalaryExportMenu(event)" style="background:#0f766e; color:#fff; border:none; padding:6px 12px; border-radius:5px; font-weight:bold; font-size:12.5px; cursor:pointer;" title="เลือกส่งออกไฟล์คำนวณเงินเดือนแยก 2 ประเภท (1. ข้าราชการ/ลูกจ้างประจำ และ 2. พ.ก.ส./ลูกจ้างชั่วคราวเงินบำรุง)">
+              📑 ส่งออกคำนวณเงินเดือน (รพ.สต.) - ข้อมูลจริง ▾
+            </button>
+            <div id="budgetSalaryExportMenu" style="display:none; position:absolute; top:calc(100% + 4px); right:0; z-index:10099; min-width:305px; background:#ffffff; border:1px solid #0d9488; border-radius:7px; box-shadow:0 8px 22px rgba(15,23,42,0.22); padding:6px;">
+              <div style="font-size:11.5px; font-weight:bold; color:#0f766e; padding:3px 6px 5px; border-bottom:1px solid #e2e8f0; margin-bottom:4px;">เลือกไฟล์คำนวณเงินเดือน (แยก 2 ประเภทบุคลากร):</div>
+              <button type="button" onclick="exportBudgetSalaryExcel('both')" style="display:block; width:100%; text-align:left; background:#f0fdfa; color:#0f766e; border:1px solid #5eead4; padding:7px 9px; border-radius:5px; font-size:12.5px; font-weight:bold; cursor:pointer; margin-bottom:4px;">
+                📦 ส่งออกแยก 2 ไฟล์พร้อมกัน (ไฟล์ 1 + ไฟล์ 2)
+              </button>
+              <button type="button" onclick="exportBudgetSalaryExcel('civil')" style="display:block; width:100%; text-align:left; background:#eff6ff; color:#1e40af; border:1px solid #93c5fd; padding:7px 9px; border-radius:5px; font-size:12px; font-weight:bold; cursor:pointer; margin-bottom:4px;">
+                🏛️ ไฟล์ที่ 1: ข้าราชการ / ลูกจ้างประจำ (55 คอลัมน์ .xlsx)
+              </button>
+              <button type="button" onclick="exportBudgetSalaryExcel('temp')" style="display:block; width:100%; text-align:left; background:#f0fdf4; color:#166534; border:1px solid #86efac; padding:7px 9px; border-radius:5px; font-size:12px; font-weight:bold; cursor:pointer;">
+                🩺 ไฟล์ที่ 2: พ.ก.ส. / ลูกจ้างชั่วคราวเงินบำรุง (.xlsx)
+              </button>
+            </div>
+          </div>
           <button type="button" onclick="exportData70Csv()" style="background:#0d9488; color:#fff; border:none; padding:6px 12px; border-radius:5px; font-weight:bold; font-size:12.5px; cursor:pointer;">
             📄 ส่งออกไฟล์ CSV (.csv)
           </button>
@@ -2270,21 +2284,29 @@
               <input type="checkbox" class="excel-cid-mask-checkbox" checked onchange="onToggleExcelCidMask(this)">
               <span class="excel-cid-mask-label">🔒 ปิดบังเลขบัตรประชาชน</span>
             </label>
-            <div style="display:inline-flex; align-items:center; gap:4px; background:#ecfdf5; border:1px solid #6ee7b7; padding:2px 4px; border-radius:6px;">
+            <div style="display:inline-flex; align-items:center; gap:4px; background:#ecfdf5; border:1px solid #6ee7b7; padding:2px 4px; border-radius:6px; flex-wrap:wrap;">
+              <select id="mfExportPersonnelMode" style="padding:4px 6px; font-size:11.5px; font-weight:bold; color:#1e3a8a; background:#eff6ff; border:1px solid #93c5fd; border-radius:4px; cursor:pointer;" title="เลือกประเภทไฟล์ส่งออก (แยก 2 ไฟล์: 1. ข้าราชการ/ลูกจ้างประจำ และ 2. พ.ก.ส./ลูกจ้างชั่วคราวเงินบำรุง)">
+                <option value="both">📦 แยก 2 ไฟล์ (ข้าราชการ + พ.ก.ส./ลูกจ้าง)</option>
+                <option value="civil">🏛️ ไฟล์ 1: ข้าราชการ / ลูกจ้างประจำ</option>
+                <option value="temp">🩺 ไฟล์ 2: พ.ก.ส. / ลูกจ้างชั่วคราว</option>
+              </select>
               <select id="mfEditableExportScope" style="padding:4px 6px; font-size:11.5px; font-weight:bold; color:#065f46; background:#fff; border:1px solid #6ee7b7; border-radius:4px; cursor:pointer;" title="เลือกขอบเขตข้อมูลที่จะส่งออกเป็นไฟล์แก้ไข (.xlsx)">
                 <option value="all">ทั้งหมด 145 รพ.สต.</option>
                 <option value="current">เฉพาะ รพ.สต. ที่ดูอยู่</option>
                 <option value="zone">เฉพาะโซนของ รพ.สต. นี้</option>
               </select>
-              <button type="button" id="btnMfExportEditable" onclick="exportCurrentManpowerToEditableXlsx()" style="background:#059669; color:#fff; border:none; padding:5px 11px; border-radius:4px; font-weight:bold; font-size:12px; cursor:pointer; white-space:nowrap;" title="ส่งออกข้อมูลกรอบอัตรากำลังจริงปัจจุบันพร้อม Dropdown + สูตรเติมอัตโนมัติ (3 ชีต ถึงแถว 2,000) เพื่อแก้ไขใน Excel และนำเข้ากลับได้ทันที">
+              <button type="button" id="btnMfExportEditable" onclick="exportCurrentManpowerToEditableXlsx()" style="background:#059669; color:#fff; border:none; padding:5px 11px; border-radius:4px; font-weight:bold; font-size:12px; cursor:pointer; white-space:nowrap;" title="ส่งออกข้อมูลกรอบอัตรากำลังจริงปัจจุบันพร้อม Dropdown + สูตรเติมอัตโนมัติ (แยก 2 ไฟล์ตามประเภทที่เลือก)">
                 📤 ส่งออกข้อมูลปัจจุบันเป็นไฟล์แก้ไข (.xlsx)
               </button>
             </div>
-            <button type="button" id="btnMfExportExcel" onclick="exportManpowerFrameworkExcel('current')" style="background:#16a34a; color:#fff; border:none; padding:6px 11px; border-radius:5px; font-weight:bold; font-size:12px; cursor:pointer;">
+            <button type="button" id="btnMfExportExcel" onclick="exportManpowerFrameworkExcel('current')" style="background:#16a34a; color:#fff; border:none; padding:6px 11px; border-radius:5px; font-weight:bold; font-size:12px; cursor:pointer;" title="ส่งออกบัญชีจัดคนลงสู่ตำแหน่งเฉพาะ รพ.สต. ปัจจุบัน (รองรับแยก 2 ไฟล์)">
               📊 ส่งออกบัญชีจัดคนลงสู่ตำแหน่ง (.xlsx)
             </button>
-            <button type="button" id="btnMfExportAllExcel" onclick="exportManpowerFrameworkExcel('all')" style="background:#15803d; color:#fff; border:none; padding:6px 11px; border-radius:5px; font-weight:bold; font-size:12px; cursor:pointer;" title="ส่งออกทุก รพ.สต. ที่บันทึกกรอบไว้แล้วรวมในไฟล์เดียว">
+            <button type="button" id="btnMfExportAllExcel" onclick="exportManpowerFrameworkExcel('all')" style="background:#15803d; color:#fff; border:none; padding:6px 11px; border-radius:5px; font-weight:bold; font-size:12px; cursor:pointer;" title="ส่งออกทุก รพ.สต. รวมในไฟล์ (รองรับแยก 2 ไฟล์ตามประเภทที่เลือก)">
               📚 ส่งออกทุก รพ.สต. (.xlsx)
+            </button>
+            <button type="button" id="btnMfExportTempOnly" onclick="exportManpowerTempStaffExcel('all')" style="background:#0f766e; color:#fff; border:none; padding:6px 11px; border-radius:5px; font-weight:bold; font-size:12px; cursor:pointer;" title="ส่งออกเฉพาะไฟล์ที่ 2: บัญชีรายชื่อ พ.ก.ส. และลูกจ้างชั่วคราวเงินบำรุง แยกตาม 145 รพ.สต. (.xlsx)">
+              🩺 บัญชี พ.ก.ส./ลูกจ้าง (145 รพ.สต.)
             </button>
           </div>
         </div>
@@ -3595,6 +3617,26 @@
             </div>
           </div>
 
+          <!-- แถบเลือกชุดข้อมูล (ชุดที่ 1: ข้าราชการ/ลูกจ้างประจำ ในกรอบ ว 42 | ชุดที่ 2: พ.ก.ส./ลูกจ้างชั่วคราว) + ปุ่มส่งออก/พิมพ์ -->
+          <div style="display:flex; flex-wrap:wrap; align-items:center; justify-content:space-between; gap:8px; background:#eef2ff; border:1px solid #c7d2fe; border-radius:6px; padding:8px 10px; margin-bottom:10px;">
+            <div style="display:flex; gap:6px; flex-wrap:wrap;">
+              <button type="button" id="v42DatasetBtn1" onclick="switchV42DatasetView('civil')" style="background:#4338ca; color:#fff; border:none; padding:6px 12px; border-radius:5px; font-weight:bold; font-size:12px; cursor:pointer;">
+                🏛️ ชุดที่ 1: เทียบกรอบ ว 42 (ข้าราชการ/ลูกจ้างประจำ)
+              </button>
+              <button type="button" id="v42DatasetBtn2" onclick="switchV42DatasetView('temp')" style="background:#fff; color:#0f766e; border:1px solid #5eead4; padding:6px 12px; border-radius:5px; font-weight:bold; font-size:12px; cursor:pointer;">
+                🩺 ชุดที่ 2: พ.ก.ส. / ลูกจ้างชั่วคราว (<span id="v42TempCountBadge">0</span> คน)
+              </button>
+            </div>
+            <div style="display:flex; gap:5px; flex-wrap:wrap; align-items:center;">
+              <button type="button" onclick="exportV42ReportExcel('civil')" style="background:#1d4ed8; color:#fff; border:none; padding:5px 10px; border-radius:4px; font-size:11.5px; font-weight:bold; cursor:pointer;" title="ส่งออก Excel ชุดที่ 1: เทียบกรอบ ว 42 (ข้าราชการ/ลูกจ้างประจำ)">📊 Excel ชุด 1 (ข้าราชการ)</button>
+              <button type="button" onclick="exportV42ReportExcel('temp')" style="background:#0f766e; color:#fff; border:none; padding:5px 10px; border-radius:4px; font-size:11.5px; font-weight:bold; cursor:pointer;" title="ส่งออก Excel ชุดที่ 2: บัญชีสรุปอัตรากำลัง พ.ก.ส. และลูกจ้างชั่วคราวเงินบำรุง (145 รพ.สต.)">📊 Excel ชุด 2 (พ.ก.ส./ลูกจ้าง)</button>
+              <button type="button" onclick="exportV42ReportExcel('both')" style="background:#16a34a; color:#fff; border:none; padding:5px 10px; border-radius:4px; font-size:11.5px; font-weight:bold; cursor:pointer;" title="ส่งออกแยก 2 ไฟล์พร้อมกัน (ไฟล์ 1 ข้าราชการ/ลูกจ้างประจำ + ไฟล์ 2 พ.ก.ส./ลูกจ้างชั่วคราว)">📦 แยก 2 ไฟล์</button>
+              <button type="button" onclick="printV42ActiveDataset()" style="background:#475569; color:#fff; border:none; padding:5px 10px; border-radius:4px; font-size:11.5px; font-weight:bold; cursor:pointer;" title="พิมพ์รายงานชุดข้อมูลที่กำลังดูอยู่">🖨️ พิมพ์</button>
+            </div>
+          </div>
+
+          <!-- ชุดข้อมูลที่ 1: เทียบกรอบ ว 42 (ข้าราชการ/ลูกจ้างประจำ) -->
+          <div id="v42Dataset1Panel">
           <!-- กล่องแจ้งเตือนอัตโนมัติ ข้อ 2.2 (3) ว 42 (ผอ.รพ.สต. ประเภททั่วไปว่างลง) -->
           <div id="v42Rule223AlertBox" style="display:none; margin-bottom:10px;"></div>
 
@@ -3687,6 +3729,53 @@
               <tbody id="v42StaffDetailTbody"></tbody>
             </table>
           </div>
+          </div>
+
+          <!-- ชุดข้อมูลที่ 2: บัญชีสรุปอัตรากำลัง พ.ก.ส. และลูกจ้างชั่วคราวเงินบำรุง (ประกอบการพิจารณาปรับเกลี่ย) -->
+          <div id="v42Dataset2Panel" style="display:none;">
+            <div style="background:#f0fdfa; border:1px solid #5eead4; border-radius:6px; padding:9px 12px; margin-bottom:10px; font-size:12.5px; color:#115e59; display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:6px;">
+              <div>🩺 <b>ชุดที่ 2: บัญชีสรุปอัตรากำลัง พ.ก.ส. และลูกจ้างชั่วคราวเงินบำรุง</b> — แยกตามกลุ่มงานและขนาด S / M / L (145 รพ.สต.) เพื่อใช้ประกอบการพิจารณาปรับเกลี่ยอัตรากำลัง (ไม่นับรวมในกรอบตำแหน่งข้าราชการ ว 42)</div>
+              <select id="v42TempScopeFilter" onchange="renderV42TempDatasetUI()" style="padding:4px 8px; font-size:12px; font-weight:bold; color:#0f766e; border:1px solid #14b8a6; border-radius:4px; background:#fff; cursor:pointer;">
+                <option value="all">แสดงภาพรวมทั้งหมด (145 รพ.สต.)</option>
+                <option value="current">แสดงเฉพาะ รพ.สต. ที่เลือก</option>
+              </select>
+            </div>
+            <div style="font-size:13px; font-weight:bold; color:#0f766e; margin-bottom:5px;">📊 สรุปจำนวน พ.ก.ส. / ลูกจ้างชั่วคราวเงินบำรุง แยกตามกลุ่มงานและขนาด รพ.สต. (S / M / L):</div>
+            <div style="overflow-x:auto; border:1px solid #99f6e4; border-radius:6px; margin-bottom:12px;">
+              <table width="100%" border="1" cellpadding="6" cellspacing="0" style="border-collapse:collapse; font-size:12.5px;">
+                <thead style="background:#0f766e; color:#fff;">
+                  <tr>
+                    <th>กลุ่มงาน</th>
+                    <th width="85">ขนาด S</th>
+                    <th width="85">ขนาด M</th>
+                    <th width="85">ขนาด L</th>
+                    <th width="115">พ.ก.ส. (สัญญา 4 ปี)</th>
+                    <th width="135">ลูกจ้างชั่วคราวฯ (1 ปี)</th>
+                    <th width="95">รวมทั้งหมด</th>
+                  </tr>
+                </thead>
+                <tbody id="v42TempSummaryTbody"></tbody>
+              </table>
+            </div>
+            <div style="font-size:13px; font-weight:bold; color:#0f766e; margin-bottom:5px;">👥 บัญชีรายชื่อ พ.ก.ส. และลูกจ้างชั่วคราวเงินบำรุง (เลขตำแหน่งที่ไม่มีค่าแสดงเป็น "-"):</div>
+            <div style="max-height:300px; overflow:auto; border:1px solid #99f6e4; border-radius:6px;">
+              <table width="100%" border="1" cellpadding="5" cellspacing="0" style="border-collapse:collapse; font-size:12px;">
+                <thead style="background:#ccfbf1; color:#115e59; position:sticky; top:0; z-index:2;">
+                  <tr>
+                    <th width="36">#</th>
+                    <th>ชื่อ รพ.สต. (ขนาด)</th>
+                    <th width="130">กลุ่มงาน</th>
+                    <th>ชื่อ-สกุล</th>
+                    <th width="145">ประเภท / สัญญาจ้าง</th>
+                    <th>ตำแหน่ง / รูปแบบจ่าย</th>
+                    <th width="85">เลขตำแหน่ง</th>
+                    <th width="100">รวมรายรับ/เดือน</th>
+                  </tr>
+                </thead>
+                <tbody id="v42TempDetailTbody"></tbody>
+              </table>
+            </div>
+          </div>
         </div>
 
         <!-- แท็บ 2: รายการคำขอเสนอปรับตำแหน่งตามกรอบ ว 42 -->
@@ -3719,6 +3808,6 @@
   <script src="app.js?v=20261224b"></script>
   <script src="chospital_sisaket.js?v=20261222b"></script>
   <script src="manpower_plan2570.js?v=20261130j"></script>
-  <script src="data70.js?v=20261225d"></script>
+  <script src="data70.js?v=20261225e"></script>
 </BODY>
 </HTML>

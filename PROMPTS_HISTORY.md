@@ -603,3 +603,24 @@
 - **ผลการตรวจสอบ (Verification):**
   - ตรวจสอบ Security: `Public IP hits = 0`
   - สำรองไฟล์ `.sql` (`backups/backup_type34_before_cleanup_*.sql`), สั่งรัน `cleanup_type34_restricted_data` บนฐานข้อมูลจริง และทดสอบ `normalize_all_position_numbers` + `batch_assign_position_numbers` (`dry_run: true`) ยืนยันข้ามบุคลากรประเภท 3–4 ครบทั้ง 8 ราย
+
+
+---
+
+## #032 — แยกไฟล์รายงานและการส่งออก Excel เป็น 2 ไฟล์ (1. ข้าราชการ/ลูกจ้างประจำ และ 2. พ.ก.ส./ลูกจ้างชั่วคราวเงินบำรุง) ครบทั้ง 3 เมนูหลัก
+- **วันที่/เวลา:** 2026-12-25 11:58 (+07:00)
+- **สรุปคำสั่ง/วัตถุประสงค์:** อัปเดตระบบรายงานและการส่งออกไฟล์ Excel ครบทั้ง 3 เมนูหลัก (คำนวณเงินเดือน, กรอบอัตรากำลัง 145 รพ.สต., และวางแผนกรอบ ว 42 Simulator) ให้แยกไฟล์ออกเป็น 2 ไฟล์มาตรฐานคือ `..._ข้าราชการ_ลูกจ้างประจำ.xlsx` (ประเภท 1–2) และ `..._พกส_ลูกจ้างชั่วคราว.xlsx` (ประเภท 3–4) พร้อมกำหนด Text (`@`) ให้เลขบัตร 13 หลักและเลขบัญชีธนาคาร และแสดง `"-"` แทนค่า `NULL`/ว่างทั้งหมด
+- **ไฟล์ที่แก้ไข:**
+  - `functions/api/slip.js`:
+    - อัปเกรด `export_budget_salary_data` ให้ส่งคืนทั้ง `rows` (`filename_civil`) และ `temp_rows` (`filename_temp` พร้อมเงินเดือน/ค่าจ้าง, พ.ต.ส., ฉ.11, ประกันสังคม 5% ประมาณการ, สัญญาจ้าง, รูปแบบการจ่าย, เลขบัญชี, เลขตำแหน่ง = `"-"` เมื่อว่าง)
+    - เพิ่ม Endpoint `get_temp_pks_staff_dataset` สำหรับส่งออกบัญชีรายชื่อ พ.ก.ส. และลูกจ้างชั่วคราวเงินบำรุง แยกตาม รพ.สต. (รองรับ `sml_seq`, `sml_seqs`, `mask_cid`)
+    - อัปเกรด `get_v42_framework_analysis` ให้ส่งคืนทั้งชุดที่ 1 (`rows`: ข้าราชการ/ลูกจ้างประจำ ในกรอบ ว 42) และชุดที่ 2 (`temp_rows`, `all_temp_rows`: พ.ก.ส./ลูกจ้างชั่วคราวเงินบำรุง 145 รพ.สต.)
+  - `index.html`:
+    - เมนู 1 (`📑 ส่งออกคำนวณเงินเดือน`): เพิ่มเมนูเลือกดาวน์โหลด 3 แบบ (แยก 2 ไฟล์พร้อมกัน / ไฟล์ 1 ข้าราชการฯ / ไฟล์ 2 พ.ก.ส.ฯ)
+    - เมนู 2 (`🏛 กรอบอัตรากำลัง 145 รพ.สต.`): เพิ่มตัวเลือก `#mfExportPersonnelMode` (แยก 2 ไฟล์ / ไฟล์ 1 / ไฟล์ 2) ให้ครอบคลุมทั้ง 3 ปุ่มส่งออก พร้อมปุ่มตรง `🩺 บัญชี พ.ก.ส./ลูกจ้าง (145 รพ.สต.)`
+    - เมนู 3 (`📐 วางแผนกรอบ ว 42 Simulator`): เพิ่มแถบสลับชุดข้อมูลที่ 1 (กรอบ ว 42 ข้าราชการ/ลูกจ้างประจำ) และชุดที่ 2 (สรุป พ.ก.ส./ลูกจ้างชั่วคราว แยกกลุ่มงาน & ขนาด S/M/L 145 รพ.สต.) พร้อมปุ่มส่งออก Excel แยก 2 ไฟล์และปุ่มพิมพ์รายงาน
+    - อัปเดตเวอร์ชัน `data70.js?v=20261225e`
+  - `data70.js`: เพิ่ม `buildBudgetSalaryTempWorkbook()`, `toggleBudgetSalaryExportMenu()`, `exportManpowerTempStaffExcel()`, `switchV42DatasetView()`, `renderV42TempDatasetUI()`, `buildV42CivilWorkbook()`, `buildV42TempWorkbook()`, `exportV42ReportExcel()`, `printV42ActiveDataset()` และ `formatXlsxTextCols()` (บังคับ Text `@` และค่า NULL → `"-"`)
+- **ผลการตรวจสอบ (Verification):**
+  - ตรวจสอบ Security: `Public IP hits = 0`
+  - ทดสอบ Live API ทั้ง 3 จุด (`export_budget_salary_data`, `get_temp_pks_staff_dataset`, `get_v42_framework_analysis`) บน `https://sisaket-payslip.pages.dev/` ผ่าน HTTP 200 และยืนยันข้อมูลแยก 2 ชุดครบสมบูรณ์
