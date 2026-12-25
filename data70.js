@@ -7375,11 +7375,16 @@ function parseBudgetHnameParts(hname, fallbackHosp, fallbackTam, fallbackAmp) {
       .trim() || String(fallbackHosp || '').trim();
   }
 
+  const normWorkplace = String(workplace || raw)
+    .replace(/\s+/g, ' ')
+    .trim()
+    .replace(/^โรงพยาบาลส่งเสริมสุขภาพตำบล\s*/, 'รพ.สต.');
+
   return {
     province: 'ศรีสะเกษ',
     amphoe: amphoe || '',
     tambon: tambon || '',
-    workplace: workplace || raw
+    workplace: normWorkplace
   };
 }
 

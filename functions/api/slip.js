@@ -544,6 +544,10 @@ function normalizeSpaces(str) {
   return String(str || '').replace(/[\u00A0\u200B\uFEFF]+/g, ' ').trim().replace(/\s+/g, ' ');
 }
 
+function normalizeHospitalShortPrefix(str) {
+  return normalizeSpaces(str).replace(/^โรงพยาบาลส่งเสริมสุขภาพตำบล\s*/, 'รพ.สต.');
+}
+
 function cleanCid13(val) {
   return String(val || '').replace(/[^0-9]/g, '').trim();
 }
@@ -5787,7 +5791,7 @@ export async function onRequest(context) {
         ) VALUES (
           ${seqNo},
           ${smlSeq},
-          ${sqlEsc(normalizeSpaces(rec.hname || ''))},
+          ${sqlEsc(normalizeHospitalShortPrefix(rec.hname || ''))},
           ${sqlEsc(effectiveFacilitySize)},
           ${sqlEsc(effectiveFacilitySize)},
           ${sqlEsc(cid)},
@@ -6267,6 +6271,13 @@ export async function onRequest(context) {
           d70Sql: `UPDATE personnel_data70 SET hname = 'รพ.สต.ธาตุ ต.ธาตุ อ.วังหิน' WHERE sml_seq = 82 OR TRIM(hname) LIKE 'รพ.สต.ธาต %';`,
           personSql: `UPDATE person SET hosp1 = 'รพ.สต.ธาตุ', tam1 = CASE WHEN TRIM(tam1) = 'ต.ธาต' THEN 'ต.ธาตุ' ELSE tam1 END WHERE TRIM(hosp1) = 'รพ.สต.ธาต' OR TRIM(tam1) = 'ต.ธาต';`,
           mfSql: `UPDATE manpower_framework SET hname = 'รพ.สต.ธาตุ ต.ธาตุ อ.วังหิน' WHERE sml_seq = 82 OR TRIM(hname) LIKE 'รพ.สต.ธาต %';`
+        },
+        // 4. โรงพยาบาลส่งเสริมสุขภาพตำบลบ้านกราม -> รพ.สต.บ้านกราม (sml_seq = 131) และปรับคำนำหน้าเต็มทุกแห่งเป็น รพ.สต.
+        {
+          label: 'โรงพยาบาลส่งเสริมสุขภาพตำบลบ้านกราม -> รพ.สต.บ้านกราม (sml_seq=131)',
+          d70Sql: `UPDATE personnel_data70 SET hname = REPLACE(hname, 'โรงพยาบาลส่งเสริมสุขภาพตำบล', 'รพ.สต.') WHERE hname LIKE 'โรงพยาบาลส่งเสริมสุขภาพตำบล%';`,
+          personSql: `UPDATE person SET hosp1 = REPLACE(hosp1, 'โรงพยาบาลส่งเสริมสุขภาพตำบล', 'รพ.สต.') WHERE hosp1 LIKE 'โรงพยาบาลส่งเสริมสุขภาพตำบล%';`,
+          mfSql: `UPDATE manpower_framework SET hname = REPLACE(hname, 'โรงพยาบาลส่งเสริมสุขภาพตำบล', 'รพ.สต.') WHERE hname LIKE 'โรงพยาบาลส่งเสริมสุขภาพตำบล%';`
         }
       ];
 
@@ -6280,6 +6291,8 @@ export async function onRequest(context) {
       await db.query(`UPDATE personnel_data70 SET hname = ${normColSql('hname')} WHERE hname LIKE '%  %' OR hname LIKE '%\t%' OR hname LIKE CONCAT('%', CHAR(194,160 USING utf8mb4), '%');`);
       try { await db.query(`UPDATE person SET hosp1 = ${normColSql('hosp1')}, tam1 = ${normColSql('tam1')}, amp1 = ${normColSql('amp1')} WHERE hosp1 LIKE '%  %' OR tam1 LIKE '%  %' OR amp1 LIKE '%  %';`); } catch (_) {}
       try { await db.query(`UPDATE manpower_framework SET hname = ${normColSql('hname')} WHERE hname LIKE '%  %' OR hname LIKE '%\t%';`); } catch (_) {}
+      try { await db.query(`UPDATE temp_maintenance_personnel SET hname = REPLACE(hname, 'โรงพยาบาลส่งเสริมสุขภาพตำบล', 'รพ.สต.') WHERE hname LIKE 'โรงพยาบาลส่งเสริมสุขภาพตำบล%';`); } catch (_) {}
+      try { await db.query(`UPDATE tb_hospital_profile SET hname = REPLACE(hname, 'โรงพยาบาลส่งเสริมสุขภาพตำบล', 'รพ.สต.'), hosp_short_name = REPLACE(hosp_short_name, 'โรงพยาบาลส่งเสริมสุขภาพตำบล', 'รพ.สต.') WHERE hname LIKE 'โรงพยาบาลส่งเสริมสุขภาพตำบล%' OR hosp_short_name LIKE 'โรงพยาบาลส่งเสริมสุขภาพตำบล%';`); } catch (_) {}
       try { await db.query(`UPDATE temp_maintenance_personnel SET hname = ${normColSql('hname')} WHERE hname LIKE '%  %' OR hname LIKE '%\t%';`); } catch (_) {}
       try { await db.query(`UPDATE namelist SET hosp1 = ${normColSql('hosp1')} WHERE hosp1 LIKE '%  %';`); } catch (_) {}
       try {
@@ -6756,7 +6769,7 @@ export async function onRequest(context) {
           ) VALUES (
             ${seqNo},
             ${smlSeq},
-            ${sqlEsc(normalizeSpaces(rec.hname || ''))},
+            ${sqlEsc(normalizeHospitalShortPrefix(rec.hname || ''))},
             ${sqlEsc(String(rec.sml_size || '').trim().toUpperCase())},
             ${sqlEsc(cid)},
             ${sqlEsc(String(rec.bank_account || '').trim())},
@@ -7605,6 +7618,8 @@ export async function onRequest(context) {
       const effectiveMaskCidBudget = resolveEffectiveMaskCid(auth, body, url);
       const rows = sortPersonnelForReport(filterActivePersonnelForExport((qRows.rows || []).map((r) => ({
         ...r,
+        hname: normalizeHospitalShortPrefix(r.hname || ''),
+        person_hosp1: normalizeHospitalShortPrefix(r.person_hosp1 || ''),
         cid: effectiveMaskCidBudget ? maskCidPdpa(r.cid) : cleanCid13(r.cid),
         fullname: normalizeSpaces(r.fullname || r.tbmain_nname || ''),
         position_no: formatPositionNumber(r.position_no || ''),
