@@ -9706,6 +9706,8 @@ export async function onRequest(context) {
       let totalHoscodeResolved = 0;
       let totalPreservedWebHigher = 0;
       let totalUpgradedFromFile = 0;
+      let totalPreservedOccupied = 0;
+      let totalReclassOccupiedConflicts = 0;
 
       for (const hRaw of rawHospitals) {
         const smlSeq = Number(thaiToArabicDigits(hRaw.sml_seq || 0)) || 0;
@@ -9786,28 +9788,72 @@ export async function onRequest(context) {
           if (isEmptyPositionNoValue(finalNewPosNo)) finalNewPosNo = '';
           if (isEmptyPositionNoValue(finalOldPosNo)) finalOldPosNo = '';
 
-          if (isReclassified) {
-            const newRule = getPositionPrefixRule(frameworkPos, 'ข้าราชการ');
-            const newParts = extractPositionNoParts(finalNewPosNo);
-            const oldRule = getPositionPrefixRule(reclassFromPos, 'ข้าราชการ');
-            const newMatchesOldFamily = Boolean(
-              finalNewPosNo && (
-                (finalOldPosNo && normalizePositionNoKey(finalNewPosNo) === normalizePositionNoKey(finalOldPosNo)) ||
-                (newRule && newParts.digits9 && newParts.digits9.startsWith('55106') && newParts.digits9 !== newRule.digits9) ||
-                (oldRule && newParts.digits9 && newParts.digits9 === oldRule.digits9 && (!newRule || oldRule.digits9 !== newRule.digits9))
-              )
-            );
-            if (newMatchesOldFamily) {
-              if (!finalOldPosNo) finalOldPosNo = finalNewPosNo;
-              finalNewPosNo = '';
+          // กฎ Preserve Occupied Slot Rule (#047):
+          // ตรวจสอบว่าเลขตำแหน่งนี้มีบุคลากรตัวจริงครองอยู่ในฐานข้อมูลปัจจุบันบนเว็บ (personnel_data70) หรือไม่
+          const lookupKeysForOcc = [
+            normalizePositionNoKey(finalNewPosNo),
+            normalizePositionNoKey(finalOldPosNo)
+          ].filter(Boolean);
+          let realWebIncumbent = null;
+          for (const lk of lookupKeysForOcc) {
+            const cand = d70ByPosKey.get(lk);
+            if (cand && !isVacantPersonnelRow(cand) && !isSeparatedStatusValue(cand.employment_status) && !isTempMaintenanceType(cand.personnel_type || '') && cleanCid13(cand.cid).length === 13) {
+              realWebIncumbent = cand;
+              break;
             }
-            assignedCid = '';
-            const reclassStatusLabel = `อัตราว่าง (ปรับเกลี่ยกรอบ 2570 / รอออกเลขตำแหน่งใหม่)`;
-            const reclassDetail = `ปรับเปลี่ยนจาก ${reclassFromPos || 'ตำแหน่งเดิม'}${finalOldPosNo ? ` เลขเดิม ${finalOldPosNo}` : ''}`;
-            remark = remark.includes('ปรับเกลี่ยกรอบ 2570')
-              ? remark
-              : `${reclassStatusLabel} | ${reclassDetail}`.slice(0, 255);
-            totalReclassified++;
+          }
+
+          let preservedOccupiedFromWeb = false;
+          let reclassOccupiedConflict = false;
+          let reclassOccupiedWarning = '';
+          let preservedWebIncumbentName = '';
+          let preservedWebIncumbentPosLvl = '';
+
+          if (isReclassified) {
+            if (realWebIncumbent) {
+              // กรณีพิเศษ #047: ในไฟล์มีหมายเหตุ "ปรับเปลี่ยนจาก... เป็น..." แต่ในเว็บมีผู้ครองตำแหน่งตัวจริงอยู่แล้ว
+              // ห้ามลบ/ล้างชื่อหรือเปลี่ยนเป็นอัตราว่างอัตโนมัติ ให้คงผู้ครองเดิมไว้พร้อมแจ้งเตือนให้แอดมินตรวจสอบเอง
+              preservedOccupiedFromWeb = true;
+              reclassOccupiedConflict = true;
+              assignedCid = cleanCid13(realWebIncumbent.cid);
+              preservedWebIncumbentName = normalizeSpaces(realWebIncumbent.fullname || '');
+              preservedWebIncumbentPosLvl = `${normalizeSpaces(realWebIncumbent.current_position || '')}${realWebIncumbent.current_level ? ' ' + normalizeSpaces(realWebIncumbent.current_level) : ''}`.trim();
+              finalNewPosNo = formatPositionNumber(realWebIncumbent.position_no || finalNewPosNo || finalOldPosNo);
+              reclassOccupiedWarning = `พบผู้ครองตำแหน่งตัวจริงในเว็บ (${preservedWebIncumbentName}) แต่ในไฟล์ระบุปรับเปลี่ยนตำแหน่ง (${reclassFromPos || 'ตำแหน่งเดิม'} → ${frameworkPos}) — ระบบคงผู้ครองเดิมไว้ กรุณาตรวจสอบด้วยตนเอง`;
+              remark = `⚠️ คงผู้ครองเดิม (${preservedWebIncumbentName}) — ตรวจสอบปรับเกลี่ย: ${reclassFromPos || '-'} → ${frameworkPos}`.slice(0, 255);
+              totalPreservedOccupied++;
+              totalReclassOccupiedConflicts++;
+            } else {
+              const newRule = getPositionPrefixRule(frameworkPos, 'ข้าราชการ');
+              const newParts = extractPositionNoParts(finalNewPosNo);
+              const oldRule = getPositionPrefixRule(reclassFromPos, 'ข้าราชการ');
+              const newMatchesOldFamily = Boolean(
+                finalNewPosNo && (
+                  (finalOldPosNo && normalizePositionNoKey(finalNewPosNo) === normalizePositionNoKey(finalOldPosNo)) ||
+                  (newRule && newParts.digits9 && newParts.digits9.startsWith('55106') && newParts.digits9 !== newRule.digits9) ||
+                  (oldRule && newParts.digits9 && newParts.digits9 === oldRule.digits9 && (!newRule || oldRule.digits9 !== newRule.digits9))
+                )
+              );
+              if (newMatchesOldFamily) {
+                if (!finalOldPosNo) finalOldPosNo = finalNewPosNo;
+                finalNewPosNo = '';
+              }
+              assignedCid = '';
+              const reclassStatusLabel = `อัตราว่าง (ปรับเกลี่ยกรอบ 2570 / รอออกเลขตำแหน่งใหม่)`;
+              const reclassDetail = `ปรับเปลี่ยนจาก ${reclassFromPos || 'ตำแหน่งเดิม'}${finalOldPosNo ? ` เลขเดิม ${finalOldPosNo}` : ''}`;
+              remark = remark.includes('ปรับเกลี่ยกรอบ 2570')
+                ? remark
+                : `${reclassStatusLabel} | ${reclassDetail}`.slice(0, 255);
+              totalReclassified++;
+            }
+          } else if (isVacantName && realWebIncumbent) {
+            // กฎ Preserve Occupied Slot Rule (#047):
+            // ในไฟล์นำเข้าระบุ "-ว่าง-" แต่ในฐานข้อมูลปัจจุบันบนเว็บมีผู้ครองตำแหน่งตัวจริงอยู่แล้ว -> ห้ามเขียนทับเป็นว่าง ยึดถือข้อมูลผู้ครองจากเว็บเป็นหลัก
+            preservedOccupiedFromWeb = true;
+            assignedCid = cleanCid13(realWebIncumbent.cid);
+            preservedWebIncumbentName = normalizeSpaces(realWebIncumbent.fullname || '');
+            preservedWebIncumbentPosLvl = `${normalizeSpaces(realWebIncumbent.current_position || '')}${realWebIncumbent.current_level ? ' ' + normalizeSpaces(realWebIncumbent.current_level) : ''}`.trim();
+            totalPreservedOccupied++;
           }
 
           let directorAligned = false;
@@ -9846,7 +9892,25 @@ export async function onRequest(context) {
           let rankTargetCid = '';
           let rankWebPrevLevel = '';
 
-          if (!isReclassified) {
+          if (preservedOccupiedFromWeb && realWebIncumbent) {
+            // เมื่อคงผู้ครองตำแหน่งตัวจริงจากเว็บ ให้คงตำแหน่งและระดับปัจจุบันจากเว็บไว้ด้วยเสมอ (อัปเดตเฉพาะโครงสร้างกลุ่มงานตามกรอบ 2570)
+            const webHoldPos = normalizeSpaces(realWebIncumbent.current_position || '');
+            const webHoldLvl = normalizeSpaces(realWebIncumbent.current_level || '');
+            if (webHoldPos && !isDirector) effectiveFrameworkPos = webHoldPos;
+            if (webHoldLvl) {
+              const cmpHold = comparePositionLevels(webHoldLvl, frameworkLvl);
+              if (cmpHold.result === 'web_higher' || reclassOccupiedConflict) {
+                effectiveFrameworkLvl = webHoldLvl;
+                webCurrentPosLevel = `${webHoldPos || frameworkPos} ${webHoldLvl}`.trim();
+                rankDecision = 'PRESERVE_WEB_HIGHER';
+                preservedWebHigher = true;
+                totalPreservedWebHigher++;
+              } else {
+                effectiveFrameworkLvl = webHoldLvl;
+                webCurrentPosLevel = `${webHoldPos || frameworkPos} ${webHoldLvl}`.trim();
+              }
+            }
+          } else if (!isReclassified) {
             const posKeyForLookup = normalizePositionNoKey(finalNewPosNo || finalOldPosNo || '');
             const matchedD70Row = (assignedCid.length === 13 && d70ByCid.has(assignedCid))
               ? d70ByCid.get(assignedCid)
@@ -9901,15 +9965,19 @@ export async function onRequest(context) {
             }
           }
 
-          const statusTag = isReclassified
-            ? 'RECLASSIFIED'
-            : (directorAligned
-              ? 'DIRECTOR_ALIGNED'
-              : (preservedWebHigher
-                ? 'PRESERVED_WEB_HIGHER'
-                : (upgradedFromFile
-                  ? 'UPGRADED_FROM_FILE'
-                  : (assignedCid.length === 13 ? 'OCCUPIED' : 'VACANT'))));
+          const statusTag = reclassOccupiedConflict
+            ? 'RECLASS_OCCUPIED_CONFLICT'
+            : (isReclassified
+              ? 'RECLASSIFIED'
+              : (preservedOccupiedFromWeb
+                ? 'PRESERVED_OCCUPIED'
+                : (directorAligned
+                  ? 'DIRECTOR_ALIGNED'
+                  : (preservedWebHigher
+                    ? 'PRESERVED_WEB_HIGHER'
+                    : (upgradedFromFile
+                      ? 'UPGRADED_FROM_FILE'
+                      : (assignedCid.length === 13 ? 'OCCUPIED' : 'VACANT'))))));
 
           if (assignedCid.length === 13) totalOccupied++;
           else totalVacant++;
@@ -9922,15 +9990,20 @@ export async function onRequest(context) {
             framework_position: effectiveFrameworkPos,
             framework_level: effectiveFrameworkLvl,
             old_position_no: finalOldPosNo || (matchOldMf ? formatPositionNumber(matchOldMf.new_position_no || matchOldMf.old_position_no || '') : ''),
-            new_position_no: isReclassified ? '' : finalNewPosNo,
+            new_position_no: (isReclassified && !reclassOccupiedConflict) ? '' : finalNewPosNo,
             assigned_cid: assignedCid,
             fullname: assignedCid.length === 13 ? (d70ByCid.get(assignedCid)?.fullname || rawFullname) : (isReclassified ? 'อัตราว่าง (ปรับเกลี่ย 2570)' : '-ว่าง-'),
             acting_note: actingNote,
             remark,
             is_director: isDirector,
-            is_reclassified: isReclassified,
+            is_reclassified: isReclassified && !reclassOccupiedConflict,
             reclass_from_position: reclassFromPos,
             reclass_old_position_no: isReclassified ? finalOldPosNo : '',
+            preserved_occupied_from_web: preservedOccupiedFromWeb,
+            preserved_web_incumbent_name: preservedWebIncumbentName,
+            preserved_web_incumbent_pos_lvl: preservedWebIncumbentPosLvl,
+            reclass_occupied_conflict: reclassOccupiedConflict,
+            reclass_occupied_warning: reclassOccupiedWarning,
             director_aligned: directorAligned,
             director_old_db_pos_no: directorOldDbPosNo,
             rank_decision: rankDecision,
@@ -9976,6 +10049,8 @@ export async function onRequest(context) {
           director_aligned_count: totalDirectorAligned,
           preserved_web_higher_count: totalPreservedWebHigher,
           upgraded_from_file_count: totalUpgradedFromFile,
+          preserved_occupied_count: totalPreservedOccupied,
+          reclass_occupied_conflict_count: totalReclassOccupiedConflicts,
           typo_warning_count: totalTypoWarnings,
           hoscode_auto_resolved: totalHoscodeResolved,
           hospitals: hospitalPlans
@@ -10023,7 +10098,15 @@ export async function onRequest(context) {
             committedSlots++;
 
             if (syncPersonnelData70) {
-              if (sl.director_aligned && sl.assigned_cid && sl.new_position_no) {
+              if (sl.preserved_occupied_from_web && sl.assigned_cid) {
+                // กฎ Preserve Occupied Slot Rule (#047): ห้ามแตะต้องชื่อ-สกุล, ตำแหน่ง/ระดับ, เงินเดือน หรือสวัสดิการ อัปเดตเฉพาะกลุ่มงานตามกรอบใหม่ 2570 เท่านั้น
+                await db.query(`
+                  UPDATE personnel_data70
+                  SET work_group = ${sqlEsc(sl.work_group)}
+                  WHERE TRIM(cid) COLLATE utf8_general_ci = ${sqlEsc(sl.assigned_cid)} COLLATE utf8_general_ci;
+                `);
+                commitNotes.push(`คงผู้ครอง ${sl.fullname} (${hp.hname} | ${sl.new_position_no || '-'}): อัปเดตเฉพาะกลุ่มงาน -> ${sl.work_group}`);
+              } else if (sl.director_aligned && sl.assigned_cid && sl.new_position_no) {
                 const dirRow = d70ByCid.get(sl.assigned_cid);
                 const dirHist = appendPositionHistoryText(
                   dirRow?.position_history,
@@ -10134,7 +10217,7 @@ export async function onRequest(context) {
         actionType: 'IMPORT_MANPOWER_2570',
         targetCid: 'BATCH_2570',
         targetName: `นำเข้ากรอบโครงสร้าง 2570 (${hospitalPlans.length} รพ.สต. / ${committedSlots} อัตรา)`,
-        changedFields: `ไฟล์/แหล่งข้อมูล: ${fileName} | รพ.สต.: ${hospitalPlans.length} | อัตรารวม: ${committedSlots} (ครอง ${totalOccupied} / ว่าง ${totalVacant} / คงระดับสูงกว่าจากเว็บ ${totalPreservedWebHigher} / ปรับระดับขึ้น ${levelUpgradedCount} / ปรับเกลี่ย ${reclassUpdatedCount} / ผอ.ปรับเลขตรงสายงาน ${directorUpdatedCount})${commitNotes.length > 0 ? ' | ' + commitNotes.join(' ; ') : ''}`.slice(0, 1000),
+        changedFields: `ไฟล์/แหล่งข้อมูล: ${fileName} | รพ.สต.: ${hospitalPlans.length} | อัตรารวม: ${committedSlots} (ครอง ${totalOccupied} / ว่าง ${totalVacant} / คงผู้ครองจากเว็บ ${totalPreservedOccupied} / คงระดับสูงกว่าจากเว็บ ${totalPreservedWebHigher} / ปรับระดับขึ้น ${levelUpgradedCount} / ปรับเกลี่ย ${reclassUpdatedCount} / ผอ.ปรับเลขตรงสายงาน ${directorUpdatedCount})${commitNotes.length > 0 ? ' | ' + commitNotes.join(' ; ') : ''}`.slice(0, 1000),
         ipAddress: clientIp
       });
 
@@ -10150,8 +10233,10 @@ export async function onRequest(context) {
         director_aligned_count: directorUpdatedCount,
         preserved_web_higher_count: totalPreservedWebHigher,
         upgraded_from_file_count: levelUpgradedCount,
+        preserved_occupied_count: totalPreservedOccupied,
+        reclass_occupied_conflict_count: totalReclassOccupiedConflicts,
         hoscode_auto_resolved: totalHoscodeResolved,
-        message: `นำเข้ากรอบโครงสร้างอัตรากำลัง 2570 สำเร็จ ${hospitalPlans.length} รพ.สต. (รวม ${committedSlots} อัตรา | มีผู้ครอง ${totalOccupied} | ว่าง ${totalVacant} | คงระดับสูงกว่าจากเว็บ ${totalPreservedWebHigher} | ปรับระดับขึ้น ${levelUpgradedCount} | ปรับเกลี่ย 2570: ${reclassUpdatedCount} | ปรับเลข ผอ. ตรงสายงาน: ${directorUpdatedCount})`
+        message: `นำเข้ากรอบโครงสร้างอัตรากำลัง 2570 สำเร็จ ${hospitalPlans.length} รพ.สต. (รวม ${committedSlots} อัตรา | มีผู้ครอง ${totalOccupied} | ว่าง ${totalVacant} | คงผู้ครองจากเว็บ ${totalPreservedOccupied} | คงระดับสูงกว่าจากเว็บ ${totalPreservedWebHigher} | ปรับระดับขึ้น ${levelUpgradedCount} | ปรับเกลี่ย 2570: ${reclassUpdatedCount} | ปรับเลข ผอ. ตรงสายงาน: ${directorUpdatedCount})`
       }), { headers: corsHeaders });
     }
 

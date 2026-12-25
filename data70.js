@@ -16024,18 +16024,32 @@ function renderManpower2570Preview(res) {
   setT('mf2570KpiReclass', res.reclassified_count || 0);
   setT('mf2570KpiDirAlign', res.director_aligned_count || 0);
   setT('mf2570KpiPreserved', res.preserved_web_higher_count || 0);
+  setT('mf2570KpiPreservedOcc', res.preserved_occupied_count || 0);
 
   const typoBanner = document.getElementById('mf2570TypoBanner');
   const typoItems = [];
+  const conflictItems = [];
   (res.hospitals || []).forEach((h, hIdx) => {
     (h.slots || []).forEach((sl, sIdx) => {
       if (sl.has_warning) {
         typoItems.push({ hIdx, sIdx, hname: h.hname, sl });
       }
+      if (sl.reclass_occupied_conflict) {
+        conflictItems.push({ hIdx, sIdx, hname: h.hname, sl });
+      }
     });
   });
 
   if (typoBanner) {
+    const blocks = [];
+    if (conflictItems.length > 0) {
+      const cHtml = conflictItems.map((it) => `
+        <div style="margin-top:4px; padding:5px 8px; background:#fff; border:1px solid #fb923c; border-radius:4px; color:#9a3412;">
+          • <b>${escapeHtml(it.hname)}</b> (ลำดับ ${it.sl.staff_order}): ${escapeHtml(it.sl.reclass_occupied_warning)}
+        </div>
+      `).join('');
+      blocks.push(`<div style="margin-bottom:${typoItems.length > 0 ? '8px' : '0'};"><b style="color:#9a3412;">🚨 แจ้งเตือนรายการปรับเปลี่ยนตำแหน่งที่มีผู้ครองตำแหน่งตัวจริงอยู่ในเว็บ (${conflictItems.length} รายการ — ระบบคงชื่อผู้ครองไว้ ไม่ลบออกอัตโนมัติ):</b>${cHtml}</div>`);
+    }
     if (typoItems.length > 0) {
       const listHtml = typoItems.map((it) => `
         <div style="display:flex; justify-content:space-between; align-items:center; gap:8px; flex-wrap:wrap; margin-top:4px; padding:4px 7px; background:#fff; border:1px solid #fde047; border-radius:4px;">
@@ -16043,14 +16057,17 @@ function renderManpower2570Preview(res) {
           ${it.sl.suggested_fix ? `<button type="button" onclick="applyManpower2570AutoFixSingle(${it.hIdx}, ${it.sIdx})" style="background:#eab308; color:#fff; border:none; padding:2px 8px; border-radius:4px; font-size:11px; font-weight:bold; cursor:pointer;">✨ ปรับเป็น ${escapeHtml(it.sl.suggested_fix)}</button>` : ''}
         </div>
       `).join('');
-      typoBanner.style.display = 'block';
-      typoBanner.innerHTML = `
+      blocks.push(`
         <div style="display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:8px;">
           <b>⚠️ พบคำเตือนเลขตำแหน่งพิมพ์ผิด / รหัส 9 หลักไม่ตรงสายงาน จำนวน ${typoItems.length} รายการ:</b>
           <button type="button" onclick="applyManpower2570AutoFixAllTypos()" style="background:#ca8a04; color:#fff; border:none; padding:5px 12px; border-radius:5px; font-size:12px; font-weight:bold; cursor:pointer;">✨ ปรับมาตรฐานเลขตำแหน่งทั้งหมดอัตโนมัติ</button>
         </div>
         ${listHtml}
-      `;
+      `);
+    }
+    if (blocks.length > 0) {
+      typoBanner.style.display = 'block';
+      typoBanner.innerHTML = blocks.join('');
     } else {
       typoBanner.style.display = 'none';
       typoBanner.innerHTML = '';
@@ -16070,26 +16087,38 @@ function renderManpower2570Preview(res) {
       const gSlots = (h.slots || []).map((sl, sIdx) => ({ sl, sIdx })).filter((x) => x.sl.work_group === wg);
       if (gSlots.length === 0) return '';
       const rows = gSlots.map(({ sl, sIdx }) => {
-        const bg = sl.is_reclassified
-          ? '#fff7ed'
-          : (sl.preserved_web_higher
-            ? '#ecfeff'
+        const bg = sl.reclass_occupied_conflict
+          ? '#fffbeb'
+          : (sl.is_reclassified
+            ? '#fff7ed'
+            : (sl.preserved_occupied_from_web
+              ? '#ecfdf5'
+              : (sl.preserved_web_higher
+                ? '#ecfeff'
+                : (sl.director_aligned
+                  ? '#eef2ff'
+                  : (sl.assigned_cid ? '#f0fdf4' : '#fef2f2')))));
+        const baseTagHtml = sl.reclass_occupied_conflict
+          ? `<span style="background:#ffedd5; color:#9a3412; border:1px solid #f97316; padding:1px 6px; border-radius:4px; font-size:10.5px; font-weight:bold;">🚨 มีผู้ครองในเว็บ (ตรวจปรับเกลี่ยเอง)</span>`
+          : (sl.is_reclassified
+            ? `<span style="background:#ffedd5; color:#9a3412; border:1px solid #fb923c; padding:1px 6px; border-radius:4px; font-size:10.5px; font-weight:bold;">🔄 ปรับเปลี่ยนตำแหน่ง 2570</span>`
             : (sl.director_aligned
-              ? '#eef2ff'
-              : (sl.assigned_cid ? '#f0fdf4' : '#fef2f2')));
-        const baseTagHtml = sl.is_reclassified
-          ? `<span style="background:#ffedd5; color:#9a3412; border:1px solid #fb923c; padding:1px 6px; border-radius:4px; font-size:10.5px; font-weight:bold;">🔄 ปรับเปลี่ยนตำแหน่ง 2570</span>`
-          : (sl.director_aligned
-            ? `<span style="background:#e0e7ff; color:#3730a3; border:1px solid #818cf8; padding:1px 6px; border-radius:4px; font-size:10.5px; font-weight:bold;">🎖️ ผอ.ปรับเลขตรงสายงาน</span>`
-            : (sl.assigned_cid
-              ? `<span style="background:#dcfce7; color:#166534; padding:1px 6px; border-radius:4px; font-size:10.5px; font-weight:bold;">✅ มีผู้ครอง</span>`
-              : `<span style="background:#fee2e2; color:#991b1b; padding:1px 6px; border-radius:4px; font-size:10.5px; font-weight:bold;">⭕ -ว่าง-</span>`));
+              ? `<span style="background:#e0e7ff; color:#3730a3; border:1px solid #818cf8; padding:1px 6px; border-radius:4px; font-size:10.5px; font-weight:bold;">🎖️ ผอ.ปรับเลขตรงสายงาน</span>`
+              : (sl.assigned_cid
+                ? `<span style="background:#dcfce7; color:#166534; padding:1px 6px; border-radius:4px; font-size:10.5px; font-weight:bold;">✅ มีผู้ครอง</span>`
+                : `<span style="background:#fee2e2; color:#991b1b; padding:1px 6px; border-radius:4px; font-size:10.5px; font-weight:bold;">⭕ -ว่าง-</span>`)));
+        const preservedOccBadgeHtml = sl.preserved_occupied_from_web
+          ? `<div style="margin-top:3px;"><span style="display:inline-block; background:#d1fae5; color:#065f46; border:1px solid #10b981; padding:1px 6px; border-radius:4px; font-size:10.5px; font-weight:bold;">🛡️ คงผู้ครองตำแหน่งปัจจุบันจากเว็บ (ในไฟล์ระบุ -ว่าง-)</span></div>`
+          : '';
         const nonDowngradeBadgeHtml = sl.preserved_web_higher
           ? `<div style="margin-top:3px;"><span style="display:inline-block; background:#cffafe; color:#0e7490; border:1px solid #22d3ee; padding:1px 6px; border-radius:4px; font-size:10.5px; font-weight:bold;">🛡️ คงข้อมูลปัจจุบันจากเว็บ (ระดับสูงกว่าไฟล์นำเข้า)</span></div>`
           : (sl.upgraded_from_file
             ? `<div style="margin-top:3px;"><span style="display:inline-block; background:#dcfce7; color:#15803d; border:1px solid #4ade80; padding:1px 6px; border-radius:4px; font-size:10.5px; font-weight:bold;">⬆️ ปรับระดับสูงขึ้นตามไฟล์นำเข้า</span></div>`
             : '');
-        const tagHtml = `${baseTagHtml}${nonDowngradeBadgeHtml}`;
+        const tagHtml = `${baseTagHtml}${preservedOccBadgeHtml}${nonDowngradeBadgeHtml}`;
+        const conflictWarnHtml = sl.reclass_occupied_conflict
+          ? `<div style="margin-top:3px; padding:3px 6px; background:#ffedd5; border:1px solid #fb923c; border-radius:4px; font-size:10.5px; color:#9a3412; font-weight:bold;">🚨 ${escapeHtml(sl.reclass_occupied_warning)}</div>`
+          : '';
         const rankCompareHtml = sl.preserved_web_higher
           ? `<div style="margin-top:3px; padding:3px 6px; background:#e0f2fe; border:1px solid #7dd3fc; border-radius:4px; font-size:10.5px; color:#0369a1; font-weight:bold;">🛡️ ในเว็บ: ${escapeHtml(sl.web_current_pos_level || '-')} vs ในไฟล์: ${escapeHtml(sl.file_input_pos_level || '-')}</div>`
           : (sl.upgraded_from_file
@@ -16103,14 +16132,17 @@ function renderManpower2570Preview(res) {
           : (sl.director_aligned
             ? `<span style="color:#64748b; text-decoration:line-through; font-family:Consolas,monospace;">${escapeHtml(sl.director_old_db_pos_no)}</span> → <b style="color:#3730a3; font-family:Consolas,monospace;">${escapeHtml(sl.new_position_no)}</b>`
             : `<span style="font-family:Consolas,monospace; font-weight:bold;">${escapeHtml(sl.new_position_no || '-')}</span>`);
+        const holderCellHtml = sl.preserved_occupied_from_web
+          ? `<b style="color:#065f46;">👤 ${escapeHtml(sl.fullname)}</b><div style="font-size:10.5px; color:#047857;">(คงจากเว็บ: ${escapeHtml(sl.preserved_web_incumbent_pos_lvl || '-')})</div>`
+          : `${escapeHtml(sl.fullname)}${sl.acting_note ? `<div style="font-size:10.5px; color:#b45309;">⭐ ${escapeHtml(sl.acting_note)}</div>` : ''}`;
 
         return `
           <tr style="background:${bg}; border-bottom:1px solid #e2e8f0;">
             <td align="center" style="font-weight:bold;">${sl.staff_order === 0 ? 'ผอ.' : sl.staff_order}</td>
             <td style="font-size:11px; color:#475569;">${escapeHtml(sl.old_framework_summary)}</td>
-            <td><b>${escapeHtml(sl.framework_position || '-')}</b> <span style="color:#475569;">(${escapeHtml(sl.framework_level || '-')})</span>${rankCompareHtml}${warnHtml}</td>
+            <td><b>${escapeHtml(sl.framework_position || '-')}</b> <span style="color:#475569;">(${escapeHtml(sl.framework_level || '-')})</span>${conflictWarnHtml}${rankCompareHtml}${warnHtml}</td>
             <td align="center">${newPosDisplay}</td>
-            <td>${escapeHtml(sl.fullname)}${sl.acting_note ? `<div style="font-size:10.5px; color:#b45309;">⭐ ${escapeHtml(sl.acting_note)}</div>` : ''}</td>
+            <td>${holderCellHtml}</td>
             <td align="center">${tagHtml}</td>
           </tr>
         `;
@@ -16189,6 +16221,7 @@ async function commitManpower2570Import() {
   const ok = confirm(
     `ยืนยันนำเข้ากรอบโครงสร้างอัตรากำลังปีงบประมาณ 2570 จำนวน ${prev.hospitals_count} รพ.สต. (${prev.total_slots} อัตรา) ลงฐานข้อมูลจริงหรือไม่?\n\n` +
     `• มีผู้ครองตำแหน่ง: ${prev.occupied_count} คน | อัตราว่าง: ${prev.vacant_count} อัตรา\n` +
+    `• คงผู้ครองตำแหน่งปัจจุบันจากเว็บ (Preserve Occupied): ${prev.preserved_occupied_count || 0} รายการ\n` +
     `• คงระดับสูงกว่าจากเว็บ (Non-Downgrade): ${prev.preserved_web_higher_count || 0} รายการ | ปรับระดับสูงขึ้นตามไฟล์: ${prev.upgraded_from_file_count || 0} รายการ\n` +
     `• ปรับเปลี่ยนตำแหน่ง (ปรับเกลี่ย 2570): ${prev.reclassified_count} รายการ (รอออกเลขตำแหน่งใหม่ + เก็บเลขเดิมใน position_history)\n` +
     `• ผอ.รพ.สต. ปรับเลขตรงสายงาน: ${prev.director_aligned_count} รายการ (อัปเดตตรงตัว ไม่สร้างอัตราว่างซ้ำ)`
