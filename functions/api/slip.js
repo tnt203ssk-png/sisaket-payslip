@@ -547,7 +547,8 @@ function normalizeSpaces(str) {
 function normalizeHospitalShortPrefix(str) {
   return normalizeSpaces(str)
     .replace(/^โรงพยาบาลส่งเสริมสุขภาพตำบล\s*/, 'รพ.สต.')
-    .replace(/^รพ\.สต\.บ้านกระแชง(?=\s|$)/, 'รพ.สต.กระแชง');
+    .replace(/^รพ\.สต\.บ้านกระแชง(?=\s|$)/, 'รพ.สต.กระแชง')
+    .replace(/^รพ\.สต\.บ้านเสลานาก๊อก(?=\s|$)/, 'รพ.สต.บ้านนาก๊อก');
 }
 
 function cleanCid13(val) {
@@ -6287,6 +6288,13 @@ export async function onRequest(context) {
           d70Sql: `UPDATE personnel_data70 SET hname = 'รพ.สต.กระแชง ต.กระแชง อ.กันทรลักษ์' WHERE sml_seq = 123 OR TRIM(hname) LIKE 'รพ.สต.บ้านกระแชง%';`,
           personSql: `UPDATE person SET hosp1 = 'รพ.สต.กระแชง' WHERE TRIM(hosp1) = 'รพ.สต.บ้านกระแชง';`,
           mfSql: `UPDATE manpower_framework SET hname = 'รพ.สต.กระแชง ต.กระแชง อ.กันทรลักษ์' WHERE sml_seq = 123 OR TRIM(hname) LIKE 'รพ.สต.บ้านกระแชง%';`
+        },
+        // 6. รพ.สต.บ้านเสลานาก๊อก -> รพ.สต.บ้านนาก๊อก (sml_seq = 57)
+        {
+          label: 'รพ.สต.บ้านเสลานาก๊อก -> รพ.สต.บ้านนาก๊อก (sml_seq=57)',
+          d70Sql: `UPDATE personnel_data70 SET hname = 'รพ.สต.บ้านนาก๊อก ต.ห้วยสำราญ อ.ขุขันธ์' WHERE sml_seq = 57 OR TRIM(hname) LIKE 'รพ.สต.บ้านเสลานาก๊อก%';`,
+          personSql: `UPDATE person SET hosp1 = 'รพ.สต.บ้านนาก๊อก' WHERE TRIM(hosp1) = 'รพ.สต.บ้านเสลานาก๊อก';`,
+          mfSql: `UPDATE manpower_framework SET hname = 'รพ.สต.บ้านนาก๊อก ต.ห้วยสำราญ อ.ขุขันธ์' WHERE sml_seq = 57 OR TRIM(hname) LIKE 'รพ.สต.บ้านเสลานาก๊อก%';`
         }
       ];
 
@@ -6300,6 +6308,8 @@ export async function onRequest(context) {
       await db.query(`UPDATE personnel_data70 SET hname = ${normColSql('hname')} WHERE hname LIKE '%  %' OR hname LIKE '%\t%' OR hname LIKE CONCAT('%', CHAR(194,160 USING utf8mb4), '%');`);
       try { await db.query(`UPDATE person SET hosp1 = ${normColSql('hosp1')}, tam1 = ${normColSql('tam1')}, amp1 = ${normColSql('amp1')} WHERE hosp1 LIKE '%  %' OR tam1 LIKE '%  %' OR amp1 LIKE '%  %';`); } catch (_) {}
       try { await db.query(`UPDATE manpower_framework SET hname = ${normColSql('hname')} WHERE hname LIKE '%  %' OR hname LIKE '%\t%';`); } catch (_) {}
+      try { await db.query(`UPDATE temp_maintenance_personnel SET hname = 'รพ.สต.บ้านนาก๊อก ต.ห้วยสำราญ อ.ขุขันธ์' WHERE sml_seq = 57 OR TRIM(hname) LIKE 'รพ.สต.บ้านเสลานาก๊อก%';`); } catch (_) {}
+      try { await db.query(`UPDATE tb_hospital_profile SET hname = 'รพ.สต.บ้านนาก๊อก ต.ห้วยสำราญ อ.ขุขันธ์', hosp_short_name = 'รพ.สต.บ้านนาก๊อก' WHERE sml_seq = 57 OR TRIM(hosp_short_name) = 'รพ.สต.บ้านเสลานาก๊อก';`); } catch (_) {}
       try { await db.query(`UPDATE temp_maintenance_personnel SET hname = 'รพ.สต.กระแชง ต.กระแชง อ.กันทรลักษ์' WHERE sml_seq = 123 OR TRIM(hname) LIKE 'รพ.สต.บ้านกระแชง%';`); } catch (_) {}
       try { await db.query(`UPDATE tb_hospital_profile SET hname = 'รพ.สต.กระแชง ต.กระแชง อ.กันทรลักษ์', hosp_short_name = 'รพ.สต.กระแชง' WHERE sml_seq = 123 OR TRIM(hosp_short_name) = 'รพ.สต.บ้านกระแชง';`); } catch (_) {}
       try { await db.query(`UPDATE temp_maintenance_personnel SET hname = REPLACE(hname, 'โรงพยาบาลส่งเสริมสุขภาพตำบล', 'รพ.สต.') WHERE hname LIKE 'โรงพยาบาลส่งเสริมสุขภาพตำบล%';`); } catch (_) {}
