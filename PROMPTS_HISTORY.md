@@ -789,3 +789,25 @@
     4. **กฎข้อ 11:** คงกฎ `Dual-File Report Export Rule` แยกส่งออก 2 ไฟล์ตามประเภทบุคลากรครบทั้ง 3 เมนูหลักพร้อมรูปแบบ Text `@` และ `"-"`
 - **ผลการตรวจสอบ (Verification):**
   - ตรวจสอบ `git diff --name-only` ยืนยันแก้ไขเฉพาะ `.antigravityrules` และ `PROMPTS_HISTORY.md` (ไม่มีการแก้ไขไฟล์โค้ดระบบใดๆ)
+
+
+
+---
+
+## #043 — จัดระเบียบและยกระดับ `.antigravityrules` ครบสมบูรณ์ 100% ทั้ง 18 ข้อ (ข้อ 1–10 ฉบับสมบูรณ์ + เพิ่มข้อ 11–18 จากประวัติ `#001–#040`)
+- **วันที่/เวลา:** 2026-12-25 15:59 (+07:00)
+- **สรุปคำสั่ง/วัตถุประสงค์:** ปรับปรุงและขยายไฟล์กฎมาตรฐาน `.antigravityrules` ให้ครอบคลุมมาตรฐานและกฎการทำงานสำคัญทุกด้านที่พัฒนาในโปรเจกต์ตั้งแต่ `#001` ถึง `#040` รวมทั้งสิ้น **18 ข้อ** (โดยไม่แก้ไขโค้ดระบบที่ทำงานถูกต้องอยู่แล้ว)
+- **ไฟล์ที่แก้ไข:**
+  - `.antigravityrules`:
+    - คงการปรับปรุงกฎข้อ 1–10 (ข้อยกเว้น ผอ.รพ.สต./User ในข้อ 2, ยุบรวมข้อ 6–7 + ข้อยกเว้น Master Audit Report, และย้ำห้ามคงเลขข้าราชการ/ลูกจ้างประจำบนประเภท 3–4 แม้เป็น Admin ในข้อ 8)
+    - จัดเรียงและเพิ่มกฎถาวร **ข้อ 11 – ข้อ 18**:
+      - ข้อ 11: PDPA CID Masking Rule (`#013`)
+      - ข้อ 12: Dual-File Report Export Rule (`#032`)
+      - ข้อ 13: Director Portal Scope Lock Rule (`#009`)
+      - ข้อ 14: CID Mod-11 Checksum & Anti-Mock Data Rule (`#014`)
+      - ข้อ 15: Dynamic 145+ Hospitals & Standard Name Normalization Rule (`#027`, `#028`, `#036–#038`)
+      - ข้อ 16: Safe API Fetch & Cloudflare Worker Schema Cache Rule (`#019`)
+      - ข้อ 17: ก.จ. ว 42 Workforce Analysis & Master Audit Rule (`#025`, `#026`)
+      - ข้อ 18: 4 Personnel Types, 22 PKS Positions & Excel Template Standard (`#004–#007`, `#010`, `#016–#018`)
+- **ผลการตรวจสอบ (Verification):**
+  - ตรวจสอบครบทั้ง 18 หัวข้อใน `.antigravityrules` และยืนยัน `git diff --name-only` แก้ไขเฉพาะ `.antigravityrules` และ `PROMPTS_HISTORY.md` โดยไม่มีการเปลี่ยนแปลงโค้ดระบบใดๆ
