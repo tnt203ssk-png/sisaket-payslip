@@ -1713,6 +1713,7 @@ function normalizeContractType(rawContract, ptype) {
 const POSITION_PREFIX_RULES = [
   { position: 'นักวิชาการสาธารณสุข', prefix: '55-1-06-3601', digits9: '551063601', isPermanentEmployee: false },
   { position: 'พยาบาลวิชาชีพ', prefix: '55-1-06-3602', digits9: '551063602', isPermanentEmployee: false },
+  { position: 'นักกายภาพบำบัด', prefix: '55-1-06-3603', digits9: '551063603', isPermanentEmployee: false },
   { position: 'แพทย์แผนไทย', prefix: '55-1-06-3605', digits9: '551063605', isPermanentEmployee: false },
   { position: 'เภสัชกร', prefix: '55-1-06-3612', digits9: '551063612', isPermanentEmployee: false },
   { position: 'นักสาธารณสุข', prefix: '55-1-06-3617', digits9: '551063617', isPermanentEmployee: false },

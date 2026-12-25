@@ -552,3 +552,18 @@
 - **ผลการตรวจสอบ (Verification):**
   - ตรวจสอบ Security: `Public IP hits = 0`
   - ตรวจสอบฐานข้อมูลจริงหลังรัน `standardize_hospital_names_145`: ช่องว่างซ้อนใน `personnel_data70`, `manpower_framework`, `person` และ `templates/*` = `0` แถว ครบทุกแห่ง (รวมลำดับที่ 13, 26, 97, 101)
+
+
+---
+
+## #029 — เพิ่มรหัสเลขที่ตำแหน่งอัตโนมัติสำหรับ `นักกายภาพบำบัด` (`55-1-06-3603-XXX(ถ)`)
+- **วันที่/เวลา:** 2026-12-25 10:48 (+07:00)
+- **สรุปคำสั่ง/วัตถุประสงค์:** แก้ปัญหาตำแหน่ง `นักกายภาพบำบัด` (เช่น นางสาวพรศุภางค์ หนองม่วง รพ.สต.บ้านเสื่องข้าว) ไม่ได้รับการกำหนดเลขที่ตำแหน่งอัตโนมัติ โดยเพิ่มโครงสร้างรหัส `55-1-06-3603-XXX(ถ)` เข้าสู่ `POSITION_PREFIX_RULES` ทั้งฝั่ง Backend และ Frontend พร้อมอัปเดตกฎมาตรฐาน
+- **ไฟล์ที่แก้ไข:**
+  - `functions/api/slip.js`: เพิ่ม `{ position: 'นักกายภาพบำบัด', prefix: '55-1-06-3603', digits9: '551063603', isPermanentEmployee: false }` ใน `POSITION_PREFIX_RULES`
+  - `data70.js`: เพิ่ม `{ position: 'นักกายภาพบำบัด', prefix: '55-1-06-3603', digits9: '551063603', isPermanentEmployee: false }` ใน `POSITION_PREFIX_RULES`
+  - `.antigravityrules`: เพิ่ม `นักกายภาพบำบัด (55-1-06-3603)` ในกฎโครงสร้างรหัสเลขที่ตำแหน่งถ่ายโอนข้อ 6
+  - `index.html`: อัปเดตเวอร์ชัน `data70.js?v=20261225b`
+- **ผลการตรวจสอบ (Verification):**
+  - ตรวจสอบ Security: `Public IP hits = 0`
+  - ทดสอบ Live API `batch_assign_position_numbers` (และ `generate_next_position_no`) สำหรับ `นักกายภาพบำบัด` บน `https://sisaket-payslip.pages.dev/` พร้อมรันออกเลขให้ `นางสาวพรศุภางค์ หนองม่วง` (`รพ.สต.บ้านเสื่องข้าว`) เรียบร้อย
