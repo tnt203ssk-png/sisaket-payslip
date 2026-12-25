@@ -1492,6 +1492,7 @@
               <label id="d70PositionNoLabel" style="font-size:12.5px; font-weight:bold; display:block; margin-bottom:3px;">เลขตำแหน่งปัจจุบัน (ห้ามซ้ำคนอื่น):</label>
               <input type="hidden" id="d70_assume_vacant_cid" value="">
               <input type="text" id="d70_position_no" oninput="scheduleD70DuplicateCheck('position_no')" onblur="triggerD70DuplicateCheck('position_no')" placeholder="เช่น 55-1-06-3601-001(ถ) หรือ 01-0-1(-ถ)-001" style="width:100%; padding:7px; font-size:13.5px; border:1px solid #94a3b8; border-radius:4px; box-sizing:border-box;">
+              <div id="d70PositionNoAutoClearHint" style="display:none; margin-top:4px; padding:6px 8px; border-radius:4px; background:#fffbeb; border:1px solid #f59e0b; color:#92400e; font-size:11.5px; font-weight:bold; line-height:1.45;"></div>
               <div id="d70PositionNoRuleHint" style="display:none; margin-top:4px; font-size:11.5px; color:#64748b; font-weight:bold; line-height:1.35;"></div>
               <div id="d70PositionLifecycleBox" style="display:none; margin-top:5px; padding:7px 9px; background:#f8fafc; border:1px solid #cbd5e1; border-radius:5px; font-size:11.5px; line-height:1.45;">
                 <div style="display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:4px;">
@@ -3309,6 +3310,14 @@
             <label for="dirStFullname" style="font-weight:bold;">คำนำหน้า ชื่อ-สกุล:</label>
             <input type="text" id="dirStFullname" placeholder="เช่น นายสมชาย ใจดี" style="width:100%; box-sizing:border-box; padding:5px 8px; font-size:13px; border:1px solid #94a3b8; border-radius:4px; background:#fff;">
 
+            <label for="dirStPersonnelType" style="font-weight:bold;">ประเภทบุคลากร:</label>
+            <select id="dirStPersonnelType" onchange="onDirStaffPersonnelTypeChange()" style="width:100%; box-sizing:border-box; padding:5px 8px; font-size:13px; border:1px solid #0d9488; border-radius:4px; background:#fff; font-weight:bold; color:#0f172a;">
+              <option value="ข้าราชการ">1. ข้าราชการ</option>
+              <option value="ลูกจ้างประจำ">2. ลูกจ้างประจำ</option>
+              <option value="พนักงานกระทรวงสาธารณสุข(พ.ก.ส)">3. พนักงานกระทรวงสาธารณสุข(พ.ก.ส)</option>
+              <option value="ลูกจ้างชั่วคราวเงินบำรุง(รายวัน/รายคาบ/รายเดือน)">4. ลูกจ้างชั่วคราวเงินบำรุง(รายวัน/รายคาบ/รายเดือน)</option>
+            </select>
+
             <label for="dirStPosition" style="font-weight:bold;">ตำแหน่ง (สายงาน):</label>
             <input type="text" id="dirStPosition" placeholder="เช่น นักสาธารณสุข, พยาบาลวิชาชีพ" style="width:100%; box-sizing:border-box; padding:5px 8px; font-size:13px; border:1px solid #94a3b8; border-radius:4px; background:#fff;">
 
@@ -3322,6 +3331,11 @@
               <option value="ปฏิบัติงาน">ปฏิบัติงาน</option>
               <option value="ชำนาญงาน">ชำนาญงาน</option>
               <option value="อาวุโส">อาวุโส</option>
+              <option value="ลูกจ้างประจำ">ลูกจ้างประจำ</option>
+              <option value="พนักงานกระทรวงสาธารณสุข (สัญญา 4 ปี)">พนักงานกระทรวงสาธารณสุข (สัญญา 4 ปี)</option>
+              <option value="ลูกจ้างชั่วคราวเงินบำรุง (รายเดือน)">ลูกจ้างชั่วคราวเงินบำรุง (รายเดือน)</option>
+              <option value="ลูกจ้างชั่วคราวเงินบำรุง (รายวัน)">ลูกจ้างชั่วคราวเงินบำรุง (รายวัน)</option>
+              <option value="ลูกจ้างชั่วคราวเงินบำรุง (รายคาบ)">ลูกจ้างชั่วคราวเงินบำรุง (รายคาบ)</option>
             </select>
 
             <label for="dirStWorkGroup" style="font-weight:bold;">กลุ่มงาน:</label>
@@ -3334,7 +3348,10 @@
             </select>
 
             <label for="dirStPosNo" style="font-weight:bold;">เลขที่ตำแหน่ง:</label>
-            <input type="text" id="dirStPosNo" placeholder="เช่น 55-1-06-3617-107 (ถ)" style="width:100%; box-sizing:border-box; padding:5px 8px; font-family:Consolas,monospace; font-size:12.5px; border:1px solid #94a3b8; border-radius:4px; background:#fff;">
+            <div>
+              <input type="text" id="dirStPosNo" placeholder="เช่น 55-1-06-3617-107 (ถ)" style="width:100%; box-sizing:border-box; padding:5px 8px; font-family:Consolas,monospace; font-size:12.5px; border:1px solid #94a3b8; border-radius:4px; background:#fff;">
+              <div id="dirStPosNoAutoClearHint" style="display:none; margin-top:4px; padding:5px 7px; border-radius:4px; background:#fffbeb; border:1px solid #f59e0b; color:#92400e; font-size:11px; font-weight:bold; line-height:1.4;"></div>
+            </div>
 
             <label for="dirStNobank" style="font-weight:bold;">เลขบัญชีเงินฝาก:</label>
             <input type="text" id="dirStNobank" placeholder="เลขบัญชีธนาคาร 10 หลัก" style="width:100%; box-sizing:border-box; padding:5px 8px; font-family:Consolas,monospace; font-size:13px; border:1px solid #94a3b8; border-radius:4px; background:#fff;">
@@ -3826,6 +3843,6 @@
   <script src="app.js?v=20261225b"></script>
   <script src="chospital_sisaket.js?v=20261225b"></script>
   <script src="manpower_plan2570.js?v=20261225b"></script>
-  <script src="data70.js?v=20261225j"></script>
+  <script src="data70.js?v=20261225k"></script>
 </BODY>
 </HTML>

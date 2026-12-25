@@ -1755,13 +1755,63 @@ function onD70WagePayTypeChange() {
   }
 }
 
-function onD70PersonnelTypeChange(typeVal, preservePos, preserveLvl) {
+function onD70PersonnelTypeChange(typeVal, preservePos, preserveLvl, isInitialLoad) {
+  const prevSelectedType = d70CurrentSelectedPersonnelType || d70LoadedOriginalPersonnelType || 'ข้าราชการ';
   const ptype = setD70PersonnelTypeRadio(typeVal);
+  d70CurrentSelectedPersonnelType = ptype;
   const curPosSel = document.getElementById('d70_current_position');
   const curLvlSel = document.getElementById('d70_current_level');
   const contractBox = document.getElementById('d70TempContractBox');
   const contractSel = document.getElementById('d70_contract_type');
   const wageSel = document.getElementById('d70_wage_pay_type');
+  const posInput = document.getElementById('d70_position_no');
+  const autoClearHint = document.getElementById('d70PositionNoAutoClearHint');
+
+  // กฎอัตโนมัติ: เมื่อเปลี่ยนประเภทบุคลากรจาก 1 (ข้าราชการ) หรือ 2 (ลูกจ้างประจำ) -> 3 (พ.ก.ส.) หรือ 4 (ลูกจ้างชั่วคราวเงินบำรุง)
+  // ไม่ว่าผู้แก้ไขจะเป็น User, Director หรือ Admin/Super Admin ให้ล้างช่องเลขตำแหน่งทันทีและแจ้งเตือนว่าจะเก็บเป็น "อัตราว่าง" เมื่อกดบันทึก
+  if (!isInitialLoad && posInput) {
+    const wasCivilOrPerm = !isTempMaintenancePersonnelType(prevSelectedType);
+    const nowTemp = isTempMaintenancePersonnelType(ptype);
+    const currentInputPos = String(posInput.value || '').trim();
+    const loadedOrigPos = String(d70LoadedOriginalPosNo || '').trim();
+    const loadedWasCivilOrPerm = !isTempMaintenancePersonnelType(d70LoadedOriginalPersonnelType || 'ข้าราชการ');
+    const meaningfulCurrentPos = currentInputPos && !isEmptyPositionNoValue(currentInputPos) ? currentInputPos : '';
+    const meaningfulOrigPos = loadedWasCivilOrPerm && loadedOrigPos && !isEmptyPositionNoValue(loadedOrigPos) ? loadedOrigPos : '';
+    const detectedOldPos = meaningfulCurrentPos || meaningfulOrigPos;
+
+    if (wasCivilOrPerm && nowTemp) {
+      if (meaningfulCurrentPos) {
+        posInput.dataset.clearedOldPosNo = meaningfulCurrentPos;
+      }
+      posInput.value = '';
+      const assumeEl = document.getElementById('d70_assume_vacant_cid');
+      if (assumeEl) assumeEl.value = '';
+      const dupMsg = document.getElementById('d70PositionNoDupMsg');
+      if (dupMsg) { dupMsg.style.display = 'none'; dupMsg.textContent = ''; }
+      if (autoClearHint) {
+        if (detectedOldPos) {
+          autoClearHint.style.display = 'block';
+          autoClearHint.innerHTML = `⚠️ ระบบล้างเลขตำแหน่งเดิมอัตโนมัติ (เลขตำแหน่งเดิมจะถูกเก็บเป็นอัตราว่างเมื่อกดบันทึก)<div style="font-weight:normal; color:#78350f; margin-top:2px;">เลขตำแหน่งเดิมที่จะคงเป็นอัตราว่างใน รพ.สต. และกลุ่มงานเดิม: <code style="font-family:Consolas,monospace; font-weight:bold;">${escapeHtml(detectedOldPos)}</code></div>`;
+        } else {
+          autoClearHint.style.display = 'none';
+          autoClearHint.innerHTML = '';
+        }
+      }
+    } else if (!nowTemp) {
+      if (autoClearHint) {
+        autoClearHint.style.display = 'none';
+        autoClearHint.innerHTML = '';
+      }
+      if (!currentInputPos && posInput.dataset.clearedOldPosNo) {
+        posInput.value = posInput.dataset.clearedOldPosNo;
+        delete posInput.dataset.clearedOldPosNo;
+      }
+    }
+  } else if (isInitialLoad && autoClearHint) {
+    autoClearHint.style.display = 'none';
+    autoClearHint.innerHTML = '';
+    if (posInput) delete posInput.dataset.clearedOldPosNo;
+  }
 
   const prevPos = preservePos !== undefined ? String(preservePos || '').trim() : (curPosSel ? curPosSel.value.trim() : '');
   const prevLvl = preserveLvl !== undefined ? String(preserveLvl || '').trim() : (curLvlSel ? curLvlSel.value.trim() : '');
@@ -2300,6 +2350,8 @@ window.sortPersonnelForReport = sortPersonnelForReport;
 let d70LifecycleCheckSeq = 0;
 let d70LoadedOriginalPosition = '';
 let d70LoadedOriginalPosNo = '';
+let d70LoadedOriginalPersonnelType = 'ข้าราชการ';
+let d70CurrentSelectedPersonnelType = 'ข้าราชการ';
 
 async function refreshD70PositionLifecycleHint(callServer = false) {
   const box = document.getElementById('d70PositionLifecycleBox');
@@ -4752,6 +4804,8 @@ function populateData70Form(r) {
   if (!DATA70_PERSONNEL_TYPES.includes(resolvedPType)) {
     resolvedPType = (curPos === 'ลูกจ้างประจำ') ? 'ลูกจ้างประจำ' : 'ข้าราชการ';
   }
+  d70LoadedOriginalPersonnelType = resolvedPType;
+  d70CurrentSelectedPersonnelType = resolvedPType;
   const cTypeEl = document.getElementById('d70_contract_type');
   const wTypeEl = document.getElementById('d70_wage_pay_type');
   const cStartEl = document.getElementById('d70_contract_start_date');
@@ -4760,7 +4814,7 @@ function populateData70Form(r) {
   if (cStartEl) cStartEl.value = formatThaiDateISO(r.contract_start_date || '');
   if (cEndEl) cEndEl.value = formatThaiDateISO(r.contract_end_date || '');
 
-  onD70PersonnelTypeChange(resolvedPType, curPos, curLvl);
+  onD70PersonnelTypeChange(resolvedPType, curPos, curLvl, true);
   if (cTypeEl && r.contract_type) cTypeEl.value = r.contract_type;
   if (wTypeEl && r.wage_pay_type) wTypeEl.value = r.wage_pay_type;
   if (resolvedPType === 'ลูกจ้างชั่วคราวเงินบำรุง(รายวัน/รายคาบ/รายเดือน)') {
@@ -5103,11 +5157,21 @@ async function saveData70Form(e) {
     if (res.position_no !== undefined) {
       const savedStdPosNo = formatPositionNumber(res.position_no || '');
       const posInputAfterSave = document.getElementById('d70_position_no');
-      if (posInputAfterSave) posInputAfterSave.value = savedStdPosNo;
+      if (posInputAfterSave) {
+        posInputAfterSave.value = savedStdPosNo;
+        delete posInputAfterSave.dataset.clearedOldPosNo;
+      }
       d70LoadedOriginalPosNo = savedStdPosNo;
       rec.position_no = savedStdPosNo;
     }
     d70LoadedOriginalPosition = String(rec.current_position || '').trim();
+    d70LoadedOriginalPersonnelType = String(rec.personnel_type || 'ข้าราชการ').trim();
+    d70CurrentSelectedPersonnelType = d70LoadedOriginalPersonnelType;
+    const autoClearAfterSave = document.getElementById('d70PositionNoAutoClearHint');
+    if (autoClearAfterSave) {
+      autoClearAfterSave.style.display = 'none';
+      autoClearAfterSave.innerHTML = '';
+    }
     const assumeAfterSave = document.getElementById('d70_assume_vacant_cid');
     if (assumeAfterSave) assumeAfterSave.value = '';
     // ล้างแคชรายงานบุคลากรเพื่อให้ทุกรายงานดึงข้อมูลที่เพิ่งบันทึกใหม่เสมอ
@@ -8421,22 +8485,29 @@ function renderManpowerEditor() {
             const pName = person ? person.fullname : slot.assigned_cid;
             const pPos = person ? `${person.current_position || ''}${person.current_level && person.current_level !== 'ไม่มี' ? ' ' + person.current_level : ''}`.trim() : '-';
             const pSal = person ? Number(person.salary || 0).toLocaleString('th-TH', { minimumFractionDigits: 2, maximumFractionDigits: 2 }) : '0.00';
+            const pIsTemp = person ? isTempMaintenancePersonnelType(person.personnel_type || person.current_level || '') : false;
             const movedTag = person && person.sml_seq && person.sml_seq !== mfState.currentSmlSeq
               ? `<div style="font-size:10.5px; color:#b45309; margin-top:2px;">⚠️ ย้ายมาจากลำดับ ${person.sml_seq} (${escAdminHtml(person.hname || '')})</div>`
               : '';
+            const tempWarnTag = pIsTemp
+              ? `<div style="font-size:10.5px; color:#b91c1c; background:#fef2f2; border:1px solid #fca5a5; border-radius:4px; padding:3px 5px; margin-top:3px; font-weight:bold;">⚠️ เป็น พ.ก.ส./ลูกจ้างชั่วคราวฯ ไม่สามารถถือเลขตำแหน่งข้าราชการ/ลูกจ้างประจำได้ (เมื่อบันทึกซิงก์ ระบบจะปลดเป็นอัตราว่างอัตโนมัติ)</div>`
+              : '';
             assignCellHtml = `
-              <div style="background:#f0fdf4; border:1px solid #86efac; border-radius:5px; padding:6px 8px;">
+              <div style="background:${pIsTemp ? '#fff7ed' : '#f0fdf4'}; border:1px solid ${pIsTemp ? '#fb923c' : '#86efac'}; border-radius:5px; padding:6px 8px;">
                 <div style="display:flex; justify-content:space-between; align-items:start; gap:4px;">
                   <div>
                     <div style="font-weight:bold; color:#14532d; font-size:12.5px;">👤 ${escAdminHtml(pName)}</div>
                     <div style="font-family:Consolas, monospace; font-size:11px; color:#1e3a8a;">${escAdminHtml(slot.assigned_cid)}</div>
                   </div>
-                  <button type="button" onclick="unassignMfSlot(${idx})" title="ปลดผู้ครองตำแหน่งออกเพื่อเป็นอัตราว่าง" style="background:#fee2e2; color:#b91c1c; border:1px solid #fca5a5; border-radius:4px; padding:2px 6px; font-size:11px; cursor:pointer; font-weight:bold;">✕ ปลดออก</button>
+                  <div style="display:flex; gap:3px; flex-wrap:wrap; justify-content:flex-end;">
+                    <button type="button" onclick="openData70Modal('${escAdminHtml(slot.assigned_cid)}', true)" title="เปิดหน้าต่างแก้ไขข้อมูลบุคลากร (data70)" style="background:#dbeafe; color:#1d4ed8; border:1px solid #93c5fd; border-radius:4px; padding:2px 6px; font-size:11px; cursor:pointer; font-weight:bold;">✏️ แก้ไข</button>
+                    <button type="button" onclick="unassignMfSlot(${idx})" title="ปลดผู้ครองตำแหน่งออกเพื่อเป็นอัตราว่าง" style="background:#fee2e2; color:#b91c1c; border:1px solid #fca5a5; border-radius:4px; padding:2px 6px; font-size:11px; cursor:pointer; font-weight:bold;">✕ ปลดออก</button>
+                  </div>
                 </div>
                 <div style="font-size:11px; color:#334155; margin-top:3px;">
                   ตำแหน่งจริง: <b>${escAdminHtml(pPos || '-')}</b> | เงินเดือน: <b style="color:#15803d;">${pSal}</b> บ.
                 </div>
-                ${movedTag}
+                ${movedTag}${tempWarnTag}
               </div>
             `;
           } else {
@@ -8669,24 +8740,29 @@ function onMfPersonSearchInput(slotIdx, rawQuery) {
   box.style.display = 'block';
   box.innerHTML = top.map((p) => {
     const owner = getAssignedCidOwnerInCurrentOrOther(p.cid, slotIdx);
+    const pIsTemp = isTempMaintenancePersonnelType(p.personnel_type || p.current_level || '');
     const salTxt = Number(p.salary || 0).toLocaleString('th-TH', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
     const sepTag = isSeparatedEmploymentStatus(p.employment_status)
       ? `<div style="font-size:10.5px; color:#b91c1c; font-weight:bold;">⚠️ พ้นจากตำแหน่ง: ${escAdminHtml(p.employment_status)}${p.employment_status_date ? ' (' + escAdminHtml(p.employment_status_date) + ')' : ''}</div>`
+      : '';
+    const tempBlockTag = pIsTemp
+      ? `<div style="font-size:10.5px; color:#b45309; font-weight:bold;">🔒 ประเภท พ.ก.ส./ลูกจ้างชั่วคราวฯ ไม่สามารถผูกครองเลขตำแหน่งข้าราชการ/ลูกจ้างประจำได้</div>`
       : '';
     const conflictHtml = owner
       ? (owner.local
           ? `<div style="font-size:10.5px; color:#dc2626; font-weight:bold;">⛔ ถูกผูกในลำดับที่ ${owner.slot_order} แล้ว (ห้ามซ้ำ)</div>`
           : `<div style="font-size:10.5px; color:#dc2626; font-weight:bold;">⛔ ครองตำแหน่งอยู่ลำดับ ${owner.sml_seq} ${escAdminHtml(owner.hname)}</div>`)
       : '';
+    const blocked = Boolean(owner || pIsTemp);
     return `
-      <div onmousedown="selectMfPersonForSlot(${slotIdx}, '${escAdminHtml(p.cid)}')" style="padding:6px 9px; border-bottom:1px solid #e2e8f0; cursor:${owner ? 'not-allowed' : 'pointer'}; background:${owner ? '#fef2f2' : '#fff'};">
+      <div onmousedown="selectMfPersonForSlot(${slotIdx}, '${escAdminHtml(p.cid)}')" style="padding:6px 9px; border-bottom:1px solid #e2e8f0; cursor:${blocked ? 'not-allowed' : 'pointer'}; background:${blocked ? '#fef2f2' : '#fff'};">
         <div style="font-weight:bold; font-size:12px; color:#0f172a;">
           ${escAdminHtml(p.fullname)} <span style="font-family:Consolas, monospace; color:#1e3a8a; font-weight:normal;">(${escAdminHtml(p.cid)})</span>
         </div>
         <div style="font-size:11px; color:#475569;">
           ${escAdminHtml(p.current_position || '-')} | เงินเดือน ${salTxt} บ. | ${escAdminHtml(p.hname || '-')}
         </div>
-        ${sepTag}${conflictHtml}
+        ${sepTag}${tempBlockTag}${conflictHtml}
       </div>
     `;
   }).join('');
@@ -8695,6 +8771,12 @@ function onMfPersonSearchInput(slotIdx, rawQuery) {
 function selectMfPersonForSlot(slotIdx, cid) {
   const cleanCid = String(cid || '').replace(/[^0-9]/g, '').trim();
   if (!mfState.slots[slotIdx] || cleanCid.length !== 13) return;
+
+  const personCheck = mfState.personnelMap.get(cleanCid);
+  if (personCheck && isTempMaintenancePersonnelType(personCheck.personnel_type || personCheck.current_level || '')) {
+    alert(`⛔ ไม่สามารถนำ "${personCheck.fullname || cleanCid}" (${personCheck.personnel_type || 'พ.ก.ส./ลูกจ้างชั่วคราวฯ'}) มาผูกในช่องกรอบอัตรากำลังข้าราชการ/ลูกจ้างประจำได้\n• บุคลากรประเภท 3 (พ.ก.ส.) และประเภท 4 (ลูกจ้างชั่วคราวเงินบำรุง) ไม่มีเลขตำแหน่งข้าราชการ/ลูกจ้างประจำ`);
+    return;
+  }
 
   const owner = getAssignedCidOwnerInCurrentOrOther(cleanCid, slotIdx);
   if (owner) {
@@ -14765,10 +14847,27 @@ function selectDirectorStaff(cid) {
   setV('dirStPosition', s.current_position || s.nposit || '');
   setV('dirStLevel', s.current_level || '');
   setV('dirStWorkGroup', s.work_group || '');
-  const dirIsTemp = isTempMaintenancePersonnelType(s.personnel_type || s.current_level || '');
+
+  const resolvedDirPType = DATA70_PERSONNEL_TYPES.includes(String(s.personnel_type || '').trim())
+    ? String(s.personnel_type).trim()
+    : (isTempMaintenancePersonnelType(s.personnel_type || s.current_level || '')
+      ? (String(s.personnel_type || s.current_level || '').includes('ชั่วคราว') ? 'ลูกจ้างชั่วคราวเงินบำรุง(รายวัน/รายคาบ/รายเดือน)' : 'พนักงานกระทรวงสาธารณสุข(พ.ก.ส)')
+      : (String(s.current_position || '').trim() === 'ลูกจ้างประจำ' ? 'ลูกจ้างประจำ' : 'ข้าราชการ'));
+  dirState.loadedPersonnelType = resolvedDirPType;
+  dirState.currentPersonnelType = resolvedDirPType;
+  dirState.loadedPosNo = formatPositionNumber(s.position_no || '');
+  setV('dirStPersonnelType', resolvedDirPType);
+
+  const dirIsTemp = isTempMaintenancePersonnelType(resolvedDirPType);
   const dirIsAdmin = hasData70AdminPermission();
   const dirPosEl = document.getElementById('dirStPosNo');
+  const dirHintEl = document.getElementById('dirStPosNoAutoClearHint');
+  if (dirHintEl) {
+    dirHintEl.style.display = 'none';
+    dirHintEl.innerHTML = '';
+  }
   if (dirPosEl) {
+    delete dirPosEl.dataset.clearedOldPosNo;
     if (dirIsTemp && !dirIsAdmin) {
       dirPosEl.value = '';
       dirPosEl.disabled = true;
@@ -14795,6 +14894,75 @@ function selectDirectorStaff(cid) {
   renderDirectorStaffList();
 }
 
+function onDirStaffPersonnelTypeChange() {
+  const typeEl = document.getElementById('dirStPersonnelType');
+  const dirPosEl = document.getElementById('dirStPosNo');
+  const dirHintEl = document.getElementById('dirStPosNoAutoClearHint');
+  const dirLvlEl = document.getElementById('dirStLevel');
+  if (!typeEl) return;
+
+  const prevType = dirState.currentPersonnelType || dirState.loadedPersonnelType || 'ข้าราชการ';
+  const nextType = String(typeEl.value || 'ข้าราชการ').trim();
+  dirState.currentPersonnelType = nextType;
+
+  const wasCivilOrPerm = !isTempMaintenancePersonnelType(prevType);
+  const nowTemp = isTempMaintenancePersonnelType(nextType);
+  const dirIsAdmin = hasData70AdminPermission();
+
+  if (dirLvlEl) {
+    if (nextType === 'ลูกจ้างประจำ') dirLvlEl.value = 'ลูกจ้างประจำ';
+    else if (nextType === 'พนักงานกระทรวงสาธารณสุข(พ.ก.ส)') dirLvlEl.value = 'พนักงานกระทรวงสาธารณสุข (สัญญา 4 ปี)';
+    else if (nextType === 'ลูกจ้างชั่วคราวเงินบำรุง(รายวัน/รายคาบ/รายเดือน)' && !String(dirLvlEl.value || '').includes('ลูกจ้างชั่วคราว')) {
+      dirLvlEl.value = 'ลูกจ้างชั่วคราวเงินบำรุง (รายเดือน)';
+    }
+  }
+
+  if (dirPosEl) {
+    const currentPosVal = String(dirPosEl.value || '').trim();
+    const loadedOrigPos = String(dirState.loadedPosNo || '').trim();
+    const loadedWasCivil = !isTempMaintenancePersonnelType(dirState.loadedPersonnelType || 'ข้าราชการ');
+    const meaningfulCurrent = currentPosVal && !isEmptyPositionNoValue(currentPosVal) ? currentPosVal : '';
+    const meaningfulOrig = loadedWasCivil && loadedOrigPos && !isEmptyPositionNoValue(loadedOrigPos) ? loadedOrigPos : '';
+    const detectedOldPos = meaningfulCurrent || meaningfulOrig;
+
+    if (wasCivilOrPerm && nowTemp) {
+      if (meaningfulCurrent) dirPosEl.dataset.clearedOldPosNo = meaningfulCurrent;
+      dirPosEl.value = '';
+      if (dirHintEl) {
+        if (detectedOldPos) {
+          dirHintEl.style.display = 'block';
+          dirHintEl.innerHTML = `⚠️ ระบบล้างเลขตำแหน่งเดิมอัตโนมัติ (เลขตำแหน่งเดิมจะถูกเก็บเป็นอัตราว่างเมื่อกดบันทึก)<div style="font-weight:normal; color:#78350f; margin-top:2px;">เลขตำแหน่งเดิม: <code style="font-family:Consolas,monospace; font-weight:bold;">${escapeHtml(detectedOldPos)}</code></div>`;
+        } else {
+          dirHintEl.style.display = 'none';
+          dirHintEl.innerHTML = '';
+        }
+      }
+    } else if (!nowTemp) {
+      if (dirHintEl) {
+        dirHintEl.style.display = 'none';
+        dirHintEl.innerHTML = '';
+      }
+      if (!currentPosVal && dirPosEl.dataset.clearedOldPosNo) {
+        dirPosEl.value = dirPosEl.dataset.clearedOldPosNo;
+        delete dirPosEl.dataset.clearedOldPosNo;
+      }
+    }
+
+    if (nowTemp && !dirIsAdmin) {
+      dirPosEl.disabled = true;
+      dirPosEl.value = '';
+      dirPosEl.classList.add('d70-restricted-field');
+      dirPosEl.title = D70_TOOLTIP_POS_ADMIN_ONLY;
+      if (dirPosEl.parentElement) dirPosEl.parentElement.title = D70_TOOLTIP_POS_ADMIN_ONLY;
+    } else {
+      dirPosEl.disabled = false;
+      dirPosEl.classList.remove('d70-restricted-field');
+      dirPosEl.title = nowTemp ? 'สิทธิ์ Admin/Super Admin: เพิ่มหรือแก้ไขเลขตำแหน่งได้ (เว้นว่างได้)' : '';
+      if (dirPosEl.parentElement) dirPosEl.parentElement.removeAttribute('title');
+    }
+  }
+}
+
 async function saveDirectorStaff() {
   const cid = (document.getElementById('dirStCid')?.value || '').replace(/[^0-9]/g, '');
   if (cid.length !== 13) {
@@ -14816,6 +14984,7 @@ async function saveDirectorStaff() {
       sml_seq: dirState.scope ? dirState.scope.sml_seq : 0,
       target_cid: cid,
       fullname,
+      personnel_type: (document.getElementById('dirStPersonnelType')?.value || '').trim(),
       current_position: (document.getElementById('dirStPosition')?.value || '').trim(),
       current_level: (document.getElementById('dirStLevel')?.value || '').trim(),
       work_group: (document.getElementById('dirStWorkGroup')?.value || '').trim(),

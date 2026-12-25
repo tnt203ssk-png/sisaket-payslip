@@ -721,3 +721,23 @@
 - **ผลการตรวจสอบ (Verification):**
   - ผ่าน V8 Engine Check ครบทั้ง 5 ไฟล์ + ตรวจสอบ Security (`Public IP hits = 0`)
   - สั่งรัน `standardize_hospital_names_145` บนฐานข้อมูลจริงและยืนยันลำดับที่ `57` ทั้ง 6 รายเป็น `รพ.สต.บ้านนาก๊อก ต.ห้วยสำราญ อ.ขุขันธ์` ครบทั้งหมด
+
+
+
+---
+
+## #039 — ระบบล้างเลขตำแหน่งอัตโนมัติและคงเป็น "อัตราว่าง" เมื่อเปลี่ยนประเภทบุคลากร 1/2 → 3/4 (ครบทั้ง 3 หน้าต่าง + ล้างข้อมูลตกค้างในฐานข้อมูล)
+- **วันที่/เวลา:** 2026-12-25 15:29 (+07:00)
+- **สรุปคำสั่ง/วัตถุประสงค์:**
+  1. อัปเดตระบบจัดการเลขตำแหน่งอัตโนมัติครบทั้ง 3 หน้าต่าง (`data70`, `Director Portal`, `กรอบอัตรากำลัง 145 รพ.สต.`) เมื่อมีการเปลี่ยนประเภทบุคลากรจาก `1. ข้าราชการ` หรือ `2. ลูกจ้างประจำ` → `3. พ.ก.ส.` หรือ `4. ลูกจ้างชั่วคราวเงินบำรุง` (ครอบคลุมทุกสิทธิ์ User / Director / Admin / Super Admin) ให้ล้าง `position_no = NULL` ออกจากตัวบุคคลอัตโนมัติ และสร้างแถว `"อัตราว่าง"` คงเลขตำแหน่งเดิมและชื่อตำแหน่งเดิมใน รพ.สต. และกลุ่มงานเดิม พร้อมบันทึก `position_history` ว่า `"ว่างจากการเปลี่ยนประเภทบุคลากรของ [ชื่อ-สกุลเดิม]"`
+  2. แสดงข้อความแจ้งเตือนใต้ช่องเลขตำแหน่งทันทีเมื่อเปลี่ยนประเภทจาก 1/2 → 3/4: `"ระบบล้างเลขตำแหน่งเดิมอัตโนมัติ (เลขตำแหน่งเดิมจะถูกเก็บเป็นอัตราว่างเมื่อกดบันทึก)"`
+  3. ล้างข้อมูลตกค้างในฐานข้อมูลจริง (แยกเลข `01-0-1(-ถ)-001` ของ `นางสาวนีนาวัจน์ บริษัท` ไปสร้างเป็นแถว `"อัตราว่าง"` ใน `รพ.สต.บ้านหว้าน ต.สำโรงปราสาท อ.ปรางค์กู่` และล้าง `position_no = NULL`)
+  4. เพิ่มกฎถาวรต่อยอดจากกฎข้อ 8 ใน `.antigravityrules`
+- **ไฟล์ที่แก้ไข:**
+  - `index.html`: เพิ่มกล่องแจ้งเตือน `#d70PositionNoAutoClearHint` ใต้ `#d70_position_no`, เพิ่มช่อง `#dirStPersonnelType` + ระดับลูกจ้าง/พ.ก.ส. + กล่องแจ้งเตือน `#dirStPosNoAutoClearHint` ใน Director Portal และอัปเดต `data70.js?v=20261225k`
+  - `data70.js`: อัปเกรด `onD70PersonnelTypeChange()`, `populateData70Form()`, `saveData70()`, `selectDirectorStaff()`, เพิ่ม `onDirStaffPersonnelTypeChange()`, อัปเกรด `saveDirectorStaff()`, และเพิ่มการป้องกันไม่ให้ผูกประเภท 3/4 ลงกรอบอัตรากำลังใน `renderManpowerEditor()` / `onMfPersonSearchInput()` / `selectMfPersonForSlot()`
+  - `functions/api/slip.js`: เพิ่ม `isStandardCivilOrPermanentPositionNo()`, `inferOriginalPositionFromPosNo()`, `preserveVacantRowForPositionNo()`, อัปเกรด `save_data70`, `director_portal_load`, `director_save_staff`, `save_manpower_framework` (ขยายรองรับ 145+ รพ.สต. และปลดช่องประเภท 3/4 อัตโนมัติ), และเพิ่ม Super Admin Endpoint `fix_type34_mismatched_positions`
+  - `.antigravityrules`: ต่อยอดกฎข้อ 8 (Auto-Clear & Preserve Vacant Position on Type Transition)
+- **ผลการตรวจสอบ (Verification):**
+  - ผ่าน V8 Syntax & Global Load Verification ครบทั้ง 5 ไฟล์ (`V8_ALL_5_OK=True`) และ Security Check (`Public IP hits = 0`)
+  - รัน `fix_type34_mismatched_positions` บนฐานข้อมูลจริงและตรวจสอบผลสำเร็จ (`นางสาวนีนาวัจน์ บริษัท` `position_no = NULL`, แถว `"อัตราว่าง"` เลข `01-0-1(-ถ)-001` สร้างใน `รพ.สต.บ้านหว้าน` ครบถ้วน, `MISMATCHED_TYPE34_WITH_POS = 0`)
