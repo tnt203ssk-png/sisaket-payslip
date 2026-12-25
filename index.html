@@ -16,6 +16,7 @@
   <script type="text/javascript" charset="utf8" src="https://code.jquery.com/jquery-3.5.1.js"></script>
   <script type="text/javascript" charset="utf8" src="https://cdn.datatables.net/1.12.0/js/jquery.dataTables.js"></script>
   <script type="text/javascript" src="https://cdn.sheetjs.com/xlsx-0.20.2/package/dist/xlsx.full.min.js"></script>
+  <script type="text/javascript" src="https://cdnjs.cloudflare.com/ajax/libs/jszip/3.10.1/jszip.min.js" defer></script>
 
   <style>
     body {
@@ -2450,16 +2451,20 @@
             📁 วิธีที่ 1: อัปโหลดแบบยกโฟลเดอร์ (Batch Folder Upload) / หลายไฟล์ / ลากวาง
           </div>
           <div style="font-size:12px; color:#475569; margin-bottom:9px; line-height:1.5;">
-            รองรับไฟล์ <code>.docx</code>, <code>.xlsx</code>, <code>.xls</code>, <code>.csv</code>, <code>.pdf</code> ทั้งในโฟลเดอร์หลักและโฟลเดอร์ย่อย (เช่น 133 รพ.สต. พร้อมกัน) หรือ <b>ลากโฟลเดอร์/หลายไฟล์มาวางในกรอบนี้</b> — อัปเดตเฉพาะ รพ.สต. ที่มีไฟล์ ไม่กระทบแห่งอื่นใน 145+ แห่ง
+            รองรับไฟล์ Word <b><code>.docx</code> ล้วนยกโฟลเดอร์ (133 รพ.สต.)</b> ด้วย <code>JSZip + XML Parser</code> (ตัดส่วนกรอบเก่าออกอัตโนมัติ, อ่านเฉพาะกรอบใหม่ 2570/2569, ข้ามรูปลายเซ็น, ข้ามไฟล์ชั่วคราว <code>~$</code>) รวมถึง <code>.xlsx</code>, <code>.csv</code>, <code>.pdf</code> หรือ <b>ลากโฟลเดอร์/หลายไฟล์มาวางในกรอบนี้</b>
           </div>
           <div style="display:flex; gap:7px; flex-wrap:wrap; align-items:center;">
+            <input type="file" id="mf2570DocxFolderInput" webkitdirectory directory multiple accept=".docx" onchange="handleManpower2570DocxFolderSelect(event)" style="display:none;">
             <input type="file" id="mf2570FolderInput" webkitdirectory directory multiple onchange="handleManpower2570FolderSelect(event)" style="display:none;">
             <input type="file" id="mf2570FileInput" accept=".xlsx,.xls,.csv,.docx,.pdf" multiple onchange="handleManpower2570FileSelect(event)" style="display:none;">
-            <button type="button" id="btnMf2570SelectFolder" onclick="document.getElementById('mf2570FolderInput').click()" style="background:#1d4ed8; color:#fff; border:none; padding:8px 13px; border-radius:5px; font-weight:bold; font-size:12.5px; cursor:pointer; box-shadow:0 2px 5px rgba(29,78,216,0.28);">
-              📁 เลือกโฟลเดอร์นำเข้ากรอบ 2570 (Batch Folder Upload)
+            <button type="button" id="btnMf2570SelectDocxFolder" onclick="document.getElementById('mf2570DocxFolderInput').click()" style="background:#1e40af; color:#fff; border:none; padding:8px 13px; border-radius:5px; font-weight:bold; font-size:12.5px; cursor:pointer; box-shadow:0 2px 5px rgba(30,64,175,0.3);">
+              📘 เลือกโฟลเดอร์ Word (.docx ล้วน — 133 แห่ง)
+            </button>
+            <button type="button" id="btnMf2570SelectFolder" onclick="document.getElementById('mf2570FolderInput').click()" style="background:#2563eb; color:#fff; border:none; padding:8px 12px; border-radius:5px; font-weight:bold; font-size:12px; cursor:pointer;">
+              📁 เลือกโฟลเดอร์รวม (.docx/.xlsx/.csv/.pdf)
             </button>
             <button type="button" onclick="document.getElementById('mf2570FileInput').click()" style="background:#4338ca; color:#fff; border:none; padding:8px 12px; border-radius:5px; font-weight:bold; font-size:12px; cursor:pointer;">
-              📤 เลือกไฟล์เดี่ยว / หลายไฟล์ (.docx / .xlsx / .csv / .pdf)
+              📤 เลือกไฟล์เดี่ยว / หลายไฟล์
             </button>
             <a href="templates/Template_Import_Manpower_2570.xlsx" download="Template_Import_Manpower_2570.xlsx" style="display:inline-flex; align-items:center; background:#fff; color:#312e81; border:1px solid #818cf8; padding:7px 11px; border-radius:5px; font-weight:bold; font-size:11.5px; text-decoration:none;">
               📥 ดาวน์โหลดต้นแบบกรอบ 2570 (.xlsx)
@@ -4017,6 +4022,6 @@
   <script src="app.js?v=20261225b"></script>
   <script src="chospital_sisaket.js?v=20261225b"></script>
   <script src="manpower_plan2570.js?v=20261225b"></script>
-  <script src="data70.js?v=20261225r"></script>
+  <script src="data70.js?v=20261225s"></script>
 </BODY>
 </HTML>

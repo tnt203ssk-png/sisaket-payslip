@@ -905,3 +905,21 @@
   - ผ่าน V8 Syntax & Combined Global Load Check ครบทั้ง 5 ไฟล์ (`V8_ALL_5_OK=True`)
   - ตรวจสอบ Security: `Public IP hits = 0`
   - ทดสอบ Live API `import_manpower_2570` แบบ Chunked Dry-Run + ตรวจสอบ Guardrail เกิน 25 แห่ง/Commit + ทดสอบ Rule #9 Accounts บน `https://sisaket-payslip.pages.dev/` ผ่าน 100%
+
+
+---
+
+## #049 — อัปเกรดระบบนำเข้ากรอบโครงสร้างอัตรากำลัง 2570 รองรับไฟล์ Microsoft Word (`.docx`) ล้วนแบบยกโฟลเดอร์ (JSZip + Fallback XML Parser, ตัดกรอบเก่าเหลือเฉพาะกรอบใหม่ 2570/2569, ข้ามรูปลายเซ็น)
+- **วันที่/เวลา:** 2026-12-25 20:22 (+07:00)
+- **สรุปคำสั่ง/วัตถุประสงค์:** พัฒนาและอัปเกรดตัวอ่านไฟล์ `.docx` ล้วนแบบยกโฟลเดอร์ (133 รพ.สต.) บนฝั่งหน้าเว็บด้วย `JSZip` (CDN + Native Fallback) เพื่อแตก `word/document.xml` (และ `word/header*.xml`), ข้ามไฟล์ชั่วคราว `~$`, ข้ามรูปลายเซ็น (`w:drawing`/`v:imagedata`/`mc:Fallback`) และบล็อกลงนามท้ายเอกสาร, แปลงเลขไทย `๐–๙`, ตัดส่วน `"กรอบโครงสร้างอัตรากำลังเก่า"` ออกให้ดึงเฉพาะ `"กรอบโครงสร้างอัตรากำลังใหม่"` (รองรับทั้งหัวข้อ `2570` และ `2569`), จับคู่ `ชื่อ รพ.สต. + ตำบล + อำเภอ` → `hoscode` 5 หลัก, ตรวจจับการปรับเกลี่ยแบบจุดไข่ปลา (`……`) และแบบใส่เลขเดิมชั่วคราว, คงกฎ Non-Downgrade + Preserve Occupied + Chunked Save 12 แห่ง/Request และบันทึกกฎถาวร
+- **ไฟล์ที่แก้ไข:**
+  - `index.html`: เพิ่ม CDN `jszip.min.js` (`defer`), เพิ่มปุ่ม `📘 เลือกโฟลเดอร์ Word (.docx ล้วน — 133 แห่ง)` (`#mf2570DocxFolderInput`, `webkitdirectory multiple accept=".docx"`), และอัปเดตเวอร์ชัน `data70.js?v=20261225s`
+  - `data70.js`:
+    - เพิ่ม `ensureJsZipLoadedFor2570()`, `extractDocxXmlEntries()`, `extractDocxXmlEntriesNative()`, และ `parseDocxXmlToCleanLines()` (ข้ามรูปลายเซ็น/โลโก้ใน `w:drawing`/`v:imagedata`/`pic:pic`/`a:blip`, ข้าม `mc:Fallback` กันกล่องข้อความแผนผังซ้ำ 2 รอบ, อ่าน `w:txbxContent` และ `word/header*.xml`)
+    - เพิ่ม `extractOnlyNewFramework2570Lines()` ตัดส่วน `"กรอบโครงสร้างอัตรากำลังเก่า/เดิม"` ทิ้งทั้งหมด เหลือเฉพาะ `"กรอบโครงสร้างอัตรากำลังใหม่"` (ทั้ง `2570` และ `2569`) พร้อมเก็บหัวข้อ `รพ.สต. + ต. + อ.` ไว้ครบถ้วน
+    - อัปเกรด `parseManpower2570DocumentText()` และ `enrich2570EntryFromLine()` รองรับ ตำบล/อำเภอแยกบรรทัด, โควตา 3 กลุ่มงาน, ตาราง Word ที่แยกคอลัมน์ลำดับ, จุดไข่ปลา `……` ในเลขที่ตำแหน่ง, และหยุดอ่านเมื่อพบบล็อก `ลงชื่อ/ผู้ตรวจสอบ/ผู้อนุมัติ`
+    - เพิ่ม `handleManpower2570DocxFolderSelect()` สำหรับโหมด `.docx` ล้วน (ข้าม `~$*` อัตโนมัติ)
+  - `.antigravityrules`: เพิ่ม **กฎนำเข้าไฟล์ Microsoft Word (`.docx`) ล้วนแบบยกโฟลเดอร์ (`#049`)** ใต้ **กฎข้อ 19**
+- **ผลการตรวจสอบ (Verification):**
+  - ทดสอบ Parser ใน V8 Engine ด้วยเคสเอกสาร `.docx` จำลองจริง (มีกรอบเก่า+กรอบใหม่ 2569/2570, เลขไทย `๐–๙`, ต./อ.แยกบรรทัด, ตารางแยกคอลัมน์ลำดับ, ปรับเปลี่ยนจาก+จุดไข่ปลา `……`, ผอ.ปรับเลข, บล็อกลงชื่อท้ายเอกสาร) — ตัดกรอบเก่าออก 100%, จับคู่ `hoscode` 5 หลักครบ, และไม่ดึงชื่อผู้ลงนามผิดพลาด
+  - ผ่าน V8 Syntax & Combined Global Load Check ครบทั้ง 5 ไฟล์ (`V8_ALL_5_OK=True`), Security (`Public IP hits = 0`), และทดสอบ Live บน `https://sisaket-payslip.pages.dev/` ผ่าน 100%
