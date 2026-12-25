@@ -2294,6 +2294,12 @@
             </button>
           </div>
           <div style="display:flex; gap:6px; flex-wrap:wrap; align-items:center;">
+            <button type="button" onclick="openManpower2570ImportModal()" style="background:#4338ca; color:#fff; border:none; padding:6px 11px; border-radius:5px; font-weight:bold; font-size:12px; cursor:pointer; box-shadow:0 1px 4px rgba(67,56,202,0.28);" title="นำเข้ากรอบโครงสร้างอัตรากำลังปีงบประมาณ 2570 (รองรับ Excel, CSV, Word .docx หรือวางข้อความจาก Word/PDF พร้อมเปรียบเทียบกรอบเก่า vs ใหม่)">
+              📋 นำเข้ากรอบ 2570 (Excel / Word / วางข้อความ)
+            </button>
+            <a href="templates/Template_Import_Manpower_2570.xlsx" download="Template_Import_Manpower_2570.xlsx" style="display:inline-flex; align-items:center; background:#e0e7ff; color:#312e81; border:1px solid #a5b4fc; padding:5px 11px; border-radius:5px; font-weight:bold; font-size:12px; text-decoration:none; cursor:pointer; white-space:nowrap;" title="ดาวน์โหลดไฟล์ต้นแบบนำเข้ากรอบโครงสร้างอัตรากำลังปีงบประมาณ 2570 ครบทั้ง 3 ขนาด (S=7, M=12, L=14)">
+              📥 ดาวน์โหลดไฟล์ต้นแบบนำเข้ากรอบ 2570 (.xlsx)
+            </a>
             <input type="file" id="mfImportExcelInput" accept=".xlsx,.xls,.csv" onchange="handleManpowerExcelImport(event)" style="display:none;">
             <button type="button" onclick="document.getElementById('mfImportExcelInput').click()" style="background:#0f766e; color:#fff; border:none; padding:6px 11px; border-radius:5px; font-weight:bold; font-size:12px; cursor:pointer;">
               📥 นำเข้ากรอบอัตรากำลังจาก Excel
@@ -2416,6 +2422,108 @@
         <button type="button" id="btnMfConfirmImportCommit" onclick="confirmManpowerImportCommit()" style="background:#059669; color:#fff; border:none; padding:8px 16px; border-radius:5px; font-weight:bold; font-size:13px; cursor:pointer;">
           ✅ ยืนยันนำเข้าลงฐานข้อมูล
         </button>
+      </div>
+    </div>
+  </div>
+
+  <!-- MODAL: 📋 นำเข้ากรอบโครงสร้างอัตรากำลังปีงบประมาณ 2570 (145 รพ.สต. | Excel / CSV / Word .docx / วางข้อความ + เปรียบเทียบกรอบเก่า vs ใหม่) -->
+  <div id="mfImport2570Modal" class="modal-overlay" style="display:none; z-index:10078; overflow-y:auto; align-items:flex-start; padding-top:16px; padding-bottom:16px;">
+    <div class="modal-card" style="width:1180px; max-width:99%; max-height:94vh; overflow-y:auto; padding:18px 20px; border:2px solid #4338ca; font-family:Tahoma, sans-serif;">
+      <div style="display:flex; justify-content:space-between; align-items:center; border-bottom:2px solid #4338ca; padding-bottom:10px; margin-bottom:12px; flex-wrap:wrap; gap:8px;">
+        <div>
+          <strong style="color:#312e81; font-size:16.5px;">📋 นำเข้ากรอบโครงสร้างอัตรากำลังปีงบประมาณ 2570 (145 รพ.สต. | Size S=7, M=12, L=14)</strong>
+          <div style="font-size:12px; color:#475569; margin-top:2px;">
+            แปลงเลขไทย (๐–๙) → อารบิกอัตโนมัติ | จับคู่รหัส 5 หลัก (<code>hoscode</code>) จาก <code>chospital.sql</code> | ตรวจจับการปรับเกลี่ยตำแหน่ง, ปรับเลข ผอ. และเลขพิมพ์ผิดก่อนบันทึกจริง
+          </div>
+        </div>
+        <button type="button" onclick="closeManpower2570ImportModal()" style="border:none; background:#f1f5f9; padding:6px 12px; border-radius:4px; cursor:pointer; font-weight:bold; font-size:14px;">✕</button>
+      </div>
+
+      <!-- ส่วนที่ 1: นำเข้าข้อมูล 2 รูปแบบ (อัปโหลดไฟล์ .xlsx/.csv/.docx หรือ วางข้อความจาก Word/PDF) -->
+      <div style="display:grid; grid-template-columns:repeat(auto-fit, minmax(340px, 1fr)); gap:12px; margin-bottom:12px;">
+        <div style="background:#eef2ff; border:1px solid #c7d2fe; border-radius:8px; padding:12px;">
+          <div style="font-weight:bold; color:#312e81; font-size:13.5px; margin-bottom:6px;">📂 วิธีที่ 1: อัปโหลดไฟล์ (.xlsx / .csv / Word .docx)</div>
+          <div style="font-size:12px; color:#475569; margin-bottom:9px; line-height:1.5;">
+            รองรับไฟล์ต้นแบบ Excel กรอบ 2570, ไฟล์ CSV และเอกสาร Word (<code>.docx</code>) ที่มีตารางแผนผังโครงสร้างอัตรากำลัง 1 แห่ง หรือหลายแห่งพร้อมกัน
+          </div>
+          <div style="display:flex; gap:8px; flex-wrap:wrap; align-items:center;">
+            <input type="file" id="mf2570FileInput" accept=".xlsx,.xls,.csv,.docx" onchange="handleManpower2570FileSelect(event)" style="display:none;">
+            <button type="button" onclick="document.getElementById('mf2570FileInput').click()" style="background:#4338ca; color:#fff; border:none; padding:8px 14px; border-radius:5px; font-weight:bold; font-size:12.5px; cursor:pointer;">
+              📤 เลือกไฟล์ (.xlsx / .csv / .docx)
+            </button>
+            <a href="templates/Template_Import_Manpower_2570.xlsx" download="Template_Import_Manpower_2570.xlsx" style="display:inline-flex; align-items:center; background:#fff; color:#312e81; border:1px solid #818cf8; padding:7px 12px; border-radius:5px; font-weight:bold; font-size:12px; text-decoration:none;">
+              📥 ดาวน์โหลดไฟล์ต้นแบบนำเข้ากรอบ 2570 (.xlsx)
+            </a>
+          </div>
+          <div id="mf2570FileStatus" style="margin-top:8px; font-size:12px; color:#3730a3; font-weight:bold;"></div>
+        </div>
+
+        <div style="background:#f8fafc; border:1px solid #cbd5e1; border-radius:8px; padding:12px;">
+          <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:6px; flex-wrap:wrap; gap:6px;">
+            <span style="font-weight:bold; color:#0f172a; font-size:13.5px;">📝 วิธีที่ 2: วางข้อความแผนผังจาก Word / PDF</span>
+            <button type="button" onclick="loadSampleManpower2570Text()" style="background:#e2e8f0; color:#334155; border:1px solid #cbd5e1; padding:3px 9px; border-radius:4px; font-size:11px; font-weight:bold; cursor:pointer;">
+              ✨ ใส่ตัวอย่างทดสอบ
+            </button>
+          </div>
+          <textarea id="mf2570PasteTextarea" rows="5" placeholder="วางข้อความกรอบโครงสร้างอัตรากำลัง 2570 (1 แห่ง หรือหลายแห่งต่อกัน) เช่น:&#10;รพ.สต.บ้านโพธิ์กระสังข์ ต.โพธิ์กระสังข์ อ.ขุนหาญ ขนาด M&#10;ผู้อำนวยการโรงพยาบาลส่งเสริมสุขภาพตำบล (ชำนาญการ) -ว่าง- เลขที่ตำแหน่ง 55-1-06-3617-166(ถ)&#10;7. เจ้าพนักงานทันตสาธารณสุข (ปง./ชง.) -ว่าง- ปรับเปลี่ยนจาก นักวิชาการสาธารณสุข เลขที่ตำแหน่ง 55-1-06-3601-547(ถ)" style="width:100%; box-sizing:border-box; padding:8px; font-size:12px; font-family:Tahoma, sans-serif; border:1px solid #94a3b8; border-radius:5px; resize:vertical;"></textarea>
+          <div style="margin-top:7px; display:flex; justify-content:flex-end; gap:8px;">
+            <button type="button" onclick="document.getElementById('mf2570PasteTextarea').value=''" style="background:#fff; color:#64748b; border:1px solid #cbd5e1; padding:6px 11px; border-radius:5px; font-size:12px; cursor:pointer;">ล้างข้อความ</button>
+            <button type="button" id="btnMf2570ParseText" onclick="runManpower2570PreviewFromText()" style="background:#0f766e; color:#fff; border:none; padding:7px 14px; border-radius:5px; font-weight:bold; font-size:12.5px; cursor:pointer;">
+              🔍 วิเคราะห์และเปรียบเทียบกรอบเก่า vs ใหม่ 2570
+            </button>
+          </div>
+        </div>
+      </div>
+
+      <!-- ส่วนที่ 2: Import Preview เปรียบเทียบ กรอบเก่า vs กรอบใหม่ 2570 -->
+      <div id="mf2570PreviewSection" style="display:none; border-top:2px solid #cbd5e1; padding-top:12px;">
+        <div style="display:grid; grid-template-columns:repeat(auto-fit, minmax(135px, 1fr)); gap:8px; margin-bottom:10px;">
+          <div style="background:#eff6ff; border:1px solid #bfdbfe; border-radius:6px; padding:7px 9px; text-align:center;">
+            <div style="font-size:11px; color:#1e40af; font-weight:bold;">🏛️ รพ.สต. ที่นำเข้า</div>
+            <div id="mf2570KpiHosp" style="font-size:19px; font-weight:bold; color:#1e3a8a;">0</div>
+          </div>
+          <div style="background:#f8fafc; border:1px solid #cbd5e1; border-radius:6px; padding:7px 9px; text-align:center;">
+            <div style="font-size:11px; color:#475569; font-weight:bold;">📊 กรอบรวม (อัตรา)</div>
+            <div id="mf2570KpiTotal" style="font-size:19px; font-weight:bold; color:#0f172a;">0</div>
+          </div>
+          <div style="background:#f0fdf4; border:1px solid #86efac; border-radius:6px; padding:7px 9px; text-align:center;">
+            <div style="font-size:11px; color:#166534; font-weight:bold;">✅ มีผู้ครองตำแหน่ง</div>
+            <div id="mf2570KpiOccupied" style="font-size:19px; font-weight:bold; color:#15803d;">0</div>
+          </div>
+          <div style="background:#fef2f2; border:1px solid #fca5a5; border-radius:6px; padding:7px 9px; text-align:center;">
+            <div style="font-size:11px; color:#991b1b; font-weight:bold;">⭕ อัตราว่าง (-ว่าง-)</div>
+            <div id="mf2570KpiVacant" style="font-size:19px; font-weight:bold; color:#dc2626;">0</div>
+          </div>
+          <div style="background:#fff7ed; border:1px solid #fdba74; border-radius:6px; padding:7px 9px; text-align:center;">
+            <div style="font-size:11px; color:#9a3412; font-weight:bold;">🔄 ปรับเปลี่ยนตำแหน่ง 2570</div>
+            <div id="mf2570KpiReclass" style="font-size:19px; font-weight:bold; color:#c2410c;">0</div>
+          </div>
+          <div style="background:#eef2ff; border:1px solid #a5b4fc; border-radius:6px; padding:7px 9px; text-align:center;">
+            <div style="font-size:11px; color:#3730a3; font-weight:bold;">🎖️ ผอ. ปรับเลขตรงสายงาน</div>
+            <div id="mf2570KpiDirAlign" style="font-size:19px; font-weight:bold; color:#4338ca;">0</div>
+          </div>
+        </div>
+
+        <!-- กล่องแจ้งเตือนเลขพิมพ์ผิด / รหัส 9 หลักไม่ตรงสายงาน + ปุ่มปรับมาตรฐานอัตโนมัติ -->
+        <div id="mf2570TypoBanner" style="display:none; background:#fefce8; border:1px solid #facc15; border-left:4px solid #eab308; border-radius:6px; padding:10px 12px; margin-bottom:10px; font-size:12px; color:#854d0e;"></div>
+
+        <!-- พื้นที่ตารางเปรียบเทียบกรอบเก่า vs กรอบใหม่ 2570 แยกตาม รพ.สต. และ 3 กลุ่มงาน + ผอ. -->
+        <div id="mf2570PreviewContainer" style="max-height:420px; overflow-y:auto; border:1px solid #cbd5e1; border-radius:6px; padding:8px; background:#f8fafc; margin-bottom:12px;"></div>
+
+        <div style="display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:10px; background:#f0fdfa; border:1px solid #99f6e4; border-radius:6px; padding:10px 12px;">
+          <label style="display:inline-flex; align-items:center; gap:6px; font-size:12.5px; font-weight:bold; color:#115e59; cursor:pointer;">
+            <input type="checkbox" id="mf2570SyncData70Chk" checked>
+            🔄 ซิงก์อัปเดตเลข ผอ. ที่ปรับตรงสายงาน และปรับรายการอัตราว่างที่ปรับเกลี่ยลง <code>personnel_data70</code> (พร้อมเก็บประวัติ <code>position_history</code>)
+          </label>
+          <div style="display:flex; gap:8px;">
+            <button type="button" onclick="closeManpower2570ImportModal()" style="background:#fff; color:#334155; border:1px solid #cbd5e1; padding:8px 14px; border-radius:5px; font-weight:bold; font-size:13px; cursor:pointer;">
+              ยกเลิก
+            </button>
+            <button type="button" id="btnMf2570Commit" onclick="commitManpower2570Import()" style="background:#059669; color:#fff; border:none; padding:8px 18px; border-radius:5px; font-weight:bold; font-size:13px; cursor:pointer; box-shadow:0 2px 6px rgba(5,150,105,0.3);">
+              ✅ ยืนยันนำเข้ากรอบโครงสร้าง 2570 ลงฐานข้อมูล
+            </button>
+          </div>
+        </div>
       </div>
     </div>
   </div>
@@ -3846,6 +3954,6 @@
   <script src="app.js?v=20261225b"></script>
   <script src="chospital_sisaket.js?v=20261225b"></script>
   <script src="manpower_plan2570.js?v=20261225b"></script>
-  <script src="data70.js?v=20261225m"></script>
+  <script src="data70.js?v=20261225n"></script>
 </BODY>
 </HTML>

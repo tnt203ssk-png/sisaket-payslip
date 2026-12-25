@@ -830,3 +830,24 @@
   - `.antigravityrules`: เพิ่มข้อย่อยที่ 3 ในกฎข้อ 7 (ต่อยอดกฎข้อ 6/7)
 - **ผลการตรวจสอบ (Verification):**
   - ผ่าน V8 Syntax Check ครบ 5 ไฟล์ (`V8_ALL_5_OK=True`), Security Check (`Public IP hits = 0`), Deploy ขึ้น `https://sisaket-payslip.pages.dev/`, รัน `normalize_all_position_numbers` ปรับแก้ข้าราชการถ่ายโอนเลขเดิม สธ. ครบทั้ง 12 รายการบนฐานข้อมูลจริง และทดสอบตัวกรอง `AUTO_TEMP_PENDING` + Rule #9 ผ่านครบทุกข้อ
+
+
+
+---
+
+## #045 — ระบบนำเข้า "กรอบโครงสร้างอัตรากำลังปีงบประมาณ 2570" (145 รพ.สต. | Size S/M/L | Excel/CSV/Word `.docx`/วางข้อความ + Preview เปรียบเทียบกรอบเก่า vs ใหม่)
+- **วันที่/เวลา:** 2026-12-25 18:35 (+07:00)
+- **สรุปคำสั่ง/วัตถุประสงค์:**
+  1. สร้างระบบนำเข้ากรอบโครงสร้างอัตรากำลังปีงบประมาณ 2570 ในเมนูกรอบอัตรากำลัง 145 รพ.สต. รองรับขนาด **Size S (1+2+2+2 = 7)**, **Size M (1+3+3+5 = 12)**, **Size L (1+3+4+6 = 14)**, แปลงตัวเลขไทย (`๐–๙`) → อารบิกอัตโนมัติ และจับคู่รหัส 5 หลัก (`hoscode`) จาก `chospital.sql`
+  2. รองรับการนำเข้า 2 รูปแบบ (อัปโหลด `.xlsx` / `.csv` / เอกสาร Word `.docx` โดยตรง และวางข้อความแผนผังจาก Word/PDF) พร้อมสร้างไฟล์ต้นแบบ `templates/Template_Import_Manpower_2570.xlsx` (Text `@`, ตัวอย่างครบทั้ง 3 ขนาด S/M/L)
+  3. ตรวจจับการปรับเปลี่ยนตำแหน่ง/ปรับเกลี่ยกรอบ 2570 (`"ปรับเปลี่ยนจาก ... เลขที่ตำแหน่ง ..."`) ทั้งกรณีเว้นจุดไข่ปลาและกรณีเขียนเลขสายงานเดิมกำกับไว้ชั่วคราว โดยไม่ผูกเลขสายงานเดิมเป็นเลขถาวรของตำแหน่งใหม่ แต่ปรับเป็น `"อัตราว่าง (ปรับเกลี่ยกรอบ 2570 / รอออกเลขตำแหน่งใหม่)"` พร้อมเก็บเลขเดิมใน `position_history`
+  4. ตรวจจับเลขตำแหน่ง ผอ.รพ.สต. ที่ปรับแก้ให้ตรงสายงาน (อัปเดตตรงตัว + บันทึก `position_history` โดยไม่สร้างอัตราว่างซ้ำ) และแจ้งเตือนเลขพิมพ์เกินหลัก/รหัส 9 หลักไม่ตรงสายงานพร้อมปุ่มปรับมาตรฐานอัตโนมัติในหน้า Preview เปรียบเทียบ **กรอบเก่า vs กรอบใหม่ 2570**
+  5. บันทึกกฎถาวรข้อ 19 ใน `.antigravityrules`
+- **ไฟล์ที่สร้าง/แก้ไข:**
+  - `templates/Template_Import_Manpower_2570.xlsx` (สร้างใหม่): 3 ชีต (`กรอบ_2570_นำเข้า` ตัวอย่างครบ Size S=7, M=12, L=14 + Text `@` + 6 Dropdowns, `คู่มือ_กรอบ2570`, `ข้อมูลอ้างอิง_145_รพ.สต.` ครบ 145 รหัส 5 หลัก)
+  - `functions/api/slip.js`: เพิ่ม `thaiToArabicDigits()`, `get2570WorkGroupBySizeAndOrder()`, `analyze2570PositionNo()`, ขยาย `import_manpower_framework_batch` รองรับ `sml_seq <= 999`, และเพิ่ม Admin Endpoint `action === 'import_manpower_2570'` (Dry-Run Preview เปรียบเทียบกรอบเก่า vs ใหม่ + Commit ภายใต้ Transaction + ซิงก์ ผอ. ปรับเลข & อัตราว่างปรับเกลี่ยลง `personnel_data70` พร้อม `position_history` และ Audit Log `IMPORT_MANPOWER_2570`)
+  - `index.html`: เพิ่มปุ่ม `📋 นำเข้ากรอบ 2570 (Excel / Word / วางข้อความ)`, ปุ่ม `📥 ดาวน์โหลดไฟล์ต้นแบบนำเข้ากรอบ 2570 (.xlsx)`, หน้าต่าง `#mfImport2570Modal` (KPI 6 การ์ด, กล่องแจ้งเตือนเลขพิมพ์ผิดพร้อมปุ่มปรับอัตโนมัติ, ตารางเปรียบเทียบกรอบเก่า vs กรอบใหม่ 2570 ไฮไลต์สีแยกสถานะ), และอัปเดต `data70.js?v=20261225n`
+  - `data70.js`: เพิ่ม Pure-JS `.docx` Reader (`extractTextFromDocxArrayBuffer`), Multi-Hospital Text/Word Parser (`parseManpower2570DocumentText`), Excel/CSV 2570 Parser (`parseManpower2570SpreadsheetWorkbook`), ระบบ Preview, ปุ่ม Auto-Fix เลขพิมพ์ผิด และ Transactional Commit
+  - `.antigravityrules`: เพิ่ม **กฎข้อ 19** (`FY 2570 Manpower Framework Import & Reclassification Standard`)
+- **ผลการตรวจสอบ (Verification):**
+  - ตรวจสอบ `Template_Import_Manpower_2570.xlsx` ผ่าน Strict OOXML Parse (11 XML files), V8 Syntax Check ครบ 5 ไฟล์ (`V8_ALL_5_OK=True`), Security Check (`Public IP hits = 0`), และทดสอบ Live Dry-Run API `import_manpower_2570` ครบทุกเคส (เลขไทย, จับคู่ `hoscode`, ปรับเกลี่ย `55-1-06-3601-547(ถ)`, ผอ. `นางเขมจิรา จันทร`, และตรวจจับเลขพิมพ์ผิด `55-01-06-4201-012(ถ)` & `55-1-06-4617-104(ถ)`) ผ่าน 100%
