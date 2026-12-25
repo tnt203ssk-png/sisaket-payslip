@@ -4399,13 +4399,14 @@ export async function onRequest(context) {
       // เรียงลำดับตามมาตรฐานกลาง: ชื่อ/รหัส รพ.สต. -> ผอ.รพ.สต. ขึ้นลำดับแรก -> กลุ่มงาน
       const waitingSorted = sortPersonnelForReport(qWaiting.rows || []);
 
-      // โหลดรายการ "อัตราว่าง" ทั้งหมดในระบบ (เพื่อใช้สวมเลขว่างเฉพาะ รพ.สต. เดียวกันและตำแหน่งเดียวกันก่อนเสมอ)
+      // โหลดรายการ "อัตราว่าง" ทั้งหมดในระบบ (เฉพาะข้าราชการ/ลูกจ้างประจำ เพื่อใช้สวมเลขว่างเฉพาะ รพ.สต. เดียวกันและตำแหน่งเดียวกันก่อนเสมอ)
       const qAllVacant = await db.query(`
         SELECT cid, sml_seq, hname, fullname, current_position, current_level, work_group, position_no, personnel_type, employment_status
         FROM personnel_data70
         WHERE TRIM(COALESCE(position_no, '')) <> ''
           AND TRIM(COALESCE(position_no, '')) <> '-'
           AND TRIM(COALESCE(position_no, '')) <> 'รอเลขตำแหน่ง'
+          AND TRIM(COALESCE(personnel_type, 'ข้าราชการ')) IN ('', 'ข้าราชการ', 'ลูกจ้างประจำ')
           AND (
             UPPER(TRIM(cid)) LIKE 'VAC%'
             OR TRIM(COALESCE(fullname, '')) IN ('', '-', 'ว่าง', 'อัตราว่าง', 'ตำแหน่งว่าง')
@@ -4416,7 +4417,7 @@ export async function onRequest(context) {
         ORDER BY position_no ASC;
       `);
 
-      const vacantPool = (qAllVacant.rows || []).map((v) => {
+      const vacantPool = (qAllVacant.rows || []).filter((v) => !isTempMaintenanceType(normalizePersonnelType(v.personnel_type, v.current_position))).map((v) => {
         const stdNo = formatPositionNumber(v.position_no || '');
         const parts = extractPositionNoParts(stdNo);
         const vRule = getPositionPrefixRule(v.current_position, v.personnel_type);
@@ -4435,9 +4436,25 @@ export async function onRequest(context) {
       const skipped = [];
       let assumeVacantCount = 0;
       let maxPlus1Count = 0;
+      let skippedTempPksCount = 0;
+
+      // นับจำนวนบุคลากรประเภท 3 (พ.ก.ส.) และประเภท 4 (ลูกจ้างชั่วคราวเงินบำรุง) ที่ถูกข้ามตามกฎ Bulk Safeguard
+      try {
+        const qTempCnt = await db.query(`
+          SELECT COUNT(*) AS cnt FROM personnel_data70
+          WHERE (personnel_type LIKE '%พนักงานกระทรวง%' OR personnel_type LIKE '%พ.ก.ส%' OR personnel_type LIKE '%ลูกจ้างชั่วคราว%' OR personnel_type LIKE '%เงินบำรุง%')
+          ${filterSmlSeq > 0 ? `AND sml_seq = ${filterSmlSeq}` : (filterHname ? `AND TRIM(hname) COLLATE utf8_general_ci = ${sqlEsc(filterHname)} COLLATE utf8_general_ci` : '')};
+        `);
+        skippedTempPksCount = Number(qTempCnt.rows?.[0]?.cnt || 0);
+      } catch (_) {}
 
       for (const person of waitingSorted) {
         const ptype = normalizePersonnelType(person.personnel_type, person.current_position);
+        // กฎป้องกัน (Bulk Position Numbering Safeguard): ข้ามบุคลากรประเภท 3 (พ.ก.ส.) และประเภท 4 (ลูกจ้างชั่วคราวเงินบำรุง) เสมอ
+        if (isTempMaintenanceType(ptype)) {
+          skippedTempPksCount++;
+          continue;
+        }
         const rule = getPositionPrefixRule(person.current_position, ptype);
         if (!rule) {
           skipped.push({
@@ -4548,11 +4565,12 @@ export async function onRequest(context) {
         assume_vacant_count: assumeVacantCount,
         max_plus_1_count: maxPlus1Count,
         skipped_count: skipped.length,
+        skipped_temp_pks_count: skippedTempPksCount,
         items,
         skipped,
         message: dryRun
-          ? `ตรวจสอบพบผู้รอเลขตำแหน่ง ${waitingSorted.length} ราย (พร้อมออกเลข ${items.length} ราย: สวมเลขว่าง ${assumeVacantCount} + ออกเลขใหม่ MAX+1 ${maxPlus1Count} | ข้าม ${skipped.length} ราย)`
-          : `ออกเลขตำแหน่งแบบกลุ่มสำเร็จ ${items.length} ราย (สวมเลขว่างเดิม ${assumeVacantCount} ราย + ออกเลขใหม่ต่อเนื่อง MAX+1 จำนวน ${maxPlus1Count} ราย)`
+          ? `ตรวจสอบพบผู้รอเลขตำแหน่ง ${waitingSorted.length} ราย (พร้อมออกเลข ${items.length} ราย: สวมเลขว่าง ${assumeVacantCount} + ออกเลขใหม่ MAX+1 ${maxPlus1Count} | ข้าม ${skipped.length} ราย | ข้าม พ.ก.ส./ลูกจ้างชั่วคราว ${skippedTempPksCount} ราย)`
+          : `ออกเลขตำแหน่งแบบกลุ่มสำเร็จ ${items.length} ราย (สวมเลขว่างเดิม ${assumeVacantCount} ราย + ออกเลขใหม่ต่อเนื่อง MAX+1 จำนวน ${maxPlus1Count} ราย | ข้าม พ.ก.ส./ลูกจ้างชั่วคราว ${skippedTempPksCount} ราย)`
       }), { headers: corsHeaders });
     }
 
@@ -4650,10 +4668,16 @@ export async function onRequest(context) {
       const anomalies = [];
       let alreadyStandardCount = 0;
       let skippedWaitingCount = 0;
+      let skippedTempPksCount = 0;
 
       for (const r of allRows) {
         const rawPos = String(r.position_no ?? '');
         const ptype = normalizePersonnelType(r.personnel_type, r.current_position);
+        // กฎป้องกัน (Bulk Position Numbering Safeguard): ข้ามบุคลากรประเภท 3 (พ.ก.ส.) และประเภท 4 (ลูกจ้างชั่วคราวเงินบำรุง) เสมอ
+        if (isTempMaintenanceType(ptype)) {
+          skippedTempPksCount++;
+          continue;
+        }
         const cls = classifyPositionNoForNorm(rawPos, ptype);
 
         if (cls.status === 'SKIP_WAITING') {
@@ -4715,8 +4739,8 @@ export async function onRequest(context) {
       }
 
       const summaryMessage = dryRun
-        ? `พบรายการที่ต้องปรับรูปแบบ ${updates.length} รายการ (เป็นมาตรฐานอยู่แล้ว ${alreadyStandardCount} รายการ) / ข้ามรายการรอเลขตำแหน่ง ${skippedWaitingCount} รายการ / พบข้อมูลรูปแบบไม่ตรงเงื่อนไข ${anomalies.length} รายการ`
-        : `ปรับมาตรฐานเลขตำแหน่งสำเร็จทั้งหมด ${updates.length} รายการ / ข้ามรายการรอเลขตำแหน่ง ${skippedWaitingCount} รายการ / พบข้อมูลรูปแบบไม่ตรงเงื่อนไข ${anomalies.length} รายการ`;
+        ? `พบรายการที่ต้องปรับรูปแบบ ${updates.length} รายการ (เป็นมาตรฐานอยู่แล้ว ${alreadyStandardCount} รายการ) / ข้ามรอเลขตำแหน่ง ${skippedWaitingCount} รายการ / ข้าม พ.ก.ส.และลูกจ้างชั่วคราว ${skippedTempPksCount} รายการ / รูปแบบไม่ตรงเงื่อนไข ${anomalies.length} รายการ`
+        : `ปรับมาตรฐานเลขตำแหน่งสำเร็จทั้งหมด ${updates.length} รายการ / ข้ามรอเลขตำแหน่ง ${skippedWaitingCount} รายการ / ข้าม พ.ก.ส.และลูกจ้างชั่วคราว ${skippedTempPksCount} รายการ / รูปแบบไม่ตรงเงื่อนไข ${anomalies.length} รายการ`;
 
       db.close();
       return new Response(JSON.stringify({
@@ -4726,6 +4750,7 @@ export async function onRequest(context) {
         update_count: updates.length,
         already_standard_count: alreadyStandardCount,
         skipped_waiting_count: skippedWaitingCount,
+        skipped_temp_pks_count: skippedTempPksCount,
         anomaly_count: anomalies.length,
         updates,
         anomalies,
@@ -6216,6 +6241,140 @@ export async function onRequest(context) {
         success: true,
         applied: fixes.map((f) => f.label),
         message: 'ปรับมาตรฐานชื่อ รพ.สต. ทั้ง 3 แห่ง (รพ.สต.ตะดอบ, รพ.สต.บ้านเก็บงา, รพ.สต.ธาตุ) และลบช่องว่างซ้อนเรียบร้อยแล้ว'
+      }), { headers: corsHeaders });
+    }
+
+    // Super Admin Action: ล้างข้อมูลต้องห้ามเดิมทั้งหมด (รวม position_no) เป็น SQL NULL สำหรับบุคลากรประเภท 3 (พ.ก.ส.) และประเภท 4 (ลูกจ้างชั่วคราวเงินบำรุง)
+    // พร้อมสร้าง SQL Backup Script (.sql) ก่อนอัปเดตจริง และบันทึกประวัติลง Admin Audit Log
+    if (action === 'cleanup_type34_restricted_data') {
+      await ensureAdminUsersTable(db);
+      await ensureData70Table(db);
+      await ensureAdminAuditLogTable(db);
+      const auth = await requireAdminAuth(db, body, url, corsHeaders);
+      if (!auth.ok) { db.close(); return auth.response; }
+      if (!auth.status?.isSuperAdmin) {
+        db.close();
+        return new Response(JSON.stringify({ success: false, message: '⛔ สงวนสิทธิ์เฉพาะ Super Admin เท่านั้น' }), { status: 403, headers: corsHeaders });
+      }
+      await ensureData70NullableSchema(db, false);
+      const dryRun = body.dry_run === true;
+      const whereTemp34 = `(
+        personnel_type LIKE '%พนักงานกระทรวง%'
+        OR personnel_type LIKE '%พ.ก.ส%'
+        OR personnel_type LIKE '%ลูกจ้างชั่วคราว%'
+        OR personnel_type LIKE '%เงินบำรุง%'
+      )`;
+
+      const qTargetD70 = await db.query(`SELECT * FROM personnel_data70 WHERE ${whereTemp34} ORDER BY sml_seq ASC, fullname ASC;`);
+      const targetD70Rows = qTargetD70.rows || [];
+      let targetTempRows = [];
+      try {
+        await ensureTempMaintenanceTable(db);
+        const qTargetTmp = await db.query(`SELECT * FROM temp_maintenance_personnel ORDER BY sml_seq ASC, fullname ASC;`);
+        targetTempRows = qTargetTmp.rows || [];
+      } catch (_) {}
+
+      // สร้างสคริปต์สำรองข้อมูล (.sql) อัตโนมัติก่อนรันคำสั่งอัปเดต
+      const sqlLiteral = (v) => {
+        if (v === null || v === undefined) return 'NULL';
+        if (typeof v === 'number' && Number.isFinite(v)) return String(v);
+        if (v instanceof Date) return sqlEsc(v.toISOString().slice(0, 19).replace('T', ' '));
+        return sqlEsc(String(v));
+      };
+      const buildBackupInserts = (tableName, rows) => {
+        if (!rows || rows.length === 0) return `-- (${tableName}: 0 rows)\n`;
+        const lines = [`-- Backup table: ${tableName} (${rows.length} rows)`];
+        for (const r of rows) {
+          const cols = Object.keys(r);
+          const colList = cols.map((c) => `\`${c}\``).join(', ');
+          const valList = cols.map((c) => sqlLiteral(r[c])).join(', ');
+          const updList = cols.filter((c) => c !== 'cid').map((c) => `\`${c}\` = VALUES(\`${c}\`)`).join(', ');
+          lines.push(`INSERT INTO \`${tableName}\` (${colList}) VALUES (${valList}) ON DUPLICATE KEY UPDATE ${updList};`);
+        }
+        return lines.join('\n') + '\n';
+      };
+      const nowIso = new Date(Date.now() + (7 * 60 * 60 * 1000)).toISOString().replace('T', ' ').slice(0, 19);
+      const backupSql = [
+        `-- ============================================================================`,
+        `-- Auto-Backup Before cleanup_type34_restricted_data`,
+        `-- Generated: ${nowIso} (+07:00) | Actor: ${auth.adminCid}`,
+        `-- personnel_data70 rows: ${targetD70Rows.length} | temp_maintenance_personnel rows: ${targetTempRows.length}`,
+        `-- ============================================================================`,
+        `SET NAMES utf8mb4;`,
+        ``,
+        buildBackupInserts('personnel_data70', targetD70Rows),
+        ``,
+        buildBackupInserts('temp_maintenance_personnel', targetTempRows)
+      ].join('\n');
+
+      const rowsSummary = targetD70Rows.map((r) => ({
+        cid: String(r.cid || '').trim(),
+        sml_seq: Number(r.sml_seq || 0),
+        hname: normalizeSpaces(r.hname || ''),
+        fullname: normalizeSpaces(r.fullname || ''),
+        personnel_type: normalizeSpaces(r.personnel_type || ''),
+        old_position_no: r.position_no ?? null,
+        old_allowance: r.allowance ?? null,
+        old_gpf_member: r.gpf_member ?? null,
+        old_first_level: r.first_level ?? null
+      }));
+
+      if (!dryRun && targetD70Rows.length > 0) {
+        const nullifyChgClauses = [];
+        for (let i = 1; i <= 14; i++) {
+          nullifyChgClauses.push(`change_date_${i} = NULL`, `change_pos_${i} = NULL`, `change_level_${i} = NULL`);
+        }
+        await db.query(`
+          UPDATE personnel_data70 SET
+            position_no = NULL,
+            allowance = NULL,
+            position_allowance = NULL,
+            psr_allowance = NULL,
+            house_rent = NULL,
+            child_tuition = NULL,
+            gpf_member = NULL,
+            gpf_amount = NULL,
+            first_level = NULL,
+            child1_school_type = NULL, child1_grade = NULL, child1_tuition = NULL,
+            child2_school_type = NULL, child2_grade = NULL, child2_tuition = NULL,
+            child3_school_type = NULL, child3_grade = NULL, child3_tuition = NULL,
+            ${nullifyChgClauses.join(', ')},
+            total_income = COALESCE(salary, 0) + COALESCE(pts_allowance, 0) + COALESCE(ch11_allowance, 0)
+          WHERE ${whereTemp34};
+        `);
+        try {
+          await db.query(`
+            UPDATE temp_maintenance_personnel SET
+              position_no = NULL,
+              allowance = NULL,
+              total_income = COALESCE(salary, 0) + COALESCE(ch11_allowance, 0);
+          `);
+        } catch (_) {}
+
+        const actorName = auth.status?.fullname || await resolvePersonNameByCid(db, auth.adminCid, auth.adminCid);
+        await writeAuditLog(db, {
+          actorCid: auth.adminCid,
+          actorName,
+          actorRole: 'super_admin',
+          actionType: 'CLEANUP_TYPE34_RESTRICTED_DATA',
+          targetCid: 'BATCH_TYPE34',
+          targetName: `ล้างข้อมูลต้องห้าม พ.ก.ส./ลูกจ้างชั่วคราว (${targetD70Rows.length} ราย)`,
+          changedFields: `SET position_no=NULL + allowance/position_allowance/psr_allowance/house_rent/child_tuition/gpf_member/gpf_amount/first_level/child1..3/change1..14=NULL ใน personnel_data70 (${targetD70Rows.length} ราย) และ temp_maintenance_personnel (${targetTempRows.length} ราย) | CIDs: ${rowsSummary.map((x) => x.cid).join(', ')}`.slice(0, 1000),
+          ipAddress: clientIp
+        });
+      }
+
+      db.close();
+      return new Response(JSON.stringify({
+        success: true,
+        dry_run: dryRun,
+        affected_data70: targetD70Rows.length,
+        affected_temp: targetTempRows.length,
+        rows_summary: rowsSummary,
+        backup_sql: backupSql,
+        message: dryRun
+          ? `Dry-Run: พบข้อมูลประเภท 3 และ 4 ที่ต้องล้าง ${targetD70Rows.length} รายใน personnel_data70 (และ ${targetTempRows.length} รายใน temp_maintenance_personnel) พร้อมสร้างสคริปต์สำรองข้อมูล (.sql) แล้ว`
+          : `ล้างข้อมูลต้องห้าม (รวม position_no) เป็น NULL สำเร็จ ${targetD70Rows.length} รายใน personnel_data70 และ ${targetTempRows.length} รายใน temp_maintenance_personnel พร้อมบันทึก Audit Log แล้ว`
       }), { headers: corsHeaders });
     }
 

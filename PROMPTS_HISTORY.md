@@ -584,3 +584,22 @@
 - **ผลการตรวจสอบ (Verification):**
   - ตรวจสอบ Security: `Public IP hits = 0`
   - สั่งรัน `migrate_data70_nullable_schema` บนฐานข้อมูลจริงและยืนยัน Schema `Null=YES, Default=NULL` ครบทุกคอลัมน์ผ่าน Live API บน `https://sisaket-payslip.pages.dev/`
+
+
+---
+
+## #031 — ล้างข้อมูลเก่าประเภท 3–4 (`cleanup_type34_restricted_data`) + สำรองไฟล์ `.sql` + แสดงผล `"-"` แทน `NULL`/ว่าง + ป้องกันเครื่องมือรันเลขตำแหน่งแบบกลุ่ม
+- **วันที่/เวลา:** 2026-12-25 11:30 (+07:00)
+- **สรุปคำสั่ง/วัตถุประสงค์:** ปิดส่วนที่เหลือจากงาน `#030` ให้ครบสมบูรณ์ 3 ด้าน: (1) สร้างและรัน Endpoint `cleanup_type34_restricted_data` เพื่อสำรองไฟล์ `.sql` ก่อนล้างข้อมูลเก่าของบุคลากรประเภท 3 และ 4 (`position_no` และฟิลด์ต้องห้ามทั้งหมด) เป็น SQL `NULL` ใน `personnel_data70` และ `temp_maintenance_personnel` พร้อมบันทึก Admin Audit Log (2) แสดงเครื่องหมาย `"-"` แทนค่า `NULL`/ค่าว่างในหน้าตาราง `data70`, รายงานสรุปส่วนบุคคล (PDF) และไฟล์ส่งออก Excel/CSV/Master Audit (3) เพิ่ม Safeguard ให้เครื่องมือ "รันเลขตำแหน่งแบบกลุ่ม (MAX+1)" และ "ปรับมาตรฐานเลขตำแหน่งเดิมทั้งระบบ" ข้ามประเภท 3 และ 4 เสมอ
+- **ไฟล์ที่แก้ไข:**
+  - `functions/api/slip.js`:
+    - เพิ่ม Super Admin Endpoint `cleanup_type34_restricted_data` (รองรับ `dry_run`, สร้าง `backup_sql` อัตโนมัติ, ล้าง `position_no`, `allowance`, `position_allowance`, `psr_allowance`, `house_rent`, `child_tuition`, `gpf_member`, `gpf_amount`, `first_level`, `child1..3_*`, `change_date/pos/level_1..14` เป็น `NULL` ใน `personnel_data70` และ `temp_maintenance_personnel`, คำนวณ `total_income` ใหม่ และบันทึก Audit Log `CLEANUP_TYPE34_RESTRICTED_DATA`)
+    - เพิ่ม Bulk Position Numbering Safeguard (`isTempMaintenanceType(ptype)` + รายงาน `skipped_temp_pks_count`) ในทั้ง `batch_assign_position_numbers` และ `normalize_all_position_numbers`
+  - `data70.js`:
+    - อัปเดตหน้าตารางจัดการ `data70` (`loadAdminData70List`): ประเภท 3 และ 4 ที่ไม่มีเลขตำแหน่งแสดง `"-"` (ไม่ติดป้าย `⏳ รอเลขตำแหน่ง` และไม่นับรวมในยอดรอเลขตำแหน่ง)
+    - อัปเดต `exportData70Excel`, `exportData70Csv`, `exportMasterAuditReportExcel`, `collectCurrentData70FormForPdf`, และ `buildPersonalData70PdfHtml`: แสดงเครื่องหมาย `"-"` สำหรับทุกค่า `NULL`/`undefined`/ค่าว่าง และฟิลด์ต้องห้ามของประเภท 3–4
+  - `index.html`: อัปเดตเวอร์ชัน `data70.js?v=20261225d`
+  - `.antigravityrules`: เพิ่มกฎการแสดงผล `"-"` และ Bulk Position Numbering Safeguard ในกฎข้อ 8
+- **ผลการตรวจสอบ (Verification):**
+  - ตรวจสอบ Security: `Public IP hits = 0`
+  - สำรองไฟล์ `.sql` (`backups/backup_type34_before_cleanup_*.sql`), สั่งรัน `cleanup_type34_restricted_data` บนฐานข้อมูลจริง และทดสอบ `normalize_all_position_numbers` + `batch_assign_position_numbers` (`dry_run: true`) ยืนยันข้ามบุคลากรประเภท 3–4 ครบทั้ง 8 ราย

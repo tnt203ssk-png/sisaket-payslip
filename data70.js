@@ -3240,8 +3240,9 @@ async function exportMasterAuditReportExcel() {
       const sTextAt = isVac ? 22 : (isWait ? 21 : (isDir ? 20 : 19));
       const sStatus = isVac ? 14 : (isWait ? 11 : 6);
 
-      const noteText = [r.employment_status, r.employment_status_note].filter(Boolean).join(' : ');
-      const histText = String(r.position_history || '').trim();
+      const noteText = [r.employment_status, r.employment_status_note].filter(Boolean).join(' : ') || '-';
+      const histText = String(r.position_history || '').trim() || '-';
+      const displayPosNo = formatPositionNumber(r.position_no || '') || '-';
       s1.push(`<row r="${rNum}">`);
       s1.push(cellNum(0, rNum, idx + 1, sCenter));
       s1.push(cellNum(1, rNum, r.sml_seq || 0, sCenter));
@@ -3249,15 +3250,15 @@ async function exportMasterAuditReportExcel() {
       s1.push(cellStr(3, rNum, normSize, sCenter));
       s1.push(cellStr(4, rNum, r.work_group || '-', sLeft));
       s1.push(cellStr(5, rNum, st, sStatus));
-      s1.push(cellStr(6, rNum, formatPositionNumber(r.position_no || ''), sTextAt));
+      s1.push(cellStr(6, rNum, displayPosNo, sTextAt));
       s1.push(cellStr(7, rNum, isVac ? 'อัตราว่าง' : (r.fullname || '-'), sLeft));
-      s1.push(cellStr(8, rNum, isVac ? '' : (r.cid || ''), sTextAt));
+      s1.push(cellStr(8, rNum, isVac ? '-' : (r.cid || '-'), sTextAt));
       s1.push(cellStr(9, rNum, r.current_position || '-', sLeft));
       s1.push(cellStr(10, rNum, r.current_level || '-', sCenter));
       s1.push(cellStr(11, rNum, r.personnel_type || 'ข้าราชการ', sCenter));
       s1.push(cellNum(12, rNum, r.salary || 0, sNum));
       s1.push(cellNum(13, rNum, r.total_income || 0, sNum));
-      s1.push(cellStr(14, rNum, r.phone || '', sTextAt));
+      s1.push(cellStr(14, rNum, r.phone || '-', sTextAt));
       s1.push(cellStr(15, rNum, histText, sLeft));
       s1.push(cellStr(16, rNum, noteText, sLeft));
       s1.push('</row>');
@@ -4899,7 +4900,7 @@ async function loadAdminData70List() {
     syncDynamicHospitalsFromRows(adminData70List);
     if (sumEl) {
       const vacCnt = adminData70List.filter((x) => isVacantPersonnelRow(x)).length;
-      const waitCnt = adminData70List.filter((x) => !isVacantPersonnelRow(x) && isEmptyPositionNoValue(x.position_no)).length;
+      const waitCnt = adminData70List.filter((x) => !isVacantPersonnelRow(x) && !isTempMaintenancePersonnelType(x.personnel_type) && isEmptyPositionNoValue(x.position_no)).length;
       sumEl.innerHTML = `📊 ข้อมูลในตาราง <code>personnel_data70</code> ทั้งหมด: <b style="color:#1e40af;">${res.total_data70 || 0}</b> รายการ (แสดงตามตัวกรอง <b style="color:#166534;">${adminData70List.length}</b> รายการ | ⏳ รอเลขตำแหน่ง <b style="color:#b45309;">${waitCnt}</b> | ⭕ อัตราว่าง <b style="color:#dc2626;">${vacCnt}</b> | สมาชิกใน <code>tbmain</code> ${res.total_tbmain || 751} คน)<div style="font-size:11px; color:#475569; margin-top:2px;">📑 เรียงลำดับมาตรฐานกลาง: รพ.สต. → ผอ.รพ.สต. → กลุ่มงาน → (1) มีตัวตน+มีเลขตำแหน่ง → (2) คนมาใหม่รอเลขตำแหน่ง → (3) อัตราว่าง</div>`;
     }
 
@@ -4913,7 +4914,8 @@ async function loadAdminData70List() {
     tbody.innerHTML = adminData70List.map((r, idx) => {
       const rawRowCid = String(r.cid || '').trim();
       const isVacantRow = isVacantPersonnelRow(r);
-      const isWaitingPosNo = !isVacantRow && isEmptyPositionNoValue(r.position_no);
+      const isTempRow = !isVacantRow && isTempMaintenancePersonnelType(r.personnel_type);
+      const isWaitingPosNo = !isVacantRow && !isTempRow && isEmptyPositionNoValue(r.position_no);
       const cleanRowCid = isVacantRow ? rawRowCid : rawRowCid.replace(/[^0-9]/g, '').trim();
       const incomeNum = Number(r.total_income || 0).toLocaleString('th-TH', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
       const salNum = Number(r.salary || 0).toLocaleString('th-TH', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
@@ -4928,9 +4930,14 @@ async function loadAdminData70List() {
       const actionBtnHtml = isVacantRow
         ? `<button type="button" onclick="openAssumeVacantForNewPerson('${escAttr(rawRowCid)}', '${escAttr(r.position_no)}', '${escAttr(r.hname)}', ${Number(r.sml_seq || 0)}, '${escAttr(r.sml_size)}', '${escAttr(r.current_position)}', '${escAttr(r.current_level)}', '${escAttr(r.work_group)}')" style="background:#16a34a; color:#fff; border:none; padding:4px 8px; border-radius:4px; font-size:11.5px; cursor:pointer; font-weight:bold;" title="สวมผู้มาใหม่ใน รพ.สต. เดียวกันลงเลขตำแหน่งว่างนี้">👤 สวมคนใหม่</button>${deleteBtnHtml}`
         : `<button type="button" onclick="openData70Modal('${escAttr(cleanRowCid)}', false, true)" style="background:#2563eb; color:#fff; border:none; padding:4px 8px; border-radius:4px; font-size:12px; cursor:pointer; font-weight:bold;">✏️ แก้ไข</button>${deleteBtnHtml}`;
-      const posNoCellHtml = isWaitingPosNo
-        ? `<span style="background:#fef3c7; color:#92400e; border:1px solid #fcd34d; padding:2px 6px; border-radius:4px; font-size:11px; font-weight:bold;">⏳ รอเลขตำแหน่ง</span>`
-        : `<span style="font-family:Consolas, monospace;">${escapeHtml(formatPositionNumber(r.position_no) || '-')}</span>`;
+      const formattedPos = formatPositionNumber(r.position_no || '');
+      const posNoCellHtml = isTempRow
+        ? (formattedPos && formattedPos !== 'รอเลขตำแหน่ง'
+          ? `<span style="font-family:Consolas, monospace;">${escapeHtml(formattedPos)}</span>`
+          : `<span style="color:#64748b; font-weight:bold;" title="ไม่ต้องระบุเลขตำแหน่ง (แก้ไขได้เฉพาะ Admin/Super Admin)">-</span>`)
+        : (isWaitingPosNo
+          ? `<span style="background:#fef3c7; color:#92400e; border:1px solid #fcd34d; padding:2px 6px; border-radius:4px; font-size:11px; font-weight:bold;">⏳ รอเลขตำแหน่ง</span>`
+          : `<span style="font-family:Consolas, monospace;">${escapeHtml(formattedPos || '-')}</span>`);
       const cidCellHtml = isVacantRow
         ? `<span style="background:#fee2e2; color:#b91c1c; padding:2px 6px; border-radius:4px; font-size:11px; font-weight:bold;">⭕ อัตราว่าง</span>`
         : `<span style="font-family:Consolas, monospace; font-weight:bold; color:#1e3a8a;">${cleanRowCid || r.cid}</span>`;
@@ -5038,8 +5045,25 @@ async function deleteAdminData70Row(cid, fullname) {
 // ส่งออกไฟล์ Excel (.xlsx) และ CSV (.csv) ตามโครงสร้างชีต data70 (72/73 คอลัมน์)
 // รักษาเลข 13 หลัก (cid) และเลขบัญชี (bank_account) เป็น Text ไม่ให้เพี้ยนเป็น E+12
 // ============================================================================
+const DATA70_TEMP_RESTRICTED_COL_KEYS = new Set([
+  'allowance', 'position_allowance', 'psr_allowance', 'house_rent', 'child_tuition',
+  'gpf_member', 'gpf_amount', 'first_level',
+  'child1_school_type', 'child1_grade', 'child1_tuition',
+  'child2_school_type', 'child2_grade', 'child2_tuition',
+  'child3_school_type', 'child3_grade', 'child3_tuition',
+  ...Array.from({ length: 14 }, (_, i) => [`change_date_${i + 1}`, `change_pos_${i + 1}`, `change_level_${i + 1}`]).flat()
+]);
+
+function isNullishOrEmptyCell(val) {
+  if (val === null || val === undefined) return true;
+  const s = String(val).trim();
+  return s === '' || s.toLowerCase() === 'null' || s.toLowerCase() === 'undefined';
+}
+
 function formatPositionNoForExcel(rawVal) {
-  return formatPositionNumber(rawVal);
+  if (isNullishOrEmptyCell(rawVal)) return '-';
+  const formatted = formatPositionNumber(rawVal);
+  return formatted || '-';
 }
 
 async function exportData70Excel() {
@@ -5068,24 +5092,28 @@ async function exportData70Excel() {
   const aoa = [headers];
 
   sortedRows.forEach((row, idx) => {
+    const isTempRow = isTempMaintenancePersonnelType(row.personnel_type);
     const rArr = DATA70_EXPORT_COLUMNS.map(col => {
       let val = row[col.key];
       if (col.key === 'seq_no') return idx + 1;
-      if (col.key === 'cid') return formatCidForExcelExport(val);
-      if (col.key === 'fullname') return String(val ?? '').trim();
-      if (col.key === 'gpf_member') return normalizeGpfMemberValue(val);
+      if (col.key === 'cid') return formatCidForExcelExport(val) || '-';
+      if (col.key === 'fullname') return isNullishOrEmptyCell(val) ? '-' : String(val).trim();
+      if (isTempRow && DATA70_TEMP_RESTRICTED_COL_KEYS.has(col.key)) return '-';
+      if (col.key === 'gpf_member') return isNullishOrEmptyCell(val) ? '-' : normalizeGpfMemberValue(val);
       if (col.key === 'position_no') return formatPositionNoForExcel(val);
       if (col.isDate) {
-        return formatThaiDateISO(val);
+        const dt = isNullishOrEmptyCell(val) ? '' : formatThaiDateISO(val);
+        return dt || '-';
       }
       if (col.isText) {
-        return String(val ?? '').trim();
+        return isNullishOrEmptyCell(val) ? '-' : String(val).trim();
       }
       if (col.isNum) {
-        const n = Number(String(val ?? 0).replace(/,/g, ''));
-        return Number.isFinite(n) ? n : 0;
+        if (val === null || val === undefined || String(val).trim() === '') return '-';
+        const n = Number(String(val).replace(/,/g, ''));
+        return Number.isFinite(n) ? n : '-';
       }
-      return String(val ?? '').trim();
+      return isNullishOrEmptyCell(val) ? '-' : String(val).trim();
     });
     aoa.push(rArr);
   });
@@ -5099,7 +5127,7 @@ async function exportData70Excel() {
   for (let r = 1; r < aoa.length; r++) {
     for (const cIdx of textColIndices) {
       const cellRef = XLSX.utils.encode_cell({ r, c: cIdx });
-      const val = String(aoa[r][cIdx] ?? '');
+      const val = isNullishOrEmptyCell(aoa[r][cIdx]) ? '-' : String(aoa[r][cIdx]);
       ws[cellRef] = { t: 's', v: val, z: '@' };
     }
   }
@@ -5123,7 +5151,7 @@ async function exportData70Csv() {
   }
 
   const escCsv = (val, forceText) => {
-    const s = String(val ?? '').trim();
+    const s = isNullishOrEmptyCell(val) ? '-' : String(val).trim();
     if (forceText && /^\d{10,}$/.test(s)) {
       // ใช้ ="3330100466968" หรือใส่ Tab/String เพื่อไม่ให้ Excel แปลงเป็น E+12 เมื่อดับเบิลคลิกเปิด CSV
       return `="${s}"`;
@@ -5144,19 +5172,23 @@ async function exportData70Csv() {
   lines.push(DATA70_EXPORT_COLUMNS.map(c => escCsv(c.header, false)).join(','));
 
   sortedCsvRows.forEach((row, idx) => {
+    const isTempRow = isTempMaintenancePersonnelType(row.personnel_type);
     const vals = DATA70_EXPORT_COLUMNS.map(col => {
       let val = row[col.key];
       if (col.key === 'seq_no') return String(idx + 1);
-      if (col.key === 'cid') return escCsv(formatCidForExcelExport(val), true);
+      if (col.key === 'cid') return escCsv(formatCidForExcelExport(val) || '-', true);
       if (col.key === 'fullname') return escCsv(val, false);
-      if (col.key === 'gpf_member') val = normalizeGpfMemberValue(val);
+      if (isTempRow && DATA70_TEMP_RESTRICTED_COL_KEYS.has(col.key)) return '-';
+      if (col.key === 'gpf_member') val = isNullishOrEmptyCell(val) ? '-' : normalizeGpfMemberValue(val);
       if (col.key === 'position_no') val = formatPositionNoForExcel(val);
       if (col.isDate) {
-        return escCsv(formatThaiDateISO(val), false);
+        const dt = isNullishOrEmptyCell(val) ? '' : formatThaiDateISO(val);
+        return escCsv(dt || '-', false);
       }
       if (col.isNum) {
-        const n = Number(String(val ?? 0).replace(/,/g, ''));
-        return Number.isFinite(n) ? (Number.isInteger(n) ? String(n) : n.toFixed(2)) : '0';
+        if (val === null || val === undefined || String(val).trim() === '') return '-';
+        const n = Number(String(val).replace(/,/g, ''));
+        return Number.isFinite(n) ? (Number.isInteger(n) ? String(n) : n.toFixed(2)) : '-';
       }
       return escCsv(val, Boolean(col.isText));
     });
@@ -12853,26 +12885,32 @@ function collectCurrentData70FormForPdf() {
   const smlSeq = val('d70_sml_seq');
   const hospObj = (typeof DATA70_HOSPITALS !== 'undefined' ? DATA70_HOSPITALS : []).find((h) => String(h.sml_seq) === String(smlSeq));
 
+  const selectedPType = getSelectedD70PersonnelType();
+  const isTempPType = isTempMaintenancePersonnelType(selectedPType);
   const history = [];
-  for (let i = 1; i <= 14; i++) {
-    const dt = formatThaiDateISO(val(`d70_change_date_${i}`));
-    const pos = val(`d70_change_pos_${i}`);
-    const lvl = val(`d70_change_level_${i}`);
-    const hasMeaningfulPos = pos && pos !== 'ยังไม่ได้ปรับเปลี่ยนตำแหน่ง' && pos !== '-';
-    const hasMeaningfulLvl = lvl && lvl !== 'ยังไม่ได้ปรับระดับ' && lvl !== 'ยังไม่ได้เลื่อนระดับ' && lvl !== '-';
-    if (dt || hasMeaningfulPos || hasMeaningfulLvl) {
-      history.push({
-        step: i,
-        date: dt,
-        pos: hasMeaningfulPos ? pos : '-',
-        level: hasMeaningfulLvl ? lvl : '-'
-      });
+  if (!isTempPType) {
+    for (let i = 1; i <= 14; i++) {
+      const dt = formatThaiDateISO(val(`d70_change_date_${i}`));
+      const pos = val(`d70_change_pos_${i}`);
+      const lvl = val(`d70_change_level_${i}`);
+      const hasMeaningfulPos = pos && pos !== 'ยังไม่ได้ปรับเปลี่ยนตำแหน่ง' && pos !== '-';
+      const hasMeaningfulLvl = lvl && lvl !== 'ยังไม่ได้ปรับระดับ' && lvl !== 'ยังไม่ได้เลื่อนระดับ' && lvl !== '-';
+      if (dt || hasMeaningfulPos || hasMeaningfulLvl) {
+        history.push({
+          step: i,
+          date: dt,
+          pos: hasMeaningfulPos ? pos : '-',
+          level: hasMeaningfulLvl ? lvl : '-'
+        });
+      }
     }
   }
 
   return {
     cid: val('d70_cid').replace(/[^0-9]/g, ''),
     fullname: val('d70_fullname') || '-',
+    personnel_type: selectedPType || 'ข้าราชการ',
+    is_temp_restricted: isTempPType,
     birth_date: formatThaiDateISO(val('d70_birth_date')),
     transfer_date: formatThaiDateISO(val('d70_transfer_date')),
     hname: val('d70_hname') || '-',
@@ -12889,25 +12927,25 @@ function collectCurrentData70FormForPdf() {
     email: val('d70_email') || '-',
     bank_account: val('d70_bank_account') || '-',
     salary: num('d70_salary'),
-    allowance: num('d70_allowance'),
-    position_allowance: num('d70_position_allowance'),
+    allowance: isTempPType ? null : num('d70_allowance'),
+    position_allowance: isTempPType ? null : num('d70_position_allowance'),
     pts_allowance: num('d70_pts_allowance'),
-    psr_allowance: num('d70_psr_allowance'),
-    house_rent: num('d70_house_rent'),
-    child_tuition: childSum,
-    gpf_member: val('d70_gpf_member') || 'ไม่เป็น',
-    gpf_amount: num('d70_gpf_amount'),
+    psr_allowance: isTempPType ? null : num('d70_psr_allowance'),
+    house_rent: isTempPType ? null : num('d70_house_rent'),
+    child_tuition: isTempPType ? null : childSum,
+    gpf_member: isTempPType ? '-' : (val('d70_gpf_member') || '-'),
+    gpf_amount: isTempPType ? null : num('d70_gpf_amount'),
     ch11_allowance: num('d70_ch11_allowance'),
     total_income: num('d70_total_income'),
-    coop_member: val('d70_coop_member') || 'ไม่ได้เป็นสมาชิกสหกรณ์',
-    children: [
+    coop_member: val('d70_coop_member') || '-',
+    children: isTempPType ? [] : [
       { no: 1, school: val('d70_child1_school_type'), grade: val('d70_child1_grade'), amount: c1 },
       { no: 2, school: val('d70_child2_school_type'), grade: val('d70_child2_grade'), amount: c2 },
       { no: 3, school: val('d70_child3_school_type'), grade: val('d70_child3_grade'), amount: c3 }
     ].filter((c) => c.school || c.grade || c.amount > 0),
     first_appoint_date: formatThaiDateISO(val('d70_first_appoint_date')),
     first_position: val('d70_first_position') || '-',
-    first_level: val('d70_first_level') || '-',
+    first_level: isTempPType ? '-' : (val('d70_first_level') || '-'),
     employment_status: val('d70_employment_status'),
     employment_status_date: formatThaiDateISO(val('d70_employment_status_date')),
     employment_status_note: val('d70_employment_status_note'),
@@ -12916,8 +12954,14 @@ function collectCurrentData70FormForPdf() {
 }
 
 function buildPersonalData70PdfHtml(d) {
-  const esc = (v) => escapeHtml(String(v ?? ''));
+  const esc = (v) => {
+    if (v === null || v === undefined) return '-';
+    const s = String(v).trim();
+    return (!s || s.toLowerCase() === 'null' || s.toLowerCase() === 'undefined') ? '-' : escapeHtml(s);
+  };
   const fmtMoney = (n) => Number(n || 0).toLocaleString('th-TH', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+  const fmtMoneyOrDash = (n) => (n === null || n === undefined || String(n).trim() === '') ? '-' : `${fmtMoney(n)} บาท`;
+  const isTempDoc = Boolean(d.is_temp_restricted);
   const nowTh = new Date(Date.now() + (7 * 60 * 60 * 1000));
   const printDateStr = `${nowTh.getUTCDate()} ${THAI_BE_CAL_MONTHS_TH[nowTh.getUTCMonth()]} พ.ศ. ${nowTh.getUTCFullYear() + 543} เวลา ${String(nowTh.getUTCHours()).padStart(2, '0')}:${String(nowTh.getUTCMinutes()).padStart(2, '0')} น.`;
   const ageText = d.birth_date ? calcThaiAgeYearMonth(d.birth_date) : '-';
@@ -13035,31 +13079,31 @@ function buildPersonalData70PdfHtml(d) {
         <tbody>
           <tr>
             <td style="border:1px solid #cbd5e1; padding:5px 8px; background:#f8fafc; font-weight:bold; width:27%;">เงินเดือนปัจจุบัน</td>
-            <td style="border:1px solid #cbd5e1; padding:5px 8px; text-align:right; font-weight:bold; width:23%;">${fmtMoney(d.salary)} บาท</td>
+            <td style="border:1px solid #cbd5e1; padding:5px 8px; text-align:right; font-weight:bold; width:23%;">${fmtMoneyOrDash(d.salary)}</td>
             <td style="border:1px solid #cbd5e1; padding:5px 8px; background:#f8fafc; font-weight:bold; width:27%;">ค่าตอบแทน</td>
-            <td style="border:1px solid #cbd5e1; padding:5px 8px; text-align:right; width:23%;">${fmtMoney(d.allowance)} บาท</td>
+            <td style="border:1px solid #cbd5e1; padding:5px 8px; text-align:right; width:23%;">${fmtMoneyOrDash(d.allowance)}</td>
           </tr>
           <tr>
             <td style="border:1px solid #cbd5e1; padding:5px 8px; background:#f8fafc; font-weight:bold;">เงินประจำตำแหน่ง</td>
-            <td style="border:1px solid #cbd5e1; padding:5px 8px; text-align:right;">${fmtMoney(d.position_allowance)} บาท</td>
+            <td style="border:1px solid #cbd5e1; padding:5px 8px; text-align:right;">${fmtMoneyOrDash(d.position_allowance)}</td>
             <td style="border:1px solid #cbd5e1; padding:5px 8px; background:#f8fafc; font-weight:bold;">พ.ต.ส.</td>
-            <td style="border:1px solid #cbd5e1; padding:5px 8px; text-align:right;">${fmtMoney(d.pts_allowance)} บาท</td>
+            <td style="border:1px solid #cbd5e1; padding:5px 8px; text-align:right;">${fmtMoneyOrDash(d.pts_allowance)}</td>
           </tr>
           <tr>
             <td style="border:1px solid #cbd5e1; padding:5px 8px; background:#f8fafc; font-weight:bold;">พ.ส.ร.</td>
-            <td style="border:1px solid #cbd5e1; padding:5px 8px; text-align:right;">${fmtMoney(d.psr_allowance)} บาท</td>
+            <td style="border:1px solid #cbd5e1; padding:5px 8px; text-align:right;">${fmtMoneyOrDash(d.psr_allowance)}</td>
             <td style="border:1px solid #cbd5e1; padding:5px 8px; background:#f8fafc; font-weight:bold;">ค่าเช่าบ้าน</td>
-            <td style="border:1px solid #cbd5e1; padding:5px 8px; text-align:right;">${fmtMoney(d.house_rent)} บาท</td>
+            <td style="border:1px solid #cbd5e1; padding:5px 8px; text-align:right;">${fmtMoneyOrDash(d.house_rent)}</td>
           </tr>
           <tr>
             <td style="border:1px solid #cbd5e1; padding:5px 8px; background:#f8fafc; font-weight:bold;">เงิน ฉ.11</td>
-            <td style="border:1px solid #cbd5e1; padding:5px 8px; text-align:right;">${fmtMoney(d.ch11_allowance)} บาท</td>
+            <td style="border:1px solid #cbd5e1; padding:5px 8px; text-align:right;">${fmtMoneyOrDash(d.ch11_allowance)}</td>
             <td style="border:1px solid #cbd5e1; padding:5px 8px; background:#f8fafc; font-weight:bold;">ค่าเล่าเรียนบุตร (รวม 1–3)</td>
-            <td style="border:1px solid #cbd5e1; padding:5px 8px; text-align:right; font-weight:bold; color:#0f766e;">${fmtMoney(d.child_tuition)} บาท</td>
+            <td style="border:1px solid #cbd5e1; padding:5px 8px; text-align:right; font-weight:bold; color:#0f766e;">${fmtMoneyOrDash(d.child_tuition)}</td>
           </tr>
           <tr>
             <td style="border:1px solid #cbd5e1; padding:5px 8px; background:#f8fafc; font-weight:bold;">สมาชิก กบข. (${esc(d.gpf_member)})</td>
-            <td style="border:1px solid #cbd5e1; padding:5px 8px; text-align:right;">${fmtMoney(d.gpf_amount)} บาท</td>
+            <td style="border:1px solid #cbd5e1; padding:5px 8px; text-align:right;">${fmtMoneyOrDash(d.gpf_amount)}</td>
             <td style="border:1px solid #cbd5e1; padding:5px 8px; background:#f8fafc; font-weight:bold;">สมาชิกสหกรณ์ออมทรัพย์</td>
             <td style="border:1px solid #cbd5e1; padding:5px 8px;">${esc(d.coop_member)}</td>
           </tr>
