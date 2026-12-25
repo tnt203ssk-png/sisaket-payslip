@@ -1863,6 +1863,52 @@ function thaiToArabicDigits(str) {
   return String(str ?? '').replace(/[๐-๙]/g, (ch) => String('๐๑๒๓๔๕๖๗๘๙'.indexOf(ch)));
 }
 
+function getPositionLevelRankInfo(rawLevel) {
+  const lv = normalizeSpaces(thaiToArabicDigits(rawLevel || '')).replace(/ปฎิบัติ/g, 'ปฏิบัติ');
+  if (!lv || lv === '-' || lv === 'ไม่มี' || lv === 'ยังไม่ได้ปรับระดับ' || lv === 'ยังไม่ได้เลื่อนระดับ') {
+    return { level: '', track: '', rank: -1, specific: false, isBroad: false };
+  }
+  // รูปแบบกว้างๆ (ปก./ชก., ปง./ชง.) -> ไม่ระบุระดับชัดเจน ถือว่าต่ำกว่าระดับเฉพาะที่ชัดเจนเสมอ
+  if (/ปก\.?\s*\/\s*ชก\.?|ปฏิบัติการ\s*\/\s*ชำนาญการ/.test(lv)) {
+    return { level: lv, track: 'academic', rank: 0, specific: false, isBroad: true };
+  }
+  if (/ปง\.?\s*\/\s*ชง\.?|ปฏิบัติงาน\s*\/\s*ชำนาญงาน/.test(lv)) {
+    return { level: lv, track: 'general', rank: 0, specific: false, isBroad: true };
+  }
+  // สายวิชาการ: ปฏิบัติการ (1) < ชำนาญการ (2) < ชำนาญการพิเศษ (3) < เชี่ยวชาญ (4) < ทรงคุณวุฒิ (5)
+  if (lv.includes('ทรงคุณวุฒิ')) return { level: 'ทรงคุณวุฒิ', track: 'academic', rank: 5, specific: true, isBroad: false };
+  if (lv.includes('เชี่ยวชาญ')) return { level: 'เชี่ยวชาญ', track: 'academic', rank: 4, specific: true, isBroad: false };
+  if (lv.includes('ชำนาญการพิเศษ')) return { level: 'ชำนาญการพิเศษ', track: 'academic', rank: 3, specific: true, isBroad: false };
+  if (lv.includes('ชำนาญการ')) return { level: 'ชำนาญการ', track: 'academic', rank: 2, specific: true, isBroad: false };
+  if (lv.includes('ปฏิบัติการ')) return { level: 'ปฏิบัติการ', track: 'academic', rank: 1, specific: true, isBroad: false };
+
+  // สายทั่วไป: ปฏิบัติงาน (1) < ชำนาญงาน (2) < อาวุโส (3) < ทักษะพิเศษ (4)
+  if (lv.includes('ทักษะพิเศษ')) return { level: 'ทักษะพิเศษ', track: 'general', rank: 4, specific: true, isBroad: false };
+  if (lv.includes('อาวุโส')) return { level: 'อาวุโส', track: 'general', rank: 3, specific: true, isBroad: false };
+  if (lv.includes('ชำนาญงาน')) return { level: 'ชำนาญงาน', track: 'general', rank: 2, specific: true, isBroad: false };
+  if (lv.includes('ปฏิบัติงาน')) return { level: 'ปฏิบัติงาน', track: 'general', rank: 1, specific: true, isBroad: false };
+
+  return { level: lv, track: 'other', rank: 0, specific: false, isBroad: false };
+}
+
+function comparePositionLevels(webRawLevel, fileRawLevel) {
+  const w = getPositionLevelRankInfo(webRawLevel);
+  const f = getPositionLevelRankInfo(fileRawLevel);
+  // หากข้อมูลในเว็บระบุระดับชัดเจน แต่ไฟล์นำเข้าเป็นแบบกว้างๆ (ปก./ชก., ปง./ชง.) หรือไม่ระบุ -> เว็บสูงกว่าเสมอ
+  if (w.specific && !f.specific) {
+    return { result: 'web_higher', webInfo: w, fileInfo: f };
+  }
+  if (!w.specific && f.specific) {
+    return { result: 'file_higher', webInfo: w, fileInfo: f };
+  }
+  if (w.specific && f.specific) {
+    if (w.rank > f.rank) return { result: 'web_higher', webInfo: w, fileInfo: f };
+    if (f.rank > w.rank) return { result: 'file_higher', webInfo: w, fileInfo: f };
+    return { result: 'equal', webInfo: w, fileInfo: f };
+  }
+  return { result: 'equal', webInfo: w, fileInfo: f };
+}
+
 function get2570WorkGroupBySizeAndOrder(sizeRaw, staffOrder, posName = '') {
   const pos = normalizeSpaces(posName || '');
   const ord = Number(staffOrder);
@@ -9614,10 +9660,19 @@ export async function onRequest(context) {
         FROM personnel_data70;
       `);
       const d70ByCid = new Map();
+      const d70ByPosKey = new Map();
       const nameToCid = new Map();
       for (const r of (qAllD70.rows || [])) {
         const c = String(r.cid || '').trim();
         if (c) d70ByCid.set(c, r);
+        const pKey = normalizePositionNoKey(r.position_no || '');
+        if (pKey) {
+          const prev = d70ByPosKey.get(pKey);
+          // หากมีหลายแถวให้เลือกแถวที่มีตัวตนก่อนอัตราว่าง
+          if (!prev || (isVacantPersonnelRow(prev) && !isVacantPersonnelRow(r))) {
+            d70ByPosKey.set(pKey, r);
+          }
+        }
         const nm = normalizeSpaces(r.fullname || '');
         const c13 = cleanCid13(c);
         if (nm && c13.length === 13 && !isVacantPersonnelRow(r)) {
@@ -9649,6 +9704,8 @@ export async function onRequest(context) {
       let totalDirectorAligned = 0;
       let totalTypoWarnings = 0;
       let totalHoscodeResolved = 0;
+      let totalPreservedWebHigher = 0;
+      let totalUpgradedFromFile = 0;
 
       for (const hRaw of rawHospitals) {
         const smlSeq = Number(thaiToArabicDigits(hRaw.sml_seq || 0)) || 0;
@@ -9769,6 +9826,7 @@ export async function onRequest(context) {
           const diag = analyze2570PositionNo(finalNewPosNo, frameworkPos, isDirector, isReclassified);
           if (diag.hasWarning) totalTypoWarnings++;
 
+          // จับคู่เปรียบเทียบกับกรอบเดิมใน manpower_framework
           const slotOrder1Based = idx + 1;
           const matchOldMf = existingMfRows.find((ex) => {
             const exKey = normalizePositionNoKey(ex.new_position_no || ex.old_position_no || '');
@@ -9776,11 +9834,82 @@ export async function onRequest(context) {
             return (newKey && exKey && exKey === newKey);
           }) || existingMfRows.find((ex) => Number(ex.slot_order) === slotOrder1Based) || null;
 
+          // กฎ Non-Downgrade / Preserve Higher Current Rank Rule (#046):
+          // เปรียบเทียบระดับความก้าวหน้าของข้อมูลปัจจุบันในเว็บ vs ไฟล์นำเข้า (เฉพาะกรณีตำแหน่งสายงานเดียวกันและไม่ใช่เคสปรับเปลี่ยนสายงาน)
+          let effectiveFrameworkPos = frameworkPos;
+          let effectiveFrameworkLvl = frameworkLvl;
+          let rankDecision = 'NORMAL';
+          let preservedWebHigher = false;
+          let upgradedFromFile = false;
+          let webCurrentPosLevel = '';
+          let fileInputPosLevel = `${frameworkPos}${frameworkLvl ? ' ' + frameworkLvl : ''}`.trim();
+          let rankTargetCid = '';
+          let rankWebPrevLevel = '';
+
+          if (!isReclassified) {
+            const posKeyForLookup = normalizePositionNoKey(finalNewPosNo || finalOldPosNo || '');
+            const matchedD70Row = (assignedCid.length === 13 && d70ByCid.has(assignedCid))
+              ? d70ByCid.get(assignedCid)
+              : (posKeyForLookup && d70ByPosKey.has(posKeyForLookup) ? d70ByPosKey.get(posKeyForLookup) : null);
+
+            // เลือกแหล่งข้อมูลปัจจุบันในเว็บที่มีระดับสูงกว่า/ชัดเจนกว่า (ระหว่าง personnel_data70 และ manpower_framework เดิม)
+            const d70Pos = matchedD70Row ? normalizeSpaces(matchedD70Row.current_position || '') : '';
+            const d70Lvl = matchedD70Row ? normalizeSpaces(matchedD70Row.current_level || '') : '';
+            const mfPos = matchOldMf ? normalizeSpaces(matchOldMf.framework_position || '') : '';
+            const mfLvl = matchOldMf ? normalizeSpaces(matchOldMf.framework_level || '') : '';
+
+            let bestWebPos = d70Pos || mfPos;
+            let bestWebLvl = d70Lvl || mfLvl;
+            if (d70Lvl && mfLvl) {
+              const cmpBothWeb = comparePositionLevels(d70Lvl, mfLvl);
+              if (cmpBothWeb.result === 'file_higher') {
+                bestWebLvl = mfLvl;
+                if (mfPos) bestWebPos = mfPos;
+              }
+            }
+
+            if (bestWebPos || bestWebLvl) {
+              const webRule = getPositionPrefixRule(bestWebPos, 'ข้าราชการ');
+              const fileRule = getPositionPrefixRule(frameworkPos, 'ข้าราชการ');
+              const isSameJobFamily = Boolean(
+                isDirector ||
+                (bestWebPos && frameworkPos && bestWebPos === frameworkPos) ||
+                (webRule && fileRule && webRule.digits9 === fileRule.digits9) ||
+                (!bestWebPos && Boolean(bestWebLvl))
+              );
+
+              if (isSameJobFamily) {
+                const lvlCmp = comparePositionLevels(bestWebLvl, frameworkLvl);
+                webCurrentPosLevel = `${bestWebPos || frameworkPos}${bestWebLvl ? ' ' + bestWebLvl : ''}`.trim();
+                rankWebPrevLevel = bestWebLvl;
+                if (matchedD70Row && matchedD70Row.cid) rankTargetCid = String(matchedD70Row.cid).trim();
+
+                if (lvlCmp.result === 'web_higher') {
+                  // กรณีที่ 1: ข้อมูลในเว็บสูงกว่าหรือชัดเจนกว่าในไฟล์ -> ห้ามลดระดับ คงตำแหน่ง/ระดับปัจจุบันจากเว็บไว้เสมอ
+                  effectiveFrameworkLvl = bestWebLvl;
+                  rankDecision = 'PRESERVE_WEB_HIGHER';
+                  preservedWebHigher = true;
+                  totalPreservedWebHigher++;
+                } else if (lvlCmp.result === 'file_higher') {
+                  // กรณีที่ 2: ข้อมูลในไฟล์สูงกว่าในเว็บ -> ปรับระดับขึ้นตามไฟล์นำเข้า พร้อมบันทึกประวัติลง position_history
+                  effectiveFrameworkLvl = lvlCmp.fileInfo.level || frameworkLvl;
+                  rankDecision = 'UPGRADE_FROM_FILE';
+                  upgradedFromFile = true;
+                  totalUpgradedFromFile++;
+                }
+              }
+            }
+          }
+
           const statusTag = isReclassified
             ? 'RECLASSIFIED'
             : (directorAligned
               ? 'DIRECTOR_ALIGNED'
-              : (assignedCid.length === 13 ? 'OCCUPIED' : 'VACANT'));
+              : (preservedWebHigher
+                ? 'PRESERVED_WEB_HIGHER'
+                : (upgradedFromFile
+                  ? 'UPGRADED_FROM_FILE'
+                  : (assignedCid.length === 13 ? 'OCCUPIED' : 'VACANT'))));
 
           if (assignedCid.length === 13) totalOccupied++;
           else totalVacant++;
@@ -9790,8 +9919,8 @@ export async function onRequest(context) {
             slot_order: slotOrder1Based,
             staff_order: staffOrder,
             work_group: workGroup,
-            framework_position: frameworkPos,
-            framework_level: frameworkLvl,
+            framework_position: effectiveFrameworkPos,
+            framework_level: effectiveFrameworkLvl,
             old_position_no: finalOldPosNo || (matchOldMf ? formatPositionNumber(matchOldMf.new_position_no || matchOldMf.old_position_no || '') : ''),
             new_position_no: isReclassified ? '' : finalNewPosNo,
             assigned_cid: assignedCid,
@@ -9804,6 +9933,13 @@ export async function onRequest(context) {
             reclass_old_position_no: isReclassified ? finalOldPosNo : '',
             director_aligned: directorAligned,
             director_old_db_pos_no: directorOldDbPosNo,
+            rank_decision: rankDecision,
+            preserved_web_higher: preservedWebHigher,
+            upgraded_from_file: upgradedFromFile,
+            web_current_pos_level: webCurrentPosLevel,
+            file_input_pos_level: fileInputPosLevel,
+            rank_target_cid: rankTargetCid,
+            rank_web_prev_level: rankWebPrevLevel,
             status_tag: statusTag,
             has_warning: diag.hasWarning,
             warning_text: diag.warningText,
@@ -9838,6 +9974,8 @@ export async function onRequest(context) {
           vacant_count: totalVacant,
           reclassified_count: totalReclassified,
           director_aligned_count: totalDirectorAligned,
+          preserved_web_higher_count: totalPreservedWebHigher,
+          upgraded_from_file_count: totalUpgradedFromFile,
           typo_warning_count: totalTypoWarnings,
           hoscode_auto_resolved: totalHoscodeResolved,
           hospitals: hospitalPlans
@@ -9847,6 +9985,7 @@ export async function onRequest(context) {
       let committedSlots = 0;
       let directorUpdatedCount = 0;
       let reclassUpdatedCount = 0;
+      let levelUpgradedCount = 0;
       const commitNotes = [];
 
       await db.query('START TRANSACTION;');
@@ -9957,6 +10096,21 @@ export async function onRequest(context) {
                 }
                 reclassUpdatedCount++;
                 commitNotes.push(`ปรับเกลี่ย ${hp.hname}: ${sl.reclass_from_position || '-'} (${sl.reclass_old_position_no || '-'}) -> ${sl.framework_position} (รอออกเลขใหม่)`);
+              } else if (sl.upgraded_from_file && sl.rank_target_cid && sl.framework_level) {
+                // กรณีที่ 2 (Non-Downgrade Rule): ข้อมูลในไฟล์นำเข้ามีระดับสูงกว่าในเว็บ -> ปรับระดับสูงขึ้นพร้อมบันทึก position_history (ไม่กระทบเงินเดือน/สวัสดิการ)
+                const upRow = d70ByCid.get(sl.rank_target_cid);
+                const upHist = appendPositionHistoryText(
+                  upRow?.position_history,
+                  `[${todayBe}] ปรับระดับตำแหน่งตามกรอบ 2570 (${sl.rank_web_prev_level || 'ไม่ระบุ'} → ${sl.framework_level})`
+                );
+                await db.query(`
+                  UPDATE personnel_data70
+                  SET current_level = ${sqlEsc(sl.framework_level)},
+                      position_history = ${sqlEsc(upHist)}
+                  WHERE TRIM(cid) COLLATE utf8_general_ci = ${sqlEsc(sl.rank_target_cid)} COLLATE utf8_general_ci;
+                `);
+                levelUpgradedCount++;
+                commitNotes.push(`ปรับระดับขึ้น ${sl.fullname} (${hp.hname}): ${sl.rank_web_prev_level || '-'} -> ${sl.framework_level}`);
               }
             }
           }
@@ -9980,7 +10134,7 @@ export async function onRequest(context) {
         actionType: 'IMPORT_MANPOWER_2570',
         targetCid: 'BATCH_2570',
         targetName: `นำเข้ากรอบโครงสร้าง 2570 (${hospitalPlans.length} รพ.สต. / ${committedSlots} อัตรา)`,
-        changedFields: `ไฟล์/แหล่งข้อมูล: ${fileName} | รพ.สต.: ${hospitalPlans.length} | อัตรารวม: ${committedSlots} (ครอง ${totalOccupied} / ว่าง ${totalVacant} / ปรับเกลี่ย ${reclassUpdatedCount} / ผอ.ปรับเลขตรงสายงาน ${directorUpdatedCount})${commitNotes.length > 0 ? ' | ' + commitNotes.join(' ; ') : ''}`.slice(0, 1000),
+        changedFields: `ไฟล์/แหล่งข้อมูล: ${fileName} | รพ.สต.: ${hospitalPlans.length} | อัตรารวม: ${committedSlots} (ครอง ${totalOccupied} / ว่าง ${totalVacant} / คงระดับสูงกว่าจากเว็บ ${totalPreservedWebHigher} / ปรับระดับขึ้น ${levelUpgradedCount} / ปรับเกลี่ย ${reclassUpdatedCount} / ผอ.ปรับเลขตรงสายงาน ${directorUpdatedCount})${commitNotes.length > 0 ? ' | ' + commitNotes.join(' ; ') : ''}`.slice(0, 1000),
         ipAddress: clientIp
       });
 
@@ -9994,8 +10148,10 @@ export async function onRequest(context) {
         vacant_count: totalVacant,
         reclassified_count: reclassUpdatedCount,
         director_aligned_count: directorUpdatedCount,
+        preserved_web_higher_count: totalPreservedWebHigher,
+        upgraded_from_file_count: levelUpgradedCount,
         hoscode_auto_resolved: totalHoscodeResolved,
-        message: `นำเข้ากรอบโครงสร้างอัตรากำลัง 2570 สำเร็จ ${hospitalPlans.length} รพ.สต. (รวม ${committedSlots} อัตรา | มีผู้ครอง ${totalOccupied} | ว่าง ${totalVacant} | ปรับเกลี่ย 2570: ${reclassUpdatedCount} | ปรับเลข ผอ. ตรงสายงาน: ${directorUpdatedCount})`
+        message: `นำเข้ากรอบโครงสร้างอัตรากำลัง 2570 สำเร็จ ${hospitalPlans.length} รพ.สต. (รวม ${committedSlots} อัตรา | มีผู้ครอง ${totalOccupied} | ว่าง ${totalVacant} | คงระดับสูงกว่าจากเว็บ ${totalPreservedWebHigher} | ปรับระดับขึ้น ${levelUpgradedCount} | ปรับเกลี่ย 2570: ${reclassUpdatedCount} | ปรับเลข ผอ. ตรงสายงาน: ${directorUpdatedCount})`
       }), { headers: corsHeaders });
     }
 
