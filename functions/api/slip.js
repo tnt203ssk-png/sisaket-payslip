@@ -531,7 +531,7 @@ const DATA70_CHANGE_COLS_DDL = Array.from({ length: 14 }, (_, idx) => {
 const SUPER_ADMIN_CID = '3330100466968';
 
 function normalizeSpaces(str) {
-  return String(str || '').trim().replace(/\s+/g, ' ');
+  return String(str || '').replace(/[\u00A0\u200B\uFEFF]+/g, ' ').trim().replace(/\s+/g, ' ');
 }
 
 function cleanCid13(val) {
@@ -776,7 +776,7 @@ async function syncTempMaintenanceTable(db, row) {
     ) VALUES (
       ${sqlEsc(cid)},
       ${Number(row.sml_seq || 0)},
-      ${sqlEsc(String(row.hname || '').trim())},
+      ${sqlEsc(normalizeSpaces(row.hname || ''))},
       ${sqlEsc(String(row.sml_size || '').trim().toUpperCase())},
       ${sqlEsc(ptype)},
       ${sqlEsc(String(row.contract_type || '').trim())},
@@ -5604,7 +5604,7 @@ export async function onRequest(context) {
         ) VALUES (
           ${seqNo},
           ${smlSeq},
-          ${sqlEsc(String(rec.hname || '').trim())},
+          ${sqlEsc(normalizeSpaces(rec.hname || ''))},
           ${sqlEsc(effectiveFacilitySize)},
           ${sqlEsc(effectiveFacilitySize)},
           ${sqlEsc(cid)},
@@ -6092,13 +6092,19 @@ export async function onRequest(context) {
         try { await db.query(fx.personSql); } catch (_) {}
         try { await ensureManpowerFrameworkTable(db); await db.query(fx.mfSql); } catch (_) {}
       }
-      // ลบช่องว่างซ้ำใน personnel_data70.hname (เช่น บ้านก้านเหลือง   ต.ก้านเหลือง, บ้านหนองไฮ   ต.หนองไฮ)
-      await db.query(`UPDATE personnel_data70 SET hname = TRIM(REPLACE(REPLACE(REPLACE(hname, '    ', ' '), '   ', ' '), '  ', ' ')) WHERE hname LIKE '%  %';`);
+      // ลบช่องว่างซ้ำ (และ non-breaking space) ในชื่อ รพ.สต. ทุกตารางที่เกี่ยวข้อง (รวม รพ.สต.บ้านก้านเหลือง / รพ.สต.บ้านหนองไฮ)
+      const normColSql = (col) => `TRIM(REPLACE(REPLACE(REPLACE(REPLACE(REPLACE(${col}, CHAR(194,160 USING utf8mb4), ' '), '\t', ' '), '    ', ' '), '   ', ' '), '  ', ' '))`;
+      await db.query(`UPDATE personnel_data70 SET hname = ${normColSql('hname')} WHERE hname LIKE '%  %' OR hname LIKE '%\t%' OR hname LIKE CONCAT('%', CHAR(194,160 USING utf8mb4), '%');`);
+      try { await db.query(`UPDATE person SET hosp1 = ${normColSql('hosp1')}, tam1 = ${normColSql('tam1')}, amp1 = ${normColSql('amp1')} WHERE hosp1 LIKE '%  %' OR tam1 LIKE '%  %' OR amp1 LIKE '%  %';`); } catch (_) {}
+      try { await db.query(`UPDATE manpower_framework SET hname = ${normColSql('hname')} WHERE hname LIKE '%  %' OR hname LIKE '%\t%';`); } catch (_) {}
+      try { await db.query(`UPDATE temp_maintenance_personnel SET hname = ${normColSql('hname')} WHERE hname LIKE '%  %' OR hname LIKE '%\t%';`); } catch (_) {}
+      try { await db.query(`UPDATE namelist SET hosp1 = ${normColSql('hosp1')} WHERE hosp1 LIKE '%  %';`); } catch (_) {}
       try {
         await ensureHospitalProfileTable(db);
         await db.query(`UPDATE tb_hospital_profile SET hname = 'รพ.สต.ตะดอบ ต.ตะดอบ อ.เมืองศรีสะเกษ', hosp_short_name = 'รพ.สต.ตะดอบ' WHERE sml_seq = 17;`);
         await db.query(`UPDATE tb_hospital_profile SET hname = 'รพ.สต.บ้านเก็บงา ต.เมืองจันทร์ อ.เมืองจันทร์', hosp_short_name = 'รพ.สต.บ้านเก็บงา' WHERE sml_seq = 80;`);
         await db.query(`UPDATE tb_hospital_profile SET hname = 'รพ.สต.ธาตุ ต.ธาตุ อ.วังหิน', hosp_short_name = 'รพ.สต.ธาตุ', tam1 = 'ต.ธาตุ' WHERE sml_seq = 82;`);
+        await db.query(`UPDATE tb_hospital_profile SET hname = ${normColSql('hname')}, hosp_short_name = ${normColSql('hosp_short_name')} WHERE hname LIKE '%  %' OR hosp_short_name LIKE '%  %';`);
       } catch (_) {}
 
       await writeAuditLog(db, {
@@ -6361,7 +6367,7 @@ export async function onRequest(context) {
           ) VALUES (
             ${seqNo},
             ${smlSeq},
-            ${sqlEsc(String(rec.hname || '').trim())},
+            ${sqlEsc(normalizeSpaces(rec.hname || ''))},
             ${sqlEsc(String(rec.sml_size || '').trim().toUpperCase())},
             ${sqlEsc(cid)},
             ${sqlEsc(String(rec.bank_account || '').trim())},

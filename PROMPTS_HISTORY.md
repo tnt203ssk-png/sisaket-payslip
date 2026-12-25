@@ -536,3 +536,19 @@
 - **ผลการตรวจสอบ (Verification):**
   - ตรวจสอบ Security: `Public IP hits = 0`
   - สั่งรัน `standardize_hospital_names_145` บนฐานข้อมูลจริงและทดสอบ Live API `list_data70` บน `https://sisaket-payslip.pages.dev/` ครบทั้ง 145 รพ.สต.
+
+
+---
+
+## #028 — ล้างช่องว่างซ้อนในชื่อ รพ.สต.บ้านก้านเหลือง / รพ.สต.บ้านหนองไฮ และบังคับป้องกันช่องว่างซ้ำถาวรทุกจุดบันทึก/นำเข้า
+- **วันที่/เวลา:** 2026-12-25 08:28 (+07:00)
+- **สรุปคำสั่ง/วัตถุประสงค์:** ตรวจสอบและแก้ไขช่องว่างซ้อนในชื่อ `รพ.สต.บ้านก้านเหลือง` และ `รพ.สต.บ้านหนองไฮ` ครบทุกตารางในฐานข้อมูล พร้อมบังคับตัดช่องว่างซ้ำ (รวม `\u00A0` / Tab) ในทุกจุดบันทึกและนำเข้าไฟล์เพื่อป้องกันไม่ให้เกิดช่องว่างซ้อนกลับมาอีก
+- **ไฟล์ที่แก้ไข:**
+  - `functions/api/slip.js`:
+    - อัปเกรด `normalizeSpaces()` ให้ล้าง Non-Breaking Space (`\u00A0`), Zero-Width Space (`\u200B`, `\uFEFF`) และช่องว่างซ้อนทั้งหมดเหลือ 1 เคาะเสมอ
+    - เปลี่ยนการบันทึก `hname` ใน `save_data70`, `import_data70_batch`, และ `syncTempMaintenanceRow` จาก `.trim()` เป็น `normalizeSpaces()` ทุกจุด
+    - ขยาย `standardize_hospital_names_145` ให้ล้างช่องว่างซ้ำครบทุกตาราง (`personnel_data70`, `person`, `manpower_framework`, `temp_maintenance_personnel`, `tb_hospital_profile`, `namelist`)
+  - `manpower_plan2570.js`: แก้ไขคำซ้ำ `"อำเภอเมืองศรีสะเกษศรีสะเกษ"` → `"อำเภอเมืองศรีสะเกษ"` ของ `โรงพยาบาลส่งเสริมสุขภาพตำบลบ้านก้านเหลือง ตำบลหมากเขียบ`
+- **ผลการตรวจสอบ (Verification):**
+  - ตรวจสอบ Security: `Public IP hits = 0`
+  - ตรวจสอบฐานข้อมูลจริงหลังรัน `standardize_hospital_names_145`: ช่องว่างซ้อนใน `personnel_data70`, `manpower_framework`, `person` และ `templates/*` = `0` แถว ครบทุกแห่ง (รวมลำดับที่ 13, 26, 97, 101)
