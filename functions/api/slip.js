@@ -9776,7 +9776,7 @@ export async function onRequest(context) {
           let remark = normalizeSpaces(thaiToArabicDigits(s.remark || ''));
           let reclassFromPos = normalizeSpaces(thaiToArabicDigits(s.reclass_from_position || ''));
 
-          const mReclassNote = `${remark} ${rawNewPosNo} ${rawOldPosNo}`.match(/ปรับเปลี่ยนจาก\s*([^\sเลขที่(]+(?:\s+[^\sเลขที่(]+)*?)\s*(?:เลขที่ตำแหน่ง|เลขตำแหน่ง|เลขเดิม)?\s*[:：]?\s*([0-9\-\s()ถอ…\.]+)?/);
+          const mReclassNote = `${remark} ${rawNewPosNo} ${rawOldPosNo}`.match(/ปรับเปลี่ยนจาก\s*(.+?)(?=\s*(?:เลขที่ตำแหน่ง|เลขตำแหน่ง|เลขเดิม|เป็น|\(|[0-9]{2,}|$))(?:\s*(?:เลขที่ตำแหน่ง|เลขตำแหน่ง|เลขเดิม)?\s*[:：]?\s*([0-9\-\s()ถอ…\.]+))?/);
           if (mReclassNote) {
             if (!reclassFromPos && mReclassNote[1]) reclassFromPos = normalizeSpaces(mReclassNote[1]);
             if (!rawOldPosNo && mReclassNote[2]) rawOldPosNo = normalizeSpaces(mReclassNote[2]);
