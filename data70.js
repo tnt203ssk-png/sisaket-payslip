@@ -4173,9 +4173,8 @@ function printV42ActiveDataset() {
   if (!w) { alert('กรุณาอนุญาต Pop-up เพื่อพิมพ์รายงาน'); return; }
   w.document.write(`<!DOCTYPE html><html lang="th"><head><meta charset="utf-8"><title>${escapeHtml(title)}</title>
     <style>@page{size:A4 landscape;margin:10mm;}body{font-family:Tahoma,sans-serif;font-size:12px;color:#0f172a;margin:12px;}table{width:100%;border-collapse:collapse;}th,td{border:1px solid #94a3b8;padding:5px 6px;}button,select{display:none!important;}</style>
-    </head><body><h3 style="margin:0 0 8px;">${escapeHtml(title)}</h3>${targetEl.innerHTML}<script>window.onload=function(){setTimeout(function(){window.print();},250);};</script></body></html>`);
+    </head><body><h3 style="margin:0 0 8px;">${escapeHtml(title)}</h3>${targetEl.innerHTML}<script>window.onload=function(){setTimeout(function(){window.print();},250);};<\/script></body></html>`);
   w.document.close();
-}
 }
 
 function populateV42ProposedPositionChoices() {

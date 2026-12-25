@@ -624,3 +624,18 @@
 - **ผลการตรวจสอบ (Verification):**
   - ตรวจสอบ Security: `Public IP hits = 0`
   - ทดสอบ Live API ทั้ง 3 จุด (`export_budget_salary_data`, `get_temp_pks_staff_dataset`, `get_v42_framework_analysis`) บน `https://sisaket-payslip.pages.dev/` ผ่าน HTTP 200 และยืนยันข้อมูลแยก 2 ชุดครบสมบูรณ์
+
+
+---
+
+## #033 — แก้ไขด่วน (Hotfix): แก้ปีกกาปิดเกิน (`}`) ใน `data70.js` ที่ทำให้ปุ่มบันทึกข้อมูลส่วนบุคคลและปุ่มบันทึก พ.ก.ส./ลูกจ้างชั่วคราวคลิกไม่ได้หลังล็อกอิน
+- **วันที่/เวลา:** 2026-12-25 12:25 (+07:00)
+- **สรุปคำสั่ง/วัตถุประสงค์:** แก้ปัญหากรณีสมาชิกล็อกอินเข้าหน้าเว็บได้ปกติ แต่ไม่สามารถคลิกทั้ง 2 ปุ่ม (`👤 ข้อมูลส่วนบุคคล / ประวัติรับราชการ (บันทึกข้อมูล data70)` และ `🧑‍⚕️ บันทึกข้อมูล พ.ก.ส. / ลูกจ้างชั่วคราวเงินบำรุง`) ได้
+- **สาเหตุที่ตรวจพบ:**
+  - ใน Commit `17057cb` (`#032`) มีปีกกาปิดเกิน 1 ตัว (`}`) ท้ายฟังก์ชัน `printV42ActiveDataset()` ใน `data70.js` (บรรทัด 4179) ทำให้เบราว์เซอร์เกิด `SyntaxError: Unexpected token 'function'` และยกเลิกการโหลดไฟล์ `data70.js` ทั้งไฟล์ ส่งผลให้ฟังก์ชัน `openData70Modal()` และ `openTempMaintenanceStaffEntry()` เป็น `undefined`
+- **ไฟล์ที่แก้ไข:**
+  - `data70.js`: ลบปีกกาปิดเกินท้าย `printV42ActiveDataset()` และ escape `<\/script>` ใน HTML พิมพ์รายงาน
+  - `index.html`: อัปเดตเวอร์ชันเป็น `data70.js?v=20261225f` เพื่อบังคับเบราว์เซอร์โหลดไฟล์ใหม่ทันที
+- **ผลการตรวจสอบ (Verification):**
+  - ตรวจสอบ Syntax ด้วย V8 Engine (`mini-racer`) ครบทั้ง 5 ไฟล์ (`chospital_sisaket.js`, `manpower_plan2570.js`, `app.js`, `data70.js`, `functions/api/slip.js`) ผ่าน `V8_SYNTAX_OK` ทั้งหมด และทดสอบโหลดรวม 4 ไฟล์หน้าเว็บใน Global Context เดียวกัน ยืนยัน `openData70Modal = function`, `openTempMaintenanceStaffEntry = function`
+  - ตรวจสอบ Security: `Public IP hits = 0`
