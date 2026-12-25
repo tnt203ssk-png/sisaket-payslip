@@ -282,7 +282,11 @@ async function handleLogin(e) {
     sessionStorage.setItem('SISAKET_SLIP_USER', JSON.stringify({ idno, password }));
 
     populateMemberHeader();
-    renderMonthsTable();
+    try {
+      renderMonthsTable();
+    } catch (tableErr) {
+      console.error('renderMonthsTable error (non-blocking):', tableErr);
+    }
     showView('view-months');
   } catch (err) {
     errEl.textContent = 'ไม่สามารถเชื่อมต่อระบบฐานข้อมูลได้ในขณะนี้ กรุณาลองใหม่อีกครั้ง';
@@ -342,6 +346,82 @@ function handleAdminMenuClick() {
     alert('⛔ ไม่มีสิทธิ์เข้าถึงเมนูนี้ เฉพาะผู้ดูแลระบบเท่านั้น');
   }
 }
+
+// ตัวช่วยเปิดหน้าต่างปุ่มหลัก 2 ปุ่มบน Member Dashboard แบบ Zero Silent-Fail
+// ผูก Session ผู้ใช้งานโดยตรง ไม่ขึ้นกับตาราง PaySlip (ทำงานได้ทันทีแม้ตารางสลิปว่าง)
+function ensureMainDashboardButtonsInteractive() {
+  const userObj = getCurrentUserObject();
+  const activeCid = getCurrentUserCid();
+  const bar = document.getElementById('memberMainActionBar');
+  if (bar) {
+    bar.style.position = 'relative';
+    bar.style.zIndex = '20';
+    bar.style.pointerEvents = 'auto';
+  }
+  ['btnOpenData70Main', 'btnOpenTempStaffMain'].forEach((btnId) => {
+    const btn = document.getElementById(btnId);
+    if (!btn) return;
+    btn.disabled = false;
+    btn.removeAttribute('disabled');
+    btn.style.display = 'inline-block';
+    btn.style.pointerEvents = 'auto';
+    btn.style.position = 'relative';
+    btn.style.zIndex = '21';
+    btn.style.cursor = 'pointer';
+    if (activeCid) btn.setAttribute('data-user-cid', activeCid);
+    if (userObj && userObj.nname) btn.setAttribute('data-user-name', userObj.nname);
+  });
+}
+
+function safeOpenMainData70Modal(ev) {
+  if (ev && typeof ev.preventDefault === 'function') ev.preventDefault();
+  try {
+    ensureMainDashboardButtonsInteractive();
+    const activeCid = getCurrentUserCid();
+    if (!activeCid || activeCid.length !== 13) {
+      alert('⚠️ ไม่พบข้อมูล Session ผู้ใช้งาน (เลขบัตรประชาชน 13 หลัก)\nกรุณาออกจากระบบแล้วเข้าสู่ระบบใหม่อีกครั้งครับ');
+      return;
+    }
+    if (typeof window.openData70Modal !== 'function') {
+      alert('⚠️ โมดูลฟอร์มบันทึกข้อมูลส่วนบุคคล (data70.js) ยังโหลดไม่สมบูรณ์\nกรุณากดรีเฟรชหน้าเว็บ (Ctrl+F5) แล้วคลิกปุ่มใหม่อีกครั้งครับ');
+      return;
+    }
+    Promise.resolve(window.openData70Modal(activeCid, false, false)).catch((err) => {
+      console.error('[safeOpenMainData70Modal] async error:', err);
+      alert('❌ ไม่สามารถเปิดหน้าต่างบันทึกข้อมูลส่วนบุคคลได้:\n' + (err && err.message ? err.message : String(err)));
+    });
+  } catch (err) {
+    console.error('[safeOpenMainData70Modal] sync error:', err);
+    alert('❌ เกิดข้อผิดพลาดขณะเปิดหน้าต่างบันทึกข้อมูลส่วนบุคคล:\n' + (err && err.message ? err.message : String(err)));
+  }
+}
+
+function safeOpenMainTempStaffModal(ev) {
+  if (ev && typeof ev.preventDefault === 'function') ev.preventDefault();
+  try {
+    ensureMainDashboardButtonsInteractive();
+    const activeCid = getCurrentUserCid();
+    if (!activeCid || activeCid.length !== 13) {
+      alert('⚠️ ไม่พบข้อมูล Session ผู้ใช้งาน (เลขบัตรประชาชน 13 หลัก)\nกรุณาออกจากระบบแล้วเข้าสู่ระบบใหม่อีกครั้งครับ');
+      return;
+    }
+    if (typeof window.openTempMaintenanceStaffEntry !== 'function') {
+      alert('⚠️ โมดูลบันทึกข้อมูล พ.ก.ส. / ลูกจ้างชั่วคราวเงินบำรุง (data70.js) ยังโหลดไม่สมบูรณ์\nกรุณากดรีเฟรชหน้าเว็บ (Ctrl+F5) แล้วคลิกปุ่มใหม่อีกครั้งครับ');
+      return;
+    }
+    Promise.resolve(window.openTempMaintenanceStaffEntry()).catch((err) => {
+      console.error('[safeOpenMainTempStaffModal] async error:', err);
+      alert('❌ ไม่สามารถเปิดหน้าต่างบันทึกข้อมูล พ.ก.ส. / ลูกจ้างชั่วคราวได้:\n' + (err && err.message ? err.message : String(err)));
+    });
+  } catch (err) {
+    console.error('[safeOpenMainTempStaffModal] sync error:', err);
+    alert('❌ เกิดข้อผิดพลาดขณะเปิดหน้าต่างบันทึกข้อมูล พ.ก.ส. / ลูกจ้างชั่วคราว:\n' + (err && err.message ? err.message : String(err)));
+  }
+}
+
+window.safeOpenMainData70Modal = safeOpenMainData70Modal;
+window.safeOpenMainTempStaffModal = safeOpenMainTempStaffModal;
+window.ensureMainDashboardButtonsInteractive = ensureMainDashboardButtonsInteractive;
 
 function populateMemberHeader() {
   if (!currentMember) return;
@@ -438,6 +518,8 @@ function populateMemberHeader() {
 
   document.getElementById('chpFullName').textContent = currentMember.nname || '-';
   document.getElementById('chpPosition').textContent = currentMember.nposit || '-';
+  // ยืนยันให้ปุ่มหลัก 2 ปุ่มบน Dashboard กดใช้งานได้เสมอทันทีหลังล็อกอิน (ไม่ขึ้นกับข้อมูลสลิปเงินเดือน)
+  ensureMainDashboardButtonsInteractive();
   document.getElementById('chpOffice').textContent = officeName;
   const chpIdnoEl = document.getElementById('chpIdno');
   const chpPhoneEl = document.getElementById('chpPhone');

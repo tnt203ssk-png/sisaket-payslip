@@ -639,3 +639,21 @@
 - **ผลการตรวจสอบ (Verification):**
   - ตรวจสอบ Syntax ด้วย V8 Engine (`mini-racer`) ครบทั้ง 5 ไฟล์ (`chospital_sisaket.js`, `manpower_plan2570.js`, `app.js`, `data70.js`, `functions/api/slip.js`) ผ่าน `V8_SYNTAX_OK` ทั้งหมด และทดสอบโหลดรวม 4 ไฟล์หน้าเว็บใน Global Context เดียวกัน ยืนยัน `openData70Modal = function`, `openTempMaintenanceStaffEntry = function`
   - ตรวจสอบ Security: `Public IP hits = 0`
+
+
+---
+
+## #034 — เสริมระบบป้องกันปุ่มหลัก 2 ปุ่มบนหน้า Member Dashboard (Zero Silent-Fail + ทำงานอิสระจากตาราง PaySlip) + กฎมาตรฐานข้อ 9
+- **วันที่/เวลา:** 2026-12-25 12:30 (+07:00)
+- **สรุปคำสั่ง/วัตถุประสงค์:** วางระบบป้องกันถาวรให้ปุ่มหลักทั้ง 2 ปุ่มบนหน้า Dashboard หลังเข้าสู่ระบบ (`👤 ข้อมูลส่วนบุคคล / ประวัติรับราชการ (บันทึกข้อมูล data70)` และ `🧑‍⚕️ บันทึกข้อมูล พ.ก.ส. / ลูกจ้างชั่วคราวเงินบำรุง`) สามารถคลิกเปิดฟอร์มได้เสมอแม้ตาราง PaySlip ว่าง (`"No data available in table"`), ห้าม Silent Fail และบันทึกกฎมาตรฐานข้อ 9 ลงใน `.antigravityrules`
+- **ไฟล์ที่แก้ไข:**
+  - `index.html`: กำหนด `id="memberMainActionBar"`, `id="btnOpenData70Main"`, `z-index:20/21`, `pointer-events:auto`, ผูกปุ่มทั้ง 2 ปุ่มกับ `safeOpenMainData70Modal(event)` และ `safeOpenMainTempStaffModal(event)`, อัปเดตเวอร์ชัน `app.js?v=20261225a` และ `data70.js?v=20261225g`
+  - `app.js`:
+    - เพิ่ม `ensureMainDashboardButtonsInteractive()`, `safeOpenMainData70Modal()`, และ `safeOpenMainTempStaffModal()` ดึง Session ผู้ใช้โดยตรงโดยไม่พึ่งพาตารางสลิปเงินเดือน (`#tbmoney`) และแสดง `alert()` แจ้งสาเหตุทันทีหากเกิด Error (Zero Silent-Fail)
+    - ห่อหุ้ม `renderMonthsTable()` ด้วย `try/catch` เพื่อไม่ให้ตารางสลิปว่างหรือ Error ของ DataTable บล็อกการเข้าสู่หน้า Dashboard หรือปุ่มทั้ง 2 ปุ่ม
+  - `data70.js`: ห่อหุ้ม `openData70Modal()` และ `openTempMaintenanceStaffEntry()` ด้วย `try/catch` ระดับบนสุดพร้อมส่งออก `window.openData70Modal` และ `window.openTempMaintenanceStaffEntry` ชัดเจน
+  - `.antigravityrules`: เพิ่ม **กฎข้อ 9** (`Member Dashboard Main Buttons Protection & Mandatory Post-Edit Verification`) บังคับตรวจสอบ V8 Syntax + ทดสอบบัญชีข้าราชการและ พ.ก.ส./ลูกจ้าง (สลิป 0 รายการ) หลังแก้ไขโค้ดทุกครั้ง
+- **ผลการตรวจสอบ (Verification):**
+  - รัน V8 Engine (`mini-racer`) ตรวจ Syntax + Combined Global Load ครบทั้ง 5 ไฟล์ (`V8_SYNTAX_OK`, `safeOpenMainData70Modal = function`, `safeOpenMainTempStaffModal = function`, `openData70Modal = function`, `openTempMaintenanceStaffEntry = function`)
+  - ทดสอบเปิดโหลดข้อมูลจริงทั้งบัญชีข้าราชการ (`3330100466968`) และบัญชี พ.ก.ส. สัญญา 4 ปี ที่ไม่มีสลิปเงินเดือน (`1339900063886` นางณัฐสุรางค์ บุญเมาะ) ผ่าน 100%
+  - ตรวจสอบ Security: `Public IP hits = 0`

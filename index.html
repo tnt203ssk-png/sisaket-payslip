@@ -565,11 +565,11 @@
             </tr>
             <tr>
               <td align="center"><br>
-                <div style="margin-bottom:8px;">
-                  <button type="button" onclick="openData70Modal()" style="background:linear-gradient(135deg,#1e40af,#2563eb); color:#ffffff; border:1px solid #1d4ed8; padding:8px 16px; border-radius:6px; font-size:14px; font-weight:bold; cursor:pointer; box-shadow:0 2px 6px rgba(37,99,235,0.25);">
+                <div id="memberMainActionBar" style="position:relative; z-index:20; pointer-events:auto; margin-bottom:8px;">
+                  <button type="button" id="btnOpenData70Main" onclick="safeOpenMainData70Modal(event)" style="position:relative; z-index:21; pointer-events:auto; background:linear-gradient(135deg,#1e40af,#2563eb); color:#ffffff; border:1px solid #1d4ed8; padding:8px 16px; border-radius:6px; font-size:14px; font-weight:bold; cursor:pointer; box-shadow:0 2px 6px rgba(37,99,235,0.25);">
                     👤 ข้อมูลส่วนบุคคล / ประวัติรับราชการ (บันทึกข้อมูล data70)
                   </button>
-                  <button type="button" id="btnOpenTempStaffMain" onclick="openTempMaintenanceStaffEntry()" style="background:linear-gradient(135deg,#0f766e,#14b8a6); color:#ffffff; border:1px solid #0d9488; padding:8px 14px; border-radius:6px; font-size:13.5px; font-weight:bold; cursor:pointer; margin-left:4px; margin-top:4px; box-shadow:0 2px 6px rgba(13,148,136,0.25);">
+                  <button type="button" id="btnOpenTempStaffMain" onclick="safeOpenMainTempStaffModal(event)" style="position:relative; z-index:21; pointer-events:auto; background:linear-gradient(135deg,#0f766e,#14b8a6); color:#ffffff; border:1px solid #0d9488; padding:8px 14px; border-radius:6px; font-size:13.5px; font-weight:bold; cursor:pointer; margin-left:4px; margin-top:4px; box-shadow:0 2px 6px rgba(13,148,136,0.25);">
                     🧑‍⚕️ บันทึกข้อมูล พ.ก.ส. / ลูกจ้างชั่วคราวเงินบำรุง
                   </button>
                   <button type="button" id="btnOpenAdminData70Main" onclick="openAdminData70Modal()" style="display:none; background:#f0fdf4; color:#15803d; border:1px solid #86efac; padding:8px 14px; border-radius:6px; font-size:13.5px; font-weight:bold; cursor:pointer; margin-left:4px;">
@@ -3805,9 +3805,9 @@
     </div>
   </div>
 
-  <script src="app.js?v=20261224b"></script>
+  <script src="app.js?v=20261225a"></script>
   <script src="chospital_sisaket.js?v=20261222b"></script>
   <script src="manpower_plan2570.js?v=20261130j"></script>
-  <script src="data70.js?v=20261225f"></script>
+  <script src="data70.js?v=20261225g"></script>
 </BODY>
 </HTML>

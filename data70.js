@@ -4333,14 +4333,21 @@ async function saveV42FacilitySize() {
 }
 
 function openTempMaintenanceStaffEntry() {
-  if (hasData70AdminPermission()) {
-    // สำหรับ Admin / Super Admin: เปิดหน้าจัดการฐานข้อมูลกรองเฉพาะ พ.ก.ส. + ลูกจ้างชั่วคราวเงินบำรุง ทันที
-    openAdminData70Modal('TEMP_ALL');
-    return;
+  try {
+    if (hasData70AdminPermission()) {
+      // สำหรับ Admin / Super Admin: เปิดหน้าจัดการฐานข้อมูลกรองเฉพาะ พ.ก.ส. + ลูกจ้างชั่วคราวเงินบำรุง ทันที
+      openAdminData70Modal('TEMP_ALL');
+      return;
+    }
+    // สำหรับบุคลากรทั่วไป: เปิดหน้าต่างบันทึกข้อมูลตนเอง (พร้อมเลือกประเภท พ.ก.ส. / ลูกจ้างชั่วคราวเงินบำรุง ได้ทันที)
+    const activeCid = getActiveActorCid();
+    openData70Modal(activeCid, false, false, 'พนักงานกระทรวงสาธารณสุข(พ.ก.ส)');
+  } catch (err) {
+    console.error('[openTempMaintenanceStaffEntry] error:', err);
+    alert('❌ ไม่สามารถเปิดหน้าต่างบันทึกข้อมูล พ.ก.ส. / ลูกจ้างชั่วคราวเงินบำรุงได้:\n' + (err && err.message ? err.message : String(err)));
   }
-  // สำหรับบุคลากรทั่วไป: เปิดหน้าต่างบันทึกข้อมูลตนเอง (พร้อมเลือกประเภท พ.ก.ส. / ลูกจ้างชั่วคราวเงินบำรุง ได้ทันที)
-  openData70Modal('', false, false, 'พนักงานกระทรวงสาธารณสุข(พ.ก.ส)');
 }
+window.openTempMaintenanceStaffEntry = openTempMaintenanceStaffEntry;
 
 function openAdminNewTempStaffModal() {
   if (!hasData70AdminPermission()) {
@@ -4366,9 +4373,13 @@ function renderPersonnelTypeBadge(ptype, contractType, wageType) {
 
 // เปิดหน้าต่าง Modal บันทึกและแก้ไขข้อมูลส่วนบุคคล (data70)
 async function openData70Modal(targetCid, isNewFromAdmin, forceAdminEditMode, defaultPersonnelType) {
+  try {
   initData70UI();
   const modal = document.getElementById('data70Modal');
-  if (!modal) return;
+  if (!modal) {
+    alert('❌ ไม่พบหน้าต่างบันทึกข้อมูลส่วนบุคคล (#data70Modal) ในหน้าเว็บ กรุณากดรีเฟรชหน้าเว็บ (Ctrl+F5) แล้วลองใหม่');
+    return;
+  }
 
   const loggedInCid = getActiveActorCid();
   const actorRole = getActiveUserRole();
@@ -4548,7 +4559,12 @@ async function openData70Modal(targetCid, isNewFromAdmin, forceAdminEditMode, de
   } catch (err) {
     alert('เกิดข้อผิดพลาดในการดึงข้อมูลส่วนบุคคล: ' + err.message);
   }
+  } catch (outerErr) {
+    console.error('[openData70Modal] unexpected error:', outerErr);
+    alert('❌ ไม่สามารถเปิดหน้าต่างบันทึกข้อมูลส่วนบุคคลได้:\n' + (outerErr && outerErr.message ? outerErr.message : String(outerErr)));
+  }
 }
+window.openData70Modal = openData70Modal;
 
 function resetData70FormFields(cid) {
   const emptyRec = {
