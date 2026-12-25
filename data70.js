@@ -1534,6 +1534,9 @@ async function triggerD70DuplicateCheck(fieldType) {
       nameEl.value = cleaned;
     }
   }
+  if (fieldType === 'position_no' && typeof renderD70AutoTempPosBanner === 'function') {
+    renderD70AutoTempPosBanner();
+  }
   if (fieldType === 'position_no' && typeof formatPositionNumber === 'function') {
     const formattedPos = formatPositionNumber(posEl.value);
     if (document.activeElement !== posEl && posEl.value !== formattedPos) {
@@ -2464,6 +2467,79 @@ let d70LoadedOriginalPosition = '';
 let d70LoadedOriginalPosNo = '';
 let d70LoadedOriginalPersonnelType = 'ข้าราชการ';
 let d70CurrentSelectedPersonnelType = 'ข้าราชการ';
+let d70LoadedPositionHistory = '';
+
+function isLegacyMophPositionNo(rawPosNo) {
+  const raw = String(rawPosNo || '').replace(/\s+/g, ' ').trim();
+  if (isEmptyPositionNoValue(raw)) return false;
+  const std = formatPositionNumber(raw);
+  if (isEmptyPositionNoValue(std)) return false;
+  if (std.includes('(ถ)') || std.includes('(อ)') || std.includes('ถ')) return false;
+  if (/^\d{2}-\d-\d{2}-\d{4}-\d{3}\((ถ|อ)\)$/.test(std)) return false;
+  if (/^01[\s-]*0[\s-]*1/i.test(std)) return false;
+  const digitsOnly = std.replace(/[^0-9]/g, '');
+  if (/^0+$/.test(digitsOnly) && digitsOnly.length > 0) return false;
+  if (digitsOnly.length === 12 && digitsOnly.startsWith('55106')) return false;
+  return true;
+}
+
+function parseAutoTempPosStatus(positionHistory) {
+  const hist = String(positionHistory || '').trim();
+  if (!hist) return { isPendingAdminReview: false, legacyMophPosNo: '' };
+  const pendingIdx = hist.lastIndexOf('รอแอดมินตรวจสอบ/แก้ไข');
+  const confirmedIdx = hist.lastIndexOf('แอดมินตรวจสอบและยืนยันเลขตำแหน่งแล้ว');
+  let legacyMophPosNo = '';
+  const re = /เลขตำแหน่งเดิม\s*สธ\.?\s*:\s*([^)\]|]+)/g;
+  let m;
+  while ((m = re.exec(hist)) !== null) {
+    legacyMophPosNo = String(m[1] || '').replace(/\s+/g, ' ').trim();
+  }
+  return {
+    isPendingAdminReview: Boolean(pendingIdx >= 0 && pendingIdx > confirmedIdx),
+    legacyMophPosNo
+  };
+}
+
+function renderD70AutoTempPosBanner(positionHistory) {
+  const el = document.getElementById('d70AutoTempPosBanner');
+  if (!el) return;
+  const ptype = getSelectedD70PersonnelType();
+  const posVal = document.getElementById('d70_position_no') ? document.getElementById('d70_position_no').value.trim() : '';
+  const st = parseAutoTempPosStatus(positionHistory !== undefined ? positionHistory : d70LoadedPositionHistory);
+  const isAdmin = hasData70AdminPermission();
+
+  if (ptype === 'ข้าราชการ' && isLegacyMophPositionNo(posVal)) {
+    el.style.display = 'block';
+    el.style.background = '#fff7ed';
+    el.style.borderColor = '#fb923c';
+    el.style.color = '#9a3412';
+    el.innerHTML = `🏷️ <b>ตรวจพบเลขตำแหน่งเดิมจาก สธ. (<code>${escapeHtml(posVal)}</code>)</b> — เมื่อกดบันทึก ระบบจะเก็บเลขเดิมนี้ไว้ในประวัติ (<code>position_history</code>) และออกเลขตำแหน่งมาตรฐานที่มี <code>(ถ)</code> ชั่วคราวให้อัตโนมัติ (<b>รอแอดมินตรวจสอบ/แก้ไข</b>)`;
+    return;
+  }
+
+  if (st.isPendingAdminReview) {
+    const legacyHtml = st.legacyMophPosNo
+      ? ` | เลขตำแหน่งเดิม สธ.: <code style="font-family:Consolas,monospace; font-weight:bold; background:#fef3c7; padding:1px 4px; border-radius:3px;">${escapeHtml(st.legacyMophPosNo)}</code>`
+      : '';
+    const adminConfirmHtml = isAdmin
+      ? `<div style="margin-top:4px; padding-top:4px; border-top:1px dashed #f59e0b; color:#78350f;">
+           <label style="display:inline-flex; align-items:center; gap:5px; cursor:pointer; font-weight:bold;">
+             <input type="checkbox" id="d70ConfirmAutoTempPosChk">
+             ✅ ยืนยันเลขตำแหน่งนี้ถูกต้อง (หรือแก้ไขเป็นเลขคำสั่งจริงแล้วกดบันทึกเพื่อปลดป้ายรอแอดมินแก้ไข)
+           </label>
+         </div>`
+      : `<div style="margin-top:2px; font-size:11px; color:#78350f;">ระบบออกเลขชั่วคราวให้อัตโนมัติ รอแอดมินตรวจสอบและแก้ไขเป็นเลขคำสั่งจริง</div>`;
+    el.style.display = 'block';
+    el.style.background = '#fffbeb';
+    el.style.borderColor = '#f59e0b';
+    el.style.color = '#92400e';
+    el.innerHTML = `<span style="display:inline-block; background:#fef3c7; color:#b45309; border:1px solid #f59e0b; padding:1px 6px; border-radius:4px; font-weight:bold;" title="ถ่ายโอนมาใหม่ — เลขตำแหน่งเดิม สธ.: ${escapeHtml(st.legacyMophPosNo || '-')}">⚠️ ออกเลขอัตโนมัติ (รอแอดมินแก้ไข)</span>${legacyHtml}${adminConfirmHtml}`;
+    return;
+  }
+
+  el.style.display = 'none';
+  el.innerHTML = '';
+}
 
 async function refreshD70PositionLifecycleHint(callServer = false) {
   const box = document.getElementById('d70PositionLifecycleBox');
@@ -4879,6 +4955,7 @@ function populateData70Form(r) {
   document.getElementById('d70_position_no').value = formattedInitialPosNo;
   d70LoadedOriginalPosition = String(r.current_position || '').trim();
   d70LoadedOriginalPosNo = formattedInitialPosNo;
+  d70LoadedPositionHistory = String(r.position_history || '').trim();
   const assumeElReset = document.getElementById('d70_assume_vacant_cid');
   if (assumeElReset) assumeElReset.value = '';
   if (stdBirth) {
@@ -5042,6 +5119,7 @@ function populateData70Form(r) {
   updateD70VisibleSteps(Math.min(14, Math.max(7, highestActiveStep + 1)));
   // บังคับใช้กฎล็อกฟิลด์และสิทธิ์เลขตำแหน่งตามประเภทบุคลากร (ประเภท 3 พ.ก.ส. / ประเภท 4 ลูกจ้างชั่วคราวเงินบำรุง)
   applyD70PersonnelTypeFieldRules(resolvedPType);
+  renderD70AutoTempPosBanner(d70LoadedPositionHistory);
   if (typeof refreshD70PositionLifecycleHint === 'function') {
     refreshD70PositionLifecycleHint(isEmptyPositionNoValue(r.position_no || ''));
   }
@@ -5144,7 +5222,8 @@ function collectData70FormRecord() {
     employment_status: document.getElementById('d70_employment_status') ? document.getElementById('d70_employment_status').value.trim() : '',
     employment_status_date: document.getElementById('d70_employment_status_date') ? formatThaiDateISO(document.getElementById('d70_employment_status_date').value || '') : '',
     employment_status_note: document.getElementById('d70_employment_status_note') ? document.getElementById('d70_employment_status_note').value.trim() : '',
-    assume_vacant_cid: isTempPType ? '' : (document.getElementById('d70_assume_vacant_cid') ? document.getElementById('d70_assume_vacant_cid').value.trim() : '')
+    assume_vacant_cid: isTempPType ? '' : (document.getElementById('d70_assume_vacant_cid') ? document.getElementById('d70_assume_vacant_cid').value.trim() : ''),
+    confirm_auto_temp_pos: Boolean(document.getElementById('d70ConfirmAutoTempPosChk')?.checked)
   };
 
   if (rec.employment_status && !rec.employment_status_date) {
@@ -5279,6 +5358,10 @@ async function saveData70Form(e) {
     d70LoadedOriginalPosition = String(rec.current_position || '').trim();
     d70LoadedOriginalPersonnelType = String(rec.personnel_type || 'ข้าราชการ').trim();
     d70CurrentSelectedPersonnelType = d70LoadedOriginalPersonnelType;
+    if (res.position_history !== undefined) {
+      d70LoadedPositionHistory = String(res.position_history || '').trim();
+    }
+    renderD70AutoTempPosBanner(d70LoadedPositionHistory);
     const autoClearAfterSave = document.getElementById('d70PositionNoAutoClearHint');
     if (autoClearAfterSave) {
       autoClearAfterSave.style.display = 'none';
@@ -5425,7 +5508,9 @@ async function loadAdminData70List() {
     if (sumEl) {
       const vacCnt = adminData70List.filter((x) => isVacantPersonnelRow(x)).length;
       const waitCnt = adminData70List.filter((x) => !isVacantPersonnelRow(x) && !isTempMaintenancePersonnelType(x.personnel_type) && isEmptyPositionNoValue(x.position_no)).length;
-      sumEl.innerHTML = `📊 ข้อมูลในตาราง <code>personnel_data70</code> ทั้งหมด: <b style="color:#1e40af;">${res.total_data70 || 0}</b> รายการ (แสดงตามตัวกรอง <b style="color:#166534;">${adminData70List.length}</b> รายการ | ⏳ รอเลขตำแหน่ง <b style="color:#b45309;">${waitCnt}</b> | ⭕ อัตราว่าง <b style="color:#dc2626;">${vacCnt}</b> | สมาชิกใน <code>tbmain</code> ${res.total_tbmain || 751} คน)<div style="font-size:11px; color:#475569; margin-top:2px;">📑 เรียงลำดับมาตรฐานกลาง: รพ.สต. → ผอ.รพ.สต. → กลุ่มงาน → (1) มีตัวตน+มีเลขตำแหน่ง → (2) คนมาใหม่รอเลขตำแหน่ง → (3) อัตราว่าง</div>`;
+      const autoPendingCnt = adminData70List.filter((x) => !isVacantPersonnelRow(x) && parseAutoTempPosStatus(x.position_history).isPendingAdminReview).length;
+      const autoPendingSummary = autoPendingCnt > 0 ? ` | ⚠️ ออกเลขอัตโนมัติรอแก้ไข <b style="color:#d97706;">${autoPendingCnt}</b>` : '';
+      sumEl.innerHTML = `📊 ข้อมูลในตาราง <code>personnel_data70</code> ทั้งหมด: <b style="color:#1e40af;">${res.total_data70 || 0}</b> รายการ (แสดงตามตัวกรอง <b style="color:#166534;">${adminData70List.length}</b> รายการ | ⏳ รอเลขตำแหน่ง <b style="color:#b45309;">${waitCnt}</b>${autoPendingSummary} | ⭕ อัตราว่าง <b style="color:#dc2626;">${vacCnt}</b> | สมาชิกใน <code>tbmain</code> ${res.total_tbmain || 751} คน)<div style="font-size:11px; color:#475569; margin-top:2px;">📑 เรียงลำดับมาตรฐานกลาง: รพ.สต. → ผอ.รพ.สต. → กลุ่มงาน → (1) มีตัวตน+มีเลขตำแหน่ง → (2) คนมาใหม่รอเลขตำแหน่ง → (3) อัตราว่าง</div>`;
     }
 
     if (!tbody) return;
@@ -5455,13 +5540,17 @@ async function loadAdminData70List() {
         ? `<button type="button" onclick="openAssumeVacantForNewPerson('${escAttr(rawRowCid)}', '${escAttr(r.position_no)}', '${escAttr(r.hname)}', ${Number(r.sml_seq || 0)}, '${escAttr(r.sml_size)}', '${escAttr(r.current_position)}', '${escAttr(r.current_level)}', '${escAttr(r.work_group)}')" style="background:#16a34a; color:#fff; border:none; padding:4px 8px; border-radius:4px; font-size:11.5px; cursor:pointer; font-weight:bold;" title="สวมผู้มาใหม่ใน รพ.สต. เดียวกันลงเลขตำแหน่งว่างนี้">👤 สวมคนใหม่</button>${deleteBtnHtml}`
         : `<button type="button" onclick="openData70Modal('${escAttr(cleanRowCid)}', false, true)" style="background:#2563eb; color:#fff; border:none; padding:4px 8px; border-radius:4px; font-size:12px; cursor:pointer; font-weight:bold;">✏️ แก้ไข</button>${deleteBtnHtml}`;
       const formattedPos = formatPositionNumber(r.position_no || '');
+      const autoTempSt = !isVacantRow && !isTempRow ? parseAutoTempPosStatus(r.position_history) : { isPendingAdminReview: false, legacyMophPosNo: '' };
+      const autoTempBadgeHtml = autoTempSt.isPendingAdminReview
+        ? `<div style="margin-top:3px;"><span style="display:inline-block; background:#fef3c7; color:#b45309; border:1px solid #f59e0b; padding:1px 6px; border-radius:4px; font-size:10.5px; font-weight:bold; cursor:help;" title="ถ่ายโอนมาใหม่ — เลขตำแหน่งเดิม สธ.: ${escapeHtml(autoTempSt.legacyMophPosNo || '-')} (รอแอดมินตรวจสอบ/แก้ไขเป็นเลขคำสั่งจริง)">⚠️ ออกเลขอัตโนมัติ (รอแอดมินแก้ไข)</span></div>`
+        : '';
       const posNoCellHtml = isTempRow
         ? (formattedPos && formattedPos !== 'รอเลขตำแหน่ง'
           ? `<span style="font-family:Consolas, monospace;">${escapeHtml(formattedPos)}</span>`
           : `<span style="color:#64748b; font-weight:bold;" title="ไม่ต้องระบุเลขตำแหน่ง (แก้ไขได้เฉพาะ Admin/Super Admin)">-</span>`)
         : (isWaitingPosNo
           ? `<span style="background:#fef3c7; color:#92400e; border:1px solid #fcd34d; padding:2px 6px; border-radius:4px; font-size:11px; font-weight:bold;">⏳ รอเลขตำแหน่ง</span>`
-          : `<span style="font-family:Consolas, monospace;">${escapeHtml(formattedPos || '-')}</span>`);
+          : `<span style="font-family:Consolas, monospace;">${escapeHtml(formattedPos || '-')}</span>${autoTempBadgeHtml}`);
       const cidCellHtml = isVacantRow
         ? `<span style="background:#fee2e2; color:#b91c1c; padding:2px 6px; border-radius:4px; font-size:11px; font-weight:bold;">⭕ อัตราว่าง</span>`
         : `<span style="font-family:Consolas, monospace; font-weight:bold; color:#1e3a8a;">${cleanRowCid || r.cid}</span>`;
@@ -14994,6 +15083,21 @@ function selectDirectorStaff(cid) {
     dirHintEl.style.display = 'none';
     dirHintEl.innerHTML = '';
   }
+  const dirAutoBannerEl = document.getElementById('dirStAutoTempPosBanner');
+  if (dirAutoBannerEl) {
+    const dirAutoSt = parseAutoTempPosStatus(s.position_history || '');
+    if (!dirIsTemp && dirAutoSt.isPendingAdminReview) {
+      const legTxt = dirAutoSt.legacyMophPosNo ? ` | เลขเดิม สธ.: <code>${escapeHtml(dirAutoSt.legacyMophPosNo)}</code>` : '';
+      const confHtml = dirIsAdmin
+        ? `<div style="margin-top:3px;"><label style="display:inline-flex; align-items:center; gap:4px; cursor:pointer; font-weight:bold;"><input type="checkbox" id="dirStConfirmAutoTempPosChk"> ✅ ยืนยันเลขตำแหน่งนี้ถูกต้อง (ปลดป้ายรอแอดมินแก้ไข)</label></div>`
+        : '';
+      dirAutoBannerEl.style.display = 'block';
+      dirAutoBannerEl.innerHTML = `<span style="display:inline-block; background:#fef3c7; color:#b45309; border:1px solid #f59e0b; padding:1px 5px; border-radius:4px; font-weight:bold;" title="เลขตำแหน่งเดิม สธ.: ${escapeHtml(dirAutoSt.legacyMophPosNo || '-')}">⚠️ ออกเลขอัตโนมัติ (รอแอดมินแก้ไข)</span>${legTxt}${confHtml}`;
+    } else {
+      dirAutoBannerEl.style.display = 'none';
+      dirAutoBannerEl.innerHTML = '';
+    }
+  }
   if (dirPosEl) {
     delete dirPosEl.dataset.clearedOldPosNo;
     if (dirIsTemp && !dirIsAdmin) {
@@ -15219,6 +15323,7 @@ async function saveDirectorStaff() {
       work_group: (document.getElementById('dirStWorkGroup')?.value || '').trim(),
       position_no: (document.getElementById('dirStPosNo')?.value || '').trim(),
       assume_vacant_cid: dirState.assumeVacantCid || '',
+      confirm_auto_temp_pos: Boolean(document.getElementById('dirStConfirmAutoTempPosChk')?.checked),
       nobank: (document.getElementById('dirStNobank')?.value || '').trim(),
       mbphone: (document.getElementById('dirStPhone')?.value || '').trim(),
       email: (document.getElementById('dirStEmail')?.value || '').trim(),

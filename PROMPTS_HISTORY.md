@@ -811,3 +811,22 @@
       - ข้อ 18: 4 Personnel Types, 22 PKS Positions & Excel Template Standard (`#004–#007`, `#010`, `#016–#018`)
 - **ผลการตรวจสอบ (Verification):**
   - ตรวจสอบครบทั้ง 18 หัวข้อใน `.antigravityrules` และยืนยัน `git diff --name-only` แก้ไขเฉพาะ `.antigravityrules` และ `PROMPTS_HISTORY.md` โดยไม่มีการเปลี่ยนแปลงโค้ดระบบใดๆ
+
+
+
+---
+
+## #044 — ระบบตรวจจับเลขตำแหน่งเดิมจาก สธ. และออกเลขมาตรฐาน `(ถ)` ชั่วคราวอัตโนมัติ (รอแอดมินแก้ไข) + สแกนปรับแก้ฐานข้อมูลจริง 12 รายการ
+- **วันที่/เวลา:** 2026-12-25 16:12 (+07:00)
+- **สรุปคำสั่ง/วัตถุประสงค์:**
+  1. ตรวจจับข้าราชการถ่ายโอนมาใหม่ (ประเภท 1) ที่มีเลขตำแหน่งเดิมจาก สธ. (เช่น ตัวเลข 4–7 หลักอย่าง `75230` ของ นายเชาวฤทธิ์ บุญลี รพ.สต.นกยูงทอง หรือรหัสที่ไม่มี `(ถ)` ต่อท้าย) ครบทั้ง 4 ช่องทาง (`save_data70`, `director_save_staff`, `import_data70_batch`, `normalize_all_position_numbers`)
+  2. เก็บเลขเดิม สธ. ไว้ใน `position_history` ด้วยข้อความ `"[YYYY-MM-DD] ถ่ายโอนมาใหม่ (เลขตำแหน่งเดิม สธ.: [เลขเดิม]) ระบบออกเลขชั่วคราวให้อัตโนมัติ (รอแอดมินตรวจสอบ/แก้ไข)"`, ออกเลขมาตรฐาน `MAX + 1` ที่มี `(ถ)` ต่อท้ายอัตโนมัติ และตั้งสถานะรอแอดมินตรวจสอบจนกว่า Admin/Super Admin จะแก้ไขเป็นเลขคำสั่งจริงหรือกดยืนยันความถูกต้อง
+  3. แสดงป้ายสีเหลือง/ส้ม `⚠️ ออกเลขอัตโนมัติ (รอแอดมินแก้ไข)` พร้อม Tooltip เลขเดิม สธ. ในตาราง `data70`, หน้าต่างแก้ไข `data70`, `Director Portal`, และตัวกรอง `AUTO_TEMP_PENDING`
+  4. สแกนและปรับแก้ข้อมูลตกค้างในฐานข้อมูลจริงทั้งหมด (12 รายการ รวมถึง `นายเชาวฤทธิ์ บุญลี` เลขเดิม `75230`) และบันทึกกฎถาวรต่อยอดกฎข้อ 6/7 ใน `.antigravityrules`
+- **ไฟล์ที่แก้ไข:**
+  - `functions/api/slip.js`: เพิ่ม `isLegacyMophPositionNo()`, `parseAutoTempPosStatus()`, `buildLegacyMophHistoryEntry()`, `buildAdminConfirmedPosHistoryEntry()`, อัปเกรด `normalize_all_position_numbers`, `save_data70`, `import_data70_batch`, `director_portal_load`, `director_save_staff`, และตัวกรอง `AUTO_TEMP_PENDING` ใน `list_data70`
+  - `index.html`: เพิ่ม `#d70AutoTempPosBanner`, `#dirStAutoTempPosBanner`, ตัวกรอง `AUTO_TEMP_PENDING` ใน `#admD70FilterType`, และอัปเดต `data70.js?v=20261225m`
+  - `data70.js`: เพิ่ม `isLegacyMophPositionNo()`, `parseAutoTempPosStatus()`, `renderD70AutoTempPosBanner()`, ป้ายสีเหลือง/ส้ม + Tooltip ในตาราง `data70` และ `Director Portal`, Checkbox ยืนยันเลขสำหรับแอดมิน, และแจ้งเตือนสดเมื่อกรอกเลขเดิม สธ.
+  - `.antigravityrules`: เพิ่มข้อย่อยที่ 3 ในกฎข้อ 7 (ต่อยอดกฎข้อ 6/7)
+- **ผลการตรวจสอบ (Verification):**
+  - ผ่าน V8 Syntax Check ครบ 5 ไฟล์ (`V8_ALL_5_OK=True`), Security Check (`Public IP hits = 0`), Deploy ขึ้น `https://sisaket-payslip.pages.dev/`, รัน `normalize_all_position_numbers` ปรับแก้ข้าราชการถ่ายโอนเลขเดิม สธ. ครบทั้ง 12 รายการบนฐานข้อมูลจริง และทดสอบตัวกรอง `AUTO_TEMP_PENDING` + Rule #9 ผ่านครบทุกข้อ

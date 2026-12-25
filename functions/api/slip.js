@@ -1883,6 +1883,49 @@ function isStandardCivilOrPermanentPositionNo(rawPosNo) {
   return false;
 }
 
+function isLegacyMophPositionNo(rawPosNo) {
+  const raw = normalizeSpaces(rawPosNo || '');
+  if (isEmptyPositionNoValue(raw)) return false;
+  const std = formatPositionNumber(raw);
+  if (isEmptyPositionNoValue(std)) return false;
+  // หากมี (ถ) หรือ (อ) หรือรูปแบบมาตรฐาน อบจ. หรือเป็นเลขลูกจ้างประจำ ไม่ใช่เลขเดิม สธ.
+  if (std.includes('(ถ)') || std.includes('(อ)') || std.includes('ถ')) return false;
+  if (/^\d{2}-\d-\d{2}-\d{4}-\d{3}\((ถ|อ)\)$/.test(std)) return false;
+  if (/^01[\s-]*0[\s-]*1/i.test(std)) return false;
+  const digitsOnly = std.replace(/[^0-9]/g, '');
+  if (/^0+$/.test(digitsOnly) && digitsOnly.length > 0) return false;
+  if (digitsOnly.length === 12 && digitsOnly.startsWith('55106')) return false;
+  return true;
+}
+
+function parseAutoTempPosStatus(positionHistory) {
+  const hist = String(positionHistory || '').trim();
+  if (!hist) return { isPendingAdminReview: false, legacyMophPosNo: '' };
+  const pendingToken = 'รอแอดมินตรวจสอบ/แก้ไข';
+  const confirmedToken = 'แอดมินตรวจสอบและยืนยันเลขตำแหน่งแล้ว';
+  const pendingIdx = hist.lastIndexOf(pendingToken);
+  const confirmedIdx = hist.lastIndexOf(confirmedToken);
+  let legacyMophPosNo = '';
+  const matches = Array.from(hist.matchAll(/เลขตำแหน่งเดิม\s*สธ\.?\s*:\s*([^)\]|]+)/g));
+  if (matches.length > 0) {
+    legacyMophPosNo = normalizeSpaces(matches[matches.length - 1][1] || '');
+  }
+  return {
+    isPendingAdminReview: Boolean(pendingIdx >= 0 && pendingIdx > confirmedIdx),
+    legacyMophPosNo
+  };
+}
+
+function buildLegacyMophHistoryEntry(beDate, legacyPosNo) {
+  const d = beDate || getTodayBeIsoStr();
+  return `[${d}] ถ่ายโอนมาใหม่ (เลขตำแหน่งเดิม สธ.: ${normalizeSpaces(legacyPosNo || '-')}) ระบบออกเลขชั่วคราวให้อัตโนมัติ (รอแอดมินตรวจสอบ/แก้ไข)`;
+}
+
+function buildAdminConfirmedPosHistoryEntry(beDate, posNo) {
+  const d = beDate || getTodayBeIsoStr();
+  return `[${d}] แอดมินตรวจสอบและยืนยันเลขตำแหน่งแล้ว (${normalizeSpaces(posNo || '-')})`;
+}
+
 function inferOriginalPositionFromPosNo(rawPosNo, fallbackPos = '', fallbackLevel = '', fallbackPtype = 'ข้าราชการ') {
   const parts = extractPositionNoParts(rawPosNo);
   if (parts.isPermanentEmployee) {
@@ -4841,16 +4884,20 @@ export async function onRequest(context) {
       const qAll = await db.query(`
         SELECT cid, seq_no, sml_seq, sml_size, hname, fullname,
                current_position, current_level, work_group, position_no, personnel_type,
+               COALESCE(position_history, '') AS position_history,
                COALESCE(employment_status, '') AS employment_status
         FROM personnel_data70;
       `);
 
       const allRows = sortPersonnelForReport(qAll.rows || []);
+      const normMaxRunMap = await buildMaxRunningMapByDigits9(db);
+      const normBeToday = getTodayBeIsoStr();
       const updates = [];
       const anomalies = [];
       let alreadyStandardCount = 0;
       let skippedWaitingCount = 0;
       let skippedTempPksCount = 0;
+      let legacyMophAutoCount = 0;
 
       for (const r of allRows) {
         const rawPos = String(r.position_no ?? '');
@@ -4876,8 +4923,46 @@ export async function onRequest(context) {
             current_position: normalizeSpaces(r.current_position || ''),
             group_label: cls.group,
             old_position_no: rawPos.trim(),
-            new_position_no: cls.normalized
+            new_position_no: cls.normalized,
+            is_legacy_moph: false,
+            new_position_history: null
           });
+        } else if (ptype === 'ข้าราชการ' && !isVacantPersonnelRow(r) && isLegacyMophPositionNo(rawPos)) {
+          // ข้าราชการถ่ายโอนมาใหม่ที่มีเลขตำแหน่งเดิมจาก สธ. (เช่น 75230 หรือไม่มี (ถ)):
+          // เก็บเลขเดิมไว้ใน position_history แล้วออกเลขมาตรฐาน MAX+1 ที่มี (ถ) ชั่วคราวอัตโนมัติ (รอแอดมินตรวจสอบ/แก้ไข)
+          const mophRule = getPositionPrefixRule(r.current_position, 'ข้าราชการ');
+          if (mophRule) {
+            const nextRun = (normMaxRunMap.get(mophRule.digits9) || 0) + 1;
+            normMaxRunMap.set(mophRule.digits9, nextRun);
+            const autoNewPos = formatStandardPositionNo(mophRule, nextRun);
+            const cleanLegacy = rawPos.trim();
+            const nextHist = appendPositionHistoryText(r.position_history, buildLegacyMophHistoryEntry(normBeToday, cleanLegacy));
+            legacyMophAutoCount++;
+            updates.push({
+              cid: String(r.cid || '').trim(),
+              sml_seq: Number(r.sml_seq || 0),
+              hname: normalizeSpaces(r.hname || ''),
+              work_group: normalizeSpaces(r.work_group || ''),
+              fullname: normalizeSpaces(r.fullname || ''),
+              current_position: normalizeSpaces(r.current_position || ''),
+              group_label: 'ถ่ายโอน สธ. → ออกเลขอัตโนมัติ (รอแอดมินแก้ไข)',
+              old_position_no: cleanLegacy,
+              new_position_no: autoNewPos,
+              is_legacy_moph: true,
+              new_position_history: nextHist
+            });
+          } else {
+            anomalies.push({
+              cid: String(r.cid || '').trim(),
+              sml_seq: Number(r.sml_seq || 0),
+              hname: normalizeSpaces(r.hname || ''),
+              work_group: normalizeSpaces(r.work_group || ''),
+              fullname: normalizeSpaces(r.fullname || ''),
+              current_position: normalizeSpaces(r.current_position || ''),
+              old_position_no: rawPos.trim(),
+              reason: `${cls.reason} (ไม่พบสายงาน "${normalizeSpaces(r.current_position || '-')}" ในตาราง 11 สายงานมาตรฐาน)`
+            });
+          }
         } else {
           anomalies.push({
             cid: String(r.cid || '').trim(),
@@ -4898,10 +4983,14 @@ export async function onRequest(context) {
         for (let i = 0; i < updates.length; i += CHUNK_SIZE) {
           const chunk = updates.slice(i, i + CHUNK_SIZE);
           const caseLines = chunk.map((u) => `WHEN ${sqlEsc(u.cid)} THEN ${sqlEsc(u.new_position_no)}`).join(' ');
+          const histUpdates = chunk.filter((u) => u.new_position_history !== null);
+          const histSetSql = histUpdates.length > 0
+            ? `, position_history = CASE cid ${histUpdates.map((u) => `WHEN ${sqlEsc(u.cid)} THEN ${sqlEsc(u.new_position_history)}`).join(' ')} ELSE position_history END`
+            : '';
           const inList = chunk.map((u) => sqlEsc(u.cid)).join(', ');
           await db.query(`
             UPDATE personnel_data70
-            SET position_no = CASE cid ${caseLines} ELSE position_no END
+            SET position_no = CASE cid ${caseLines} ELSE position_no END${histSetSql}
             WHERE cid IN (${inList});
           `);
         }
@@ -4915,14 +5004,14 @@ export async function onRequest(context) {
           actionType: 'NORMALIZE_POSITION_NUMBERS',
           targetCid: 'BATCH',
           targetName: 'personnel_data70 (ทั้งระบบ)',
-          changedFields: `ปรับมาตรฐานเลขตำแหน่งแบบมีขีดคั่นสำเร็จ ${updates.length} รายการ | เป็นมาตรฐานเดิมอยู่แล้ว ${alreadyStandardCount} รายการ | ข้ามรอเลขตำแหน่ง ${skippedWaitingCount} รายการ | รูปแบบไม่ตรงเงื่อนไข ${anomalies.length} รายการ | ตัวอย่าง: ${sampleText}`.slice(0, 1000),
+          changedFields: `ปรับมาตรฐานเลขตำแหน่งสำเร็จ ${updates.length} รายการ (ออกเลขอัตโนมัติจากเลขเดิม สธ. ${legacyMophAutoCount} รายการ) | เป็นมาตรฐานเดิมอยู่แล้ว ${alreadyStandardCount} รายการ | ข้ามรอเลขตำแหน่ง ${skippedWaitingCount} รายการ | รูปแบบไม่ตรงเงื่อนไข ${anomalies.length} รายการ | ตัวอย่าง: ${sampleText}`.slice(0, 1000),
           ipAddress: clientIp
         });
       }
 
       const summaryMessage = dryRun
-        ? `พบรายการที่ต้องปรับรูปแบบ ${updates.length} รายการ (เป็นมาตรฐานอยู่แล้ว ${alreadyStandardCount} รายการ) / ข้ามรอเลขตำแหน่ง ${skippedWaitingCount} รายการ / ข้าม พ.ก.ส.และลูกจ้างชั่วคราว ${skippedTempPksCount} รายการ / รูปแบบไม่ตรงเงื่อนไข ${anomalies.length} รายการ`
-        : `ปรับมาตรฐานเลขตำแหน่งสำเร็จทั้งหมด ${updates.length} รายการ / ข้ามรอเลขตำแหน่ง ${skippedWaitingCount} รายการ / ข้าม พ.ก.ส.และลูกจ้างชั่วคราว ${skippedTempPksCount} รายการ / รูปแบบไม่ตรงเงื่อนไข ${anomalies.length} รายการ`;
+        ? `พบรายการที่ต้องปรับรูปแบบ ${updates.length} รายการ (รวมออกเลขอัตโนมัติจากเลขเดิม สธ. ${legacyMophAutoCount} รายการ) / เป็นมาตรฐานอยู่แล้ว ${alreadyStandardCount} รายการ / ข้ามรอเลขตำแหน่ง ${skippedWaitingCount} รายการ / ข้าม พ.ก.ส.และลูกจ้างชั่วคราว ${skippedTempPksCount} รายการ / รูปแบบไม่ตรงเงื่อนไข ${anomalies.length} รายการ`
+        : `ปรับมาตรฐานเลขตำแหน่งสำเร็จทั้งหมด ${updates.length} รายการ (รวมออกเลขอัตโนมัติจากเลขเดิม สธ. ${legacyMophAutoCount} รายการ — รอแอดมินตรวจสอบ) / ข้ามรอเลขตำแหน่ง ${skippedWaitingCount} รายการ / ข้าม พ.ก.ส.และลูกจ้างชั่วคราว ${skippedTempPksCount} รายการ / รูปแบบไม่ตรงเงื่อนไข ${anomalies.length} รายการ`;
 
       db.close();
       return new Response(JSON.stringify({
@@ -4930,6 +5019,7 @@ export async function onRequest(context) {
         dry_run: dryRun,
         total_rows: allRows.length,
         update_count: updates.length,
+        legacy_moph_auto_count: legacyMophAutoCount,
         already_standard_count: alreadyStandardCount,
         skipped_waiting_count: skippedWaitingCount,
         skipped_temp_pks_count: skippedTempPksCount,
@@ -5640,8 +5730,32 @@ export async function onRequest(context) {
       let previousPositionNoOnChange = '';
       let positionChangedAutoReassigned = false;
       let shouldPreserveOldPosAsVacant = false;
+      let legacyMophAutoOldPos = '';
+      let adminConfirmedAutoTempPos = false;
+      const requestedConfirmAutoTemp = Boolean(rec.confirm_auto_temp_pos || body.confirm_auto_temp_pos);
 
       if (!preEmpStatus && !isTempMaintenanceType(prePersonnelType) && preRule) {
+        // กรณีข้าราชการถ่ายโอนมาใหม่ที่มีเลขตำแหน่งเดิมจาก สธ. (เช่น 75230 หรือไม่มี (ถ)):
+        // เก็บเลขเดิมไว้ใน position_history แล้วออกเลขมาตรฐาน MAX+1 ที่มี (ถ) ชั่วคราวให้อัตโนมัติ (รอแอดมินตรวจสอบ/แก้ไข)
+        if (prePersonnelType === 'ข้าราชการ' && !requestedAssumeVacantCid && isLegacyMophPositionNo(normPositionNo)) {
+          legacyMophAutoOldPos = normalizeSpaces(rec.position_no || normPositionNo);
+          const genMophInfo = await computeNextPositionNoForRule(db, preRule);
+          if (genMophInfo.nextPositionNo) {
+            normPositionNo = genMophInfo.nextPositionNo;
+            lifecycleEventNote = `ถ่ายโอนมาใหม่ (เลขตำแหน่งเดิม สธ.: ${legacyMophAutoOldPos}) → ระบบออกเลขชั่วคราว ${normPositionNo} อัตโนมัติ (รอแอดมินตรวจสอบ/แก้ไข)`;
+          }
+        }
+        // กรณีแอดมินแก้ไขเลขตำแหน่งชั่วคราวเป็นเลขคำสั่งจริง หรือกดยืนยันความถูกต้อง -> ปลดป้ายรอแอดมินแก้ไข
+        if (!legacyMophAutoOldPos && actorStatus.isAdmin && prevData70Row) {
+          const prevAutoSt = parseAutoTempPosStatus(prevData70Row.position_history);
+          if (prevAutoSt.isPendingAdminReview && !isEmptyPositionNoValue(normPositionNo) && !isLegacyMophPositionNo(normPositionNo)) {
+            const posWasEditedByAdmin = normalizePositionNoKey(normPositionNo) !== normalizePositionNoKey(prevData70Row.position_no || '');
+            if (posWasEditedByAdmin || requestedConfirmAutoTemp) {
+              adminConfirmedAutoTempPos = true;
+              lifecycleEventNote = lifecycleEventNote || `แอดมินตรวจสอบและยืนยันเลขตำแหน่งแล้ว (${normPositionNo})`;
+            }
+          }
+        }
         // กรณีที่ 2 (Sequential MAX+1 + คงเลขตำแหน่งเก่าไว้เป็น "อัตราว่าง" เมื่อแอดมินแก้ไข/เปลี่ยนตำแหน่งรายบุคคลในระบบ):
         // ตรวจสอบว่ารหัส 9 หลักแรกเปลี่ยนจากเดิมหรือไม่ และผู้ใช้ยังไม่ได้กรอกเลขใหม่ที่ตรงรหัสตำแหน่งใหม่
         const prevPosRule = prevData70Row ? getPositionPrefixRule(prevData70Row.current_position, prevData70Row.personnel_type) : null;
@@ -5920,6 +6034,7 @@ export async function onRequest(context) {
         return prev ? `${prev} | ${add}` : add;
       };
       let convertedToVacantCid = '';
+      let savedPosHistoryForResp = String(prevData70Row?.position_history || '').trim();
       if (empStatus && !isEmptyPositionNoValue(keepPositionNo) && !isTempMaintenanceType(personnelType)) {
         const vacCid = await generateUniqueVacantCid(db);
         const vacNoteText = `อัตราว่าง (เดิม: ${normFullname || cid} | ${empStatus} วันที่ ${empStatusDate}${empStatusNote ? ' | ' + empStatusNote : ''})`.slice(0, 255);
@@ -5972,7 +6087,11 @@ export async function onRequest(context) {
       } else {
         // สร้างประวัติที่มาของเลขตำแหน่ง (position_history) อัตโนมัติตามเหตุการณ์ที่เกิดขึ้น
         let nextPosHistory = String(prevData70Row?.position_history || '').trim();
-        if (assumedVacantRow) {
+        if (legacyMophAutoOldPos) {
+          nextPosHistory = appendHist(nextPosHistory, buildLegacyMophHistoryEntry(defaultBeToday, legacyMophAutoOldPos));
+        } else if (adminConfirmedAutoTempPos) {
+          nextPosHistory = appendHist(nextPosHistory, buildAdminConfirmedPosHistoryEntry(defaultBeToday, normPositionNo));
+        } else if (assumedVacantRow) {
           if (isSwitchingTempToCivil) {
             nextPosHistory = appendHist(assumedVacantRow.position_history || nextPosHistory, `[${defaultBeToday}] บรรจุข้าราชการ (จาก พ.ก.ส./ลูกจ้าง) สวมเลขว่างเดิม (${normPositionNo})`);
           } else {
@@ -5990,6 +6109,7 @@ export async function onRequest(context) {
         } else if (!prevData70Row && !isEmptyPositionNoValue(normPositionNo)) {
           nextPosHistory = appendHist(nextPosHistory, `[${defaultBeToday}] บันทึกเลขตำแหน่งใหม่: ${normPositionNo}`);
         }
+        savedPosHistoryForResp = nextPosHistory;
 
         // กรณีสวมเลขตำแหน่งว่างเดิม: ลบแถวอัตราว่างต้นทางออกแล้วบันทึกทับด้วยผู้มาใหม่ (ไม่สร้างแถวซ้ำซ้อนและไม่เปลี่ยนเลขตำแหน่ง)
         if (assumedVacantRow && assumedVacantRow.cid && assumedVacantRow.cid !== cid) {
@@ -6380,13 +6500,15 @@ export async function onRequest(context) {
         newRowSnapshot[`change_pos_${i}`] = String(rec[`change_pos_${i}`] || 'ยังไม่ได้ปรับเปลี่ยนตำแหน่ง').trim() || 'ยังไม่ได้ปรับเปลี่ยนตำแหน่ง';
         newRowSnapshot[`change_level_${i}`] = String(rec[`change_level_${i}`] || 'ยังไม่ได้ปรับระดับ').trim() || 'ยังไม่ได้ปรับระดับ';
       }
-      const auditActionType = shouldPreserveOldPosOnTypeChange
-        ? 'TYPE_CHANGE_VACATE_POS'
-        : (isSwitchingTempToCivil
-          ? (assumedVacantRow ? 'TEMP_TO_CIVIL_ASSUME_VACANT' : 'TEMP_TO_CIVIL_WAIT_POSNO')
-          : (positionChangedAutoReassigned
-            ? 'POSITION_CHANGE_AUTO_NO'
-            : (convertedToVacantCid ? 'VACATE_POSITION_KEEP_NO' : (prevData70Row ? 'EDIT_PERSONNEL' : 'ADD_PERSONNEL'))));
+      const auditActionType = legacyMophAutoOldPos
+        ? 'LEGACY_MOPH_AUTO_POSNO'
+        : (shouldPreserveOldPosOnTypeChange
+          ? 'TYPE_CHANGE_VACATE_POS'
+          : (isSwitchingTempToCivil
+            ? (assumedVacantRow ? 'TEMP_TO_CIVIL_ASSUME_VACANT' : 'TEMP_TO_CIVIL_WAIT_POSNO')
+            : (positionChangedAutoReassigned
+              ? 'POSITION_CHANGE_AUTO_NO'
+              : (convertedToVacantCid ? 'VACATE_POSITION_KEEP_NO' : (prevData70Row ? 'EDIT_PERSONNEL' : 'ADD_PERSONNEL')))));
       const baseAuditDiffText = prevData70Row
         ? buildData70DiffSummary(prevData70Row, newRowSnapshot)
         : buildData70AddSummary(newRowSnapshot);
@@ -6420,6 +6542,9 @@ export async function onRequest(context) {
         converted_to_vacant: Boolean(convertedToVacantCid),
         assumed_vacant_cid: assumedVacantRow ? assumedVacantRow.cid : '',
         position_no: convertedToVacantCid ? keepPositionNo : normPositionNo,
+        position_history: convertedToVacantCid ? '' : savedPosHistoryForResp,
+        legacy_moph_auto_old_pos: legacyMophAutoOldPos,
+        admin_confirmed_auto_temp_pos: adminConfirmedAutoTempPos,
         previous_position_no: previousPositionNoOnChange,
         preserved_old_vacant_cid: preservedOldVacantCid,
         preserved_old_position_no: preservedOldPositionNo,
@@ -6476,6 +6601,8 @@ export async function onRequest(context) {
         conds.push(`(UPPER(TRIM(d.cid)) LIKE 'VAC%' OR TRIM(COALESCE(d.fullname, '')) IN ('', 'ว่าง', 'อัตราว่าง', 'ตำแหน่งว่าง') OR TRIM(COALESCE(d.fullname, '')) LIKE 'อัตราว่าง%' OR TRIM(COALESCE(d.employment_status, '')) IN ('เสียชีวิต', 'ย้ายไปต่างจังหวัด', 'เกษียณอายุ', 'ย้ายไปหน่วยงานอื่น'))`);
       } else if (personnelTypeFilter === 'WAITING_POSNO') {
         conds.push(`(UPPER(TRIM(d.cid)) NOT LIKE 'VAC%' AND TRIM(COALESCE(d.fullname, '')) NOT IN ('', 'ว่าง', 'อัตราว่าง', 'ตำแหน่งว่าง') AND TRIM(COALESCE(d.fullname, '')) NOT LIKE 'อัตราว่าง%' AND (TRIM(COALESCE(d.position_no, '')) IN ('', '-', 'ไม่มี', 'รอเลขตำแหน่ง', 'รอเลขที่ตำแหน่ง')))`);
+      } else if (personnelTypeFilter === 'AUTO_TEMP_PENDING') {
+        conds.push(`d.position_history LIKE '%รอแอดมินตรวจสอบ/แก้ไข%'`);
       } else if (personnelTypeFilter) {
         conds.push(`TRIM(COALESCE(d.personnel_type, 'ข้าราชการ')) = ${sqlEsc(personnelTypeFilter)}`);
       }
@@ -6508,7 +6635,7 @@ export async function onRequest(context) {
         delete cleanRow._tbmain_phone;
         delete cleanRow._person_phone;
         return cleanRow;
-      }));
+      })).filter((r) => personnelTypeFilter !== 'AUTO_TEMP_PENDING' || parseAutoTempPosStatus(r.position_history).isPendingAdminReview);
 
       db.close();
       return new Response(JSON.stringify({
@@ -7029,6 +7156,7 @@ export async function onRequest(context) {
       // โหลดข้อมูลเดิมทั้งหมดพร้อมเบอร์โทรและอีเมล เพื่อตรวจสอบ เลข 13 หลัก, ชื่อ-สกุล และ เลขตำแหน่งปัจจุบัน ซ้ำกับคนอื่น
       const qExisting = await db.query(`
         SELECT d.cid, d.fullname, d.position_no, d.hname, d.current_position, d.current_level,
+               COALESCE(d.position_history, '') AS position_history,
                d.phone AS d70_phone,
                m.mbphone AS tbmain_phone,
                p.mbphone AS person_phone,
@@ -7050,6 +7178,7 @@ export async function onRequest(context) {
           fullname: eName,
           hname: r.hname || '',
           position_no: ePosNo,
+          position_history: String(r.position_history || ''),
           phone: resolvedPhone.formatted,
           email: r.email || ''
         };
@@ -7060,15 +7189,32 @@ export async function onRequest(context) {
         }
       }
 
+      const importMaxRunMap = await buildMaxRunningMapByDigits9(db);
+      const importBeToday = getTodayBeIsoStr();
       let importedCount = 0;
       let syncedMainCount = 0;
+      let legacyMophImportedCount = 0;
       const skippedDuplicates = [];
       const seenCidsInBatch = new Map();
 
       for (const rec of items) {
         const cid = String(rec.cid || '').replace(/[^0-9]/g, '').trim();
         const normFullname = normalizeSpaces(rec.fullname || '');
-        const normPositionNo = formatPositionNumber(rec.position_no || '');
+        const rawImportedPosNo = normalizeSpaces(rec.position_no || '');
+        let normPositionNo = formatPositionNumber(rawImportedPosNo);
+        const preImpPType = normalizePersonnelType(rec.personnel_type, rec.current_position);
+        let impPositionHistory = String(cidToOwnerMap.get(cid)?.position_history || rec.position_history || '').trim();
+        // ตรวจจับข้าราชการถ่ายโอนมาใหม่ที่มีเลขตำแหน่งเดิมจาก สธ. (เช่น 75230 หรือไม่มี (ถ))
+        if (preImpPType === 'ข้าราชการ' && !isVacantPersonnelRow(rec) && isLegacyMophPositionNo(normPositionNo)) {
+          const impMophRule = getPositionPrefixRule(rec.current_position, 'ข้าราชการ');
+          if (impMophRule) {
+            const nextRun = (importMaxRunMap.get(impMophRule.digits9) || 0) + 1;
+            importMaxRunMap.set(impMophRule.digits9, nextRun);
+            normPositionNo = formatStandardPositionNo(impMophRule, nextRun);
+            impPositionHistory = appendPositionHistoryText(impPositionHistory, buildLegacyMophHistoryEntry(importBeToday, rawImportedPosNo));
+            legacyMophImportedCount++;
+          }
+        }
         if (!isValidThaiCid(cid)) {
           skippedDuplicates.push(`ข้าม ${cid || '(ว่าง)'} (${normFullname || '-'}): เลข 13 หลักไม่ถูกต้องตามหลักตรวจสอบ (Checksum ผิด หรือเป็นเลขชั่วคราว/ตัวอย่าง)`);
           continue;
@@ -7194,7 +7340,7 @@ export async function onRequest(context) {
         await db.query(`
           INSERT INTO personnel_data70 (
             seq_no, sml_seq, hname, sml_size, cid, bank_account, fullname, birth_date, transfer_date,
-            current_position, current_level, work_group, position_no, edu_degree, edu_major,
+            current_position, current_level, work_group, position_no, position_history, edu_degree, edu_major,
             salary, allowance, position_allowance, pts_allowance, psr_allowance, house_rent, child_tuition,
             gpf_member, gpf_amount, ch11_allowance, total_income, coop_member,
             first_appoint_date, first_position, first_level,
@@ -7218,6 +7364,7 @@ export async function onRequest(context) {
             ${sqlEsc(String(rec.current_level || '').trim())},
             ${sqlEsc(String(rec.work_group || '').trim())},
             ${sqlEscNullable(impPosNoVal)},
+            ${sqlEsc(impPositionHistory)},
             ${sqlEsc(String(rec.edu_degree || '').trim())},
             ${sqlEsc(String(rec.edu_major || '').trim())},
             ${sqlNum(salary)},
@@ -7266,6 +7413,7 @@ export async function onRequest(context) {
             current_level = VALUES(current_level),
             work_group = VALUES(work_group),
             position_no = VALUES(position_no),
+            position_history = CASE WHEN VALUES(position_history) <> '' THEN VALUES(position_history) ELSE position_history END,
             edu_degree = VALUES(edu_degree),
             edu_major = VALUES(edu_major),
             salary = VALUES(salary),
@@ -11028,6 +11176,7 @@ export async function onRequest(context) {
                    TRIM(IFNULL(current_level,'')) AS current_level,
                    TRIM(IFNULL(work_group,'')) AS work_group,
                    TRIM(IFNULL(position_no,'')) AS position_no,
+                   COALESCE(position_history,'') AS position_history,
                    TRIM(IFNULL(bank_account,'')) AS bank_account,
                    TRIM(IFNULL(phone,'')) AS phone,
                    TRIM(IFNULL(email,'')) AS email,
@@ -11045,6 +11194,7 @@ export async function onRequest(context) {
             if (r.current_level) s.current_level = normalizeSpaces(r.current_level);
             if (r.work_group) s.work_group = normalizeSpaces(r.work_group);
             if (r.position_no) s.position_no = normalizeSpaces(r.position_no);
+            if (r.position_history) s.position_history = String(r.position_history);
             if (r.bank_account) s.nobank = String(r.bank_account).trim();
             if (r.phone) s.mbphone = String(r.phone).trim();
             if (r.email) s.email = String(r.email).trim();
@@ -11150,11 +11300,13 @@ export async function onRequest(context) {
         const fullname = normalizeSpaces(body.fullname || '');
         const reqPersonnelType = normalizeSpaces(body.personnel_type || '');
         const reqAssumeVacantCid = String(body.assume_vacant_cid || '').trim();
+        const reqDirConfirmAutoTemp = Boolean(body.confirm_auto_temp_pos);
         const currentPosition = normalizeSpaces(body.current_position || '');
         const currentLevel = normalizeSpaces(body.current_level || '');
         const nposit = normalizeSpaces(body.nposit || '') || normalizeSpaces(`${currentPosition}${currentLevel}`);
         const workGroup = normalizeSpaces(body.work_group || '');
-        const positionNo = formatPositionNumber(body.position_no || '');
+        const rawDirPosNo = normalizeSpaces(body.position_no || '');
+        const positionNo = formatPositionNumber(rawDirPosNo);
         const nobank = String(body.nobank || '').replace(/[^0-9A-Za-z-]/g, '').trim();
         const mbphone = String(body.mbphone || '').replace(/[^0-9]/g, '').trim();
         const email = String(body.email || '').trim();
@@ -11348,7 +11500,35 @@ export async function onRequest(context) {
                 posNoUpdateClause = `position_no = ${sqlEsc(positionNo)}`;
               }
             } else {
-              posNoUpdateClause = `position_no = CASE WHEN ${sqlEsc(positionNo)} <> '' THEN ${sqlEsc(positionNo)} ELSE position_no END`;
+              // ตรวจจับข้าราชการถ่ายโอนมาใหม่ที่มีเลขตำแหน่งเดิมจาก สธ. (เช่น 75230 หรือไม่มี (ถ)) ใน Director Portal
+              if (nextDirPtype === 'ข้าราชการ' && isLegacyMophPositionNo(positionNo)) {
+                const dirMophRule = getPositionPrefixRule(currentPosition || dRow.current_position, 'ข้าราชการ');
+                if (dirMophRule) {
+                  const genDirMoph = await computeNextPositionNoForRule(db, dirMophRule);
+                  if (genDirMoph.nextPositionNo) {
+                    posNoUpdateClause = `position_no = ${sqlEsc(genDirMoph.nextPositionNo)}`;
+                    const mophHist = appendPositionHistoryText(dRow.position_history, buildLegacyMophHistoryEntry(getTodayBeIsoStr(), rawDirPosNo));
+                    extraSetClauses.push(`position_history = ${sqlEsc(mophHist)}`);
+                    dirTypeChangeVacNote = ` (ถ่ายโอนมาใหม่ เลขเดิม สธ. ${rawDirPosNo} → ออกเลขชั่วคราว ${genDirMoph.nextPositionNo} อัตโนมัติ รอแอดมินตรวจสอบ/แก้ไข)`;
+                  } else {
+                    posNoUpdateClause = `position_no = ${sqlEsc(positionNo)}`;
+                  }
+                } else {
+                  posNoUpdateClause = `position_no = ${sqlEsc(positionNo)}`;
+                }
+              } else {
+                posNoUpdateClause = `position_no = CASE WHEN ${sqlEsc(positionNo)} <> '' THEN ${sqlEsc(positionNo)} ELSE position_no END`;
+                // หาก Admin แก้ไขเลขชั่วคราวเป็นเลขคำสั่งจริง หรือกดยืนยันความถูกต้อง -> ปลดป้ายรอแอดมินแก้ไข
+                const prevDirAutoSt = parseAutoTempPosStatus(dRow.position_history);
+                if (adminStatus.isAdmin && prevDirAutoSt.isPendingAdminReview && !isEmptyPositionNoValue(positionNo) && !isLegacyMophPositionNo(positionNo)) {
+                  const dirPosChanged = normalizePositionNoKey(positionNo) !== normalizePositionNoKey(dRow.position_no || '');
+                  if (dirPosChanged || reqDirConfirmAutoTemp) {
+                    const confHist = appendPositionHistoryText(dRow.position_history, buildAdminConfirmedPosHistoryEntry(getTodayBeIsoStr(), positionNo));
+                    extraSetClauses.push(`position_history = ${sqlEsc(confHist)}`);
+                    dirTypeChangeVacNote = ` (แอดมินยืนยันเลขตำแหน่ง ${positionNo} แล้ว — ปลดสถานะรอตรวจสอบ)`;
+                  }
+                }
+              }
             }
 
             await db.query(`
