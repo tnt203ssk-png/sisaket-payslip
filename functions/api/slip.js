@@ -520,12 +520,22 @@ function sqlNum(val) {
   return Number.isFinite(n) ? String(n) : '0';
 }
 
+function sqlEscNullable(val) {
+  if (val === null || val === undefined) return 'NULL';
+  return sqlEsc(val);
+}
+
+function sqlNumNullable(val) {
+  if (val === null || val === undefined || val === '') return 'NULL';
+  return sqlNum(val);
+}
+
 const DATA70_CHANGE_COLS_DDL = Array.from({ length: 14 }, (_, idx) => {
   const i = idx + 1;
   return `
-    change_date_${i} VARCHAR(40) DEFAULT '',
-    change_pos_${i} VARCHAR(150) DEFAULT '',
-    change_level_${i} VARCHAR(100) DEFAULT ''`;
+    change_date_${i} VARCHAR(40) NULL DEFAULT NULL,
+    change_pos_${i} VARCHAR(150) NULL DEFAULT NULL,
+    change_level_${i} VARCHAR(100) NULL DEFAULT NULL`;
 }).join(',');
 
 const SUPER_ADMIN_CID = '3330100466968';
@@ -738,11 +748,11 @@ async function ensureTempMaintenanceTable(db) {
       current_position VARCHAR(150) DEFAULT '',
       current_level VARCHAR(100) DEFAULT '',
       work_group VARCHAR(100) DEFAULT '',
-      position_no VARCHAR(100) DEFAULT '',
+      position_no VARCHAR(100) NULL DEFAULT NULL,
       edu_degree VARCHAR(150) DEFAULT '',
       edu_major VARCHAR(255) DEFAULT '',
       salary DECIMAL(12,2) DEFAULT 0,
-      allowance DECIMAL(12,2) DEFAULT 0,
+      allowance DECIMAL(12,2) NULL DEFAULT NULL,
       ch11_allowance DECIMAL(12,2) DEFAULT 0,
       total_income DECIMAL(12,2) DEFAULT 0,
       employment_status VARCHAR(80) DEFAULT '',
@@ -791,11 +801,11 @@ async function syncTempMaintenanceTable(db, row) {
       ${sqlEsc(String(row.current_position || '').trim())},
       ${sqlEsc(String(row.current_level || '').trim())},
       ${sqlEsc(String(row.work_group || '').trim())},
-      ${sqlEsc(String(row.position_no || '').trim())},
+      ${sqlEscNullable(row.position_no ? String(row.position_no).trim() : null)},
       ${sqlEsc(String(row.edu_degree || '').trim())},
       ${sqlEsc(String(row.edu_major || '').trim())},
       ${sqlNum(row.salary || 0)},
-      ${sqlNum(row.allowance || 0)},
+      NULL,
       ${sqlNum(row.ch11_allowance || 0)},
       ${sqlNum(row.total_income || 0)},
       ${sqlEsc(String(row.employment_status || '').trim())}
@@ -1689,7 +1699,14 @@ function normalizePersonnelType(rawType, rawPos) {
 }
 
 function isTempMaintenanceType(ptype) {
-  return ptype === 'พนักงานกระทรวงสาธารณสุข(พ.ก.ส)' || ptype === 'ลูกจ้างชั่วคราวเงินบำรุง(รายวัน/รายคาบ/รายเดือน)';
+  const t = normalizeSpaces(ptype || '');
+  if (!t || t === 'ข้าราชการ' || t === 'ลูกจ้างประจำ') return false;
+  return t === 'พนักงานกระทรวงสาธารณสุข(พ.ก.ส)'
+    || t === 'ลูกจ้างชั่วคราวเงินบำรุง(รายวัน/รายคาบ/รายเดือน)'
+    || t.includes('พนักงานกระทรวง')
+    || t.includes('พ.ก.ส')
+    || t.includes('ลูกจ้างชั่วคราว')
+    || t.includes('ลูกจ้างเงินบำรุง');
 }
 
 function normalizeWagePayType(rawWage, ptype) {
@@ -2334,6 +2351,59 @@ function sanitizeData70CurrentPosition(rawPos, rawLevel, rawPersonnelType, rawWa
   return { pos: '', level: lvl };
 }
 
+async function ensureData70NullableSchema(db, force = false) {
+  if (_ensuredTablesCache.data70Nullable && !force) return { migrated: false };
+  try {
+    const qChk = await db.query("SHOW COLUMNS FROM personnel_data70 LIKE 'allowance';");
+    const col = qChk.rows && qChk.rows[0] ? qChk.rows[0] : null;
+    if (!force && col && String(col.Null || '').toUpperCase() === 'YES' && col.Default === null) {
+      _ensuredTablesCache.data70Nullable = true;
+      return { migrated: false };
+    }
+  } catch (_) {}
+
+  const changeModClauses = [];
+  for (let i = 1; i <= 14; i++) {
+    changeModClauses.push(
+      `MODIFY COLUMN change_date_${i} VARCHAR(40) NULL DEFAULT NULL`,
+      `MODIFY COLUMN change_pos_${i} VARCHAR(150) NULL DEFAULT NULL`,
+      `MODIFY COLUMN change_level_${i} VARCHAR(100) NULL DEFAULT NULL`
+    );
+  }
+  await db.query(`
+    ALTER TABLE personnel_data70
+      MODIFY COLUMN position_no VARCHAR(100) NULL DEFAULT NULL,
+      MODIFY COLUMN allowance DECIMAL(12,2) NULL DEFAULT NULL,
+      MODIFY COLUMN position_allowance DECIMAL(12,2) NULL DEFAULT NULL,
+      MODIFY COLUMN psr_allowance DECIMAL(12,2) NULL DEFAULT NULL,
+      MODIFY COLUMN house_rent DECIMAL(12,2) NULL DEFAULT NULL,
+      MODIFY COLUMN child_tuition DECIMAL(12,2) NULL DEFAULT NULL,
+      MODIFY COLUMN gpf_member VARCHAR(50) NULL DEFAULT NULL,
+      MODIFY COLUMN gpf_amount DECIMAL(12,2) NULL DEFAULT NULL,
+      MODIFY COLUMN first_level VARCHAR(100) NULL DEFAULT NULL,
+      MODIFY COLUMN child1_school_type VARCHAR(100) NULL DEFAULT NULL,
+      MODIFY COLUMN child1_grade VARCHAR(100) NULL DEFAULT NULL,
+      MODIFY COLUMN child1_tuition DECIMAL(12,2) NULL DEFAULT NULL,
+      MODIFY COLUMN child2_school_type VARCHAR(100) NULL DEFAULT NULL,
+      MODIFY COLUMN child2_grade VARCHAR(100) NULL DEFAULT NULL,
+      MODIFY COLUMN child2_tuition DECIMAL(12,2) NULL DEFAULT NULL,
+      MODIFY COLUMN child3_school_type VARCHAR(100) NULL DEFAULT NULL,
+      MODIFY COLUMN child3_grade VARCHAR(100) NULL DEFAULT NULL,
+      MODIFY COLUMN child3_tuition DECIMAL(12,2) NULL DEFAULT NULL,
+      ${changeModClauses.join(',\n      ')};
+  `);
+  try {
+    await ensureTempMaintenanceTable(db);
+    await db.query(`
+      ALTER TABLE temp_maintenance_personnel
+        MODIFY COLUMN position_no VARCHAR(100) NULL DEFAULT NULL,
+        MODIFY COLUMN allowance DECIMAL(12,2) NULL DEFAULT NULL;
+    `);
+  } catch (_) {}
+  _ensuredTablesCache.data70Nullable = true;
+  return { migrated: true };
+}
+
 async function ensureData70Table(db) {
   if (_ensuredTablesCache.data70) return;
 
@@ -2341,6 +2411,7 @@ async function ensureData70Table(db) {
   try {
     const qFastLatest = await db.query("SHOW COLUMNS FROM personnel_data70 LIKE 'position_history';");
     if (qFastLatest.rows && qFastLatest.rows.length > 0) {
+      await ensureData70NullableSchema(db, false);
       await ensureTempMaintenanceTable(db);
       _ensuredTablesCache.data70 = true;
       return;
@@ -2362,6 +2433,7 @@ async function ensureData70Table(db) {
       try {
         await db.query("UPDATE personnel_data70 SET facility_size = UPPER(TRIM(sml_size)) WHERE TRIM(COALESCE(facility_size, '')) = '' AND TRIM(COALESCE(sml_size, '')) <> '';");
       } catch (_) {}
+      await ensureData70NullableSchema(db, false);
       await ensureTempMaintenanceTable(db);
       _ensuredTablesCache.data70 = true;
       return;
@@ -2382,36 +2454,36 @@ async function ensureData70Table(db) {
       current_position VARCHAR(150) DEFAULT '',
       current_level VARCHAR(100) DEFAULT '',
       work_group VARCHAR(100) DEFAULT '',
-      position_no VARCHAR(100) DEFAULT '',
+      position_no VARCHAR(100) NULL DEFAULT NULL,
       edu_degree VARCHAR(150) DEFAULT '',
       edu_major VARCHAR(255) DEFAULT '',
       salary DECIMAL(12,2) DEFAULT 0,
-      allowance DECIMAL(12,2) DEFAULT 0,
-      position_allowance DECIMAL(12,2) DEFAULT 0,
+      allowance DECIMAL(12,2) NULL DEFAULT NULL,
+      position_allowance DECIMAL(12,2) NULL DEFAULT NULL,
       pts_allowance DECIMAL(12,2) DEFAULT 0,
-      psr_allowance DECIMAL(12,2) DEFAULT 0,
-      house_rent DECIMAL(12,2) DEFAULT 0,
-      child_tuition DECIMAL(12,2) DEFAULT 0,
-      gpf_member VARCHAR(50) DEFAULT 'ไม่เป็น',
-      gpf_amount DECIMAL(12,2) DEFAULT 0,
+      psr_allowance DECIMAL(12,2) NULL DEFAULT NULL,
+      house_rent DECIMAL(12,2) NULL DEFAULT NULL,
+      child_tuition DECIMAL(12,2) NULL DEFAULT NULL,
+      gpf_member VARCHAR(50) NULL DEFAULT NULL,
+      gpf_amount DECIMAL(12,2) NULL DEFAULT NULL,
       ch11_allowance DECIMAL(12,2) DEFAULT 0,
       total_income DECIMAL(12,2) DEFAULT 0,
       coop_member VARCHAR(255) DEFAULT 'ไม่ได้เป็นสมาชิกสหกรณ์',
       first_appoint_date VARCHAR(40) DEFAULT '',
       first_position VARCHAR(150) DEFAULT '',
-      first_level VARCHAR(100) DEFAULT '',
+      first_level VARCHAR(100) NULL DEFAULT NULL,
       ${DATA70_CHANGE_COLS_DDL},
       phone VARCHAR(50) DEFAULT '',
       email VARCHAR(150) DEFAULT '',
-      child1_school_type VARCHAR(100) DEFAULT '',
-      child1_grade VARCHAR(100) DEFAULT '',
-      child1_tuition DECIMAL(12,2) DEFAULT 0,
-      child2_school_type VARCHAR(100) DEFAULT '',
-      child2_grade VARCHAR(100) DEFAULT '',
-      child2_tuition DECIMAL(12,2) DEFAULT 0,
-      child3_school_type VARCHAR(100) DEFAULT '',
-      child3_grade VARCHAR(100) DEFAULT '',
-      child3_tuition DECIMAL(12,2) DEFAULT 0,
+      child1_school_type VARCHAR(100) NULL DEFAULT NULL,
+      child1_grade VARCHAR(100) NULL DEFAULT NULL,
+      child1_tuition DECIMAL(12,2) NULL DEFAULT NULL,
+      child2_school_type VARCHAR(100) NULL DEFAULT NULL,
+      child2_grade VARCHAR(100) NULL DEFAULT NULL,
+      child2_tuition DECIMAL(12,2) NULL DEFAULT NULL,
+      child3_school_type VARCHAR(100) NULL DEFAULT NULL,
+      child3_grade VARCHAR(100) NULL DEFAULT NULL,
+      child3_tuition DECIMAL(12,2) NULL DEFAULT NULL,
       employment_status VARCHAR(80) DEFAULT '',
       employment_status_date VARCHAR(40) DEFAULT '',
       employment_status_note VARCHAR(255) DEFAULT '',
@@ -5243,6 +5315,18 @@ export async function onRequest(context) {
 
       // กฎส่วนที่ 3: ตรวจสอบการสวมเลขตำแหน่งว่าง (ระดับ รพ.สต. เดียวกันและตำแหน่งเดียวกันเท่านั้น — ห้ามข้าม รพ.สต. เด็ดขาด)
       const prePersonnelType = normalizePersonnelType(rec.personnel_type, rec.current_position);
+      const isTempRestrictedType = isTempMaintenanceType(prePersonnelType);
+      // กฎเลขตำแหน่งสำหรับ พ.ก.ส. และลูกจ้างชั่วคราวเงินบำรุง:
+      // - ผู้ใช้ทั่วไป (ไม่ใช่ Admin/Super Admin): บังคับเป็น NULL เสมอ
+      // - Admin / Super Admin: ปลดล็อกให้เพิ่มหรือแก้ไขได้ (อนุญาตให้เว้นว่างเป็น NULL ได้)
+      if (isTempRestrictedType) {
+        if (!actorStatus.isAdmin) {
+          normPositionNo = null;
+        } else {
+          const cleanAdminTempPos = normalizeSpaces(normPositionNo || '');
+          normPositionNo = (!cleanAdminTempPos || cleanAdminTempPos === '-' || cleanAdminTempPos === 'รอเลขตำแหน่ง') ? null : cleanAdminTempPos;
+        }
+      }
       const preAllowedEmp = new Set(['เสียชีวิต', 'ย้ายไปต่างจังหวัด', 'เกษียณอายุ', 'ย้ายไปหน่วยงานอื่น']);
       const preEmpStatus = preAllowedEmp.has(normalizeSpaces(rec.employment_status !== undefined ? rec.employment_status : (prevData70Row ? prevData70Row.employment_status : '')))
         ? normalizeSpaces(rec.employment_status !== undefined ? rec.employment_status : (prevData70Row ? prevData70Row.employment_status : ''))
@@ -5424,44 +5508,53 @@ export async function onRequest(context) {
       }
 
       const smlSeq = Number(rec.sml_seq || 0) || 0;
+      const personnelType = normalizePersonnelType(rec.personnel_type, rec.current_position);
+      const isTempRestricted = isTempMaintenanceType(personnelType);
       const salary = Number(String(rec.salary || 0).replace(/,/g, '')) || 0;
-      const allowance = Number(String(rec.allowance || 0).replace(/,/g, '')) || 0;
-      const posAllowance = Number(String(rec.position_allowance || 0).replace(/,/g, '')) || 0;
       const ptsAllowance = Number(String(rec.pts_allowance || 0).replace(/,/g, '')) || 0;
-      const psrAllowance = Number(String(rec.psr_allowance || 0).replace(/,/g, '')) || 0;
-      const houseRent = Number(String(rec.house_rent || 0).replace(/,/g, '')) || 0;
-      const child1SchoolType = String(rec.child1_school_type || '').trim();
-      const child1Grade = String(rec.child1_grade || '').trim();
-      const child1Tuition = Number(String(rec.child1_tuition || 0).replace(/,/g, '')) || 0;
-      const child2SchoolType = String(rec.child2_school_type || '').trim();
-      const child2Grade = String(rec.child2_grade || '').trim();
-      const child2Tuition = Number(String(rec.child2_tuition || 0).replace(/,/g, '')) || 0;
-      const child3SchoolType = String(rec.child3_school_type || '').trim();
-      const child3Grade = String(rec.child3_grade || '').trim();
-      const child3Tuition = Number(String(rec.child3_tuition || 0).replace(/,/g, '')) || 0;
-      const childrenTuitionSum = child1Tuition + child2Tuition + child3Tuition;
-      // ยึดผลรวมจากรายละเอียดค่าเล่าเรียนบุตร (คนที่ 1-3) เป็นหลักเสมอ (ห้ามกรอกช่องหลักแยก)
-      const childTuition = childrenTuitionSum;
-      const gpfAmount = Number(String(rec.gpf_amount || 0).replace(/,/g, '')) || 0;
       const ch11Allowance = Number(String(rec.ch11_allowance || 0).replace(/,/g, '')) || 0;
-      const calcTotal = salary + allowance + posAllowance + ptsAllowance + psrAllowance + houseRent + childTuition + gpfAmount + ch11Allowance;
+
+      // กฎการตรวจสอบฝั่ง Backend สำหรับประเภท 3 (พ.ก.ส.) และประเภท 4 (ลูกจ้างชั่วคราวเงินบำรุง):
+      // บังคับเซ็ตฟิลด์เฉพาะข้าราชการ/ลูกจ้างประจำทั้งหมดเป็น NULL เสมอ และไม่บันทึกค่าเล่าเรียนบุตร 1-3 / ประวัติเปลี่ยนตำแหน่ง 1-14
+      const allowance = isTempRestricted ? null : (Number(String(rec.allowance || 0).replace(/,/g, '')) || 0);
+      const posAllowance = isTempRestricted ? null : (Number(String(rec.position_allowance || 0).replace(/,/g, '')) || 0);
+      const psrAllowance = isTempRestricted ? null : (Number(String(rec.psr_allowance || 0).replace(/,/g, '')) || 0);
+      const houseRent = isTempRestricted ? null : (Number(String(rec.house_rent || 0).replace(/,/g, '')) || 0);
+      const child1SchoolType = isTempRestricted ? null : String(rec.child1_school_type || '').trim();
+      const child1Grade = isTempRestricted ? null : String(rec.child1_grade || '').trim();
+      const child1Tuition = isTempRestricted ? null : (Number(String(rec.child1_tuition || 0).replace(/,/g, '')) || 0);
+      const child2SchoolType = isTempRestricted ? null : String(rec.child2_school_type || '').trim();
+      const child2Grade = isTempRestricted ? null : String(rec.child2_grade || '').trim();
+      const child2Tuition = isTempRestricted ? null : (Number(String(rec.child2_tuition || 0).replace(/,/g, '')) || 0);
+      const child3SchoolType = isTempRestricted ? null : String(rec.child3_school_type || '').trim();
+      const child3Grade = isTempRestricted ? null : String(rec.child3_grade || '').trim();
+      const child3Tuition = isTempRestricted ? null : (Number(String(rec.child3_tuition || 0).replace(/,/g, '')) || 0);
+      const childrenTuitionSum = isTempRestricted ? 0 : ((child1Tuition || 0) + (child2Tuition || 0) + (child3Tuition || 0));
+      // ยึดผลรวมจากรายละเอียดค่าเล่าเรียนบุตร (คนที่ 1-3) เป็นหลักเสมอ (ห้ามกรอกช่องหลักแยก)
+      const childTuition = isTempRestricted ? null : childrenTuitionSum;
+      const gpfMemberVal = isTempRestricted ? null : normalizeGpfMemberValue(rec.gpf_member);
+      const gpfAmount = isTempRestricted ? null : (Number(String(rec.gpf_amount || 0).replace(/,/g, '')) || 0);
+      const calcTotal = isTempRestricted
+        ? (salary + ptsAllowance + ch11Allowance)
+        : (salary + allowance + posAllowance + ptsAllowance + psrAllowance + houseRent + childTuition + gpfAmount + ch11Allowance);
       const totalIncome = calcTotal;
 
       const changeCols = [];
       const changeVals = [];
       const changeUpds = [];
       for (let i = 1; i <= 14; i++) {
-        const cDate = formatThaiDateISO(rec[`change_date_${i}`] || '');
-        const cPos = i <= 7
-          ? sanitizeData70ChangePos1To7(rec[`change_pos_${i}`])
-          : sanitizeData70ChangePos8To14(rec[`change_pos_${i}`]);
-        const cLvl = i <= 7
-          ? sanitizeData70ChangeLevel1To7(rec[`change_level_${i}`])
-          : sanitizeData70ChangeLevel8To14(rec[`change_level_${i}`]);
+        const cDate = isTempRestricted ? null : formatThaiDateISO(rec[`change_date_${i}`] || '');
+        const cPos = isTempRestricted
+          ? null
+          : (i <= 7 ? sanitizeData70ChangePos1To7(rec[`change_pos_${i}`]) : sanitizeData70ChangePos8To14(rec[`change_pos_${i}`]));
+        const cLvl = isTempRestricted
+          ? null
+          : (i <= 7 ? sanitizeData70ChangeLevel1To7(rec[`change_level_${i}`]) : sanitizeData70ChangeLevel8To14(rec[`change_level_${i}`]));
+        rec[`change_date_${i}`] = cDate;
         rec[`change_pos_${i}`] = cPos;
         rec[`change_level_${i}`] = cLvl;
         changeCols.push(`change_date_${i}`, `change_pos_${i}`, `change_level_${i}`);
-        changeVals.push(sqlEsc(cDate), sqlEsc(cPos), sqlEsc(cLvl));
+        changeVals.push(sqlEscNullable(cDate), sqlEscNullable(cPos), sqlEscNullable(cLvl));
         changeUpds.push(
           `change_date_${i} = VALUES(change_date_${i})`,
           `change_pos_${i} = VALUES(change_pos_${i})`,
@@ -5472,11 +5565,10 @@ export async function onRequest(context) {
       const cleanSavedPhone = sanitizePhoneCandidate(rec.phone);
       const rawPhone = cleanSavedPhone ? formatThaiPhoneDisplay(cleanSavedPhone) : '';
       const rawEmail = sanitizeImportEmail(rec.email);
-      const personnelType = normalizePersonnelType(rec.personnel_type, rec.current_position);
       const contractType = normalizeContractType(rec.contract_type, personnelType);
       const wagePayType = normalizeWagePayType(rec.wage_pay_type, personnelType);
-      const contractStartDate = isTempMaintenanceType(personnelType) ? formatThaiDateISO(rec.contract_start_date || '') : '';
-      const contractEndDate = isTempMaintenanceType(personnelType) ? formatThaiDateISO(rec.contract_end_date || '') : '';
+      const contractStartDate = isTempRestricted ? formatThaiDateISO(rec.contract_start_date || '') : '';
+      const contractEndDate = isTempRestricted ? formatThaiDateISO(rec.contract_end_date || '') : '';
       const sanitizedCurPos = sanitizeData70CurrentPosition(rec.current_position, rec.current_level, personnelType, wagePayType);
       rec.current_position = sanitizedCurPos.pos;
       rec.current_level = sanitizedCurPos.level;
@@ -5486,7 +5578,7 @@ export async function onRequest(context) {
       rec.contract_start_date = contractStartDate;
       rec.contract_end_date = contractEndDate;
       rec.first_position = sanitizeData70FirstPosition(rec.first_position);
-      rec.first_level = sanitizeData70FirstLevel(rec.first_level);
+      rec.first_level = isTempRestricted ? null : sanitizeData70FirstLevel(rec.first_level);
       rec.edu_major = sanitizeData70EduMajor(rec.edu_major);
 
       // สถานะการดำรงตำแหน่งรายบุคคล (รองรับ เสียชีวิต / ย้ายไปต่างจังหวัด / เกษียณอายุ / ย้ายไปหน่วยงานอื่น หรือค่าว่าง=ปฏิบัติงานปกติ)
@@ -5616,37 +5708,37 @@ export async function onRequest(context) {
           ${sqlEsc(String(rec.current_position || '').trim())},
           ${sqlEsc(String(rec.current_level || '').trim())},
           ${sqlEsc(String(rec.work_group || '').trim())},
-          ${sqlEsc(normPositionNo)},
+          ${sqlEscNullable(normPositionNo)},
           ${sqlEsc(nextPosHistory)},
           ${sqlEsc(String(rec.edu_degree || '').trim())},
           ${sqlEsc(String(rec.edu_major || '').trim())},
           ${sqlNum(salary)},
-          ${sqlNum(allowance)},
-          ${sqlNum(posAllowance)},
+          ${sqlNumNullable(allowance)},
+          ${sqlNumNullable(posAllowance)},
           ${sqlNum(ptsAllowance)},
-          ${sqlNum(psrAllowance)},
-          ${sqlNum(houseRent)},
-          ${sqlNum(childTuition)},
-          ${sqlEsc(normalizeGpfMemberValue(rec.gpf_member))},
-          ${sqlNum(gpfAmount)},
+          ${sqlNumNullable(psrAllowance)},
+          ${sqlNumNullable(houseRent)},
+          ${sqlNumNullable(childTuition)},
+          ${sqlEscNullable(gpfMemberVal)},
+          ${sqlNumNullable(gpfAmount)},
           ${sqlNum(ch11Allowance)},
           ${sqlNum(totalIncome)},
           ${sqlEsc(String(rec.coop_member || 'ไม่ได้เป็นสมาชิกสหกรณ์').trim())},
           ${sqlEsc(stdFirstAppointDate)},
           ${sqlEsc(String(rec.first_position || '').trim())},
-          ${sqlEsc(String(rec.first_level || '').trim())},
+          ${sqlEscNullable(rec.first_level)},
           ${changeVals.join(', ')},
           ${sqlEsc(rawPhone)},
           ${sqlEsc(rawEmail)},
-          ${sqlEsc(child1SchoolType)},
-          ${sqlEsc(child1Grade)},
-          ${sqlNum(child1Tuition)},
-          ${sqlEsc(child2SchoolType)},
-          ${sqlEsc(child2Grade)},
-          ${sqlNum(child2Tuition)},
-          ${sqlEsc(child3SchoolType)},
-          ${sqlEsc(child3Grade)},
-          ${sqlNum(child3Tuition)},
+          ${sqlEscNullable(child1SchoolType)},
+          ${sqlEscNullable(child1Grade)},
+          ${sqlNumNullable(child1Tuition)},
+          ${sqlEscNullable(child2SchoolType)},
+          ${sqlEscNullable(child2Grade)},
+          ${sqlNumNullable(child2Tuition)},
+          ${sqlEscNullable(child3SchoolType)},
+          ${sqlEscNullable(child3Grade)},
+          ${sqlNumNullable(child3Tuition)},
           ${sqlEsc(empStatus)},
           ${sqlEsc(empStatusDate)},
           ${sqlEsc(empStatusNote)},
@@ -6127,6 +6219,66 @@ export async function onRequest(context) {
       }), { headers: corsHeaders });
     }
 
+    // Super Admin Action: ปรับ Database Schema คอลัมน์เลขตำแหน่งและฟิลด์เฉพาะข้าราชการ/ลูกจ้างประจำให้รองรับ NULL + ล้างข้อมูลต้องห้ามในกลุ่ม พ.ก.ส./ลูกจ้างชั่วคราว
+    if (action === 'migrate_data70_nullable_schema') {
+      await ensureAdminUsersTable(db);
+      await ensureData70Table(db);
+      await ensureAdminAuditLogTable(db);
+      const auth = await requireAdminAuth(db, body, url, corsHeaders);
+      if (!auth.ok) { db.close(); return auth.response; }
+      if (!auth.status?.isSuperAdmin) {
+        db.close();
+        return new Response(JSON.stringify({ success: false, message: '⛔ สงวนสิทธิ์เฉพาะ Super Admin เท่านั้น' }), { status: 403, headers: corsHeaders });
+      }
+      await ensureData70NullableSchema(db, true);
+      const nullifyChgClauses = [];
+      for (let i = 1; i <= 14; i++) {
+        nullifyChgClauses.push(`change_date_${i} = NULL`, `change_pos_${i} = NULL`, `change_level_${i} = NULL`);
+      }
+      await db.query(`
+        UPDATE personnel_data70 SET
+          allowance = NULL,
+          position_allowance = NULL,
+          psr_allowance = NULL,
+          house_rent = NULL,
+          child_tuition = NULL,
+          gpf_member = NULL,
+          gpf_amount = NULL,
+          first_level = NULL,
+          child1_school_type = NULL, child1_grade = NULL, child1_tuition = NULL,
+          child2_school_type = NULL, child2_grade = NULL, child2_tuition = NULL,
+          child3_school_type = NULL, child3_grade = NULL, child3_tuition = NULL,
+          ${nullifyChgClauses.join(', ')},
+          total_income = COALESCE(salary, 0) + COALESCE(pts_allowance, 0) + COALESCE(ch11_allowance, 0)
+        WHERE personnel_type LIKE '%พนักงานกระทรวง%'
+           OR personnel_type LIKE '%พ.ก.ส%'
+           OR personnel_type LIKE '%ลูกจ้างชั่วคราว%'
+           OR personnel_type LIKE '%เงินบำรุง%';
+      `);
+      try {
+        await db.query(`UPDATE personnel_data70 SET position_no = NULL WHERE (personnel_type LIKE '%พนักงานกระทรวง%' OR personnel_type LIKE '%พ.ก.ส%' OR personnel_type LIKE '%ลูกจ้างชั่วคราว%' OR personnel_type LIKE '%เงินบำรุง%') AND TRIM(COALESCE(position_no, '')) IN ('', '-', 'รอเลขตำแหน่ง');`);
+        await db.query(`UPDATE temp_maintenance_personnel SET allowance = NULL, position_no = CASE WHEN TRIM(COALESCE(position_no, '')) IN ('', '-', 'รอเลขตำแหน่ง') THEN NULL ELSE position_no END;`);
+      } catch (_) {}
+
+      const qVerifyCols = await db.query(`SHOW COLUMNS FROM personnel_data70 WHERE Field IN ('position_no','allowance','position_allowance','psr_allowance','house_rent','child_tuition','gpf_member','gpf_amount','first_level','child1_tuition','change_date_1','change_level_14');`);
+      await writeAuditLog(db, {
+        actorCid: auth.adminCid,
+        actorName: auth.status?.fullname || '',
+        actorRole: 'super_admin',
+        actionType: 'MIGRATE_NULLABLE_SCHEMA_TEMP_PKS',
+        targetCid: 'SCHEMA',
+        targetName: 'personnel_data70 + temp_maintenance_personnel',
+        changedFields: 'MODIFY position_no + civil-servant-only columns to NULL DEFAULT NULL & enforce NULL on Temp/PKS rows',
+        ipAddress: clientIp
+      });
+      db.close();
+      return new Response(JSON.stringify({
+        success: true,
+        columns: (qVerifyCols.rows || []).map((c) => ({ field: c.Field, type: c.Type, nullable: c.Null, default: c.Default })),
+        message: 'ปรับโครงสร้างฐานข้อมูล (NULL DEFAULT NULL) และล้างฟิลด์ต้องห้ามสำหรับ พ.ก.ส./ลูกจ้างชั่วคราวเรียบร้อยแล้ว'
+      }), { headers: corsHeaders });
+    }
+
     if (action === 'delete_data70') {
       await ensureAdminUsersTable(db);
       // ตรวจสอบสิทธิ์อย่างเข้มงวด: อนุญาตเฉพาะ Super Admin (3330100466968) เท่านั้นในการลบข้อมูลบุคลากร
@@ -6296,36 +6448,49 @@ export async function onRequest(context) {
         const ptsAllowance = Number(String(rec.pts_allowance || 0).replace(/,/g, '')) || 0;
         const psrAllowance = Number(String(rec.psr_allowance || 0).replace(/,/g, '')) || 0;
         const houseRent = Number(String(rec.house_rent || 0).replace(/,/g, '')) || 0;
-        const child1SchoolType = String(rec.child1_school_type || '').trim();
-        const child1Grade = String(rec.child1_grade || '').trim();
-        const child1Tuition = Number(String(rec.child1_tuition || 0).replace(/,/g, '')) || 0;
-        const child2SchoolType = String(rec.child2_school_type || '').trim();
-        const child2Grade = String(rec.child2_grade || '').trim();
-        const child2Tuition = Number(String(rec.child2_tuition || 0).replace(/,/g, '')) || 0;
-        const child3SchoolType = String(rec.child3_school_type || '').trim();
-        const child3Grade = String(rec.child3_grade || '').trim();
-        const child3Tuition = Number(String(rec.child3_tuition || 0).replace(/,/g, '')) || 0;
-        const childrenTuitionSum = child1Tuition + child2Tuition + child3Tuition;
+        const impPType = normalizePersonnelType(rec.personnel_type, rec.current_position);
+        const impIsTempRestricted = isTempMaintenanceType(impPType);
+        // กรณีนำเข้า Excel (Admin-only): อนุญาตให้ position_no ของ พ.ก.ส./ลูกจ้างชั่วคราวเป็นค่าว่าง (NULL) หรือเลขที่แอดมินระบุได้
+        const impPosNoVal = impIsTempRestricted
+          ? ((!normPositionNo || normPositionNo === '-' || normPositionNo === 'รอเลขตำแหน่ง') ? null : normPositionNo)
+          : normPositionNo;
+        const impAllowance = impIsTempRestricted ? null : allowance;
+        const impPosAllowance = impIsTempRestricted ? null : posAllowance;
+        const impPsrAllowance = impIsTempRestricted ? null : psrAllowance;
+        const impHouseRent = impIsTempRestricted ? null : houseRent;
+        const child1SchoolType = impIsTempRestricted ? null : String(rec.child1_school_type || '').trim();
+        const child1Grade = impIsTempRestricted ? null : String(rec.child1_grade || '').trim();
+        const child1Tuition = impIsTempRestricted ? null : (Number(String(rec.child1_tuition || 0).replace(/,/g, '')) || 0);
+        const child2SchoolType = impIsTempRestricted ? null : String(rec.child2_school_type || '').trim();
+        const child2Grade = impIsTempRestricted ? null : String(rec.child2_grade || '').trim();
+        const child2Tuition = impIsTempRestricted ? null : (Number(String(rec.child2_tuition || 0).replace(/,/g, '')) || 0);
+        const child3SchoolType = impIsTempRestricted ? null : String(rec.child3_school_type || '').trim();
+        const child3Grade = impIsTempRestricted ? null : String(rec.child3_grade || '').trim();
+        const child3Tuition = impIsTempRestricted ? null : (Number(String(rec.child3_tuition || 0).replace(/,/g, '')) || 0);
+        const childrenTuitionSum = impIsTempRestricted ? 0 : ((child1Tuition || 0) + (child2Tuition || 0) + (child3Tuition || 0));
         // ยึดผลรวมจากรายละเอียดค่าเล่าเรียนบุตร (คนที่ 1-3) เป็นหลักเสมอ
-        const childTuition = childrenTuitionSum;
-        const gpfAmount = Number(String(rec.gpf_amount || 0).replace(/,/g, '')) || 0;
+        const childTuition = impIsTempRestricted ? null : childrenTuitionSum;
+        const impGpfMember = impIsTempRestricted ? null : normalizeGpfMemberValue(rec.gpf_member);
+        const gpfAmount = impIsTempRestricted ? null : (Number(String(rec.gpf_amount || 0).replace(/,/g, '')) || 0);
         const ch11Allowance = Number(String(rec.ch11_allowance || 0).replace(/,/g, '')) || 0;
-        const calcTotal = salary + allowance + posAllowance + ptsAllowance + psrAllowance + houseRent + childTuition + gpfAmount + ch11Allowance;
+        const calcTotal = impIsTempRestricted
+          ? (salary + ptsAllowance + ch11Allowance)
+          : (salary + allowance + posAllowance + ptsAllowance + psrAllowance + houseRent + childTuition + gpfAmount + ch11Allowance);
         const totalIncome = calcTotal;
 
         const changeCols = [];
         const changeVals = [];
         const changeUpds = [];
         for (let i = 1; i <= 14; i++) {
-          const cDate = formatThaiDateISO(rec[`change_date_${i}`] || '');
-          const cPos = i <= 7
-            ? sanitizeData70ChangePos1To7(rec[`change_pos_${i}`])
-            : sanitizeData70ChangePos8To14(rec[`change_pos_${i}`]);
-          const cLvl = i <= 7
-            ? sanitizeData70ChangeLevel1To7(rec[`change_level_${i}`])
-            : sanitizeData70ChangeLevel8To14(rec[`change_level_${i}`]);
+          const cDate = impIsTempRestricted ? null : formatThaiDateISO(rec[`change_date_${i}`] || '');
+          const cPos = impIsTempRestricted
+            ? null
+            : (i <= 7 ? sanitizeData70ChangePos1To7(rec[`change_pos_${i}`]) : sanitizeData70ChangePos8To14(rec[`change_pos_${i}`]));
+          const cLvl = impIsTempRestricted
+            ? null
+            : (i <= 7 ? sanitizeData70ChangeLevel1To7(rec[`change_level_${i}`]) : sanitizeData70ChangeLevel8To14(rec[`change_level_${i}`]));
           changeCols.push(`change_date_${i}`, `change_pos_${i}`, `change_level_${i}`);
-          changeVals.push(sqlEsc(cDate), sqlEsc(cPos), sqlEsc(cLvl));
+          changeVals.push(sqlEscNullable(cDate), sqlEscNullable(cPos), sqlEscNullable(cLvl));
           changeUpds.push(
             `change_date_${i} = VALUES(change_date_${i})`,
             `change_pos_${i} = VALUES(change_pos_${i})`,
@@ -6336,16 +6501,15 @@ export async function onRequest(context) {
         const cleanSavedPhone = sanitizePhoneCandidate(rec.phone);
         const rawPhone = cleanSavedPhone ? formatThaiPhoneDisplay(cleanSavedPhone) : '';
         const rawEmail = sanitizeImportEmail(rec.email);
-        const impPType = normalizePersonnelType(rec.personnel_type, rec.current_position);
         const impContractType = normalizeContractType(rec.contract_type, impPType);
         const impWageType = normalizeWagePayType(rec.wage_pay_type, impPType);
-        const impContractStart = isTempMaintenanceType(impPType) ? formatThaiDateISO(rec.contract_start_date || '') : '';
-        const impContractEnd = isTempMaintenanceType(impPType) ? formatThaiDateISO(rec.contract_end_date || '') : '';
+        const impContractStart = impIsTempRestricted ? formatThaiDateISO(rec.contract_start_date || '') : '';
+        const impContractEnd = impIsTempRestricted ? formatThaiDateISO(rec.contract_end_date || '') : '';
         const sanitizedCurPos = sanitizeData70CurrentPosition(rec.current_position, rec.current_level, impPType, impWageType);
         rec.current_position = sanitizedCurPos.pos;
         rec.current_level = sanitizedCurPos.level;
         rec.first_position = sanitizeData70FirstPosition(rec.first_position);
-        rec.first_level = sanitizeData70FirstLevel(rec.first_level);
+        rec.first_level = impIsTempRestricted ? null : sanitizeData70FirstLevel(rec.first_level);
         rec.edu_major = sanitizeData70EduMajor(rec.edu_major);
 
         const stdBirthDate = formatThaiDateISO(rec.birth_date || '');
@@ -6378,36 +6542,36 @@ export async function onRequest(context) {
             ${sqlEsc(String(rec.current_position || '').trim())},
             ${sqlEsc(String(rec.current_level || '').trim())},
             ${sqlEsc(String(rec.work_group || '').trim())},
-            ${sqlEsc(normPositionNo)},
+            ${sqlEscNullable(impPosNoVal)},
             ${sqlEsc(String(rec.edu_degree || '').trim())},
             ${sqlEsc(String(rec.edu_major || '').trim())},
             ${sqlNum(salary)},
-            ${sqlNum(allowance)},
-            ${sqlNum(posAllowance)},
+            ${sqlNumNullable(impAllowance)},
+            ${sqlNumNullable(impPosAllowance)},
             ${sqlNum(ptsAllowance)},
-            ${sqlNum(psrAllowance)},
-            ${sqlNum(houseRent)},
-            ${sqlNum(childTuition)},
-            ${sqlEsc(normalizeGpfMemberValue(rec.gpf_member))},
-            ${sqlNum(gpfAmount)},
+            ${sqlNumNullable(impPsrAllowance)},
+            ${sqlNumNullable(impHouseRent)},
+            ${sqlNumNullable(childTuition)},
+            ${sqlEscNullable(impGpfMember)},
+            ${sqlNumNullable(gpfAmount)},
             ${sqlNum(ch11Allowance)},
             ${sqlNum(totalIncome)},
             ${sqlEsc(String(rec.coop_member || 'ไม่ได้เป็นสมาชิกสหกรณ์').trim())},
             ${sqlEsc(stdFirstAppointDate)},
             ${sqlEsc(String(rec.first_position || '').trim())},
-            ${sqlEsc(String(rec.first_level || '').trim())},
+            ${sqlEscNullable(rec.first_level)},
             ${changeVals.join(', ')},
             ${sqlEsc(rawPhone)},
             ${sqlEsc(rawEmail)},
-            ${sqlEsc(child1SchoolType)},
-            ${sqlEsc(child1Grade)},
-            ${sqlNum(child1Tuition)},
-            ${sqlEsc(child2SchoolType)},
-            ${sqlEsc(child2Grade)},
-            ${sqlNum(child2Tuition)},
-            ${sqlEsc(child3SchoolType)},
-            ${sqlEsc(child3Grade)},
-            ${sqlNum(child3Tuition)},
+            ${sqlEscNullable(child1SchoolType)},
+            ${sqlEscNullable(child1Grade)},
+            ${sqlNumNullable(child1Tuition)},
+            ${sqlEscNullable(child2SchoolType)},
+            ${sqlEscNullable(child2Grade)},
+            ${sqlNumNullable(child2Tuition)},
+            ${sqlEscNullable(child3SchoolType)},
+            ${sqlEscNullable(child3Grade)},
+            ${sqlNumNullable(child3Tuition)},
             ${sqlEsc(impPType)},
             ${sqlEsc(impContractType)},
             ${sqlEsc(impWageType)},
@@ -10183,9 +10347,15 @@ export async function onRequest(context) {
             `);
           }
 
-          // 3. อัปเดต personnel_data70
-          const qDEx = await db.query(`SELECT COUNT(*) AS cnt FROM personnel_data70 WHERE TRIM(cid) COLLATE utf8_general_ci = ${sqlEsc(targetCid)} COLLATE utf8_general_ci;`);
-          if (Number(qDEx.rows?.[0]?.cnt || 0) > 0) {
+          // 3. อัปเดต personnel_data70 (บังคับกฎเลขตำแหน่งสำหรับ พ.ก.ส. / ลูกจ้างชั่วคราว: เฉพาะ Admin/Super Admin แก้ไขได้)
+          const qDEx = await db.query(`SELECT personnel_type FROM personnel_data70 WHERE TRIM(cid) COLLATE utf8_general_ci = ${sqlEsc(targetCid)} COLLATE utf8_general_ci LIMIT 1;`);
+          if (qDEx.rows && qDEx.rows.length > 0) {
+            const targetIsTemp = isTempMaintenanceType(qDEx.rows[0].personnel_type || '');
+            const posNoUpdateClause = targetIsTemp
+              ? (adminStatus.isAdmin
+                ? `position_no = ${sqlEscNullable(positionNo ? positionNo : null)}`
+                : `position_no = NULL`)
+              : `position_no = CASE WHEN ${sqlEsc(positionNo)} <> '' THEN ${sqlEsc(positionNo)} ELSE position_no END`;
             await db.query(`
               UPDATE personnel_data70 SET
                 fullname = ${sqlEsc(fullname)},
@@ -10193,7 +10363,7 @@ export async function onRequest(context) {
                 current_position = CASE WHEN ${sqlEsc(currentPosition)} <> '' THEN ${sqlEsc(currentPosition)} ELSE current_position END,
                 current_level = CASE WHEN ${sqlEsc(currentLevel)} <> '' THEN ${sqlEsc(currentLevel)} ELSE current_level END,
                 work_group = CASE WHEN ${sqlEsc(workGroup)} <> '' THEN ${sqlEsc(workGroup)} ELSE work_group END,
-                position_no = CASE WHEN ${sqlEsc(positionNo)} <> '' THEN ${sqlEsc(positionNo)} ELSE position_no END,
+                ${posNoUpdateClause},
                 phone = CASE WHEN ${sqlEsc(mbphone)} <> '' THEN ${sqlEsc(mbphone)} ELSE phone END,
                 email = CASE WHEN ${sqlEsc(email)} <> '' THEN ${sqlEsc(email)} ELSE email END,
                 employment_status = ${sqlEsc(employmentStatus)}

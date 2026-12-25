@@ -567,3 +567,20 @@
 - **ผลการตรวจสอบ (Verification):**
   - ตรวจสอบ Security: `Public IP hits = 0`
   - ทดสอบ Live API `batch_assign_position_numbers` (และ `generate_next_position_no`) สำหรับ `นักกายภาพบำบัด` บน `https://sisaket-payslip.pages.dev/` พร้อมรันออกเลขให้ `นางสาวพรศุภางค์ หนองม่วง` (`รพ.สต.บ้านเสื่องข้าว`) เรียบร้อย
+
+
+---
+
+## #030 — กฎจำกัดฟิลด์เฉพาะข้าราชการ/ลูกจ้างประจำ + สิทธิ์ช่องเลขตำแหน่ง + โครงสร้างฐานข้อมูล `NULL DEFAULT NULL` สำหรับ พ.ก.ส. (ประเภท 3) และลูกจ้างชั่วคราวเงินบำรุง (ประเภท 4)
+- **วันที่/เวลา:** 2026-12-25 11:18 (+07:00)
+- **สรุปคำสั่ง/วัตถุประสงค์:** สร้างกฎและอัปเดตครบทั้ง Frontend, Backend Validation และ Database Schema สำหรับบุคลากรประเภท 3 (`พนักงานกระทรวงสาธารณสุข(พ.ก.ส)`) และประเภท 4 (`ลูกจ้างชั่วคราวเงินบำรุง`): ยกเลิกการบังคับกรอกเลขตำแหน่ง (User เป็นสีเทา/Disabled/ล้างค่าว่าง + Tooltip แจ้งเตือน, Admin/Super Admin ปลดล็อกแก้ไขได้), ปิดการใช้งานฟิลด์เฉพาะข้าราชการ/ลูกจ้างประจำครบทั้ง 9 กลุ่ม (สีเทา/Disabled/ล้างค่าว่าง + Tooltip `"เฉพาะข้าราชการ/ลูกจ้างประจำ"`), ปรับคอลัมน์ฐานข้อมูลให้รองรับ `NULL DEFAULT NULL` และบังคับเซ็ตค่าเป็น `NULL` ฝั่ง Backend เสมอ
+- **ไฟล์ที่แก้ไข:**
+  - `.antigravityrules`: เพิ่ม **กฎข้อ 8** (`Temp / PKS Restricted Fields, Nullable Schema & Position Number Permission Rule`)
+  - `index.html`: เพิ่ม CSS `.d70-restricted-field`, `.d70-restricted-wrap`, `.d70-restricted-section`, `.d70-restricted-tab-btn`, เพิ่ม Wrapper IDs และแบนเนอร์ล็อกสำหรับช่องเลขตำแหน่ง, ฟิลด์สวัสดิการ, Section ค่าเล่าเรียนบุตร 1–3, ระดับบรรจุครั้งแรก และ Section ประวัติเปลี่ยนตำแหน่ง 1–14, เพิ่ม `<option value="">-- ไม่ระบุ --</option>` ใน `#d70_gpf_member`, อัปเดตเวอร์ชัน `data70.js?v=20261225c`
+  - `data70.js`: เพิ่ม `applyD70PersonnelTypeFieldRules()`, อัปเดต `onD70PersonnelTypeChange`, `populateData70Form`, `syncD70ChildTuitionTotal`, `calcD70TotalIncome`, `collectData70FormRecord`, และ `selectDirectorStaff` ให้บังคับปิดใช้งาน/ล้างค่าว่าง/แสดง Tooltip ครบทุกฟิลด์และ Section ตามสิทธิ์ผู้ใช้งาน
+  - `functions/api/slip.js`:
+    - เพิ่ม `sqlEscNullable`, `sqlNumNullable` และ `ensureData70NullableSchema(db)` + Action `migrate_data70_nullable_schema` ปรับคอลัมน์ `position_no` และฟิลด์ต้องห้ามทั้งหมดใน `personnel_data70` + `temp_maintenance_personnel` เป็น `NULL DEFAULT NULL`
+    - เพิ่ม Backend Enforcement ใน `save_data70`, `import_data70_batch`, `syncTempMaintenanceTable`, และ `director_save_staff` ให้บังคับเซ็ตฟิลด์ต้องห้ามทั้งหมดเป็น SQL `NULL` เสมอ (และบังคับ `position_no = NULL` หากไม่ใช่ Admin/Super Admin) พร้อมไม่สร้าง/ไม่บันทึกข้อมูลค่าเล่าเรียนบุตร 1–3 และประวัติเปลี่ยนตำแหน่ง 1–14
+- **ผลการตรวจสอบ (Verification):**
+  - ตรวจสอบ Security: `Public IP hits = 0`
+  - สั่งรัน `migrate_data70_nullable_schema` บนฐานข้อมูลจริงและยืนยัน Schema `Null=YES, Default=NULL` ครบทุกคอลัมน์ผ่าน Live API บน `https://sisaket-payslip.pages.dev/`

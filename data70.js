@@ -269,7 +269,14 @@ const DATA70_TEMP_LEVELS = [
 ];
 
 function isTempMaintenancePersonnelType(ptype) {
-  return ptype === 'พนักงานกระทรวงสาธารณสุข(พ.ก.ส)' || ptype === 'ลูกจ้างชั่วคราวเงินบำรุง(รายวัน/รายคาบ/รายเดือน)';
+  const t = String(ptype || '').replace(/\s+/g, ' ').trim();
+  if (!t || t === 'ข้าราชการ' || t === 'ลูกจ้างประจำ') return false;
+  return t === 'พนักงานกระทรวงสาธารณสุข(พ.ก.ส)'
+    || t === 'ลูกจ้างชั่วคราวเงินบำรุง(รายวัน/รายคาบ/รายเดือน)'
+    || t.includes('พนักงานกระทรวง')
+    || t.includes('พ.ก.ส')
+    || t.includes('ลูกจ้างชั่วคราว')
+    || t.includes('ลูกจ้างเงินบำรุง');
 }
 
 // รายการระดับที่บรรจุรับราชการครั้งแรกที่อนุญาต (เฉพาะ 8 ตัวเลือกนี้เท่านั้น)
@@ -1235,9 +1242,15 @@ function syncD70ChildTuitionTotal(forceUpdateMain) {
   }
 
   // ยึดผลรวมจากรายละเอียดค่าเล่าเรียนบุตร (คนที่ 1 - 3) เป็นหลักเสมอ (หากยังไม่มีรายละเอียดให้เป็น 0)
+  // ยกเว้นประเภท 3 (พ.ก.ส.) และประเภท 4 (ลูกจ้างชั่วคราวเงินบำรุง) ให้คงค่าว่าง (Disabled) เสมอ
   const mainTuitionEl = document.getElementById('d70_child_tuition');
   if (mainTuitionEl) {
-    mainTuitionEl.value = Number.isInteger(sum) ? String(sum) : sum.toFixed(2);
+    if (isTempMaintenancePersonnelType(getSelectedD70PersonnelType())) {
+      mainTuitionEl.value = '';
+      if (sumBadgeEl) sumBadgeEl.textContent = '-';
+    } else {
+      mainTuitionEl.value = Number.isInteger(sum) ? String(sum) : sum.toFixed(2);
+    }
   }
 
   calcD70TotalIncome();
@@ -1245,22 +1258,28 @@ function syncD70ChildTuitionTotal(forceUpdateMain) {
 
 // คำนวณรวมรายรับแบบ Real-time (เงินเดือน + ค่าตอบแทน + ประจำตำแหน่ง + พ.ต.ส. + พ.ส.ร. + ค่าเช่าบ้าน + ค่าเล่าเรียนบุตร + กบข. + ฉ.11)
 function calcD70TotalIncome() {
+  const isTemp = isTempMaintenancePersonnelType(getSelectedD70PersonnelType());
   const numVal = (id) => {
     const el = document.getElementById(id);
-    if (!el) return 0;
-    const n = Number(String(el.value || '0').replace(/,/g, '').trim());
+    if (!el || el.disabled) return 0;
+    const raw = String(el.value || '').replace(/,/g, '').trim();
+    if (!raw) return 0;
+    const n = Number(raw);
     return Number.isFinite(n) ? n : 0;
   };
-  const total =
-    numVal('d70_salary') +
-    numVal('d70_allowance') +
-    numVal('d70_position_allowance') +
-    numVal('d70_pts_allowance') +
-    numVal('d70_psr_allowance') +
-    numVal('d70_house_rent') +
-    numVal('d70_child_tuition') +
-    numVal('d70_gpf_amount') +
-    numVal('d70_ch11_allowance');
+  const total = isTemp
+    ? (numVal('d70_salary') + numVal('d70_pts_allowance') + numVal('d70_ch11_allowance'))
+    : (
+      numVal('d70_salary') +
+      numVal('d70_allowance') +
+      numVal('d70_position_allowance') +
+      numVal('d70_pts_allowance') +
+      numVal('d70_psr_allowance') +
+      numVal('d70_house_rent') +
+      numVal('d70_child_tuition') +
+      numVal('d70_gpf_amount') +
+      numVal('d70_ch11_allowance')
+    );
 
   const totalEl = document.getElementById('d70_total_income');
   if (totalEl) {
@@ -1752,6 +1771,7 @@ function onD70PersonnelTypeChange(typeVal, preservePos, preserveLvl) {
       populateSelectOptions(curLvlSel, DATA70_CURRENT_LEVELS, '-- เลือกระดับปัจจุบัน --');
       curLvlSel.value = 'ลูกจ้างประจำ';
     }
+    applyD70PersonnelTypeFieldRules(ptype);
     return;
   }
 
@@ -1768,6 +1788,7 @@ function onD70PersonnelTypeChange(typeVal, preservePos, preserveLvl) {
       populateSelectOptions(curLvlSel, DATA70_TEMP_LEVELS, '-- เลือกระดับปัจจุบัน --');
       curLvlSel.value = 'พนักงานกระทรวงสาธารณสุข (สัญญา 4 ปี)';
     }
+    applyD70PersonnelTypeFieldRules(ptype);
     return;
   }
 
@@ -1785,6 +1806,7 @@ function onD70PersonnelTypeChange(typeVal, preservePos, preserveLvl) {
       populateSelectOptions(curLvlSel, DATA70_TEMP_LEVELS, '-- เลือกระดับปัจจุบัน --');
       curLvlSel.value = `ลูกจ้างชั่วคราวเงินบำรุง (${curWage})`;
     }
+    applyD70PersonnelTypeFieldRules(ptype);
     return;
   }
 
@@ -1797,6 +1819,201 @@ function onD70PersonnelTypeChange(typeVal, preservePos, preserveLvl) {
   if (curLvlSel) {
     populateSelectOptions(curLvlSel, DATA70_CURRENT_LEVELS, '-- เลือกระดับปัจจุบัน --');
     curLvlSel.value = DATA70_CURRENT_LEVELS.includes(prevLvl) ? prevLvl : '';
+  }
+  applyD70PersonnelTypeFieldRules(ptype);
+}
+
+// ============================================================================
+// กฎจำกัดฟิลด์และสิทธิ์เลขตำแหน่งสำหรับประเภท 3 (พ.ก.ส.) และประเภท 4 (ลูกจ้างชั่วคราวเงินบำรุง)
+// ============================================================================
+const D70_TOOLTIP_CIVIL_ONLY = 'เฉพาะข้าราชการ/ลูกจ้างประจำ';
+const D70_TOOLTIP_POS_ADMIN_ONLY = 'ไม่ต้องระบุเลขตำแหน่ง (แก้ไขได้เฉพาะ Admin/Super Admin)';
+
+function applyD70PersonnelTypeFieldRules(ptype) {
+  const activeType = ptype || getSelectedD70PersonnelType();
+  const isTemp = isTempMaintenancePersonnelType(activeType);
+  const isAdmin = hasData70AdminPermission();
+
+  // 1. กฎช่อง "เลขตำแหน่ง" (position_no):
+  //    - ยกเลิกการบังคับกรอก (อนุญาตให้เป็นค่าว่าง/NULL ได้)
+  //    - ผู้ใช้ทั่วไป (User): ปิดการใช้งานสีเทา + ล้างค่าว่าง + Tooltip แจ้งเตือน
+  //    - Admin / Super Admin: ปลดล็อกให้เพิ่ม/แก้ไขได้ตามปกติ
+  const posWrap = document.getElementById('d70PositionNoWrap');
+  const posLabel = document.getElementById('d70PositionNoLabel');
+  const posInput = document.getElementById('d70_position_no');
+  const posRuleHint = document.getElementById('d70PositionNoRuleHint');
+  const posLifecycleBox = document.getElementById('d70PositionLifecycleBox');
+  const posDupMsg = document.getElementById('d70PositionNoDupMsg');
+  const assumeEl = document.getElementById('d70_assume_vacant_cid');
+
+  if (posInput) {
+    posInput.required = false;
+    if (isTemp && !isAdmin) {
+      posInput.disabled = true;
+      posInput.value = '';
+      posInput.placeholder = 'ไม่ต้องระบุเลขตำแหน่ง';
+      posInput.classList.add('d70-restricted-field');
+      posInput.title = D70_TOOLTIP_POS_ADMIN_ONLY;
+      if (posWrap) {
+        posWrap.classList.add('d70-restricted-wrap');
+        posWrap.title = D70_TOOLTIP_POS_ADMIN_ONLY;
+      }
+      if (posLabel) posLabel.title = D70_TOOLTIP_POS_ADMIN_ONLY;
+      if (posRuleHint) {
+        posRuleHint.style.display = 'block';
+        posRuleHint.style.color = '#64748b';
+        posRuleHint.textContent = `🔒 ${D70_TOOLTIP_POS_ADMIN_ONLY}`;
+      }
+      if (assumeEl) assumeEl.value = '';
+      if (posLifecycleBox) posLifecycleBox.style.display = 'none';
+      if (posDupMsg) { posDupMsg.style.display = 'none'; posDupMsg.textContent = ''; }
+    } else if (isTemp && isAdmin) {
+      posInput.disabled = false;
+      posInput.placeholder = 'เว้นว่างได้ หรือระบุเลขตำแหน่ง (เฉพาะสิทธิ์ Admin/Super Admin)';
+      posInput.classList.remove('d70-restricted-field');
+      posInput.title = 'สิทธิ์ Admin/Super Admin: สามารถเพิ่มหรือแก้ไขเลขตำแหน่งได้ (อนุญาตให้เว้นว่างได้)';
+      if (posWrap) {
+        posWrap.classList.remove('d70-restricted-wrap');
+        posWrap.removeAttribute('title');
+      }
+      if (posLabel) posLabel.removeAttribute('title');
+      if (posRuleHint) {
+        posRuleHint.style.display = 'block';
+        posRuleHint.style.color = '#0369a1';
+        posRuleHint.textContent = '🛡️ สิทธิ์ Admin/Super Admin: ปลดล็อกช่องเลขตำแหน่ง (สามารถระบุหรือเว้นว่างได้)';
+      }
+      if (posLifecycleBox) posLifecycleBox.style.display = 'none';
+    } else {
+      posInput.disabled = false;
+      posInput.placeholder = 'เช่น 55-1-06-3601-001(ถ) หรือ 01-0-1(-ถ)-001';
+      posInput.classList.remove('d70-restricted-field');
+      posInput.removeAttribute('title');
+      if (posWrap) {
+        posWrap.classList.remove('d70-restricted-wrap');
+        posWrap.removeAttribute('title');
+      }
+      if (posLabel) posLabel.removeAttribute('title');
+      if (posRuleHint) {
+        posRuleHint.style.display = 'none';
+        posRuleHint.textContent = '';
+      }
+    }
+  }
+
+  // 2. กฎปิดการบันทึกฟิลด์เฉพาะข้าราชการ/ลูกจ้างประจำ (สีเทา + disabled + ล้างค่าว่าง + Tooltip)
+  const restrictedSingleFields = [
+    { id: 'd70_allowance', wrapId: 'd70AllowanceWrap', kind: 'num' },
+    { id: 'd70_position_allowance', wrapId: 'd70PosAllowanceWrap', kind: 'num' },
+    { id: 'd70_psr_allowance', wrapId: 'd70PsrAllowanceWrap', kind: 'num' },
+    { id: 'd70_house_rent', wrapId: 'd70HouseRentWrap', kind: 'num' },
+    { id: 'd70_child_tuition', wrapId: 'd70ChildTuitionMainWrap', kind: 'readonly_num' },
+    { id: 'd70_gpf_member', wrapId: 'd70GpfMemberWrap', kind: 'gpf_select' },
+    { id: 'd70_gpf_amount', wrapId: 'd70GpfAmountWrap', kind: 'num' },
+    { id: 'd70_first_level', wrapId: 'd70FirstLevelWrap', kind: 'select' }
+  ];
+
+  for (const f of restrictedSingleFields) {
+    const el = document.getElementById(f.id);
+    const wrap = document.getElementById(f.wrapId);
+    if (isTemp) {
+      if (el) {
+        el.disabled = true;
+        el.value = '';
+        el.classList.add('d70-restricted-field');
+        el.title = D70_TOOLTIP_CIVIL_ONLY;
+      }
+      if (wrap) {
+        wrap.classList.add('d70-restricted-wrap');
+        wrap.title = D70_TOOLTIP_CIVIL_ONLY;
+      }
+    } else {
+      if (el) {
+        el.disabled = false;
+        el.classList.remove('d70-restricted-field');
+        if (f.kind === 'readonly_num') {
+          el.title = 'คำนวณอัตโนมัติจากรายละเอียดค่าเล่าเรียนบุตร (คนที่ 1 – 3) ด้านล่างเท่านั้น ไม่อนุญาตให้กรอกช่องนี้โดยตรง';
+          if (el.value === '') el.value = '0';
+        } else {
+          el.removeAttribute('title');
+          if (f.kind === 'num' && el.value === '') el.value = '0';
+          if (f.kind === 'gpf_select' && el.value === '') el.value = 'ไม่เป็น';
+        }
+      }
+      if (wrap) {
+        wrap.classList.remove('d70-restricted-wrap');
+        wrap.removeAttribute('title');
+      }
+    }
+  }
+
+  // 3. ปิดการใช้งานทั้ง Section: รายละเอียดค่าเล่าเรียนบุตร (คนที่ 1 – 3)
+  const childSec = document.getElementById('d70ChildTuitionSection');
+  const childBanner = document.getElementById('d70ChildTuitionRestrictedBanner');
+  const childSumEl = document.getElementById('d70_children_tuition_sum');
+  if (childSec) {
+    const childControls = childSec.querySelectorAll('input, select, button');
+    if (isTemp) {
+      childSec.classList.add('d70-restricted-section');
+      childSec.title = D70_TOOLTIP_CIVIL_ONLY;
+      if (childBanner) childBanner.style.display = 'block';
+      childControls.forEach((ctrl) => {
+        ctrl.disabled = true;
+        ctrl.title = D70_TOOLTIP_CIVIL_ONLY;
+        if (ctrl.tagName === 'INPUT' || ctrl.tagName === 'SELECT') ctrl.value = '';
+      });
+      if (childSumEl) childSumEl.textContent = '-';
+    } else {
+      childSec.classList.remove('d70-restricted-section');
+      childSec.removeAttribute('title');
+      if (childBanner) childBanner.style.display = 'none';
+      childControls.forEach((ctrl) => {
+        ctrl.disabled = false;
+        ctrl.removeAttribute('title');
+        if (ctrl.tagName === 'INPUT' && ctrl.type === 'number' && ctrl.value === '') ctrl.value = '0';
+      });
+    }
+  }
+
+  // 4. ปิดการใช้งานทั้ง Section: ประวัติการเปลี่ยนตำแหน่งและระดับ (ครั้งที่ 1 ถึง 14) + แท็บเมนู 4
+  const tab4Wrap = document.getElementById('d70Tab4ContentWrap');
+  const tab4Banner = document.getElementById('d70Tab4RestrictedBanner');
+  const tab4Btn = document.getElementById('d70TabBtn4');
+  if (tab4Wrap) {
+    const histControls = tab4Wrap.querySelectorAll('input, select, button');
+    if (isTemp) {
+      tab4Wrap.classList.add('d70-restricted-section');
+      tab4Wrap.title = D70_TOOLTIP_CIVIL_ONLY;
+      if (tab4Banner) tab4Banner.style.display = 'block';
+      histControls.forEach((ctrl) => {
+        ctrl.disabled = true;
+        ctrl.title = D70_TOOLTIP_CIVIL_ONLY;
+        if (ctrl.tagName === 'INPUT' || ctrl.tagName === 'SELECT') ctrl.value = '';
+      });
+      if (tab4Btn) {
+        tab4Btn.classList.add('d70-restricted-tab-btn');
+        tab4Btn.title = D70_TOOLTIP_CIVIL_ONLY;
+      }
+    } else {
+      tab4Wrap.classList.remove('d70-restricted-section');
+      tab4Wrap.removeAttribute('title');
+      if (tab4Banner) tab4Banner.style.display = 'none';
+      histControls.forEach((ctrl) => {
+        ctrl.disabled = false;
+        if (!ctrl.getAttribute('onclick') || !ctrl.getAttribute('onclick').includes('openThaiBeCalendar')) {
+          ctrl.removeAttribute('title');
+        }
+      });
+      if (tab4Btn) {
+        tab4Btn.classList.remove('d70-restricted-tab-btn');
+        tab4Btn.removeAttribute('title');
+      }
+    }
+  }
+
+  if (!isTemp) {
+    syncD70ChildTuitionTotal(true);
+  } else {
+    calcD70TotalIncome();
   }
 }
 
@@ -4308,6 +4525,8 @@ function populateData70Form(r) {
     }
   }
   updateD70VisibleSteps(Math.min(14, Math.max(7, highestActiveStep + 1)));
+  // บังคับใช้กฎล็อกฟิลด์และสิทธิ์เลขตำแหน่งตามประเภทบุคลากร (ประเภท 3 พ.ก.ส. / ประเภท 4 ลูกจ้างชั่วคราวเงินบำรุง)
+  applyD70PersonnelTypeFieldRules(resolvedPType);
   if (typeof refreshD70PositionLifecycleHint === 'function') {
     refreshD70PositionLifecycleHint(isEmptyPositionNoValue(r.position_no || ''));
   }
@@ -4374,42 +4593,43 @@ function collectData70FormRecord() {
       ? 'ลูกจ้างประจำ'
       : document.getElementById('d70_current_level').value.trim(),
     work_group: document.getElementById('d70_work_group') ? document.getElementById('d70_work_group').value.trim() : '',
-    position_no: normPosNo,
+    position_no: isTempPType ? (isAdminUser ? (normPosNo || null) : null) : normPosNo,
     edu_degree: document.getElementById('d70_edu_degree').value.trim(),
     edu_major: document.getElementById('d70_edu_major').value.trim(),
     salary: Number(document.getElementById('d70_salary').value || 0),
-    allowance: Number(document.getElementById('d70_allowance').value || 0),
-    position_allowance: Number(document.getElementById('d70_position_allowance').value || 0),
+    allowance: isTempPType ? null : Number(document.getElementById('d70_allowance').value || 0),
+    position_allowance: isTempPType ? null : Number(document.getElementById('d70_position_allowance').value || 0),
     pts_allowance: Number(document.getElementById('d70_pts_allowance').value || 0),
-    psr_allowance: Number(document.getElementById('d70_psr_allowance').value || 0),
-    house_rent: Number(document.getElementById('d70_house_rent').value || 0),
-    child_tuition:
+    psr_allowance: isTempPType ? null : Number(document.getElementById('d70_psr_allowance').value || 0),
+    house_rent: isTempPType ? null : Number(document.getElementById('d70_house_rent').value || 0),
+    child_tuition: isTempPType ? null : (
       (document.getElementById('d70_child1_tuition') ? (Number(document.getElementById('d70_child1_tuition').value || 0) || 0) : 0) +
       (document.getElementById('d70_child2_tuition') ? (Number(document.getElementById('d70_child2_tuition').value || 0) || 0) : 0) +
-      (document.getElementById('d70_child3_tuition') ? (Number(document.getElementById('d70_child3_tuition').value || 0) || 0) : 0),
-    gpf_member: normalizeGpfMemberValue(document.getElementById('d70_gpf_member').value),
-    gpf_amount: Number(document.getElementById('d70_gpf_amount').value || 0),
+      (document.getElementById('d70_child3_tuition') ? (Number(document.getElementById('d70_child3_tuition').value || 0) || 0) : 0)
+    ),
+    gpf_member: isTempPType ? null : normalizeGpfMemberValue(document.getElementById('d70_gpf_member').value),
+    gpf_amount: isTempPType ? null : Number(document.getElementById('d70_gpf_amount').value || 0),
     ch11_allowance: Number(document.getElementById('d70_ch11_allowance').value || 0),
     total_income: Number(document.getElementById('d70_total_income').value || 0),
     coop_member: document.getElementById('d70_coop_member').value.trim(),
     first_appoint_date: stdFirstAppointDate,
     first_position: document.getElementById('d70_first_position').value.trim(),
-    first_level: document.getElementById('d70_first_level').value.trim(),
+    first_level: isTempPType ? null : document.getElementById('d70_first_level').value.trim(),
     phone: document.getElementById('d70_phone').value.trim(),
     email: document.getElementById('d70_email').value.trim(),
-    child1_school_type: document.getElementById('d70_child1_school_type') ? document.getElementById('d70_child1_school_type').value.trim() : '',
-    child1_grade: document.getElementById('d70_child1_grade') ? document.getElementById('d70_child1_grade').value.trim() : '',
-    child1_tuition: document.getElementById('d70_child1_tuition') ? (Number(document.getElementById('d70_child1_tuition').value || 0) || 0) : 0,
-    child2_school_type: document.getElementById('d70_child2_school_type') ? document.getElementById('d70_child2_school_type').value.trim() : '',
-    child2_grade: document.getElementById('d70_child2_grade') ? document.getElementById('d70_child2_grade').value.trim() : '',
-    child2_tuition: document.getElementById('d70_child2_tuition') ? (Number(document.getElementById('d70_child2_tuition').value || 0) || 0) : 0,
-    child3_school_type: document.getElementById('d70_child3_school_type') ? document.getElementById('d70_child3_school_type').value.trim() : '',
-    child3_grade: document.getElementById('d70_child3_grade') ? document.getElementById('d70_child3_grade').value.trim() : '',
-    child3_tuition: document.getElementById('d70_child3_tuition') ? (Number(document.getElementById('d70_child3_tuition').value || 0) || 0) : 0,
+    child1_school_type: isTempPType ? null : (document.getElementById('d70_child1_school_type') ? document.getElementById('d70_child1_school_type').value.trim() : ''),
+    child1_grade: isTempPType ? null : (document.getElementById('d70_child1_grade') ? document.getElementById('d70_child1_grade').value.trim() : ''),
+    child1_tuition: isTempPType ? null : (document.getElementById('d70_child1_tuition') ? (Number(document.getElementById('d70_child1_tuition').value || 0) || 0) : 0),
+    child2_school_type: isTempPType ? null : (document.getElementById('d70_child2_school_type') ? document.getElementById('d70_child2_school_type').value.trim() : ''),
+    child2_grade: isTempPType ? null : (document.getElementById('d70_child2_grade') ? document.getElementById('d70_child2_grade').value.trim() : ''),
+    child2_tuition: isTempPType ? null : (document.getElementById('d70_child2_tuition') ? (Number(document.getElementById('d70_child2_tuition').value || 0) || 0) : 0),
+    child3_school_type: isTempPType ? null : (document.getElementById('d70_child3_school_type') ? document.getElementById('d70_child3_school_type').value.trim() : ''),
+    child3_grade: isTempPType ? null : (document.getElementById('d70_child3_grade') ? document.getElementById('d70_child3_grade').value.trim() : ''),
+    child3_tuition: isTempPType ? null : (document.getElementById('d70_child3_tuition') ? (Number(document.getElementById('d70_child3_tuition').value || 0) || 0) : 0),
     employment_status: document.getElementById('d70_employment_status') ? document.getElementById('d70_employment_status').value.trim() : '',
     employment_status_date: document.getElementById('d70_employment_status_date') ? formatThaiDateISO(document.getElementById('d70_employment_status_date').value || '') : '',
     employment_status_note: document.getElementById('d70_employment_status_note') ? document.getElementById('d70_employment_status_note').value.trim() : '',
-    assume_vacant_cid: document.getElementById('d70_assume_vacant_cid') ? document.getElementById('d70_assume_vacant_cid').value.trim() : ''
+    assume_vacant_cid: isTempPType ? '' : (document.getElementById('d70_assume_vacant_cid') ? document.getElementById('d70_assume_vacant_cid').value.trim() : '')
   };
 
   if (rec.employment_status && !rec.employment_status_date) {
@@ -4429,6 +4649,12 @@ function collectData70FormRecord() {
   }
 
   for (let i = 1; i <= 14; i++) {
+    if (isTempPType) {
+      rec[`change_date_${i}`] = null;
+      rec[`change_pos_${i}`] = null;
+      rec[`change_level_${i}`] = null;
+      continue;
+    }
     const dEl = document.getElementById(`d70_change_date_${i}`);
     const pEl = document.getElementById(`d70_change_pos_${i}`);
     const lEl = document.getElementById(`d70_change_level_${i}`);
@@ -13846,7 +14072,24 @@ function selectDirectorStaff(cid) {
   setV('dirStPosition', s.current_position || s.nposit || '');
   setV('dirStLevel', s.current_level || '');
   setV('dirStWorkGroup', s.work_group || '');
-  setV('dirStPosNo', s.position_no || '');
+  const dirIsTemp = isTempMaintenancePersonnelType(s.personnel_type || s.current_level || '');
+  const dirIsAdmin = hasData70AdminPermission();
+  const dirPosEl = document.getElementById('dirStPosNo');
+  if (dirPosEl) {
+    if (dirIsTemp && !dirIsAdmin) {
+      dirPosEl.value = '';
+      dirPosEl.disabled = true;
+      dirPosEl.classList.add('d70-restricted-field');
+      dirPosEl.title = D70_TOOLTIP_POS_ADMIN_ONLY;
+      if (dirPosEl.parentElement) dirPosEl.parentElement.title = D70_TOOLTIP_POS_ADMIN_ONLY;
+    } else {
+      dirPosEl.value = s.position_no || '';
+      dirPosEl.disabled = false;
+      dirPosEl.classList.remove('d70-restricted-field');
+      dirPosEl.title = dirIsTemp ? 'สิทธิ์ Admin/Super Admin: เพิ่มหรือแก้ไขเลขตำแหน่งได้ (เว้นว่างได้)' : '';
+      if (dirPosEl.parentElement) dirPosEl.parentElement.removeAttribute('title');
+    }
+  }
   setV('dirStNobank', s.nobank || '');
   setV('dirStPhone', s.mbphone || '');
   setV('dirStEmail', s.email || '');

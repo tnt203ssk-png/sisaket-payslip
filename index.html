@@ -270,6 +270,41 @@
       accent-color: #1d4ed8;
       flex-shrink: 0;
     }
+    .d70-restricted-field,
+    .d70-restricted-field:disabled {
+      background: #e2e8f0 !important;
+      color: #64748b !important;
+      border-color: #cbd5e1 !important;
+      cursor: not-allowed !important;
+      opacity: 0.85;
+    }
+    .d70-restricted-wrap {
+      cursor: not-allowed;
+    }
+    .d70-restricted-wrap label {
+      color: #64748b !important;
+    }
+    .d70-restricted-section {
+      background: #f1f5f9 !important;
+      border-color: #cbd5e1 !important;
+      opacity: 0.78;
+      cursor: not-allowed;
+    }
+    .d70-restricted-section input:disabled,
+    .d70-restricted-section select:disabled,
+    .d70-restricted-section button:disabled {
+      background: #e2e8f0 !important;
+      color: #64748b !important;
+      border-color: #cbd5e1 !important;
+      cursor: not-allowed !important;
+    }
+    .d70-restricted-tab-btn {
+      background: #e2e8f0 !important;
+      color: #64748b !important;
+      border-color: #cbd5e1 !important;
+      cursor: not-allowed !important;
+      opacity: 0.82;
+    }
     @media (max-width: 680px) {
       body {
         margin: 4px;
@@ -1435,10 +1470,11 @@
               <label style="font-size:12.5px; font-weight:bold; color:#1e40af; display:block; margin-bottom:3px;">กลุ่มงาน:</label>
               <select id="d70_work_group" style="width:100%; padding:7px; font-size:13.5px; border:1px solid #2563eb; background:#eff6ff; font-weight:bold; color:#1e3a8a; border-radius:4px; box-sizing:border-box;"></select>
             </div>
-            <div>
-              <label style="font-size:12.5px; font-weight:bold; display:block; margin-bottom:3px;">เลขตำแหน่งปัจจุบัน (ห้ามซ้ำคนอื่น):</label>
+            <div id="d70PositionNoWrap">
+              <label id="d70PositionNoLabel" style="font-size:12.5px; font-weight:bold; display:block; margin-bottom:3px;">เลขตำแหน่งปัจจุบัน (ห้ามซ้ำคนอื่น):</label>
               <input type="hidden" id="d70_assume_vacant_cid" value="">
               <input type="text" id="d70_position_no" oninput="scheduleD70DuplicateCheck('position_no')" onblur="triggerD70DuplicateCheck('position_no')" placeholder="เช่น 55-1-06-3601-001(ถ) หรือ 01-0-1(-ถ)-001" style="width:100%; padding:7px; font-size:13.5px; border:1px solid #94a3b8; border-radius:4px; box-sizing:border-box;">
+              <div id="d70PositionNoRuleHint" style="display:none; margin-top:4px; font-size:11.5px; color:#64748b; font-weight:bold; line-height:1.35;"></div>
               <div id="d70PositionLifecycleBox" style="display:none; margin-top:5px; padding:7px 9px; background:#f8fafc; border:1px solid #cbd5e1; border-radius:5px; font-size:11.5px; line-height:1.45;">
                 <div style="display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:4px;">
                   <span id="d70PositionPrefixHint" style="font-weight:bold; color:#1e3a8a;">รหัสตำแหน่งมาตรฐาน: -</span>
@@ -1511,11 +1547,11 @@
               <label style="font-size:12.5px; font-weight:bold; display:block; margin-bottom:3px;">เงินเดือนปัจจุบัน (บาท):</label>
               <input type="number" step="0.01" id="d70_salary" oninput="calcD70TotalIncome()" value="0" style="width:100%; padding:7px; font-size:14px; font-weight:bold; color:#1e3a8a; border:1px solid #94a3b8; border-radius:4px; box-sizing:border-box;">
             </div>
-            <div>
+            <div id="d70AllowanceWrap">
               <label style="font-size:12.5px; font-weight:bold; display:block; margin-bottom:3px;">ค่าตอบแทน (ถ้าไม่มีใส่ 0):</label>
               <input type="number" step="0.01" id="d70_allowance" oninput="calcD70TotalIncome()" value="0" style="width:100%; padding:7px; font-size:13.5px; border:1px solid #94a3b8; border-radius:4px; box-sizing:border-box;">
             </div>
-            <div>
+            <div id="d70PosAllowanceWrap">
               <label style="font-size:12.5px; font-weight:bold; display:block; margin-bottom:3px;">เงินประจำตำแหน่ง (ถ้าไม่มีใส่ 0):</label>
               <input type="number" step="0.01" id="d70_position_allowance" oninput="calcD70TotalIncome()" value="0" style="width:100%; padding:7px; font-size:13.5px; border:1px solid #94a3b8; border-radius:4px; box-sizing:border-box;">
             </div>
@@ -1523,26 +1559,27 @@
               <label style="font-size:12.5px; font-weight:bold; display:block; margin-bottom:3px;">พ.ต.ส. (ถ้าไม่มีใส่ 0):</label>
               <input type="number" step="0.01" id="d70_pts_allowance" oninput="calcD70TotalIncome()" value="0" style="width:100%; padding:7px; font-size:13.5px; border:1px solid #94a3b8; border-radius:4px; box-sizing:border-box;">
             </div>
-            <div>
+            <div id="d70PsrAllowanceWrap">
               <label style="font-size:12.5px; font-weight:bold; display:block; margin-bottom:3px;">พ.ส.ร. (ถ้าไม่มีใส่ 0):</label>
               <input type="number" step="0.01" id="d70_psr_allowance" oninput="calcD70TotalIncome()" value="0" style="width:100%; padding:7px; font-size:13.5px; border:1px solid #94a3b8; border-radius:4px; box-sizing:border-box;">
             </div>
-            <div>
+            <div id="d70HouseRentWrap">
               <label style="font-size:12.5px; font-weight:bold; display:block; margin-bottom:3px;">ค่าเช่าบ้าน (ถ้าไม่มีใส่ 0):</label>
               <input type="number" step="0.01" id="d70_house_rent" oninput="calcD70TotalIncome()" value="0" style="width:100%; padding:7px; font-size:13.5px; border:1px solid #94a3b8; border-radius:4px; box-sizing:border-box;">
             </div>
-            <div>
+            <div id="d70ChildTuitionMainWrap">
               <label style="font-size:12.5px; font-weight:bold; display:block; margin-bottom:3px;">ค่าเล่าเรียนบุตร (รวมอัตโนมัติจากบุตร 1–3 ):</label>
               <input type="number" step="0.01" id="d70_child_tuition" value="0" readonly tabindex="-1" title="คำนวณอัตโนมัติจากรายละเอียดค่าเล่าเรียนบุตร (คนที่ 1 – 3) ด้านล่างเท่านั้น ไม่อนุญาตให้กรอกช่องนี้โดยตรง" style="width:100%; padding:7px; font-size:13.5px; font-weight:bold; color:#0f766e; background:#e2e8f0; border:1px solid #0d9488; border-radius:4px; box-sizing:border-box; cursor:not-allowed;">
             </div>
-            <div>
+            <div id="d70GpfMemberWrap">
               <label style="font-size:12.5px; font-weight:bold; display:block; margin-bottom:3px;">เป็นสมาชิก กบข. หรือไม่:</label>
               <select id="d70_gpf_member" style="width:100%; padding:7px; font-size:13.5px; border:1px solid #94a3b8; border-radius:4px; box-sizing:border-box;">
+                <option value="">-- ไม่ระบุ --</option>
                 <option value="เป็น">เป็น</option>
                 <option value="ไม่เป็น">ไม่เป็น</option>
               </select>
             </div>
-            <div>
+            <div id="d70GpfAmountWrap">
               <label style="font-size:12.5px; font-weight:bold; display:block; margin-bottom:3px;">กบข. (ถ้าไม่มีใส่ 0):</label>
               <input type="number" step="0.01" id="d70_gpf_amount" oninput="calcD70TotalIncome()" value="0" style="width:100%; padding:7px; font-size:13.5px; border:1px solid #94a3b8; border-radius:4px; box-sizing:border-box;">
             </div>
@@ -1561,7 +1598,10 @@
           </div>
 
           <!-- กล่องส่วนย่อย: รายละเอียดค่าเล่าเรียนบุตร (คนที่ 1 – 3) -->
-          <div style="margin-top:14px; background:#f0fdfa; border:1px solid #5eead4; border-radius:8px; padding:12px;">
+          <div id="d70ChildTuitionSection" style="margin-top:14px; background:#f0fdfa; border:1px solid #5eead4; border-radius:8px; padding:12px;">
+            <div id="d70ChildTuitionRestrictedBanner" style="display:none; margin-bottom:8px; padding:7px 10px; background:#e2e8f0; border:1px solid #94a3b8; border-radius:6px; color:#475569; font-size:12.5px; font-weight:bold;">
+              🔒 เฉพาะข้าราชการ/ลูกจ้างประจำ — ปิดการบันทึกรายละเอียดค่าเล่าเรียนบุตร (คนที่ 1 – 3) สำหรับ พ.ก.ส. และลูกจ้างชั่วคราวเงินบำรุง
+            </div>
             <div style="display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:6px; margin-bottom:6px; border-bottom:1px dashed #99f6e4; padding-bottom:6px;">
               <strong style="color:#0f766e; font-size:14px;">🎓 รายละเอียดค่าเล่าเรียนบุตร (คนที่ 1 – 3)</strong>
               <span style="background:#ccfbf1; color:#115e59; border:1px solid #5eead4; padding:2px 10px; border-radius:12px; font-size:12.5px; font-weight:bold;">
@@ -1650,7 +1690,7 @@
                 <label style="font-size:12.5px; font-weight:bold; display:block; margin-bottom:4px;">ตำแหน่งที่บรรจุรับราชการครั้งแรก:</label>
                 <select id="d70_first_position" style="width:100%; padding:8px; font-size:13.5px; border:1px solid #94a3b8; border-radius:4px; box-sizing:border-box;"></select>
               </div>
-              <div>
+              <div id="d70FirstLevelWrap">
                 <label style="font-size:12.5px; font-weight:bold; display:block; margin-bottom:4px;">ระดับที่บรรจุรับราชการครั้งแรก:</label>
                 <select id="d70_first_level" style="width:100%; padding:8px; font-size:13.5px; border:1px solid #94a3b8; border-radius:4px; box-sizing:border-box;"></select>
               </div>
@@ -1662,16 +1702,20 @@
         <!-- แท็บ 4: ประวัติการเปลี่ยนตำแหน่งและระดับ ครั้งที่ 1 - 14 -->
         <!-- ============================================================== -->
         <div id="d70TabPanel4" style="display:none;">
+          <div id="d70Tab4ContentWrap">
+            <div id="d70Tab4RestrictedBanner" style="display:none; margin-bottom:10px; padding:9px 12px; background:#e2e8f0; border:1px solid #94a3b8; border-radius:6px; color:#475569; font-size:13px; font-weight:bold;">
+              🔒 เฉพาะข้าราชการ/ลูกจ้างประจำ — ปิดการบันทึกประวัติการเปลี่ยนตำแหน่งและระดับ (ครั้งที่ 1 ถึง 14) สำหรับ พ.ก.ส. และลูกจ้างชั่วคราวเงินบำรุง
+            </div>
           <div style="display:flex; justify-content:space-between; align-items:center; background:#eff6ff; border:1px solid #bfdbfe; padding:8px 12px; border-radius:6px; margin-bottom:10px; flex-wrap:wrap; gap:6px;">
             <div>
               <strong style="color:#1e3a8a; font-size:13px;">📈 ประวัติการเปลี่ยนตำแหน่งและระดับ (ครั้งที่ 1 ถึง 14)</strong>
               <span id="d70StepCountInfo" style="font-size:12px; color:#475569; margin-left:6px;"></span>
             </div>
             <div style="display:flex; gap:6px; flex-wrap:wrap;">
-              <button type="button" onclick="fillRemainingD70Unchanged()" style="background:#dbeafe; color:#1e40af; border:1px solid #93c5fd; padding:4px 10px; border-radius:4px; font-size:12px; cursor:pointer; font-weight:bold;">
+              <button type="button" id="btnD70ClearUnchangedSteps" onclick="fillRemainingD70Unchanged()" style="background:#dbeafe; color:#1e40af; border:1px solid #93c5fd; padding:4px 10px; border-radius:4px; font-size:12px; cursor:pointer; font-weight:bold;">
                 🗑️ ล้างข้อมูลครั้งที่ยังไม่ได้กรอกวันที่
               </button>
-              <button type="button" onclick="showAllD70Steps()" style="background:#f1f5f9; color:#334155; border:1px solid #cbd5e1; padding:4px 10px; border-radius:4px; font-size:12px; cursor:pointer; font-weight:bold;">
+              <button type="button" id="btnD70ShowAllSteps" onclick="showAllD70Steps()" style="background:#f1f5f9; color:#334155; border:1px solid #cbd5e1; padding:4px 10px; border-radius:4px; font-size:12px; cursor:pointer; font-weight:bold;">
                 📂 แสดงครบทั้ง 14 ครั้ง
               </button>
             </div>
@@ -1683,6 +1727,7 @@
             <button type="button" id="btnD70ShowMoreSteps" onclick="showMoreD70Steps()" style="background:#eff6ff; color:#1d4ed8; border:1px solid #93c5fd; padding:7px 18px; border-radius:5px; font-weight:bold; font-size:13px; cursor:pointer;">
               ➕ แสดงประวัติครั้งถัดไปเพิ่มเติม
             </button>
+          </div>
           </div>
         </div>
 
@@ -3674,6 +3719,6 @@
   <script src="app.js?v=20261224b"></script>
   <script src="chospital_sisaket.js?v=20261222b"></script>
   <script src="manpower_plan2570.js?v=20261130j"></script>
-  <script src="data70.js?v=20261225b"></script>
+  <script src="data70.js?v=20261225c"></script>
 </BODY>
 </HTML>
