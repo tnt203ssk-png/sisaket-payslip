@@ -2439,23 +2439,45 @@
         <button type="button" onclick="closeManpower2570ImportModal()" style="border:none; background:#f1f5f9; padding:6px 12px; border-radius:4px; cursor:pointer; font-weight:bold; font-size:14px;">✕</button>
       </div>
 
-      <!-- ส่วนที่ 1: นำเข้าข้อมูล 2 รูปแบบ (อัปโหลดไฟล์ .xlsx/.csv/.docx หรือ วางข้อความจาก Word/PDF) -->
-      <div style="display:grid; grid-template-columns:repeat(auto-fit, minmax(340px, 1fr)); gap:12px; margin-bottom:12px;">
-        <div style="background:#eef2ff; border:1px solid #c7d2fe; border-radius:8px; padding:12px;">
-          <div style="font-weight:bold; color:#312e81; font-size:13.5px; margin-bottom:6px;">📂 วิธีที่ 1: อัปโหลดไฟล์ (.xlsx / .csv / Word .docx)</div>
-          <div style="font-size:12px; color:#475569; margin-bottom:9px; line-height:1.5;">
-            รองรับไฟล์ต้นแบบ Excel กรอบ 2570, ไฟล์ CSV และเอกสาร Word (<code>.docx</code>) ที่มีตารางแผนผังโครงสร้างอัตรากำลัง 1 แห่ง หรือหลายแห่งพร้อมกัน
+      <!-- ส่วนที่ 1: นำเข้าข้อมูลแบบยกโฟลเดอร์ (Batch Folder Upload), เลือกหลายไฟล์/ลากวาง หรือ วางข้อความ -->
+      <div style="display:grid; grid-template-columns:repeat(auto-fit, minmax(360px, 1fr)); gap:12px; margin-bottom:12px;">
+        <div id="mf2570DropZone"
+             ondragover="handleManpower2570DragOver(event)"
+             ondragleave="handleManpower2570DragLeave(event)"
+             ondrop="handleManpower2570Drop(event)"
+             style="background:#eef2ff; border:2px dashed #6366f1; border-radius:8px; padding:12px; transition:background 0.15s, border-color 0.15s;">
+          <div style="font-weight:bold; color:#312e81; font-size:13.5px; margin-bottom:5px;">
+            📁 วิธีที่ 1: อัปโหลดแบบยกโฟลเดอร์ (Batch Folder Upload) / หลายไฟล์ / ลากวาง
           </div>
-          <div style="display:flex; gap:8px; flex-wrap:wrap; align-items:center;">
-            <input type="file" id="mf2570FileInput" accept=".xlsx,.xls,.csv,.docx" onchange="handleManpower2570FileSelect(event)" style="display:none;">
-            <button type="button" onclick="document.getElementById('mf2570FileInput').click()" style="background:#4338ca; color:#fff; border:none; padding:8px 14px; border-radius:5px; font-weight:bold; font-size:12.5px; cursor:pointer;">
-              📤 เลือกไฟล์ (.xlsx / .csv / .docx)
+          <div style="font-size:12px; color:#475569; margin-bottom:9px; line-height:1.5;">
+            รองรับไฟล์ <code>.docx</code>, <code>.xlsx</code>, <code>.xls</code>, <code>.csv</code>, <code>.pdf</code> ทั้งในโฟลเดอร์หลักและโฟลเดอร์ย่อย (เช่น 133 รพ.สต. พร้อมกัน) หรือ <b>ลากโฟลเดอร์/หลายไฟล์มาวางในกรอบนี้</b> — อัปเดตเฉพาะ รพ.สต. ที่มีไฟล์ ไม่กระทบแห่งอื่นใน 145+ แห่ง
+          </div>
+          <div style="display:flex; gap:7px; flex-wrap:wrap; align-items:center;">
+            <input type="file" id="mf2570FolderInput" webkitdirectory directory multiple onchange="handleManpower2570FolderSelect(event)" style="display:none;">
+            <input type="file" id="mf2570FileInput" accept=".xlsx,.xls,.csv,.docx,.pdf" multiple onchange="handleManpower2570FileSelect(event)" style="display:none;">
+            <button type="button" id="btnMf2570SelectFolder" onclick="document.getElementById('mf2570FolderInput').click()" style="background:#1d4ed8; color:#fff; border:none; padding:8px 13px; border-radius:5px; font-weight:bold; font-size:12.5px; cursor:pointer; box-shadow:0 2px 5px rgba(29,78,216,0.28);">
+              📁 เลือกโฟลเดอร์นำเข้ากรอบ 2570 (Batch Folder Upload)
             </button>
-            <a href="templates/Template_Import_Manpower_2570.xlsx" download="Template_Import_Manpower_2570.xlsx" style="display:inline-flex; align-items:center; background:#fff; color:#312e81; border:1px solid #818cf8; padding:7px 12px; border-radius:5px; font-weight:bold; font-size:12px; text-decoration:none;">
-              📥 ดาวน์โหลดไฟล์ต้นแบบนำเข้ากรอบ 2570 (.xlsx)
+            <button type="button" onclick="document.getElementById('mf2570FileInput').click()" style="background:#4338ca; color:#fff; border:none; padding:8px 12px; border-radius:5px; font-weight:bold; font-size:12px; cursor:pointer;">
+              📤 เลือกไฟล์เดี่ยว / หลายไฟล์ (.docx / .xlsx / .csv / .pdf)
+            </button>
+            <a href="templates/Template_Import_Manpower_2570.xlsx" download="Template_Import_Manpower_2570.xlsx" style="display:inline-flex; align-items:center; background:#fff; color:#312e81; border:1px solid #818cf8; padding:7px 11px; border-radius:5px; font-weight:bold; font-size:11.5px; text-decoration:none;">
+              📥 ดาวน์โหลดต้นแบบกรอบ 2570 (.xlsx)
             </a>
           </div>
           <div id="mf2570FileStatus" style="margin-top:8px; font-size:12px; color:#3730a3; font-weight:bold;"></div>
+
+          <!-- แถบความคืบหน้า (Progress Bar) สำหรับอ่านไฟล์จำนวนมาก / Dry-Run / Chunked Save -->
+          <div id="mf2570ProgressPanel" style="display:none; margin-top:9px; background:#fff; border:1px solid #a5b4fc; border-radius:6px; padding:8px 10px;">
+            <div style="display:flex; justify-content:space-between; align-items:center; font-size:12px; font-weight:bold; color:#1e3a8a; margin-bottom:4px;">
+              <span id="mf2570ProgressText">⏳ กำลังเตรียมประมวลผล...</span>
+              <span id="mf2570ProgressPct" style="font-family:Consolas,monospace;">0%</span>
+            </div>
+            <div style="width:100%; height:11px; background:#e2e8f0; border-radius:999px; overflow:hidden;">
+              <div id="mf2570ProgressBar" style="width:0%; height:100%; background:linear-gradient(90deg, #2563eb, #10b981); transition:width 0.15s ease;"></div>
+            </div>
+            <div id="mf2570ProgressSubText" style="margin-top:4px; font-size:11px; color:#475569;"></div>
+          </div>
         </div>
 
         <div style="background:#f8fafc; border:1px solid #cbd5e1; border-radius:8px; padding:12px;">
@@ -2514,6 +2536,39 @@
 
         <!-- กล่องแจ้งเตือนเลขพิมพ์ผิด / รหัส 9 หลักไม่ตรงสายงาน + ปุ่มปรับมาตรฐานอัตโนมัติ -->
         <div id="mf2570TypoBanner" style="display:none; background:#fefce8; border:1px solid #facc15; border-left:4px solid #eab308; border-radius:6px; padding:10px 12px; margin-bottom:10px; font-size:12px; color:#854d0e;"></div>
+
+        <!-- ตารางสรุปภาพรวมแบบยกโฟลเดอร์ (Batch Summary Preview — แยก 3 กลุ่มสถานะ + แก้ไขรายแห่งได้) -->
+        <div id="mf2570BatchSummaryPanel" style="display:none; background:#fff; border:1px solid #94a3b8; border-radius:7px; padding:10px 12px; margin-bottom:10px;">
+          <div style="display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:8px; margin-bottom:8px;">
+            <div style="font-weight:bold; color:#1e3a8a; font-size:13px;">
+              📋 ตารางสรุปผลรวมก่อนบันทึก (Batch Summary Preview) — อัปเดตเฉพาะ รพ.สต. ที่ติ๊กเลือก ไม่กระทบแห่งอื่นในระบบ 145+ แห่ง
+            </div>
+            <div style="display:flex; gap:6px; flex-wrap:wrap; align-items:center;">
+              <button type="button" id="mf2570TabAll" onclick="setManpower2570SummaryFilter('all')" style="background:#1e3a8a; color:#fff; border:1px solid #1e3a8a; padding:4px 9px; border-radius:999px; font-size:11.5px; font-weight:bold; cursor:pointer;">ทั้งหมด (0)</button>
+              <button type="button" id="mf2570TabReady" onclick="setManpower2570SummaryFilter('ready')" style="background:#f0fdf4; color:#166534; border:1px solid #86efac; padding:4px 9px; border-radius:999px; font-size:11.5px; font-weight:bold; cursor:pointer;">✅ พร้อมบันทึก (0)</button>
+              <button type="button" id="mf2570TabChanged" onclick="setManpower2570SummaryFilter('changed')" style="background:#fff7ed; color:#9a3412; border:1px solid #fdba74; padding:4px 9px; border-radius:999px; font-size:11.5px; font-weight:bold; cursor:pointer;">🛡️ ปรับเปลี่ยน/คงค่าจากเว็บ (0)</button>
+              <button type="button" id="mf2570TabError" onclick="setManpower2570SummaryFilter('error')" style="background:#fef2f2; color:#991b1b; border:1px solid #fca5a5; padding:4px 9px; border-radius:999px; font-size:11.5px; font-weight:bold; cursor:pointer;">❌ อ่านไม่สำเร็จ/ขาด hoscode (0)</button>
+            </div>
+          </div>
+          <div id="mf2570BatchSummaryTableWrap" style="max-height:260px; overflow-y:auto; border:1px solid #cbd5e1; border-radius:5px;"></div>
+        </div>
+
+        <!-- กล่องความคืบหน้าขณะบันทึกแบบแบ่งชุด (Chunked Save Progress 10-15 รพ.สต./Request) -->
+        <div id="mf2570CommitProgressPanel" style="display:none; background:#eff6ff; border:1px solid #60a5fa; border-radius:6px; padding:10px 12px; margin-bottom:10px;">
+          <div style="display:flex; justify-content:space-between; align-items:center; font-size:12.5px; font-weight:bold; color:#1e40af; margin-bottom:5px;">
+            <span id="mf2570CommitProgressText">⏳ กำลังส่งบันทึกแบบแบ่งชุด...</span>
+            <span id="mf2570CommitProgressPct" style="font-family:Consolas,monospace;">0%</span>
+          </div>
+          <div style="width:100%; height:12px; background:#dbeafe; border-radius:999px; overflow:hidden;">
+            <div id="mf2570CommitProgressBar" style="width:0%; height:100%; background:linear-gradient(90deg, #0284c7, #059669); transition:width 0.2s ease;"></div>
+          </div>
+          <div id="mf2570CommitProgressLog" style="margin-top:6px; font-size:11.5px; color:#334155; max-height:95px; overflow-y:auto;"></div>
+          <div id="mf2570RetryWrap" style="display:none; margin-top:7px;">
+            <button type="button" id="btnMf2570RetryFailedChunks" onclick="retryFailedManpower2570Chunks()" style="background:#dc2626; color:#fff; border:none; padding:6px 13px; border-radius:5px; font-size:12px; font-weight:bold; cursor:pointer;">
+              🔁 ลองบันทึกเฉพาะชุดที่ผิดพลาดอีกครั้ง
+            </button>
+          </div>
+        </div>
 
         <!-- พื้นที่ตารางเปรียบเทียบกรอบเก่า vs กรอบใหม่ 2570 แยกตาม รพ.สต. และ 3 กลุ่มงาน + ผอ. -->
         <div id="mf2570PreviewContainer" style="max-height:420px; overflow-y:auto; border:1px solid #cbd5e1; border-radius:6px; padding:8px; background:#f8fafc; margin-bottom:12px;"></div>
@@ -3962,6 +4017,6 @@
   <script src="app.js?v=20261225b"></script>
   <script src="chospital_sisaket.js?v=20261225b"></script>
   <script src="manpower_plan2570.js?v=20261225b"></script>
-  <script src="data70.js?v=20261225q"></script>
+  <script src="data70.js?v=20261225r"></script>
 </BODY>
 </HTML>

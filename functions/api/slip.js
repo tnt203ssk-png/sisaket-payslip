@@ -9646,11 +9646,22 @@ export async function onRequest(context) {
       const isDryRun = Boolean(body.dry_run === true || body.dry_run === '1' || body.dry_run === 1);
       const syncPersonnelData70 = body.sync_personnel_data70 !== false;
       const fileName = normalizeSpaces(body.file_name || '') || 'manpower_2570_import';
+      const batchId = normalizeSpaces(body.batch_id || '');
+      const chunkIndex = Number(body.chunk_index || 0) || 0;
+      const chunkTotal = Number(body.chunk_total || 0) || 0;
+      const totalHospitalsInBatch = Number(body.total_hospitals_in_batch || 0) || 0;
       const todayBe = getTodayBeIsoStr();
 
       if (rawHospitals.length === 0) {
         db.close();
         return new Response(JSON.stringify({ success: false, message: 'ไม่พบข้อมูล รพ.สต. สำหรับนำเข้ากรอบโครงสร้าง 2570' }), { headers: corsHeaders });
+      }
+      if (rawHospitals.length > 25 && !isDryRun) {
+        db.close();
+        return new Response(JSON.stringify({
+          success: false,
+          message: 'เพื่อป้องกัน Timeout กรุณาส่งบันทึกแบบแบ่งชุด (Chunked Save) ไม่เกิน 25 รพ.สต. ต่อ 1 คำขอ (แนะนำ 10–15 รพ.สต./ชุด)'
+        }), { status: 400, headers: corsHeaders });
       }
 
       const qAllD70 = await db.query(`
@@ -9697,6 +9708,8 @@ export async function onRequest(context) {
       } catch (_) {}
 
       const hospitalPlans = [];
+      const skippedInvalidHospitals = [];
+      const seenSeqInChunk = new Set();
       let totalSlots = 0;
       let totalOccupied = 0;
       let totalVacant = 0;
@@ -9712,7 +9725,18 @@ export async function onRequest(context) {
       for (const hRaw of rawHospitals) {
         const smlSeq = Number(thaiToArabicDigits(hRaw.sml_seq || 0)) || 0;
         const hname = normalizeHospitalShortPrefix(thaiToArabicDigits(hRaw.hname || ''));
-        if (!smlSeq || smlSeq < 1 || smlSeq > 999 || !hname) continue;
+        const sourceFile = normalizeSpaces(hRaw.source_file || '');
+        if (!smlSeq || smlSeq < 1 || smlSeq > 999 || !hname) {
+          skippedInvalidHospitals.push({
+            source_file: sourceFile || fileName,
+            hname: hname || '(ไม่ระบุชื่อ รพ.สต.)',
+            sml_seq: smlSeq,
+            reason: !smlSeq ? 'ไม่สามารถจับคู่ลำดับ รพ.สต. (sml_seq) ได้' : 'ไม่พบชื่อ รพ.สต.'
+          });
+          continue;
+        }
+        if (seenSeqInChunk.has(smlSeq)) continue;
+        seenSeqInChunk.add(smlSeq);
 
         let hoscode = String(thaiToArabicDigits(hRaw.hoscode || '')).replace(/[^0-9]/g, '');
         if (hoscode.length === 4) hoscode = hoscode.padStart(5, '0');
@@ -10026,6 +10050,8 @@ export async function onRequest(context) {
         hospitalPlans.push({
           sml_seq: smlSeq,
           hoscode,
+          hoscode_missing: !(hoscode && hoscode.length === 5 && hoscode !== '00000'),
+          source_file: sourceFile,
           hname,
           sml_size: smlSize,
           expected_quota: expectedQuota,
@@ -10041,7 +10067,11 @@ export async function onRequest(context) {
         return new Response(JSON.stringify({
           success: true,
           dry_run: true,
+          batch_id: batchId,
+          chunk_index: chunkIndex,
+          chunk_total: chunkTotal,
           hospitals_count: hospitalPlans.length,
+          skipped_invalid_hospitals: skippedInvalidHospitals,
           total_slots: totalSlots,
           occupied_count: totalOccupied,
           vacant_count: totalVacant,
@@ -10210,14 +10240,17 @@ export async function onRequest(context) {
       }
 
       const actorDisplayName = auth.status?.fullname || await resolvePersonNameByCid(db, auth.adminCid, auth.adminCid);
+      const chunkLabel = (chunkIndex > 0 && chunkTotal > 0)
+        ? ` [ชุดที่ ${chunkIndex}/${chunkTotal}${totalHospitalsInBatch ? ` รวม ${totalHospitalsInBatch} แห่ง` : ''}${batchId ? ` | ${batchId}` : ''}]`
+        : '';
       await writeAuditLog(db, {
         actorCid: auth.adminCid,
         actorName: actorDisplayName,
         actorRole: auth.status?.role || 'admin',
         actionType: 'IMPORT_MANPOWER_2570',
-        targetCid: 'BATCH_2570',
-        targetName: `นำเข้ากรอบโครงสร้าง 2570 (${hospitalPlans.length} รพ.สต. / ${committedSlots} อัตรา)`,
-        changedFields: `ไฟล์/แหล่งข้อมูล: ${fileName} | รพ.สต.: ${hospitalPlans.length} | อัตรารวม: ${committedSlots} (ครอง ${totalOccupied} / ว่าง ${totalVacant} / คงผู้ครองจากเว็บ ${totalPreservedOccupied} / คงระดับสูงกว่าจากเว็บ ${totalPreservedWebHigher} / ปรับระดับขึ้น ${levelUpgradedCount} / ปรับเกลี่ย ${reclassUpdatedCount} / ผอ.ปรับเลขตรงสายงาน ${directorUpdatedCount})${commitNotes.length > 0 ? ' | ' + commitNotes.join(' ; ') : ''}`.slice(0, 1000),
+        targetCid: batchId ? `BATCH_2570_${batchId}`.slice(0, 50) : 'BATCH_2570',
+        targetName: `นำเข้ากรอบโครงสร้าง 2570${chunkLabel} (${hospitalPlans.length} รพ.สต. / ${committedSlots} อัตรา)`,
+        changedFields: `ไฟล์/แหล่งข้อมูล: ${fileName}${chunkLabel} | รพ.สต. ที่อัปเดตเฉพาะกลุ่ม: ${hospitalPlans.map((x) => x.sml_seq).join(',')} (${hospitalPlans.length} แห่ง — ไม่กระทบ รพ.สต. อื่น) | อัตรารวม: ${committedSlots} (ครอง ${totalOccupied} / ว่าง ${totalVacant} / คงผู้ครองจากเว็บ ${totalPreservedOccupied} / คงระดับสูงกว่าจากเว็บ ${totalPreservedWebHigher} / ปรับระดับขึ้น ${levelUpgradedCount} / ปรับเกลี่ย ${reclassUpdatedCount} / ผอ.ปรับเลขตรงสายงาน ${directorUpdatedCount})${commitNotes.length > 0 ? ' | ' + commitNotes.join(' ; ') : ''}`.slice(0, 1000),
         ipAddress: clientIp
       });
 
@@ -10225,6 +10258,10 @@ export async function onRequest(context) {
       return new Response(JSON.stringify({
         success: true,
         dry_run: false,
+        batch_id: batchId,
+        chunk_index: chunkIndex,
+        chunk_total: chunkTotal,
+        updated_sml_seqs: hospitalPlans.map((x) => x.sml_seq),
         hospitals_count: hospitalPlans.length,
         total_slots: committedSlots,
         occupied_count: totalOccupied,
@@ -10236,7 +10273,7 @@ export async function onRequest(context) {
         preserved_occupied_count: totalPreservedOccupied,
         reclass_occupied_conflict_count: totalReclassOccupiedConflicts,
         hoscode_auto_resolved: totalHoscodeResolved,
-        message: `นำเข้ากรอบโครงสร้างอัตรากำลัง 2570 สำเร็จ ${hospitalPlans.length} รพ.สต. (รวม ${committedSlots} อัตรา | มีผู้ครอง ${totalOccupied} | ว่าง ${totalVacant} | คงผู้ครองจากเว็บ ${totalPreservedOccupied} | คงระดับสูงกว่าจากเว็บ ${totalPreservedWebHigher} | ปรับระดับขึ้น ${levelUpgradedCount} | ปรับเกลี่ย 2570: ${reclassUpdatedCount} | ปรับเลข ผอ. ตรงสายงาน: ${directorUpdatedCount})`
+        message: `นำเข้ากรอบโครงสร้างอัตรากำลัง 2570${chunkLabel} สำเร็จ ${hospitalPlans.length} รพ.สต. (รวม ${committedSlots} อัตรา | มีผู้ครอง ${totalOccupied} | ว่าง ${totalVacant} | คงผู้ครองจากเว็บ ${totalPreservedOccupied} | คงระดับสูงกว่าจากเว็บ ${totalPreservedWebHigher} | ปรับระดับขึ้น ${levelUpgradedCount} | ปรับเกลี่ย 2570: ${reclassUpdatedCount} | ปรับเลข ผอ. ตรงสายงาน: ${directorUpdatedCount})`
       }), { headers: corsHeaders });
     }
 

@@ -889,3 +889,19 @@
   - `.antigravityrules`: เพิ่ม **Preserve Occupied Slot Rule** ต่อยอดในกฎข้อ 19
 - **ผลการตรวจสอบ (Verification):**
   - ผ่าน V8 Syntax Check ครบ 5 ไฟล์ (`V8_ALL_5_OK=True`), Security Check (`Public IP hits = 0`), และทดสอบ Live Dry-Run `import_manpower_2570` ทั้งเคสไฟล์ระบุ `-ว่าง-` ชนผู้ครองตัวจริง และเคสไฟล์ระบุ `ปรับเปลี่ยนจาก...` ชนผู้ครองตัวจริง ผ่าน 100%
+
+
+---
+
+## #048 — อัปเกรดระบบนำเข้า "กรอบโครงสร้างอัตรากำลังปีงบประมาณ 2570" รองรับ Batch Folder Upload (133+ ไฟล์ .docx/.xlsx/.csv/.pdf) + Batch Summary Preview + Chunked Save
+- **วันที่/เวลา:** 2026-12-25 20:05 (+07:00)
+- **สรุปคำสั่ง/วัตถุประสงค์:** อัปเกรดระบบนำเข้ากรอบโครงสร้างอัตรากำลังปีงบประมาณ 2570 ให้รองรับการอัปโหลดและประมวลผลแบบยกโฟลเดอร์ (Batch Folder Upload) สำหรับกรณีมีเอกสารแยก 133 แห่ง หรือหลายไฟล์พร้อมกัน (`.docx`, `.xlsx`, `.xls`, `.csv`, `.pdf`) พร้อม Progress Bar, หน้าจอ Batch Summary Preview แยก 3 กลุ่มสถานะพร้อมแก้ไขรายแห่ง, บังคับใช้กฎคุ้มครองข้อมูลปัจจุบันครบทุกข้อ (`Non-Downgrade`, `Preserve Occupied`, `Reclassification`, `hoscode` 5 หลัก) โดยอัปเดตเฉพาะ รพ.สต. ที่มีไฟล์ไม่กระทบแห่งอื่นใน 145+ แห่ง, และทยอยส่งบันทึกแบบแบ่งชุด (Chunked Save 12 รพ.สต./Request) เพื่อป้องกัน HTTP 503 Timeout บน Cloudflare Worker
+- **ไฟล์ที่แก้ไข:**
+  - `functions/api/slip.js`: อัปเกรด `import_manpower_2570` ให้รองรับ Metadata แบบแบ่งชุด (`batch_id`, `chunk_index`, `chunk_total`, `total_hospitals_in_batch`), ตรวจสอบขนาด Commit Chunk สูงสุดไม่เกิน 25 แห่ง/คำขอ, ส่งคืน `hoscode_missing`, `source_file`, `skipped_invalid_hospitals`, และบันทึกรายชื่อ `sml_seq` ที่อัปเดตเฉพาะกลุ่มลง `admin_audit_log`
+  - `index.html`: เพิ่มปุ่ม `📁 เลือกโฟลเดอร์นำเข้ากรอบ 2570 (Batch Folder Upload)` (`webkitdirectory multiple`), พื้นที่ลากวาง `#mf2570DropZone` (รองรับลากโฟลเดอร์/หลายไฟล์), แถบ Progress Bar (`#mf2570ProgressPanel` และ `#mf2570CommitProgressPanel`), ตาราง Batch Summary Preview (`#mf2570BatchSummaryPanel`) พร้อมปุ่มกรอง 3 กลุ่มสถานะ, ปุ่มลองซ้ำชุดที่พลาด `#btnMf2570RetryFailedChunks`, และอัปเดตเวอร์ชัน `data70.js?v=20261225r`
+  - `data70.js`: เพิ่ม `MF2570_CHUNK_SIZE = 12`, ตัวอ่านไฟล์ `.pdf` แบบ On-Demand (`ensurePdfJsLoadedFor2570`, `extractTextFromPdfArrayBuffer`), ระบบอ่านโฟลเดอร์/โฟลเดอร์ย่อยและลากวาง (`handleManpower2570FolderSelect`, `handleManpower2570Drop`, `processManpower2570FileList`), จับคู่ชื่อ รพ.สต. จากชื่อไฟล์อัตโนมัติ, ตาราง Batch Summary Preview + ฟอร์มแก้ไขจับคู่ รพ.สต./`hoscode`/ข้อความรายแห่ง (`applyManpower2570FixIssue`, `applyManpower2570FixPreviewHospital`), และระบบ Chunked Dry-Run + Chunked Save Commit + Failed-Chunk Retry (`executeManpower2570CommitChunks`, `retryFailedManpower2570Chunks`)
+  - `.antigravityrules`: เพิ่ม **กฎนำเข้าแบบยกโฟลเดอร์และบันทึกแบบแบ่งชุด (`Batch Folder Upload & Chunked Save Rule | #048`)** ใต้ **กฎข้อ 19**
+- **ผลการตรวจสอบ (Verification):**
+  - ผ่าน V8 Syntax & Combined Global Load Check ครบทั้ง 5 ไฟล์ (`V8_ALL_5_OK=True`)
+  - ตรวจสอบ Security: `Public IP hits = 0`
+  - ทดสอบ Live API `import_manpower_2570` แบบ Chunked Dry-Run + ตรวจสอบ Guardrail เกิน 25 แห่ง/Commit + ทดสอบ Rule #9 Accounts บน `https://sisaket-payslip.pages.dev/` ผ่าน 100%

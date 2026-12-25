@@ -15406,10 +15406,21 @@ async function saveDirectorHospitalProfile() {
 // ระบบนำเข้า "กรอบโครงสร้างอัตรากำลังปีงบประมาณ 2570" (145 รพ.สต. | Size S=7, M=12, L=14)
 // รองรับ Excel (.xlsx) / CSV / Word (.docx) / วางข้อความ + แปลงเลขไทย + ตรวจจับปรับเกลี่ย/ผอ./เลขพิมพ์ผิด
 // ============================================================================
+const MF2570_CHUNK_SIZE = 12; // แบ่งชุดละ 12 รพ.สต. ต่อ 1 Request (อยู่ในช่วง 10-15) เพื่อป้องกัน Cloudflare Worker HTTP 503 Timeout
+
 let mf2570ImportState = {
   sourceLabel: '',
   parsedHospitals: [],
-  previewResult: null
+  issueItems: [],
+  previewResult: null,
+  summaryFilter: 'all',
+  selectedSeqs: new Set(),
+  focusedSeq: null,
+  showChangedDetailsOnly: false,
+  editingIssueIdx: null,
+  editingPreviewSeq: null,
+  failedCommitChunks: [],
+  lastBatchMeta: null
 };
 
 function thaiToArabicDigitsClient(str) {
@@ -15436,11 +15447,31 @@ function get2570WorkGroupBySizeAndOrderClient(sizeRaw, staffOrder, posName) {
   return 'กลุ่มเวชปฏิบัติครอบครัว';
 }
 
-function resolve2570HospitalMeta(rawHname, rawSeq, rawHoscode, rawTam, rawAmp) {
-  const cleanName = thaiToArabicDigitsClient(rawHname || '')
+function normalize2570AliasNameClient(rawName) {
+  let s = thaiToArabicDigitsClient(rawName || '')
+    .replace(/\.[^.]+$/, '')
+    .replace(/^\s*\d+\s*[\.\-_)\s]+/, '')
     .replace(/โรงพยาบาลส่งเสริมสุขภาพตำบล\s*/g, 'รพ.สต.')
+    .replace(/รพ\.?\s*สต\.?\s*/g, 'รพ.สต.')
     .replace(/\s+/g, ' ')
     .trim();
+  const aliasPairs = [
+    ['รพ.สต.บ้านตะดอบ', 'รพ.สต.ตะดอบ'],
+    ['รพ.สต.เก็บงา', 'รพ.สต.บ้านเก็บงา'],
+    ['รพ.สต.บ้านกระแชง', 'รพ.สต.กระแชง'],
+    ['รพ.สต.บ้านเสลานาก๊อก', 'รพ.สต.บ้านนาก๊อก']
+  ];
+  for (const [fromN, toN] of aliasPairs) {
+    if (s.includes(fromN)) s = s.replace(fromN, toN);
+  }
+  s = s.replace(/รพ\.สต\.ธาต(?!ุ)/g, 'รพ.สต.ธาตุ');
+  return s;
+}
+
+function resolve2570HospitalMeta(rawHname, rawSeq, rawHoscode, rawTam, rawAmp, opts) {
+  const options = opts || {};
+  const allowFallbackCurrent = options.allowFallbackCurrent !== false;
+  const cleanName = normalize2570AliasNameClient(rawHname || '');
   const seqNum = Number(String(thaiToArabicDigitsClient(rawSeq || '')).replace(/[^0-9]/g, '')) || 0;
   let hcDigits = String(thaiToArabicDigitsClient(rawHoscode || '')).replace(/[^0-9]/g, '');
   if (hcDigits.length === 4) hcDigits = hcDigits.padStart(5, '0');
@@ -15455,18 +15486,26 @@ function resolve2570HospitalMeta(rawHname, rawSeq, rawHoscode, rawTam, rawAmp) {
   if (!matched && cleanName) {
     matched = DATA70_HOSPITALS.find((h) => h.hname === cleanName || h.short_name === cleanName) || null;
     if (!matched) {
-      const shortCore = cleanName.replace(/\s*(ต\.|ตำบล|อ\.|อำเภอ|ขนาด).*$/i, '').trim();
+      const shortCore = cleanName.replace(/\s*(ต\.|ตำบล|อ\.|อำเภอ|ขนาด|\().*$/i, '').trim();
+      const shortNoPrefix = shortCore.replace(/^รพ\.สต\./, '').trim();
       const ampCore = (String(rawAmp || '').trim() || ((cleanName.match(/(?:อ\.|อำเภอ)\s*([^\s(]+)/) || [])[1] || '')).trim();
       const tamCore = (String(rawTam || '').trim() || ((cleanName.match(/(?:ต\.|ตำบล)\s*([^\s(]+)/) || [])[1] || '')).trim();
       const cands = DATA70_HOSPITALS.filter((h) => {
         const hs = String(h.short_name || '').trim();
-        return hs && (shortCore === hs || shortCore.includes(hs) || hs.includes(shortCore) || cleanName.includes(hs));
+        const hsNoPrefix = hs.replace(/^รพ\.สต\./, '').trim();
+        return hs && (
+          shortCore === hs ||
+          (shortCore.length >= 4 && (shortCore.includes(hs) || hs.includes(shortCore))) ||
+          cleanName.includes(hs) ||
+          (shortNoPrefix.length >= 3 && hsNoPrefix && (shortNoPrefix === hsNoPrefix || shortNoPrefix.includes(hsNoPrefix) || hsNoPrefix.includes(shortNoPrefix)))
+        );
       });
       if (cands.length === 1) {
         matched = cands[0];
       } else if (cands.length > 1) {
         matched = cands.find((h) => (!tamCore || (h.tam || '').includes(tamCore)) && (!ampCore || (h.amp || '').includes(ampCore)))
           || cands.find((h) => ampCore && (h.amp || '').includes(ampCore))
+          || cands.find((h) => String(h.short_name || '').trim() === shortCore)
           || cands[0];
       }
     }
@@ -15490,17 +15529,78 @@ function resolve2570HospitalMeta(rawHname, rawSeq, rawHoscode, rawTam, rawAmp) {
       sml_size: matched.sml_size || 'S',
       hoscode: resolvedHoscode,
       tam: matched.tam || '',
-      amp: matched.amp || ''
+      amp: matched.amp || '',
+      matched_in_master: true
     };
   }
   return {
-    sml_seq: seqNum || (mfState && mfState.currentSmlSeq ? mfState.currentSmlSeq : 0),
+    sml_seq: seqNum || (allowFallbackCurrent && mfState && mfState.currentSmlSeq ? mfState.currentSmlSeq : 0),
     hname: cleanName,
     sml_size: '',
     hoscode: resolvedHoscode,
     tam: String(rawTam || '').trim(),
-    amp: String(rawAmp || '').trim()
+    amp: String(rawAmp || '').trim(),
+    matched_in_master: false
   };
+}
+
+// โหลด PDF.js แบบ On-Demand เฉพาะเมื่อมีการอัปโหลดไฟล์ .pdf (ไม่เพิ่มภาระตอนเปิดเว็บปกติ)
+async function ensurePdfJsLoadedFor2570() {
+  if (typeof window !== 'undefined' && window.pdfjsLib) return window.pdfjsLib;
+  if (typeof document === 'undefined') throw new Error('ไม่สามารถโหลด PDF.js นอกเบราว์เซอร์ได้');
+  await new Promise((resolve, reject) => {
+    const existing = document.getElementById('pdfjs-cdn-script-2570');
+    if (existing) {
+      if (window.pdfjsLib) return resolve();
+      existing.addEventListener('load', () => resolve(), { once: true });
+      existing.addEventListener('error', () => reject(new Error('โหลดไลบรารี PDF.js ไม่สำเร็จ')), { once: true });
+      return;
+    }
+    const sc = document.createElement('script');
+    sc.id = 'pdfjs-cdn-script-2570';
+    sc.src = 'https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.min.js';
+    sc.onload = () => resolve();
+    sc.onerror = () => reject(new Error('ไม่สามารถโหลดไลบรารีอ่านไฟล์ PDF (pdf.js) จาก CDN ได้ กรุณาตรวจสอบอินเทอร์เน็ตหรือใช้ไฟล์ .docx/.xlsx แทน'));
+    document.head.appendChild(sc);
+  });
+  if (!window.pdfjsLib) throw new Error('ไม่พบ window.pdfjsLib หลังโหลดสคริปต์');
+  window.pdfjsLib.GlobalWorkerOptions.workerSrc = 'https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.worker.min.js';
+  return window.pdfjsLib;
+}
+
+async function extractTextFromPdfArrayBuffer(arrayBuffer) {
+  const pdfjsLib = await ensurePdfJsLoadedFor2570();
+  const loadingTask = pdfjsLib.getDocument({ data: new Uint8Array(arrayBuffer) });
+  const pdfDoc = await loadingTask.promise;
+  const pageTexts = [];
+  for (let p = 1; p <= pdfDoc.numPages; p++) {
+    const page = await pdfDoc.getPage(p);
+    const tc = await page.getTextContent();
+    const linesByY = [];
+    for (const item of (tc.items || [])) {
+      const str = String(item.str || '').trim();
+      if (!str) continue;
+      const y = Array.isArray(item.transform) ? Math.round(item.transform[5]) : 0;
+      const x = Array.isArray(item.transform) ? Number(item.transform[4] || 0) : 0;
+      let bucket = linesByY.find((b) => Math.abs(b.y - y) <= 4);
+      if (!bucket) {
+        bucket = { y, items: [] };
+        linesByY.push(bucket);
+      }
+      bucket.items.push({ x, str });
+    }
+    linesByY.sort((a, b) => b.y - a.y);
+    for (const b of linesByY) {
+      b.items.sort((a, c) => a.x - c.x);
+      const lineStr = b.items.map((it) => it.str).join(' ').replace(/\s+/g, ' ').trim();
+      if (lineStr) pageTexts.push(lineStr);
+    }
+  }
+  const fullText = pageTexts.join('\n').trim();
+  if (!fullText) {
+    throw new Error('ไฟล์ PDF นี้ไม่มีชั้นข้อความ (อาจเป็นไฟล์สแกนรูปภาพ) กรุณาใช้ไฟล์ .docx / .xlsx หรือคัดลอกข้อความวางแทน');
+  }
+  return fullText;
 }
 
 // ตัวอ่านไฟล์ Word (.docx) แบบ Pure Browser JS (ไม่ต้องใช้ CDN เพิ่ม) ใช้ DecompressionStream + DOMParser
@@ -15609,7 +15709,10 @@ async function extractTextFromDocxArrayBuffer(arrayBuffer) {
   return lines.join('\n');
 }
 
-function parseManpower2570DocumentText(rawText) {
+function parseManpower2570DocumentText(rawText, options) {
+  const opts = options || {};
+  const sourceFile = String(opts.sourceFile || '').trim();
+  const strictHospitalMatch = Boolean(opts.strictHospitalMatch);
   const normalized = thaiToArabicDigitsClient(rawText || '').replace(/\r\n/g, '\n').replace(/\r/g, '\n');
   const rawLines = normalized.split('\n').map((l) => l.replace(/\s+/g, ' ').trim()).filter(Boolean);
   if (rawLines.length === 0) return [];
@@ -15646,14 +15749,22 @@ function parseManpower2570DocumentText(rawText) {
   const startHospital = (headerLine) => {
     flushEntry();
     const sizeMatch = headerLine.match(/ขนาด\s*([SML])\b/i) || headerLine.match(/\(([SML])\)/i);
-    const meta = resolve2570HospitalMeta(headerLine, 0, '', '', '');
+    let meta = resolve2570HospitalMeta(headerLine, 0, '', '', '', { allowFallbackCurrent: !strictHospitalMatch });
+    if ((!meta.matched_in_master || !meta.sml_seq) && sourceFile) {
+      const fileHintMeta = resolve2570HospitalMeta(sourceFile, 0, '', '', '', { allowFallbackCurrent: false });
+      if (fileHintMeta.matched_in_master) {
+        meta = fileHintMeta;
+      }
+    }
     curHosp = {
       sml_seq: meta.sml_seq,
       hoscode: meta.hoscode,
-      hname: meta.hname || headerLine,
+      hname: meta.hname || headerLine || normalize2570AliasNameClient(sourceFile),
       sml_size: (sizeMatch ? sizeMatch[1].toUpperCase() : '') || meta.sml_size || '',
       tam: meta.tam || '',
       amp: meta.amp || '',
+      source_file: sourceFile,
+      matched_in_master: Boolean(meta.matched_in_master),
       slots: []
     };
     curWorkGroupHint = '';
@@ -15668,9 +15779,12 @@ function parseManpower2570DocumentText(rawText) {
       continue;
     }
     if (!curHosp) {
-      // หากผู้ใช้ไม่ได้วางหัวข้อ รพ.สต. ให้ผูกกับ รพ.สต. ที่กำลังเปิดดูอยู่
-      const fallbackH = getMfHospitalBySmlSeq(mfState && mfState.currentSmlSeq ? mfState.currentSmlSeq : 1);
-      startHospital(`${fallbackH.hname} ขนาด ${fallbackH.sml_size}`);
+      if (sourceFile) {
+        startHospital(normalize2570AliasNameClient(sourceFile));
+      } else {
+        const fallbackH = getMfHospitalBySmlSeq(mfState && mfState.currentSmlSeq ? mfState.currentSmlSeq : 1);
+        startHospital(`${fallbackH.hname} ขนาด ${fallbackH.sml_size}`);
+      }
     }
 
     // ตรวจจับหัวกลุ่มงาน
@@ -15784,7 +15898,10 @@ function enrich2570EntryFromLine(entry, line, skipPosName, posNoRegex) {
   }
 }
 
-function parseManpower2570SpreadsheetWorkbook(wb) {
+function parseManpower2570SpreadsheetWorkbook(wb, options) {
+  const opts = options || {};
+  const sourceFile = String(opts.sourceFile || '').trim();
+  const strictHospitalMatch = Boolean(opts.strictHospitalMatch);
   const ws = wb.Sheets[wb.SheetNames[0]];
   const rows = XLSX.utils.sheet_to_json(ws, { header: 1, defval: '', raw: false });
   if (!rows || rows.length < 2) return [];
@@ -15826,20 +15943,26 @@ function parseManpower2570SpreadsheetWorkbook(wb) {
 
     const getV = (idx) => (idx >= 0 && row[idx] !== undefined ? thaiToArabicDigitsClient(String(row[idx] || '')).replace(/\s+/g, ' ').trim() : '');
     const rawPos = getV(cPos);
-    const rawHname = getV(cHname);
+    const rawHname = getV(cHname) || (strictHospitalMatch && sourceFile ? normalize2570AliasNameClient(sourceFile) : '');
     const rawSeq = getV(cSeq);
     if (!rawPos && !rawHname && !rawSeq) continue;
 
-    const meta = resolve2570HospitalMeta(rawHname, rawSeq, getV(cHc), '', '');
-    const hKey = meta.sml_seq > 0 ? `seq:${meta.sml_seq}` : `name:${meta.hname}`;
+    let meta = resolve2570HospitalMeta(rawHname, rawSeq, getV(cHc), '', '', { allowFallbackCurrent: !strictHospitalMatch });
+    if ((!meta.matched_in_master || !meta.sml_seq) && sourceFile) {
+      const fMeta = resolve2570HospitalMeta(sourceFile, 0, '', '', '', { allowFallbackCurrent: false });
+      if (fMeta.matched_in_master) meta = fMeta;
+    }
+    const hKey = meta.sml_seq > 0 ? `seq:${meta.sml_seq}` : `name:${meta.hname || sourceFile}`;
     if (!byHosp.has(hKey)) {
       byHosp.set(hKey, {
         sml_seq: meta.sml_seq,
         hoscode: meta.hoscode,
-        hname: meta.hname,
+        hname: meta.hname || rawHname,
         sml_size: getV(cSize).toUpperCase() || meta.sml_size || '',
         tam: meta.tam,
         amp: meta.amp,
+        source_file: sourceFile,
+        matched_in_master: Boolean(meta.matched_in_master),
         slots: []
       });
     }
@@ -15888,19 +16011,83 @@ function openManpower2570ImportModal() {
   }
   const modal = document.getElementById('mfImport2570Modal');
   if (!modal) return;
-  mf2570ImportState = { sourceLabel: '', parsedHospitals: [], previewResult: null };
+  mf2570ImportState = {
+    sourceLabel: '',
+    parsedHospitals: [],
+    issueItems: [],
+    previewResult: null,
+    summaryFilter: 'all',
+    selectedSeqs: new Set(),
+    focusedSeq: null,
+    showChangedDetailsOnly: false,
+    editingIssueIdx: null,
+    editingPreviewSeq: null,
+    failedCommitChunks: [],
+    lastBatchMeta: null
+  };
   const prevSec = document.getElementById('mf2570PreviewSection');
   if (prevSec) prevSec.style.display = 'none';
   const fStatus = document.getElementById('mf2570FileStatus');
   if (fStatus) fStatus.textContent = '';
   const fInput = document.getElementById('mf2570FileInput');
   if (fInput) fInput.value = '';
+  const fldInput = document.getElementById('mf2570FolderInput');
+  if (fldInput) fldInput.value = '';
+  const progPanel = document.getElementById('mf2570ProgressPanel');
+  if (progPanel) progPanel.style.display = 'none';
+  const cProgPanel = document.getElementById('mf2570CommitProgressPanel');
+  if (cProgPanel) cProgPanel.style.display = 'none';
+  const retryWrap = document.getElementById('mf2570RetryWrap');
+  if (retryWrap) retryWrap.style.display = 'none';
+  const bSumPanel = document.getElementById('mf2570BatchSummaryPanel');
+  if (bSumPanel) bSumPanel.style.display = 'none';
   modal.style.display = 'flex';
 }
 
 function closeManpower2570ImportModal() {
   const modal = document.getElementById('mfImport2570Modal');
   if (modal) modal.style.display = 'none';
+}
+
+function setManpower2570ReadProgress(show, pct, text, subText) {
+  const panel = document.getElementById('mf2570ProgressPanel');
+  if (!panel) return;
+  panel.style.display = show ? 'block' : 'none';
+  if (!show) return;
+  const safePct = Math.max(0, Math.min(100, Math.round(Number(pct || 0))));
+  const bar = document.getElementById('mf2570ProgressBar');
+  const txtEl = document.getElementById('mf2570ProgressText');
+  const pctEl = document.getElementById('mf2570ProgressPct');
+  const subEl = document.getElementById('mf2570ProgressSubText');
+  if (bar) bar.style.width = `${safePct}%`;
+  if (txtEl && text !== undefined) txtEl.textContent = text;
+  if (pctEl) pctEl.textContent = `${safePct}%`;
+  if (subEl && subText !== undefined) subEl.textContent = subText;
+}
+
+function setManpower2570CommitProgress(show, pct, text, logLine, resetLog) {
+  const panel = document.getElementById('mf2570CommitProgressPanel');
+  if (!panel) return;
+  panel.style.display = show ? 'block' : 'none';
+  if (!show) return;
+  const safePct = Math.max(0, Math.min(100, Math.round(Number(pct || 0))));
+  const bar = document.getElementById('mf2570CommitProgressBar');
+  const txtEl = document.getElementById('mf2570CommitProgressText');
+  const pctEl = document.getElementById('mf2570CommitProgressPct');
+  const logEl = document.getElementById('mf2570CommitProgressLog');
+  if (bar) bar.style.width = `${safePct}%`;
+  if (txtEl && text !== undefined) txtEl.textContent = text;
+  if (pctEl) pctEl.textContent = `${safePct}%`;
+  if (logEl) {
+    if (resetLog) logEl.innerHTML = '';
+    if (logLine) {
+      const div = document.createElement('div');
+      div.style.marginTop = '2px';
+      div.textContent = logLine;
+      logEl.appendChild(div);
+      logEl.scrollTop = logEl.scrollHeight;
+    }
+  }
 }
 
 function loadSampleManpower2570Text() {
@@ -15933,41 +16120,338 @@ function loadSampleManpower2570Text() {
   ].join('\n');
 }
 
-async function handleManpower2570FileSelect(event) {
-  const file = event && event.target && event.target.files ? event.target.files[0] : null;
-  if (!file) return;
-  const fStatus = document.getElementById('mf2570FileStatus');
-  if (fStatus) fStatus.textContent = `⏳ กำลังอ่านและวิเคราะห์ไฟล์ "${file.name}"...`;
-
-  try {
-    const ext = String(file.name || '').split('.').pop().toLowerCase();
-    const buf = await file.arrayBuffer();
-    let hospitals = [];
-
-    if (ext === 'docx') {
-      const docText = await extractTextFromDocxArrayBuffer(buf);
-      const ta = document.getElementById('mf2570PasteTextarea');
-      if (ta) ta.value = docText;
-      hospitals = parseManpower2570DocumentText(docText);
-    } else {
-      if (typeof XLSX === 'undefined') throw new Error('ไม่พบไลบรารี SheetJS (XLSX) กรุณารีเฟรชหน้าเว็บ');
-      const wb = XLSX.read(new Uint8Array(buf), { type: 'array', cellFormula: false, cellText: true });
-      hospitals = parseManpower2570SpreadsheetWorkbook(wb);
-    }
-
-    if (!hospitals || hospitals.length === 0) {
-      if (fStatus) fStatus.textContent = '⚠️ ไม่พบข้อมูลกรอบอัตรากำลัง 2570 ในไฟล์นี้';
-      alert('ไม่พบข้อมูลกรอบโครงสร้างอัตรากำลัง 2570 ที่อ่านได้ในไฟล์นี้ กรุณาตรวจสอบรูปแบบหรือใช้ไฟล์ต้นแบบนำเข้ากรอบ 2570 (.xlsx)');
-      return;
-    }
-    if (fStatus) fStatus.textContent = `✅ อ่านไฟล์ "${file.name}" สำเร็จ: พบ ${hospitals.length} รพ.สต. กำลังเปรียบเทียบกับฐานข้อมูล...`;
-    await sendManpower2570PreviewRequest(hospitals, file.name);
-  } catch (err) {
-    if (fStatus) fStatus.textContent = '❌ อ่านไฟล์ไม่สำเร็จ: ' + err.message;
-    alert('เกิดข้อผิดพลาดในการอ่านไฟล์: ' + err.message);
-  } finally {
-    if (event && event.target) event.target.value = '';
+function handleManpower2570DragOver(event) {
+  if (!event) return;
+  event.preventDefault();
+  event.stopPropagation();
+  const dz = document.getElementById('mf2570DropZone');
+  if (dz) {
+    dz.style.background = '#dbeafe';
+    dz.style.borderColor = '#1d4ed8';
   }
+}
+
+function handleManpower2570DragLeave(event) {
+  if (!event) return;
+  event.preventDefault();
+  event.stopPropagation();
+  const dz = document.getElementById('mf2570DropZone');
+  if (dz) {
+    dz.style.background = '#eef2ff';
+    dz.style.borderColor = '#6366f1';
+  }
+}
+
+async function collectFilesFromDataTransferEntry2570(entry, relPrefix) {
+  if (!entry) return [];
+  if (entry.isFile) {
+    return await new Promise((resolve) => {
+      entry.file(
+        (f) => {
+          try { f._relPath2570 = relPrefix ? `${relPrefix}/${f.name}` : f.name; } catch (_) {}
+          resolve([f]);
+        },
+        () => resolve([])
+      );
+    });
+  }
+  if (entry.isDirectory) {
+    const dirReader = entry.createReader();
+    const readAllEntries = async () => {
+      const acc = [];
+      while (true) {
+        const batch = await new Promise((resolve) => {
+          dirReader.readEntries((ents) => resolve(ents || []), () => resolve([]));
+        });
+        if (!batch.length) break;
+        acc.push(...batch);
+      }
+      return acc;
+    };
+    const subEntries = await readAllEntries();
+    const nextPrefix = relPrefix ? `${relPrefix}/${entry.name}` : entry.name;
+    const out = [];
+    for (const se of subEntries) {
+      const subFiles = await collectFilesFromDataTransferEntry2570(se, nextPrefix);
+      out.push(...subFiles);
+    }
+    return out;
+  }
+  return [];
+}
+
+async function handleManpower2570Drop(event) {
+  if (!event) return;
+  event.preventDefault();
+  event.stopPropagation();
+  handleManpower2570DragLeave(event);
+  const dt = event.dataTransfer;
+  if (!dt) return;
+
+  const files = [];
+  if (dt.items && dt.items.length > 0 && typeof dt.items[0].webkitGetAsEntry === 'function') {
+    for (let i = 0; i < dt.items.length; i++) {
+      const entry = dt.items[i].webkitGetAsEntry();
+      if (entry) {
+        const sub = await collectFilesFromDataTransferEntry2570(entry, '');
+        files.push(...sub);
+      }
+    }
+  } else if (dt.files && dt.files.length > 0) {
+    for (let i = 0; i < dt.files.length; i++) files.push(dt.files[i]);
+  }
+  if (files.length === 0) return;
+  await processManpower2570FileList(files, files.length > 1 ? `drag_drop_batch_${files.length}_files` : files[0].name);
+}
+
+async function handleManpower2570FolderSelect(event) {
+  const rawList = event && event.target && event.target.files ? Array.from(event.target.files) : [];
+  if (event && event.target) event.target.value = '';
+  if (rawList.length === 0) return;
+  const firstRel = String(rawList[0].webkitRelativePath || '');
+  const folderName = firstRel.includes('/') ? firstRel.split('/')[0] : `folder_${rawList.length}_files`;
+  await processManpower2570FileList(rawList, `folder:${folderName}`);
+}
+
+async function handleManpower2570FileSelect(event) {
+  const rawList = event && event.target && event.target.files ? Array.from(event.target.files) : [];
+  if (event && event.target) event.target.value = '';
+  if (rawList.length === 0) return;
+  const label = rawList.length === 1 ? rawList[0].name : `multi_files_${rawList.length}`;
+  await processManpower2570FileList(rawList, label);
+}
+
+function isSupported2570File(file) {
+  if (!file || !file.name) return false;
+  const base = String(file.name).trim();
+  if (!base || base.startsWith('~$') || base.startsWith('.')) return false;
+  const low = base.toLowerCase();
+  if (low === 'thumbs.db' || low === 'desktop.ini') return false;
+  const ext = low.split('.').pop();
+  return ['docx', 'xlsx', 'xls', 'csv', 'pdf'].includes(ext);
+}
+
+async function processManpower2570FileList(rawFiles, sourceLabel) {
+  const supported = (rawFiles || []).filter(isSupported2570File);
+  const fStatus = document.getElementById('mf2570FileStatus');
+  if (supported.length === 0) {
+    if (fStatus) fStatus.textContent = '⚠️ ไม่พบไฟล์ที่รองรับ (.docx / .xlsx / .xls / .csv / .pdf) ในรายการที่เลือก';
+    alert('ไม่พบไฟล์ที่รองรับ (.docx, .xlsx, .xls, .csv, .pdf) กรุณาตรวจสอบโฟลเดอร์หรือไฟล์ที่เลือกครับ');
+    return;
+  }
+
+  supported.sort((a, b) => String(a.webkitRelativePath || a._relPath2570 || a.name).localeCompare(String(b.webkitRelativePath || b._relPath2570 || b.name), 'th', { numeric: true }));
+
+  const isBatchMode = supported.length > 1;
+  const totalFiles = supported.length;
+  const validBySeq = new Map();
+  const issueItems = [];
+  let filesOkCount = 0;
+  let filesErrCount = 0;
+
+  setManpower2570ReadProgress(true, 1, `กำลังเตรียมอ่านไฟล์ทั้งหมด ${totalFiles} ไฟล์...`, 'รองรับ .docx, .xlsx, .csv, .pdf พร้อมแปลงเลขไทยอัตโนมัติ');
+  if (fStatus) fStatus.textContent = `⏳ กำลังอ่านไฟล์จำนวน ${totalFiles} ไฟล์...`;
+
+  for (let i = 0; i < totalFiles; i++) {
+    const file = supported[i];
+    const relName = String(file.webkitRelativePath || file._relPath2570 || file.name);
+    const shortDisplay = file.name;
+    const pct = Math.round(((i + 1) / totalFiles) * 60); // 0–60% = อ่านและแยกไฟล์ฝั่งเบราว์เซอร์
+    setManpower2570ReadProgress(
+      true,
+      pct,
+      `กำลังอ่านไฟล์ที่ ${i + 1} / ${totalFiles} (${shortDisplay})`,
+      `อ่านสำเร็จ ${filesOkCount} ไฟล์ | พบปัญหา ${filesErrCount} ไฟล์`
+    );
+    // คืนจังหวะให้ UI อัปเดต Progress Bar ไม่ให้หน้าเว็บค้าง
+    await new Promise((r) => setTimeout(r, 0));
+
+    try {
+      const ext = shortDisplay.split('.').pop().toLowerCase();
+      const buf = await file.arrayBuffer();
+      let parsedList = [];
+      let extractedRawText = '';
+
+      if (ext === 'docx') {
+        extractedRawText = await extractTextFromDocxArrayBuffer(buf);
+        if (!isBatchMode) {
+          const ta = document.getElementById('mf2570PasteTextarea');
+          if (ta) ta.value = extractedRawText;
+        }
+        parsedList = parseManpower2570DocumentText(extractedRawText, {
+          sourceFile: shortDisplay,
+          strictHospitalMatch: isBatchMode
+        });
+      } else if (ext === 'pdf') {
+        extractedRawText = await extractTextFromPdfArrayBuffer(buf);
+        if (!isBatchMode) {
+          const ta = document.getElementById('mf2570PasteTextarea');
+          if (ta) ta.value = extractedRawText;
+        }
+        parsedList = parseManpower2570DocumentText(extractedRawText, {
+          sourceFile: shortDisplay,
+          strictHospitalMatch: isBatchMode
+        });
+      } else {
+        if (typeof XLSX === 'undefined') throw new Error('ไม่พบไลบรารี SheetJS (XLSX) กรุณารีเฟรชหน้าเว็บ');
+        const wb = XLSX.read(new Uint8Array(buf), { type: 'array', cellFormula: false, cellText: true });
+        parsedList = parseManpower2570SpreadsheetWorkbook(wb, {
+          sourceFile: shortDisplay,
+          strictHospitalMatch: isBatchMode
+        });
+      }
+
+      if (!parsedList || parsedList.length === 0) {
+        filesErrCount++;
+        issueItems.push({
+          issue_type: 'parse_error',
+          source_file: relName,
+          hname: normalize2570AliasNameClient(shortDisplay),
+          sml_seq: 0,
+          hoscode: '',
+          reason: 'ไม่พบรายการตำแหน่งกรอบอัตรากำลัง 2570 ในไฟล์นี้ (อาจรูปแบบต่างจากมาตรฐานหรือเป็นไฟล์สแกน)',
+          raw_text: extractedRawText,
+          hospital_obj: null
+        });
+        continue;
+      }
+
+      let hadValidInFile = false;
+      for (const hObj of parsedList) {
+        hObj.source_file = relName;
+        if (!hObj.sml_seq || hObj.sml_seq < 1 || !hObj.matched_in_master) {
+          filesErrCount++;
+          issueItems.push({
+            issue_type: 'unmatched_hospital',
+            source_file: relName,
+            hname: hObj.hname || normalize2570AliasNameClient(shortDisplay),
+            sml_seq: hObj.sml_seq || 0,
+            hoscode: hObj.hoscode || '',
+            reason: `จับคู่ชื่อ รพ.สต. ในฐานข้อมูล 145+ แห่งไม่สำเร็จ (${hObj.slots.length} อัตรา) — คลิก "แก้ไข" เพื่อเลือก รพ.สต. ที่ถูกต้อง`,
+            raw_text: extractedRawText,
+            hospital_obj: hObj
+          });
+          continue;
+        }
+        hadValidInFile = true;
+        const prevH = validBySeq.get(hObj.sml_seq);
+        if (!prevH || (hObj.slots.length >= prevH.slots.length)) {
+          validBySeq.set(hObj.sml_seq, hObj);
+        }
+      }
+      if (hadValidInFile) filesOkCount++;
+    } catch (err) {
+      filesErrCount++;
+      issueItems.push({
+        issue_type: 'parse_error',
+        source_file: relName,
+        hname: normalize2570AliasNameClient(shortDisplay),
+        sml_seq: 0,
+        hoscode: '',
+        reason: `อ่านไฟล์ไม่สำเร็จ: ${err.message}`,
+        raw_text: '',
+        hospital_obj: null
+      });
+    }
+  }
+
+  const validHospitals = Array.from(validBySeq.values()).sort((a, b) => (a.sml_seq || 0) - (b.sml_seq || 0));
+  mf2570ImportState.sourceLabel = sourceLabel || `batch_${totalFiles}_files`;
+  mf2570ImportState.parsedHospitals = validHospitals;
+  mf2570ImportState.issueItems = issueItems;
+  mf2570ImportState.summaryFilter = 'all';
+  mf2570ImportState.focusedSeq = null;
+  mf2570ImportState.editingIssueIdx = null;
+  mf2570ImportState.editingPreviewSeq = null;
+  mf2570ImportState.failedCommitChunks = [];
+
+  if (validHospitals.length === 0) {
+    setManpower2570ReadProgress(false);
+    if (fStatus) fStatus.textContent = `⚠️ อ่านครบ ${totalFiles} ไฟล์ แต่พบปัญหาทั้งหมด ${issueItems.length} ไฟล์ (คลิกแก้ไขรายแห่งในตารางสรุปด้านล่าง)`;
+    mf2570ImportState.previewResult = createEmptyManpower2570PreviewResult();
+    renderManpower2570Preview(mf2570ImportState.previewResult);
+    return;
+  }
+
+  if (fStatus) {
+    fStatus.textContent = `✅ อ่านไฟล์ครบ ${totalFiles} ไฟล์: จับคู่ได้ ${validHospitals.length} รพ.สต.${issueItems.length > 0 ? ` | พบปัญหา ${issueItems.length} รายการ` : ''} — กำลังตรวจสอบเทียบฐานข้อมูลแบบแบ่งชุด...`;
+  }
+  await sendManpower2570PreviewRequest(validHospitals, mf2570ImportState.sourceLabel, { keepIssues: true });
+}
+
+function createEmptyManpower2570PreviewResult() {
+  return {
+    success: true,
+    dry_run: true,
+    hospitals_count: 0,
+    total_slots: 0,
+    occupied_count: 0,
+    vacant_count: 0,
+    reclassified_count: 0,
+    director_aligned_count: 0,
+    preserved_web_higher_count: 0,
+    upgraded_from_file_count: 0,
+    preserved_occupied_count: 0,
+    reclass_occupied_conflict_count: 0,
+    typo_warning_count: 0,
+    hoscode_auto_resolved: 0,
+    skipped_invalid_hospitals: [],
+    hospitals: []
+  };
+}
+
+function mergeManpower2570PreviewResults(results) {
+  const merged = createEmptyManpower2570PreviewResult();
+  for (const r of (results || [])) {
+    if (!r || !r.success) continue;
+    merged.hospitals_count += Number(r.hospitals_count || 0);
+    merged.total_slots += Number(r.total_slots || 0);
+    merged.occupied_count += Number(r.occupied_count || 0);
+    merged.vacant_count += Number(r.vacant_count || 0);
+    merged.reclassified_count += Number(r.reclassified_count || 0);
+    merged.director_aligned_count += Number(r.director_aligned_count || 0);
+    merged.preserved_web_higher_count += Number(r.preserved_web_higher_count || 0);
+    merged.upgraded_from_file_count += Number(r.upgraded_from_file_count || 0);
+    merged.preserved_occupied_count += Number(r.preserved_occupied_count || 0);
+    merged.reclass_occupied_conflict_count += Number(r.reclass_occupied_conflict_count || 0);
+    merged.typo_warning_count += Number(r.typo_warning_count || 0);
+    merged.hoscode_auto_resolved += Number(r.hoscode_auto_resolved || 0);
+    if (Array.isArray(r.hospitals)) merged.hospitals.push(...r.hospitals);
+    if (Array.isArray(r.skipped_invalid_hospitals)) merged.skipped_invalid_hospitals.push(...r.skipped_invalid_hospitals);
+  }
+  merged.hospitals.sort((a, b) => (a.sml_seq || 0) - (b.sml_seq || 0));
+  return merged;
+}
+
+function recomputeManpower2570PreviewTotals(preview) {
+  const p = preview || createEmptyManpower2570PreviewResult();
+  const hs = Array.isArray(p.hospitals) ? p.hospitals : [];
+  let totalSlots = 0, occ = 0, vac = 0, rc = 0, dirA = 0, presH = 0, upF = 0, presOcc = 0, rcConf = 0, typoW = 0;
+  for (const h of hs) {
+    for (const sl of (h.slots || [])) {
+      totalSlots++;
+      if (sl.assigned_cid) occ++; else vac++;
+      if (sl.is_reclassified) rc++;
+      if (sl.director_aligned) dirA++;
+      if (sl.preserved_web_higher) presH++;
+      if (sl.upgraded_from_file) upF++;
+      if (sl.preserved_occupied_from_web) presOcc++;
+      if (sl.reclass_occupied_conflict) rcConf++;
+      if (sl.has_warning) typoW++;
+    }
+  }
+  p.hospitals_count = hs.length;
+  p.total_slots = totalSlots;
+  p.occupied_count = occ;
+  p.vacant_count = vac;
+  p.reclassified_count = rc;
+  p.director_aligned_count = dirA;
+  p.preserved_web_higher_count = presH;
+  p.upgraded_from_file_count = upF;
+  p.preserved_occupied_count = presOcc;
+  p.reclass_occupied_conflict_count = rcConf;
+  p.typo_warning_count = typoW;
+  return p;
 }
 
 async function runManpower2570PreviewFromText() {
@@ -15977,40 +16461,507 @@ async function runManpower2570PreviewFromText() {
     alert('กรุณาวางข้อความแผนผังกรอบโครงสร้างอัตรากำลัง 2570 ก่อนกดวิเคราะห์ครับ');
     return;
   }
-  const hospitals = parseManpower2570DocumentText(txt);
+  const hospitals = parseManpower2570DocumentText(txt, { sourceFile: '', strictHospitalMatch: false });
   if (!hospitals || hospitals.length === 0) {
     alert('ไม่พบรายการตำแหน่งในข้อความที่วาง กรุณาตรวจสอบว่ามีชื่อ รพ.สต. และลำดับตำแหน่ง (1., 2., ...) หรือกดปุ่ม "✨ ใส่ตัวอย่างทดสอบ" เพื่อดูรูปแบบครับ');
     return;
   }
-  await sendManpower2570PreviewRequest(hospitals, 'pasted_plan_2570_text');
+  mf2570ImportState.issueItems = [];
+  await sendManpower2570PreviewRequest(hospitals, 'pasted_plan_2570_text', { keepIssues: false });
 }
 
-async function sendManpower2570PreviewRequest(hospitals, sourceLabel) {
+async function sendManpower2570PreviewRequest(hospitals, sourceLabel, opts) {
+  const options = opts || {};
   const btn = document.getElementById('btnMf2570ParseText');
+  const fStatus = document.getElementById('mf2570FileStatus');
   if (btn) { btn.disabled = true; btn.textContent = '⏳ กำลังตรวจสอบและเปรียบเทียบกรอบเก่า vs ใหม่...'; }
   try {
     mf2570ImportState.sourceLabel = sourceLabel || 'manpower_2570';
     mf2570ImportState.parsedHospitals = hospitals;
+    if (!options.keepIssues) mf2570ImportState.issueItems = [];
+    const actorCid = getActiveActorCid();
+    const totalH = hospitals.length;
+    const chunks = [];
+    for (let i = 0; i < totalH; i += MF2570_CHUNK_SIZE) {
+      chunks.push(hospitals.slice(i, i + MF2570_CHUNK_SIZE));
+    }
+    const batchId = `DRY${Date.now().toString(36).toUpperCase()}`;
+    const chunkResponses = [];
+
+    for (let c = 0; c < chunks.length; c++) {
+      const ch = chunks[c];
+      const startIdx = c * MF2570_CHUNK_SIZE + 1;
+      const endIdx = Math.min(totalH, (c + 1) * MF2570_CHUNK_SIZE);
+      const pct = 60 + Math.round(((c + 1) / chunks.length) * 40);
+      if (chunks.length > 1 || totalH > 3) {
+        setManpower2570ReadProgress(
+          true,
+          pct,
+          `🔍 กำลังตรวจสอบเทียบฐานข้อมูลชุดที่ ${c + 1} / ${chunks.length} (รพ.สต.ที่ ${startIdx}–${endIdx} จาก ${totalH} แห่ง)`,
+          'ตรวจสอบกฎ Non-Downgrade, Preserve Occupied, ปรับเกลี่ย 2570 และรหัส 5 หลัก (hoscode)'
+        );
+      }
+      const res = await apiPost({
+        action: 'import_manpower_2570',
+        requester_cid: actorCid,
+        admin_cid: actorCid,
+        dry_run: true,
+        batch_id: batchId,
+        chunk_index: c + 1,
+        chunk_total: chunks.length,
+        total_hospitals_in_batch: totalH,
+        file_name: mf2570ImportState.sourceLabel,
+        hospitals: ch
+      });
+      if (!res || !res.success) {
+        throw new Error((res && res.message) || `ตรวจสอบข้อมูลชุดที่ ${c + 1}/${chunks.length} ไม่สำเร็จ`);
+      }
+      chunkResponses.push(res);
+    }
+
+    const merged = mergeManpower2570PreviewResults(chunkResponses);
+    mf2570ImportState.previewResult = merged;
+    mf2570ImportState.selectedSeqs = new Set(
+      (merged.hospitals || []).filter((h) => !h.hoscode_missing).map((h) => Number(h.sml_seq))
+    );
+    mf2570ImportState.focusedSeq = null;
+    mf2570ImportState.showChangedDetailsOnly = false;
+    mf2570ImportState.failedCommitChunks = [];
+    setManpower2570ReadProgress(false);
+    if (fStatus) {
+      const errCnt = (mf2570ImportState.issueItems || []).length + (merged.hospitals || []).filter((h) => h.hoscode_missing).length;
+      fStatus.textContent = `✅ ตรวจสอบครบ ${merged.hospitals_count} รพ.สต. (${merged.total_slots} อัตรา)${errCnt > 0 ? ` | ⚠️ รอแก้ไข ${errCnt} รายการ` : ' — พร้อมส่งบันทึกแบบแบ่งชุด (Chunked Save)'}`;
+    }
+    renderManpower2570Preview(merged);
+  } catch (err) {
+    setManpower2570ReadProgress(false);
+    alert('เกิดข้อผิดพลาดในการตรวจสอบข้อมูล: ' + err.message);
+  } finally {
+    if (btn) { btn.disabled = false; btn.textContent = '🔍 วิเคราะห์และเปรียบเทียบกรอบเก่า vs ใหม่ 2570'; }
+  }
+}
+
+function classifyManpower2570HospitalBucket(h) {
+  if (!h || !h.sml_seq || h.hoscode_missing) return 'error';
+  const slots = Array.isArray(h.slots) ? h.slots : [];
+  const hasSpecial = slots.some((sl) =>
+    sl.is_reclassified ||
+    sl.preserved_web_higher ||
+    sl.preserved_occupied_from_web ||
+    sl.reclass_occupied_conflict ||
+    sl.director_aligned ||
+    sl.upgraded_from_file ||
+    sl.has_warning
+  );
+  return hasSpecial ? 'changed' : 'ready';
+}
+
+function setManpower2570SummaryFilter(filterKey) {
+  mf2570ImportState.summaryFilter = filterKey || 'all';
+  if (mf2570ImportState.previewResult) {
+    renderManpower2570BatchSummaryTable(mf2570ImportState.previewResult);
+  }
+}
+
+function toggleManpower2570SelectAll(checked) {
+  const prev = mf2570ImportState.previewResult;
+  if (!prev) return;
+  if (checked) {
+    mf2570ImportState.selectedSeqs = new Set(
+      (prev.hospitals || []).filter((h) => !h.hoscode_missing).map((h) => Number(h.sml_seq))
+    );
+  } else {
+    mf2570ImportState.selectedSeqs = new Set();
+  }
+  renderManpower2570BatchSummaryTable(prev);
+}
+
+function toggleManpower2570SelectSeq(smlSeq, checked) {
+  const n = Number(smlSeq);
+  if (!n) return;
+  if (checked) mf2570ImportState.selectedSeqs.add(n);
+  else mf2570ImportState.selectedSeqs.delete(n);
+  updateManpower2570CommitButtonLabel();
+}
+
+function updateManpower2570CommitButtonLabel() {
+  const btn = document.getElementById('btnMf2570Commit');
+  if (!btn || !mf2570ImportState.previewResult) return;
+  const selCount = mf2570ImportState.selectedSeqs.size;
+  const chunkCount = Math.max(1, Math.ceil(selCount / MF2570_CHUNK_SIZE));
+  if (selCount > MF2570_CHUNK_SIZE) {
+    btn.textContent = `✅ ยืนยันบันทึกแบบแบ่งชุด ${selCount} รพ.สต. (${chunkCount} ชุด ชุดละไม่เกิน ${MF2570_CHUNK_SIZE} แห่ง)`;
+  } else {
+    btn.textContent = `✅ ยืนยันนำเข้ากรอบโครงสร้าง 2570 ลงฐานข้อมูล (${selCount} รพ.สต.)`;
+  }
+}
+
+function focusManpower2570HospitalDetail(smlSeq) {
+  mf2570ImportState.focusedSeq = Number(smlSeq) || null;
+  mf2570ImportState.showChangedDetailsOnly = false;
+  if (mf2570ImportState.previewResult) {
+    renderManpower2570DetailCards(mf2570ImportState.previewResult);
+    const cont = document.getElementById('mf2570PreviewContainer');
+    if (cont) cont.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
+  }
+}
+
+function showAllChangedManpower2570Details() {
+  mf2570ImportState.focusedSeq = null;
+  mf2570ImportState.showChangedDetailsOnly = true;
+  if (mf2570ImportState.previewResult) {
+    renderManpower2570DetailCards(mf2570ImportState.previewResult);
+  }
+}
+
+function openManpower2570FixIssue(issueIdx) {
+  mf2570ImportState.editingPreviewSeq = null;
+  mf2570ImportState.editingIssueIdx = (mf2570ImportState.editingIssueIdx === issueIdx) ? null : issueIdx;
+  renderManpower2570BatchSummaryTable(mf2570ImportState.previewResult || createEmptyManpower2570PreviewResult());
+}
+
+function openManpower2570FixPreviewHospital(smlSeq) {
+  mf2570ImportState.editingIssueIdx = null;
+  mf2570ImportState.editingPreviewSeq = (mf2570ImportState.editingPreviewSeq === smlSeq) ? null : smlSeq;
+  renderManpower2570BatchSummaryTable(mf2570ImportState.previewResult || createEmptyManpower2570PreviewResult());
+}
+
+function onManpower2570FixHospSelectChange(prefixId) {
+  const sel = document.getElementById(`${prefixId}_hosp`);
+  const hcInput = document.getElementById(`${prefixId}_hoscode`);
+  const szSel = document.getElementById(`${prefixId}_size`);
+  if (!sel) return;
+  const seq = Number(sel.value || 0);
+  const h = DATA70_HOSPITALS.find((x) => x.sml_seq === seq);
+  if (!h) return;
+  let hc = MF_SML_SEQ_TO_HOSCODE[seq] || '';
+  if (!hc && typeof resolveHoscodeFromChospital === 'function') {
+    const ch = resolveHoscodeFromChospital(h.hname, h.tam || '', h.amp || '', '');
+    if (ch && ch.hoscode) hc = ch.hoscode;
+  }
+  if (hcInput && hc) hcInput.value = hc;
+  if (szSel && h.sml_size) szSel.value = h.sml_size;
+}
+
+async function applyManpower2570FixIssue(issueIdx) {
+  const item = mf2570ImportState.issueItems[issueIdx];
+  if (!item) return;
+  const prefixId = `mf2570FixIssue_${issueIdx}`;
+  const seq = Number(document.getElementById(`${prefixId}_hosp`)?.value || 0);
+  const hoscode = String(document.getElementById(`${prefixId}_hoscode`)?.value || '').replace(/[^0-9]/g, '').padStart(5, '0');
+  const smlSize = String(document.getElementById(`${prefixId}_size`)?.value || '').trim().toUpperCase();
+  const rawTxtEl = document.getElementById(`${prefixId}_text`);
+
+  if (!seq || seq < 1) {
+    alert('กรุณาเลือก รพ.สต. ที่ถูกต้องจากรายการ 145+ แห่งก่อนบันทึกครับ');
+    return;
+  }
+  const masterH = DATA70_HOSPITALS.find((x) => x.sml_seq === seq);
+  if (!masterH) {
+    alert('ไม่พบข้อมูล รพ.สต. ที่เลือกในฐานข้อมูลหลัก');
+    return;
+  }
+
+  let fixedHospObj = item.hospital_obj ? JSON.parse(JSON.stringify(item.hospital_obj)) : null;
+  if (!fixedHospObj) {
+    const pastedTxt = rawTxtEl ? rawTxtEl.value.trim() : '';
+    if (!pastedTxt) {
+      alert('ไฟล์นี้ยังไม่มีรายการตำแหน่ง กรุณาวางข้อความแผนผังกรอบ 2570 ของ รพ.สต. นี้ในช่องข้อความก่อนกดตรวจสอบครับ');
+      return;
+    }
+    const parsedFromTxt = parseManpower2570DocumentText(`${masterH.hname} ขนาด ${smlSize || masterH.sml_size || 'S'}\n${pastedTxt}`, {
+      sourceFile: item.source_file,
+      strictHospitalMatch: false
+    });
+    if (!parsedFromTxt || parsedFromTxt.length === 0) {
+      alert('ยังไม่พบรายการตำแหน่งในข้อความที่วาง กรุณาตรวจสอบรูปแบบลำดับ 1., 2., ...');
+      return;
+    }
+    fixedHospObj = parsedFromTxt[0];
+  }
+
+  fixedHospObj.sml_seq = masterH.sml_seq;
+  fixedHospObj.hname = masterH.hname;
+  fixedHospObj.hoscode = (hoscode.length === 5 && hoscode !== '00000') ? hoscode : (MF_SML_SEQ_TO_HOSCODE[seq] || '');
+  fixedHospObj.sml_size = ['S', 'M', 'L'].includes(smlSize) ? smlSize : (fixedHospObj.sml_size || masterH.sml_size || 'S');
+  fixedHospObj.tam = masterH.tam || '';
+  fixedHospObj.amp = masterH.amp || '';
+  fixedHospObj.matched_in_master = true;
+  fixedHospObj.source_file = item.source_file;
+
+  try {
     const actorCid = getActiveActorCid();
     const res = await apiPost({
       action: 'import_manpower_2570',
       requester_cid: actorCid,
       admin_cid: actorCid,
       dry_run: true,
-      file_name: mf2570ImportState.sourceLabel,
-      hospitals
+      file_name: item.source_file,
+      hospitals: [fixedHospObj]
     });
-    if (!res || !res.success) {
-      alert((res && res.message) || 'ไม่สามารถวิเคราะห์เปรียบเทียบข้อมูลได้');
+    if (!res || !res.success || !Array.isArray(res.hospitals) || res.hospitals.length === 0) {
+      alert((res && res.message) || 'ตรวจสอบรายการที่แก้ไขไม่สำเร็จ');
       return;
     }
-    mf2570ImportState.previewResult = res;
-    renderManpower2570Preview(res);
+    const newPlan = res.hospitals[0];
+    // แทนที่หรือเพิ่มเข้า parsedHospitals และ previewResult
+    mf2570ImportState.parsedHospitals = mf2570ImportState.parsedHospitals.filter((x) => Number(x.sml_seq) !== masterH.sml_seq);
+    mf2570ImportState.parsedHospitals.push(fixedHospObj);
+    mf2570ImportState.parsedHospitals.sort((a, b) => (a.sml_seq || 0) - (b.sml_seq || 0));
+
+    if (!mf2570ImportState.previewResult) mf2570ImportState.previewResult = createEmptyManpower2570PreviewResult();
+    mf2570ImportState.previewResult.hospitals = (mf2570ImportState.previewResult.hospitals || []).filter((x) => Number(x.sml_seq) !== masterH.sml_seq);
+    mf2570ImportState.previewResult.hospitals.push(newPlan);
+    mf2570ImportState.previewResult.hospitals.sort((a, b) => (a.sml_seq || 0) - (b.sml_seq || 0));
+    recomputeManpower2570PreviewTotals(mf2570ImportState.previewResult);
+
+    if (!newPlan.hoscode_missing) mf2570ImportState.selectedSeqs.add(masterH.sml_seq);
+    mf2570ImportState.issueItems.splice(issueIdx, 1);
+    mf2570ImportState.editingIssueIdx = null;
+    mf2570ImportState.focusedSeq = masterH.sml_seq;
+    renderManpower2570Preview(mf2570ImportState.previewResult);
   } catch (err) {
-    alert('เกิดข้อผิดพลาดในการตรวจสอบข้อมูล: ' + err.message);
-  } finally {
-    if (btn) { btn.disabled = false; btn.textContent = '🔍 วิเคราะห์และเปรียบเทียบกรอบเก่า vs ใหม่ 2570'; }
+    alert('เกิดข้อผิดพลาดขณะตรวจสอบรายการที่แก้ไข: ' + err.message);
   }
+}
+
+async function applyManpower2570FixPreviewHospital(origSeq) {
+  const prefixId = `mf2570FixPrev_${origSeq}`;
+  const newSeq = Number(document.getElementById(`${prefixId}_hosp`)?.value || origSeq);
+  const hoscodeRaw = String(document.getElementById(`${prefixId}_hoscode`)?.value || '').replace(/[^0-9]/g, '');
+  const hoscode = hoscodeRaw.length === 4 ? hoscodeRaw.padStart(5, '0') : hoscodeRaw;
+  const smlSize = String(document.getElementById(`${prefixId}_size`)?.value || '').trim().toUpperCase();
+
+  if (hoscode.length !== 5 || hoscode === '00000') {
+    alert('กรุณาระบุรหัสสถานพยาบาล 5 หลัก (hoscode) ให้ครบถ้วนครับ');
+    return;
+  }
+  const targetObj = mf2570ImportState.parsedHospitals.find((x) => Number(x.sml_seq) === Number(origSeq));
+  if (!targetObj) return;
+  const masterH = DATA70_HOSPITALS.find((x) => x.sml_seq === newSeq);
+  if (masterH) {
+    targetObj.sml_seq = masterH.sml_seq;
+    targetObj.hname = masterH.hname;
+    targetObj.tam = masterH.tam || '';
+    targetObj.amp = masterH.amp || '';
+  }
+  targetObj.hoscode = hoscode;
+  if (['S', 'M', 'L'].includes(smlSize)) targetObj.sml_size = smlSize;
+
+  try {
+    const actorCid = getActiveActorCid();
+    const res = await apiPost({
+      action: 'import_manpower_2570',
+      requester_cid: actorCid,
+      admin_cid: actorCid,
+      dry_run: true,
+      file_name: targetObj.source_file || mf2570ImportState.sourceLabel,
+      hospitals: [targetObj]
+    });
+    if (!res || !res.success || !Array.isArray(res.hospitals) || res.hospitals.length === 0) {
+      alert((res && res.message) || 'อัปเดตข้อมูล รพ.สต. ไม่สำเร็จ');
+      return;
+    }
+    const updatedPlan = res.hospitals[0];
+    mf2570ImportState.previewResult.hospitals = (mf2570ImportState.previewResult.hospitals || []).filter((x) => Number(x.sml_seq) !== Number(origSeq) && Number(x.sml_seq) !== Number(updatedPlan.sml_seq));
+    mf2570ImportState.previewResult.hospitals.push(updatedPlan);
+    mf2570ImportState.previewResult.hospitals.sort((a, b) => (a.sml_seq || 0) - (b.sml_seq || 0));
+    recomputeManpower2570PreviewTotals(mf2570ImportState.previewResult);
+    mf2570ImportState.selectedSeqs.delete(Number(origSeq));
+    if (!updatedPlan.hoscode_missing) mf2570ImportState.selectedSeqs.add(Number(updatedPlan.sml_seq));
+    mf2570ImportState.editingPreviewSeq = null;
+    mf2570ImportState.focusedSeq = Number(updatedPlan.sml_seq);
+    renderManpower2570Preview(mf2570ImportState.previewResult);
+  } catch (err) {
+    alert('เกิดข้อผิดพลาดขณะอัปเดต รพ.สต.: ' + err.message);
+  }
+}
+
+function buildManpower2570HospitalOptionsHtml(selectedSeq) {
+  const opts = ['<option value="">-- เลือก รพ.สต. (145+ แห่ง) --</option>'];
+  for (const h of DATA70_HOSPITALS) {
+    const hc = MF_SML_SEQ_TO_HOSCODE[h.sml_seq] || '-';
+    const sel = Number(selectedSeq) === Number(h.sml_seq) ? ' selected' : '';
+    opts.push(`<option value="${h.sml_seq}"${sel}>${h.sml_seq}. ${escapeHtml(h.hname)} [${escapeHtml(hc)} | ${escapeHtml(h.sml_size || 'S')}]</option>`);
+  }
+  return opts.join('');
+}
+
+function renderManpower2570BatchSummaryTable(res) {
+  const panel = document.getElementById('mf2570BatchSummaryPanel');
+  const wrap = document.getElementById('mf2570BatchSummaryTableWrap');
+  if (!panel || !wrap) return;
+
+  const hospitals = (res && Array.isArray(res.hospitals)) ? res.hospitals : [];
+  const issues = mf2570ImportState.issueItems || [];
+  if (hospitals.length === 0 && issues.length === 0) {
+    panel.style.display = 'none';
+    return;
+  }
+  panel.style.display = 'block';
+
+  let readyCount = 0;
+  let changedCount = 0;
+  let errorCount = issues.length;
+
+  const rowsData = [];
+  for (const h of hospitals) {
+    const bucket = classifyManpower2570HospitalBucket(h);
+    if (bucket === 'ready') readyCount++;
+    else if (bucket === 'changed') changedCount++;
+    else errorCount++;
+    rowsData.push({ kind: 'preview', bucket, h });
+  }
+  issues.forEach((it, idx) => {
+    rowsData.push({ kind: 'issue', bucket: 'error', it, idx });
+  });
+
+  const totalItems = rowsData.length;
+  const fKey = mf2570ImportState.summaryFilter || 'all';
+
+  const setTabStyle = (id, label, active, activeBg, normalBg, normalColor, normalBorder) => {
+    const el = document.getElementById(id);
+    if (!el) return;
+    el.textContent = label;
+    el.style.background = active ? activeBg : normalBg;
+    el.style.color = active ? '#fff' : normalColor;
+    el.style.borderColor = active ? activeBg : normalBorder;
+  };
+  setTabStyle('mf2570TabAll', `ทั้งหมด (${totalItems})`, fKey === 'all', '#1e3a8a', '#f1f5f9', '#1e3a8a', '#94a3b8');
+  setTabStyle('mf2570TabReady', `✅ พร้อมบันทึก (${readyCount})`, fKey === 'ready', '#15803d', '#f0fdf4', '#166534', '#86efac');
+  setTabStyle('mf2570TabChanged', `🛡️ ปรับเปลี่ยน/คงค่าจากเว็บ (${changedCount})`, fKey === 'changed', '#c2410c', '#fff7ed', '#9a3412', '#fdba74');
+  setTabStyle('mf2570TabError', `❌ อ่านไม่สำเร็จ/ขาด hoscode (${errorCount})`, fKey === 'error', '#b91c1c', '#fef2f2', '#991b1b', '#fca5a5');
+
+  const filtered = fKey === 'all' ? rowsData : rowsData.filter((r) => r.bucket === fKey);
+  const validHospitalsCount = hospitals.filter((h) => !h.hoscode_missing).length;
+  const allValidChecked = validHospitalsCount > 0 && mf2570ImportState.selectedSeqs.size >= validHospitalsCount;
+
+  const bodyHtml = filtered.length === 0
+    ? `<tr><td colspan="6" align="center" style="padding:14px; color:#64748b;">ไม่มีรายการในกลุ่มสถานะนี้</td></tr>`
+    : filtered.map((row) => {
+      if (row.kind === 'issue') {
+        const it = row.it;
+        const idx = row.idx;
+        const isEditing = mf2570ImportState.editingIssueIdx === idx;
+        const prefixId = `mf2570FixIssue_${idx}`;
+        const editorTr = isEditing ? `
+          <tr style="background:#fff1f2;">
+            <td colspan="6" style="padding:8px 10px;">
+              <div style="font-weight:bold; color:#9f1239; font-size:12px; margin-bottom:6px;">🛠️ แก้ไขจับคู่ รพ.สต. / รหัส 5 หลัก สำหรับไฟล์: ${escapeHtml(it.source_file)}</div>
+              <div style="display:flex; gap:8px; flex-wrap:wrap; align-items:center; margin-bottom:6px;">
+                <select id="${prefixId}_hosp" onchange="onManpower2570FixHospSelectChange('${prefixId}')" style="min-width:290px; max-width:440px; padding:5px; border:1px solid #fb7185; border-radius:4px; font-size:12px;">
+                  ${buildManpower2570HospitalOptionsHtml(it.sml_seq)}
+                </select>
+                <input type="text" id="${prefixId}_hoscode" value="${escapeHtml(it.hoscode || '')}" maxlength="5" placeholder="hoscode 5 หลัก" style="width:110px; padding:5px; border:1px solid #fb7185; border-radius:4px; font-size:12px; font-family:Consolas,monospace;">
+                <select id="${prefixId}_size" style="padding:5px; border:1px solid #fb7185; border-radius:4px; font-size:12px;">
+                  <option value="S">ขนาด S (7)</option>
+                  <option value="M">ขนาด M (12)</option>
+                  <option value="L">ขนาด L (14)</option>
+                </select>
+                <button type="button" onclick="applyManpower2570FixIssue(${idx})" style="background:#059669; color:#fff; border:none; padding:6px 12px; border-radius:4px; font-size:12px; font-weight:bold; cursor:pointer;">✅ บันทึกและตรวจสอบใหม่</button>
+                <button type="button" onclick="openManpower2570FixIssue(${idx})" style="background:#fff; color:#475569; border:1px solid #cbd5e1; padding:5px 10px; border-radius:4px; font-size:12px; cursor:pointer;">ยกเลิก</button>
+              </div>
+              ${!it.hospital_obj ? `
+                <div style="font-size:11px; color:#881337; margin-bottom:3px;">ข้อความที่อ่านได้จากไฟล์ (แก้ไขหรือวางข้อความแผนผัง 2570 ของ รพ.สต. นี้แล้วกดตรวจสอบใหม่):</div>
+                <textarea id="${prefixId}_text" rows="4" style="width:100%; box-sizing:border-box; padding:6px; font-size:11.5px; border:1px solid #fda4af; border-radius:4px;">${escapeHtml(it.raw_text || '')}</textarea>
+              ` : ''}
+            </td>
+          </tr>
+        ` : '';
+        return `
+          <tr style="background:#fef2f2; border-bottom:1px solid #fecaca;">
+            <td align="center"><input type="checkbox" disabled title="กรุณาแก้ไขรายการนี้ก่อนจึงจะเลือกบันทึกได้"></td>
+            <td style="font-size:11px; color:#7f1d1d;">📄 ${escapeHtml(it.source_file)}</td>
+            <td><b style="color:#991b1b;">${escapeHtml(it.hname || '(ไม่ทราบชื่อ รพ.สต.)')}</b><div style="font-size:10.5px; color:#b91c1c;">hoscode: ${escapeHtml(it.hoscode || 'ไม่พบ')}</div></td>
+            <td align="center" style="font-size:11px; color:#991b1b;">${it.hospital_obj ? `${it.hospital_obj.slots.length} อัตรา` : '0 อัตรา'}</td>
+            <td><span style="background:#fee2e2; color:#991b1b; border:1px solid #fca5a5; padding:1px 6px; border-radius:4px; font-size:10.5px; font-weight:bold;">❌ ${escapeHtml(it.reason)}</span></td>
+            <td align="center">
+              <button type="button" onclick="openManpower2570FixIssue(${idx})" style="background:#dc2626; color:#fff; border:none; padding:3px 9px; border-radius:4px; font-size:11px; font-weight:bold; cursor:pointer;">✏️ แก้ไข</button>
+            </td>
+          </tr>
+          ${editorTr}
+        `;
+      }
+
+      const h = row.h;
+      const slots = h.slots || [];
+      const rcCnt = slots.filter((s) => s.is_reclassified).length;
+      const presOccCnt = slots.filter((s) => s.preserved_occupied_from_web).length;
+      const presHiCnt = slots.filter((s) => s.preserved_web_higher).length;
+      const dirCnt = slots.filter((s) => s.director_aligned).length;
+      const confCnt = slots.filter((s) => s.reclass_occupied_conflict).length;
+      const warnCnt = slots.filter((s) => s.has_warning).length;
+      const isChecked = mf2570ImportState.selectedSeqs.has(Number(h.sml_seq));
+      const isEditing = mf2570ImportState.editingPreviewSeq === Number(h.sml_seq);
+      const prefixId = `mf2570FixPrev_${h.sml_seq}`;
+
+      const badges = [];
+      if (h.hoscode_missing) {
+        badges.push(`<span style="background:#fee2e2; color:#991b1b; border:1px solid #fca5a5; padding:1px 6px; border-radius:4px; font-size:10.5px; font-weight:bold;">❌ ขาด hoscode 5 หลัก</span>`);
+      } else if (row.bucket === 'ready') {
+        badges.push(`<span style="background:#dcfce7; color:#166534; padding:1px 6px; border-radius:4px; font-size:10.5px; font-weight:bold;">✅ จับคู่สำเร็จพร้อมบันทึก</span>`);
+      }
+      if (presOccCnt > 0) badges.push(`<span style="background:#d1fae5; color:#065f46; border:1px solid #34d399; padding:1px 6px; border-radius:4px; font-size:10.5px; font-weight:bold;">🛡️ คงผู้ครอง ${presOccCnt}</span>`);
+      if (presHiCnt > 0) badges.push(`<span style="background:#cffafe; color:#0e7490; border:1px solid #22d3ee; padding:1px 6px; border-radius:4px; font-size:10.5px; font-weight:bold;">🛡️ คงระดับสูงกว่า ${presHiCnt}</span>`);
+      if (rcCnt > 0) badges.push(`<span style="background:#ffedd5; color:#9a3412; border:1px solid #fb923c; padding:1px 6px; border-radius:4px; font-size:10.5px; font-weight:bold;">🔄 ปรับเกลี่ย ${rcCnt}</span>`);
+      if (dirCnt > 0) badges.push(`<span style="background:#e0e7ff; color:#3730a3; padding:1px 6px; border-radius:4px; font-size:10.5px; font-weight:bold;">🎖️ ผอ.ปรับเลข ${dirCnt}</span>`);
+      if (confCnt > 0) badges.push(`<span style="background:#fef3c7; color:#9a3412; border:1px solid #f97316; padding:1px 6px; border-radius:4px; font-size:10.5px; font-weight:bold;">🚨 ชนผู้ครอง ${confCnt}</span>`);
+      if (warnCnt > 0) badges.push(`<span style="background:#fef9c3; color:#854d0e; border:1px solid #eab308; padding:1px 6px; border-radius:4px; font-size:10.5px; font-weight:bold;">⚠️ เลขผิดรูป ${warnCnt}</span>`);
+
+      const rowBg = h.hoscode_missing ? '#fef2f2' : (row.bucket === 'changed' ? '#fffbeb' : '#ffffff');
+      const editorTr = isEditing ? `
+        <tr style="background:#eff6ff;">
+          <td colspan="6" style="padding:8px 10px;">
+            <div style="font-weight:bold; color:#1e40af; font-size:12px; margin-bottom:6px;">🛠️ แก้ไขรหัส hoscode / รพ.สต. สำหรับลำดับ ${h.sml_seq}. ${escapeHtml(h.hname)}</div>
+            <div style="display:flex; gap:8px; flex-wrap:wrap; align-items:center;">
+              <select id="${prefixId}_hosp" onchange="onManpower2570FixHospSelectChange('${prefixId}')" style="min-width:290px; max-width:440px; padding:5px; border:1px solid #60a5fa; border-radius:4px; font-size:12px;">
+                ${buildManpower2570HospitalOptionsHtml(h.sml_seq)}
+              </select>
+              <input type="text" id="${prefixId}_hoscode" value="${escapeHtml(h.hoscode || '')}" maxlength="5" placeholder="hoscode 5 หลัก" style="width:110px; padding:5px; border:1px solid #60a5fa; border-radius:4px; font-size:12px; font-family:Consolas,monospace;">
+              <select id="${prefixId}_size" style="padding:5px; border:1px solid #60a5fa; border-radius:4px; font-size:12px;">
+                <option value="S"${h.sml_size === 'S' ? ' selected' : ''}>ขนาด S (7)</option>
+                <option value="M"${h.sml_size === 'M' ? ' selected' : ''}>ขนาด M (12)</option>
+                <option value="L"${h.sml_size === 'L' ? ' selected' : ''}>ขนาด L (14)</option>
+              </select>
+              <button type="button" onclick="applyManpower2570FixPreviewHospital(${h.sml_seq})" style="background:#059669; color:#fff; border:none; padding:6px 12px; border-radius:4px; font-size:12px; font-weight:bold; cursor:pointer;">✅ บันทึกและตรวจสอบใหม่</button>
+              <button type="button" onclick="openManpower2570FixPreviewHospital(${h.sml_seq})" style="background:#fff; color:#475569; border:1px solid #cbd5e1; padding:5px 10px; border-radius:4px; font-size:12px; cursor:pointer;">ยกเลิก</button>
+            </div>
+          </td>
+        </tr>
+      ` : '';
+
+      return `
+        <tr style="background:${rowBg}; border-bottom:1px solid #e2e8f0;">
+          <td align="center"><input type="checkbox" ${isChecked ? 'checked' : ''} ${h.hoscode_missing ? 'disabled' : ''} onchange="toggleManpower2570SelectSeq(${h.sml_seq}, this.checked)"></td>
+          <td style="font-size:11px; color:#475569;">${h.source_file ? `📄 ${escapeHtml(h.source_file)}` : `ลำดับ ${h.sml_seq}`}</td>
+          <td><b>${h.sml_seq}. ${escapeHtml(h.hname)}</b> <span style="font-family:Consolas,monospace; font-size:11px; color:${h.hoscode_missing ? '#dc2626' : '#1e40af'};">[${escapeHtml(h.hoscode || 'ไม่มี hoscode')}]</span></td>
+          <td align="center" style="font-size:11px;"><b>${escapeHtml(h.sml_size)}</b> (${h.new_slot_count}/${h.expected_quota})</td>
+          <td><div style="display:flex; gap:4px; flex-wrap:wrap;">${badges.join('')}</div></td>
+          <td align="center" style="white-space:nowrap;">
+            <button type="button" onclick="focusManpower2570HospitalDetail(${h.sml_seq})" style="background:#eff6ff; color:#1d4ed8; border:1px solid #93c5fd; padding:2px 7px; border-radius:4px; font-size:11px; font-weight:bold; cursor:pointer;">👁️ ดูรายละเอียด</button>
+            <button type="button" onclick="openManpower2570FixPreviewHospital(${h.sml_seq})" style="background:${h.hoscode_missing ? '#dc2626' : '#f8fafc'}; color:${h.hoscode_missing ? '#fff' : '#334155'}; border:1px solid ${h.hoscode_missing ? '#dc2626' : '#cbd5e1'}; padding:2px 7px; border-radius:4px; font-size:11px; font-weight:bold; cursor:pointer;">✏️ แก้ไข</button>
+          </td>
+        </tr>
+        ${editorTr}
+      `;
+    }).join('');
+
+  wrap.innerHTML = `
+    <table width="100%" border="1" cellpadding="5" cellspacing="0" style="border-collapse:collapse; font-size:11.5px;">
+      <thead style="background:#f1f5f9; position:sticky; top:0; z-index:2;">
+        <tr>
+          <th width="34"><input type="checkbox" ${allValidChecked ? 'checked' : ''} onchange="toggleManpower2570SelectAll(this.checked)" title="เลือก/ไม่เลือกทั้งหมดที่พร้อมบันทึก"></th>
+          <th width="200">ไฟล์ต้นทาง / แหล่งข้อมูล</th>
+          <th>ชื่อ รพ.สต. และรหัส 5 หลัก (hoscode)</th>
+          <th width="90">ขนาด/อัตรา</th>
+          <th>สถานะการตรวจสอบ</th>
+          <th width="145">จัดการ</th>
+        </tr>
+      </thead>
+      <tbody>${bodyHtml}</tbody>
+    </table>
+  `;
+  updateManpower2570CommitButtonLabel();
 }
 
 function renderManpower2570Preview(res) {
@@ -16043,20 +16994,22 @@ function renderManpower2570Preview(res) {
   if (typoBanner) {
     const blocks = [];
     if (conflictItems.length > 0) {
-      const cHtml = conflictItems.map((it) => `
+      const shownConflicts = conflictItems.slice(0, 15);
+      const cHtml = shownConflicts.map((it) => `
         <div style="margin-top:4px; padding:5px 8px; background:#fff; border:1px solid #fb923c; border-radius:4px; color:#9a3412;">
           • <b>${escapeHtml(it.hname)}</b> (ลำดับ ${it.sl.staff_order}): ${escapeHtml(it.sl.reclass_occupied_warning)}
         </div>
-      `).join('');
+      `).join('') + (conflictItems.length > 15 ? `<div style="margin-top:4px; font-size:11px; color:#9a3412;">... และอีก ${conflictItems.length - 15} รายการ (ดูได้ในตารางสรุปด้านล่าง)</div>` : '');
       blocks.push(`<div style="margin-bottom:${typoItems.length > 0 ? '8px' : '0'};"><b style="color:#9a3412;">🚨 แจ้งเตือนรายการปรับเปลี่ยนตำแหน่งที่มีผู้ครองตำแหน่งตัวจริงอยู่ในเว็บ (${conflictItems.length} รายการ — ระบบคงชื่อผู้ครองไว้ ไม่ลบออกอัตโนมัติ):</b>${cHtml}</div>`);
     }
     if (typoItems.length > 0) {
-      const listHtml = typoItems.map((it) => `
+      const shownTypos = typoItems.slice(0, 15);
+      const listHtml = shownTypos.map((it) => `
         <div style="display:flex; justify-content:space-between; align-items:center; gap:8px; flex-wrap:wrap; margin-top:4px; padding:4px 7px; background:#fff; border:1px solid #fde047; border-radius:4px;">
           <span>• <b>${escapeHtml(it.hname)}</b> (ลำดับ ${it.sl.staff_order} ${escapeHtml(it.sl.framework_position)}): ${escapeHtml(it.sl.warning_text)}</span>
           ${it.sl.suggested_fix ? `<button type="button" onclick="applyManpower2570AutoFixSingle(${it.hIdx}, ${it.sIdx})" style="background:#eab308; color:#fff; border:none; padding:2px 8px; border-radius:4px; font-size:11px; font-weight:bold; cursor:pointer;">✨ ปรับเป็น ${escapeHtml(it.sl.suggested_fix)}</button>` : ''}
         </div>
-      `).join('');
+      `).join('') + (typoItems.length > 15 ? `<div style="margin-top:4px; font-size:11px; color:#854d0e;">... และอีก ${typoItems.length - 15} รายการ (กดปุ่ม "ปรับมาตรฐานเลขตำแหน่งทั้งหมดอัตโนมัติ" เพื่อแก้ครบทุกแห่งในคลิกเดียว)</div>` : '');
       blocks.push(`
         <div style="display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:8px;">
           <b>⚠️ พบคำเตือนเลขตำแหน่งพิมพ์ผิด / รหัส 9 หลักไม่ตรงสายงาน จำนวน ${typoItems.length} รายการ:</b>
@@ -16074,11 +17027,51 @@ function renderManpower2570Preview(res) {
     }
   }
 
+  renderManpower2570BatchSummaryTable(res);
+  renderManpower2570DetailCards(res);
+}
+
+function renderManpower2570DetailCards(res) {
   const container = document.getElementById('mf2570PreviewContainer');
   if (!container) return;
+  const allHospitals = (res && Array.isArray(res.hospitals)) ? res.hospitals : [];
+  if (allHospitals.length === 0) {
+    container.innerHTML = '<div style="padding:14px; text-align:center; color:#64748b; font-size:12px;">ยังไม่มีรายการ รพ.สต. ที่ผ่านการจับคู่สำหรับแสดงรายละเอียดเปรียบเทียบ</div>';
+    return;
+  }
+
+  // สำหรับชุดขนาดใหญ่ (> 10 รพ.สต. เช่น 133 แห่ง) แสดงตารางสรุปด้านบนและให้คลิกดูรายละเอียดรายแห่งเพื่อไม่ให้ DOM หน่วง
+  let displayList = allHospitals;
+  let bannerHtml = '';
+  if (mf2570ImportState.focusedSeq) {
+    displayList = allHospitals.filter((h) => Number(h.sml_seq) === Number(mf2570ImportState.focusedSeq));
+    bannerHtml = `
+      <div style="background:#dbeafe; border:1px solid #93c5fd; border-radius:5px; padding:6px 10px; margin-bottom:8px; display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:6px; font-size:12px; color:#1e3a8a;">
+        <span>👁️ กำลังแสดงรายละเอียดเปรียบเทียบเฉพาะ รพ.สต. ลำดับที่ <b>${mf2570ImportState.focusedSeq}</b></span>
+        <button type="button" onclick="mf2570ImportState.focusedSeq=null; renderManpower2570DetailCards(mf2570ImportState.previewResult)" style="background:#fff; color:#1e3a8a; border:1px solid #60a5fa; padding:2px 9px; border-radius:4px; font-size:11.5px; font-weight:bold; cursor:pointer;">↩️ กลับสู่มุมมองปกติ</button>
+      </div>
+    `;
+  } else if (allHospitals.length > 10 && !mf2570ImportState.showChangedDetailsOnly) {
+    const changedCnt = allHospitals.filter((h) => classifyManpower2570HospitalBucket(h) === 'changed').length;
+    container.innerHTML = `
+      <div style="padding:14px; text-align:center; background:#fff; border:1px dashed #94a3b8; border-radius:6px; color:#334155; font-size:12.5px; line-height:1.7;">
+        <div>📊 โหลดข้อมูลชุดใหญ่สำเร็จ <b>${allHospitals.length} รพ.สต.</b> (รวม <b>${res.total_slots || 0}</b> อัตรา) — คลิกปุ่ม <b>"👁️ ดูรายละเอียด"</b> ในตารางสรุปด้านบนเพื่อตรวจรายตำแหน่งของแต่ละ รพ.สต. ได้ทันที</div>
+        ${changedCnt > 0 ? `<div style="margin-top:8px;"><button type="button" onclick="showAllChangedManpower2570Details()" style="background:#ea580c; color:#fff; border:none; padding:6px 13px; border-radius:5px; font-size:12px; font-weight:bold; cursor:pointer;">🛡️ แสดงรายละเอียดทั้งหมดของ รพ.สต. ที่มีการปรับเปลี่ยน/คงค่าจากเว็บ (${Math.min(changedCnt, 25)}/${changedCnt} แห่ง)</button></div>` : ''}
+      </div>
+    `;
+    return;
+  } else if (mf2570ImportState.showChangedDetailsOnly) {
+    displayList = allHospitals.filter((h) => classifyManpower2570HospitalBucket(h) === 'changed').slice(0, 25);
+    bannerHtml = `
+      <div style="background:#fff7ed; border:1px solid #fdba74; border-radius:5px; padding:6px 10px; margin-bottom:8px; display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:6px; font-size:12px; color:#9a3412;">
+        <span>🛡️ แสดงรายละเอียด รพ.สต. ที่มีการปรับเปลี่ยน/คงค่าจากเว็บ (${displayList.length} แห่งแรก)</span>
+        <button type="button" onclick="mf2570ImportState.showChangedDetailsOnly=false; renderManpower2570DetailCards(mf2570ImportState.previewResult)" style="background:#fff; color:#9a3412; border:1px solid #fb923c; padding:2px 9px; border-radius:4px; font-size:11.5px; font-weight:bold; cursor:pointer;">✕ ซ่อนรายละเอียด</button>
+      </div>
+    `;
+  }
 
   const groupOrder = ['ผอ.รพ.สต.', 'กลุ่มบริหารสาธารณสุข', 'กลุ่มส่งเสริมป้องกันควบคุมโรค', 'กลุ่มเวชปฏิบัติครอบครัว'];
-  container.innerHTML = (res.hospitals || []).map((h, hIdx) => {
+  container.innerHTML = bannerHtml + displayList.map((h) => {
     const quotaBadge = h.quota_matched
       ? `<span style="background:#dcfce7; color:#166534; padding:2px 7px; border-radius:10px; font-size:11px; font-weight:bold;">✅ ครบตามขนาด ${escapeHtml(h.sml_size)} (${h.new_slot_count}/${h.expected_quota} อัตรา)</span>`
       : `<span style="background:#fef3c7; color:#92400e; padding:2px 7px; border-radius:10px; font-size:11px; font-weight:bold;">⚠️ จำนวนอัตรา ${h.new_slot_count} (เกณฑ์ขนาด ${escapeHtml(h.sml_size)} = ${h.expected_quota})</span>`;
@@ -16086,7 +17079,7 @@ function renderManpower2570Preview(res) {
     const groupedRowsHtml = groupOrder.map((wg) => {
       const gSlots = (h.slots || []).map((sl, sIdx) => ({ sl, sIdx })).filter((x) => x.sl.work_group === wg);
       if (gSlots.length === 0) return '';
-      const rows = gSlots.map(({ sl, sIdx }) => {
+      const rows = gSlots.map(({ sl }) => {
         const bg = sl.reclass_occupied_conflict
           ? '#fffbeb'
           : (sl.is_reclassified
@@ -16187,9 +17180,11 @@ async function applyManpower2570AutoFixSingle(hIdx, sIdx) {
   const parsed = mf2570ImportState.parsedHospitals;
   if (!prev || !prev.hospitals[hIdx] || !prev.hospitals[hIdx].slots[sIdx]) return;
   const fix = prev.hospitals[hIdx].slots[sIdx].suggested_fix;
-  if (!fix || !parsed[hIdx] || !parsed[hIdx].slots[sIdx]) return;
-  parsed[hIdx].slots[sIdx].new_position_no = fix;
-  await sendManpower2570PreviewRequest(parsed, mf2570ImportState.sourceLabel);
+  const targetSeq = Number(prev.hospitals[hIdx].sml_seq);
+  const parsedH = parsed.find((x) => Number(x.sml_seq) === targetSeq) || parsed[hIdx];
+  if (!fix || !parsedH || !parsedH.slots[sIdx]) return;
+  parsedH.slots[sIdx].new_position_no = fix;
+  await sendManpower2570PreviewRequest(parsed, mf2570ImportState.sourceLabel, { keepIssues: true });
 }
 
 async function applyManpower2570AutoFixAllTypos() {
@@ -16198,65 +17193,203 @@ async function applyManpower2570AutoFixAllTypos() {
   if (!prev || !Array.isArray(prev.hospitals)) return;
   let fixedCount = 0;
   prev.hospitals.forEach((h, hIdx) => {
+    const parsedH = parsed.find((x) => Number(x.sml_seq) === Number(h.sml_seq)) || parsed[hIdx];
     (h.slots || []).forEach((sl, sIdx) => {
-      if (sl.has_warning && sl.suggested_fix && parsed[hIdx] && parsed[hIdx].slots[sIdx]) {
-        parsed[hIdx].slots[sIdx].new_position_no = sl.suggested_fix;
+      if (sl.has_warning && sl.suggested_fix && parsedH && parsedH.slots[sIdx]) {
+        parsedH.slots[sIdx].new_position_no = sl.suggested_fix;
         fixedCount++;
       }
     });
   });
   if (fixedCount > 0) {
-    await sendManpower2570PreviewRequest(parsed, mf2570ImportState.sourceLabel);
+    await sendManpower2570PreviewRequest(parsed, mf2570ImportState.sourceLabel, { keepIssues: true });
   }
 }
 
+async function executeManpower2570CommitChunks(chunksList, batchMeta) {
+  const btn = document.getElementById('btnMf2570Commit');
+  const retryWrap = document.getElementById('mf2570RetryWrap');
+  const origTxt = btn ? btn.textContent : '';
+  if (btn) { btn.disabled = true; btn.textContent = '⏳ กำลังทยอยส่งบันทึกแบบแบ่งชุด (ห้ามปิดหน้าต่าง)...'; }
+  if (retryWrap) retryWrap.style.display = 'none';
+
+  const actorCid = getActiveActorCid();
+  const totalChunks = chunksList.length;
+  const failedChunks = [];
+  let sumHosp = 0, sumSlots = 0, sumOcc = 0, sumVac = 0, sumPresOcc = 0, sumPresHi = 0, sumUp = 0, sumRc = 0, sumDir = 0;
+  let firstSavedSeq = null;
+
+  setManpower2570CommitProgress(
+    true,
+    2,
+    `💾 กำลังส่งบันทึกแบบแบ่งชุด 0 / ${totalChunks} ชุด (รวม ${batchMeta.totalHospitals} รพ.สต.)...`,
+    `เริ่มต้น Batch ${batchMeta.batchId} (${totalChunks} ชุด ชุดละไม่เกิน ${MF2570_CHUNK_SIZE} รพ.สต. — อัปเดตเฉพาะ รพ.สต. ที่เลือก)`,
+    true
+  );
+
+  try {
+    for (let i = 0; i < totalChunks; i++) {
+      const chObj = chunksList[i];
+      const seqRange = chObj.hospitals.map((x) => x.sml_seq).join(', ');
+      const pctStart = Math.round((i / totalChunks) * 100);
+      setManpower2570CommitProgress(
+        true,
+        Math.max(5, pctStart),
+        `💾 กำลังบันทึกชุดที่ ${chObj.chunkIndex} / ${batchMeta.chunkTotal} (${chObj.hospitals.length} รพ.สต.) — ห้ามปิดหน้าต่าง...`
+      );
+      try {
+        const res = await apiPost({
+          action: 'import_manpower_2570',
+          requester_cid: actorCid,
+          admin_cid: actorCid,
+          dry_run: false,
+          sync_personnel_data70: batchMeta.syncData70,
+          batch_id: batchMeta.batchId,
+          chunk_index: chObj.chunkIndex,
+          chunk_total: batchMeta.chunkTotal,
+          total_hospitals_in_batch: batchMeta.totalHospitals,
+          file_name: batchMeta.sourceLabel,
+          hospitals: chObj.hospitals
+        });
+        if (!res || !res.success) {
+          throw new Error((res && res.message) || 'Backend ตอบกลับไม่สำเร็จ');
+        }
+        sumHosp += Number(res.hospitals_count || 0);
+        sumSlots += Number(res.total_slots || 0);
+        sumOcc += Number(res.occupied_count || 0);
+        sumVac += Number(res.vacant_count || 0);
+        sumPresOcc += Number(res.preserved_occupied_count || 0);
+        sumPresHi += Number(res.preserved_web_higher_count || 0);
+        sumUp += Number(res.upgraded_from_file_count || 0);
+        sumRc += Number(res.reclassified_count || 0);
+        sumDir += Number(res.director_aligned_count || 0);
+        if (!firstSavedSeq && chObj.hospitals[0]) firstSavedSeq = chObj.hospitals[0].sml_seq;
+
+        const pctDone = Math.round(((i + 1) / totalChunks) * 100);
+        setManpower2570CommitProgress(
+          true,
+          pctDone,
+          `✅ บันทึกชุดที่ ${chObj.chunkIndex} / ${batchMeta.chunkTotal} สำเร็จ (${i + 1}/${totalChunks})`,
+          `✅ ชุดที่ ${chObj.chunkIndex}/${batchMeta.chunkTotal}: บันทึกสำเร็จ ${res.hospitals_count} รพ.สต. (${res.total_slots} อัตรา | ลำดับ: ${seqRange})`
+        );
+      } catch (chunkErr) {
+        failedChunks.push(chObj);
+        setManpower2570CommitProgress(
+          true,
+          Math.round(((i + 1) / totalChunks) * 100),
+          `⚠️ ชุดที่ ${chObj.chunkIndex} / ${batchMeta.chunkTotal} เกิดข้อผิดพลาด (ชุดอื่นที่สำเร็จถูกบันทึกแล้ว)`,
+          `❌ ชุดที่ ${chObj.chunkIndex}/${batchMeta.chunkTotal} ล้มเหลว (ลำดับ: ${seqRange}): ${chunkErr.message}`
+        );
+      }
+    }
+
+    mf2570ImportState.failedCommitChunks = failedChunks;
+    mf2570ImportState.lastBatchMeta = batchMeta;
+
+    if (failedChunks.length > 0) {
+      if (retryWrap) retryWrap.style.display = 'block';
+      alert(
+        `⚠️ บันทึกสำเร็จบางส่วน: สำเร็จ ${sumHosp} รพ.สต. (${sumSlots} อัตรา) | ผิดพลาด ${failedChunks.length} ชุด\n\n` +
+        `ชุดที่สำเร็จถูกบันทึกเรียบร้อยแล้ว สามารถกดปุ่ม "🔁 ลองบันทึกเฉพาะชุดที่ผิดพลาดอีกครั้ง" เพื่อส่งซ้ำเฉพาะชุดที่ค้างอยู่ได้ทันทีครับ`
+      );
+      return;
+    }
+
+    alert(
+      `✅ นำเข้ากรอบโครงสร้างอัตรากำลังปีงบประมาณ 2570 สำเร็จครบทุกชุด!\n\n` +
+      `• อัปเดตเฉพาะกลุ่มที่เลือก: ${sumHosp} รพ.สต. (${totalChunks} ชุด | ไม่กระทบ รพ.สต. อื่นในระบบ 145+ แห่ง)\n` +
+      `• อัตรากำลังรวม: ${sumSlots} อัตรา (มีผู้ครอง ${sumOcc} | ว่าง ${sumVac})\n` +
+      `• คงผู้ครองตำแหน่งปัจจุบันจากเว็บ: ${sumPresOcc} รายการ\n` +
+      `• คงระดับสูงกว่าจากเว็บ (Non-Downgrade): ${sumPresHi} รายการ | ปรับระดับขึ้นตามไฟล์: ${sumUp} รายการ\n` +
+      `• ปรับเกลี่ยตำแหน่ง 2570: ${sumRc} รายการ | ผอ.ปรับเลขตรงสายงาน: ${sumDir} รายการ`
+    );
+    const targetSeq = firstSavedSeq || (mfState.currentSmlSeq || 1);
+    closeManpower2570ImportModal();
+    await loadManpowerFramework(targetSeq, true);
+    const admModal = document.getElementById('adminData70Modal');
+    if (admModal && admModal.style.display === 'flex') {
+      loadAdminData70List();
+    }
+  } finally {
+    if (btn) {
+      btn.disabled = false;
+      btn.textContent = origTxt || '✅ ยืนยันนำเข้ากรอบโครงสร้าง 2570 ลงฐานข้อมูล';
+      updateManpower2570CommitButtonLabel();
+    }
+  }
+}
+
+async function retryFailedManpower2570Chunks() {
+  const failed = mf2570ImportState.failedCommitChunks || [];
+  const meta = mf2570ImportState.lastBatchMeta;
+  if (failed.length === 0 || !meta) {
+    alert('ไม่มีชุดที่ผิดพลาดค้างอยู่ครับ');
+    return;
+  }
+  await executeManpower2570CommitChunks(failed, meta);
+}
+
 async function commitManpower2570Import() {
-  const parsed = mf2570ImportState.parsedHospitals;
+  const parsed = mf2570ImportState.parsedHospitals || [];
   const prev = mf2570ImportState.previewResult;
   if (!parsed || parsed.length === 0 || !prev) {
     alert('กรุณาวิเคราะห์และตรวจสอบข้อมูลในหน้า Preview ก่อนยืนยันนำเข้าครับ');
     return;
   }
+
+  const selectedSeqs = mf2570ImportState.selectedSeqs || new Set();
+  const validPreviewMap = new Map((prev.hospitals || []).filter((h) => !h.hoscode_missing).map((h) => [Number(h.sml_seq), h]));
+  const toCommit = parsed.filter((h) => selectedSeqs.has(Number(h.sml_seq)) && validPreviewMap.has(Number(h.sml_seq)));
+  if (toCommit.length === 0) {
+    alert('กรุณาติ๊กเลือก รพ.สต. ที่ผ่านการตรวจสอบและมีรหัส 5 หลัก (hoscode) อย่างน้อย 1 แห่งก่อนบันทึกครับ');
+    return;
+  }
+
+  let selSlots = 0, selOcc = 0, selVac = 0, selPresOcc = 0, selPresHi = 0, selUp = 0, selRc = 0, selDir = 0;
+  for (const h of toCommit) {
+    const pv = validPreviewMap.get(Number(h.sml_seq));
+    if (!pv) continue;
+    for (const sl of (pv.slots || [])) {
+      selSlots++;
+      if (sl.assigned_cid) selOcc++; else selVac++;
+      if (sl.preserved_occupied_from_web) selPresOcc++;
+      if (sl.preserved_web_higher) selPresHi++;
+      if (sl.upgraded_from_file) selUp++;
+      if (sl.is_reclassified) selRc++;
+      if (sl.director_aligned) selDir++;
+    }
+  }
+
+  const chunkCount = Math.ceil(toCommit.length / MF2570_CHUNK_SIZE);
+  const skippedErrCnt = (mf2570ImportState.issueItems || []).length + (prev.hospitals || []).filter((h) => h.hoscode_missing).length;
   const syncData70 = Boolean(document.getElementById('mf2570SyncData70Chk')?.checked);
+
   const ok = confirm(
-    `ยืนยันนำเข้ากรอบโครงสร้างอัตรากำลังปีงบประมาณ 2570 จำนวน ${prev.hospitals_count} รพ.สต. (${prev.total_slots} อัตรา) ลงฐานข้อมูลจริงหรือไม่?\n\n` +
-    `• มีผู้ครองตำแหน่ง: ${prev.occupied_count} คน | อัตราว่าง: ${prev.vacant_count} อัตรา\n` +
-    `• คงผู้ครองตำแหน่งปัจจุบันจากเว็บ (Preserve Occupied): ${prev.preserved_occupied_count || 0} รายการ\n` +
-    `• คงระดับสูงกว่าจากเว็บ (Non-Downgrade): ${prev.preserved_web_higher_count || 0} รายการ | ปรับระดับสูงขึ้นตามไฟล์: ${prev.upgraded_from_file_count || 0} รายการ\n` +
-    `• ปรับเปลี่ยนตำแหน่ง (ปรับเกลี่ย 2570): ${prev.reclassified_count} รายการ (รอออกเลขตำแหน่งใหม่ + เก็บเลขเดิมใน position_history)\n` +
-    `• ผอ.รพ.สต. ปรับเลขตรงสายงาน: ${prev.director_aligned_count} รายการ (อัปเดตตรงตัว ไม่สร้างอัตราว่างซ้ำ)`
+    `ยืนยันนำเข้ากรอบโครงสร้างอัตรากำลังปีงบประมาณ 2570 จำนวน ${toCommit.length} รพ.สต. (${selSlots} อัตรา) ลงฐานข้อมูลจริงหรือไม่?\n` +
+    `(ระบบจะทยอยส่งบันทึกแบบแบ่งชุด ${chunkCount} ชุด ชุดละไม่เกิน ${MF2570_CHUNK_SIZE} รพ.สต. เพื่อป้องกัน Timeout และอัปเดตเฉพาะ ${toCommit.length} แห่งนี้โดยไม่กระทบ รพ.สต. อื่นในระบบ 145+ แห่ง)\n\n` +
+    `• มีผู้ครองตำแหน่ง: ${selOcc} คน | อัตราว่าง: ${selVac} อัตรา\n` +
+    `• คงผู้ครองตำแหน่งปัจจุบันจากเว็บ (Preserve Occupied): ${selPresOcc} รายการ\n` +
+    `• คงระดับสูงกว่าจากเว็บ (Non-Downgrade): ${selPresHi} รายการ | ปรับระดับสูงขึ้นตามไฟล์: ${selUp} รายการ\n` +
+    `• ปรับเปลี่ยนตำแหน่ง (ปรับเกลี่ย 2570): ${selRc} รายการ (รอออกเลขตำแหน่งใหม่ + เก็บเลขเดิมใน position_history)\n` +
+    `• ผอ.รพ.สต. ปรับเลขตรงสายงาน: ${selDir} รายการ (อัปเดตตรงตัว ไม่สร้างอัตราว่างซ้ำ)` +
+    (skippedErrCnt > 0 ? `\n• ⚠️ ข้ามรายการที่มีปัญหา/ขาด hoscode: ${skippedErrCnt} รายการ (ไม่ถูกบันทึก)` : '')
   );
   if (!ok) return;
 
-  const btn = document.getElementById('btnMf2570Commit');
-  const origTxt = btn ? btn.textContent : '';
-  if (btn) { btn.disabled = true; btn.textContent = '⏳ กำลังบันทึกกรอบ 2570 (Transaction)...'; }
-  try {
-    const actorCid = getActiveActorCid();
-    const res = await apiPost({
-      action: 'import_manpower_2570',
-      requester_cid: actorCid,
-      admin_cid: actorCid,
-      dry_run: false,
-      sync_personnel_data70: syncData70,
-      file_name: mf2570ImportState.sourceLabel,
-      hospitals: parsed
+  const batchId = `B${Date.now().toString(36).toUpperCase()}`;
+  const chunksList = [];
+  for (let i = 0; i < toCommit.length; i += MF2570_CHUNK_SIZE) {
+    chunksList.push({
+      chunkIndex: chunksList.length + 1,
+      hospitals: toCommit.slice(i, i + MF2570_CHUNK_SIZE)
     });
-    if (!res || !res.success) {
-      alert((res && res.message) || 'นำเข้ากรอบโครงสร้าง 2570 ไม่สำเร็จ');
-      return;
-    }
-    alert('✅ ' + res.message);
-    const firstSeq = prev.hospitals && prev.hospitals[0] ? prev.hospitals[0].sml_seq : (mfState.currentSmlSeq || 1);
-    closeManpower2570ImportModal();
-    await loadManpowerFramework(firstSeq, true);
-    const admModal = document.getElementById('adminData70Modal');
-    if (admModal && admModal.style.display === 'flex') {
-      loadAdminData70List();
-    }
-  } catch (err) {
-    alert('เกิดข้อผิดพลาดระหว่างนำเข้ากรอบ 2570: ' + err.message);
-  } finally {
-    if (btn) { btn.disabled = false; btn.textContent = origTxt || '✅ ยืนยันนำเข้ากรอบโครงสร้าง 2570 ลงฐานข้อมูล'; }
   }
+
+  await executeManpower2570CommitChunks(chunksList, {
+    batchId,
+    chunkTotal: chunksList.length,
+    totalHospitals: toCommit.length,
+    syncData70,
+    sourceLabel: mf2570ImportState.sourceLabel || `batch_${toCommit.length}_hospitals`
+  });
 }
