@@ -515,3 +515,24 @@
 - **ผลการตรวจสอบ (Verification):**
   - ตรวจสอบ Security: `Public IP hits = 0`
   - ทดสอบ Live API `get_v42_framework_analysis` และ `export_master_audit_report_data` บน `https://sisaket-payslip.pages.dev/` ผ่าน HTTP 200 (ยืนยันคอลัมน์ `facility_size` และ `position_history` พร้อมใช้งานจริง)
+
+
+---
+
+## #027 — ขยายระบบเป็น 145 รพ.สต. แบบ Dynamic ทั้งระบบ + รหัส 5 หลักจาก `chospital.sql` + รวมกลุ่มสรุปตาม `sml_seq` + ปรับชื่อมาตรฐาน 3 แห่ง
+- **วันที่/เวลา:** 2026-12-25 08:20 (+07:00)
+- **สรุปคำสั่ง/วัตถุประสงค์:** ขยายระบบจาก 133 รพ.สต. เป็น 145 รพ.สต. แบบ Dynamic ครบทุกเมนู (รองรับการถ่ายโอนใหม่ในอนาคตอัตโนมัติ), เพิ่ม 12 รพ.สต. ถ่ายโอนใหม่ (`sml_seq 134–145`) พร้อมรหัสสถานพยาบาล 5 หลักจริงจาก `chospital.sql` เข้า `DATA70_HOSPITALS` และ `MF_SML_SEQ_TO_HOSCODE`, รวมกลุ่มชีตสรุปรายงานทั้งหมดตาม `sml_seq` เพื่อไม่ให้แตกแถวเพราะชื่อสะกดต่างกัน, และปรับมาตรฐานชื่อ รพ.สต. 3 แห่งทั้งในโค้ดและฐานข้อมูลจริง (`รพ.สต.บ้านตะดอบ` → `รพ.สต.ตะดอบ`, `รพ.สต.เก็บงา` → `รพ.สต.บ้านเก็บงา`, `รพ.สต.ธาต` → `รพ.สต.ธาตุ`)
+- **ไฟล์ที่แก้ไข:**
+  - `functions/api/slip.js`:
+    - ปลดล็อกเงื่อนไข `<= 133` เป็น `<= 999` ครบทุกจุด (9 จุด) เพื่อให้ API รองรับ รพ.สต. ลำดับที่ 134–145 และอนาคตได้สมบูรณ์
+    - อัปเกรด `list_data70` ให้รองรับการกรองด้วย `sml_seq` โดยตรง และปรับช่องว่างซ้ำใน `hname` (`normalizeSpaces`)
+    - เพิ่ม Super Admin Action `standardize_hospital_names_145` สำหรับปรับชื่อมาตรฐาน 3 รพ.สต. (`sml_seq 17` → `รพ.สต.ตะดอบ`, `sml_seq 80` → `รพ.สต.บ้านเก็บงา`, `sml_seq 82` → `รพ.สต.ธาตุ` / `ต.ธาตุ`) และล้างช่องว่างซ้ำใน `personnel_data70`, `person`, `manpower_framework`, `tb_hospital_profile` พร้อมบันทึก Audit Log
+  - `data70.js`:
+    - เพิ่ม 12 รพ.สต. ลำดับที่ `134–145` พร้อมรหัส 5 หลักจาก `chospital_sisaket.js` (`03507, 03388, 03391, 03498, 03328, 03385, 03376, 03494, 03493, 03444, 03440, 03492`) และปรับ `sml_seq 80` เป็น `รพ.สต.บ้านเก็บงา` ใน `DATA70_HOSPITALS` และ `MF_SML_SEQ_TO_HOSCODE`
+    - เพิ่มระบบ Dynamic Auto-Sync (`syncDynamicHospitalsFromRows`, `refreshAdminHospitalFilterDropdown`, `updateDynamicHospitalCountLabels`, `getZoneByAmphoeName`) เติม รพ.สต. ถ่ายโอนใหม่จากฐานข้อมูลเข้าดรอปดาวน์และป้ายหัวข้อทุกเมนูอัตโนมัติ
+    - อัปเกรด `exportMasterAuditReportExcel()` ให้รวมกลุ่มชีตสรุปตาม `sml_seq` ไม่ให้แตกแถวเพราะชื่อสะกดต่างกัน
+    - อัปเกรดรายงานทุกเมนู (`getPlan2570ExpandedHospitals`, `renderPersonnelReportAll`, `exportCurrentManpowerExcel`, `openManpowerFrameworkModal`, `openDirectorPortalModal`, `commitMasterCascadeHospital`) ให้รองรับ 145+ รพ.สต. แบบ Dynamic ครบทั้งหมด
+  - `index.html`: อัปเดตป้ายข้อความและตัวเลือกเมนูจาก `133 แห่ง` / `1–133` เป็น `145 แห่ง` / `1–145` พร้อมเพิ่ม Dynamic Label IDs และอัปเดตเวอร์ชัน `data70.js?v=20261225a`
+- **ผลการตรวจสอบ (Verification):**
+  - ตรวจสอบ Security: `Public IP hits = 0`
+  - สั่งรัน `standardize_hospital_names_145` บนฐานข้อมูลจริงและทดสอบ Live API `list_data70` บน `https://sisaket-payslip.pages.dev/` ครบทั้ง 145 รพ.สต.

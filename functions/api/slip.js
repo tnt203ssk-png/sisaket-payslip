@@ -5851,7 +5851,7 @@ export async function onRequest(context) {
               WHERE TRIM(assigned_cid) COLLATE utf8_general_ci = ${sqlEsc(cid)} COLLATE utf8_general_ci;
             `);
           }
-        } else if (smlSeq >= 1 && smlSeq <= 133) {
+        } else if (smlSeq >= 1 && smlSeq <= 999) {
           // กรณีปฏิบัติงานปกติและมีการเปลี่ยนสังกัด รพ.สต. (sml_seq) ให้ปลดการผูกค้างใน รพ.สต. เดิมอัตโนมัติ
           await db.query(`
             UPDATE manpower_framework
@@ -5986,13 +5986,16 @@ export async function onRequest(context) {
       }
       await ensureData70Table(db);
       const hname = String(body.hname || url.searchParams.get('hname') || '').trim();
+      const filterSmlSeq = Number(body.sml_seq || url.searchParams.get('sml_seq') || 0) || 0;
       const workGroup = String(body.work_group || url.searchParams.get('work_group') || '').trim();
       const personnelTypeFilter = String(body.personnel_type || url.searchParams.get('personnel_type') || '').trim();
       const search = String(body.search || url.searchParams.get('search') || '').trim();
 
       const conds = [];
-      if (hname) {
-        conds.push(`d.hname = ${sqlEsc(hname)}`);
+      if (filterSmlSeq > 0) {
+        conds.push(`d.sml_seq = ${filterSmlSeq}`);
+      } else if (hname) {
+        conds.push(`TRIM(REPLACE(REPLACE(d.hname, '   ', ' '), '  ', ' ')) = ${sqlEsc(normalizeSpaces(hname))}`);
       }
       if (workGroup) {
         conds.push(`d.work_group = ${sqlEsc(workGroup)}`);
@@ -6028,6 +6031,7 @@ export async function onRequest(context) {
 
       const formattedRows = sortPersonnelForReport((qRows.rows || []).map((r) => {
         const cleanRow = standardizeData70RecordDates(r);
+        cleanRow.hname = normalizeSpaces(cleanRow.hname || '');
         cleanRow.position_no = formatPositionNumber(cleanRow.position_no);
         const resolvedPhone = resolveContactPhone(cleanRow.phone, r._tbmain_phone, r._person_phone);
         cleanRow.phone = resolvedPhone.formatted;
@@ -6042,6 +6046,77 @@ export async function onRequest(context) {
         total_data70: Number(qCountAll.rows[0]?.cnt || 0),
         total_tbmain: Number(qCountMain.rows[0]?.cnt || 0),
         rows: formattedRows
+      }), { headers: corsHeaders });
+    }
+
+    // ========================================================================
+    // ปรับมาตรฐานชื่อ รพ.สต. ที่สะกดต่างกัน + ลบช่องว่างซ้ำ (เฉพาะ Super Admin)
+    // รพ.สต.บ้านตะดอบ -> รพ.สต.ตะดอบ | รพ.สต.เก็บงา -> รพ.สต.บ้านเก็บงา | รพ.สต.ธาต -> รพ.สต.ธาตุ
+    // ========================================================================
+    if (action === 'standardize_hospital_names_145') {
+      await ensureAdminUsersTable(db);
+      await ensureData70Table(db);
+      await ensureAdminAuditLogTable(db);
+      const auth = await requireSuperAdminAuth(db, body, url, corsHeaders, '⛔ เฉพาะ Super Admin เท่านั้น');
+      if (!auth.ok) {
+        db.close();
+        return auth.response;
+      }
+
+      const fixes = [
+        // 1. รพ.สต.บ้านตะดอบ -> รพ.สต.ตะดอบ (sml_seq = 17)
+        {
+          label: 'รพ.สต.บ้านตะดอบ -> รพ.สต.ตะดอบ (sml_seq=17)',
+          d70Sql: `UPDATE personnel_data70 SET hname = 'รพ.สต.ตะดอบ ต.ตะดอบ อ.เมืองศรีสะเกษ' WHERE sml_seq = 17 OR TRIM(hname) LIKE 'รพ.สต.บ้านตะดอบ%';`,
+          personSql: `UPDATE person SET hosp1 = 'รพ.สต.ตะดอบ' WHERE TRIM(hosp1) = 'รพ.สต.บ้านตะดอบ';`,
+          mfSql: `UPDATE manpower_framework SET hname = 'รพ.สต.ตะดอบ ต.ตะดอบ อ.เมืองศรีสะเกษ' WHERE sml_seq = 17 OR TRIM(hname) LIKE 'รพ.สต.บ้านตะดอบ%';`
+        },
+        // 2. รพ.สต.เก็บงา -> รพ.สต.บ้านเก็บงา (sml_seq = 80)
+        {
+          label: 'รพ.สต.เก็บงา -> รพ.สต.บ้านเก็บงา (sml_seq=80)',
+          d70Sql: `UPDATE personnel_data70 SET hname = 'รพ.สต.บ้านเก็บงา ต.เมืองจันทร์ อ.เมืองจันทร์' WHERE sml_seq = 80 OR TRIM(hname) LIKE 'รพ.สต.เก็บงา%';`,
+          personSql: `UPDATE person SET hosp1 = 'รพ.สต.บ้านเก็บงา' WHERE TRIM(hosp1) = 'รพ.สต.เก็บงา';`,
+          mfSql: `UPDATE manpower_framework SET hname = 'รพ.สต.บ้านเก็บงา ต.เมืองจันทร์ อ.เมืองจันทร์' WHERE sml_seq = 80 OR TRIM(hname) LIKE 'รพ.สต.เก็บงา%';`
+        },
+        // 3. รพ.สต.ธาต -> รพ.สต.ธาตุ (sml_seq = 82)
+        {
+          label: 'รพ.สต.ธาต -> รพ.สต.ธาตุ (sml_seq=82)',
+          d70Sql: `UPDATE personnel_data70 SET hname = 'รพ.สต.ธาตุ ต.ธาตุ อ.วังหิน' WHERE sml_seq = 82 OR TRIM(hname) LIKE 'รพ.สต.ธาต %';`,
+          personSql: `UPDATE person SET hosp1 = 'รพ.สต.ธาตุ', tam1 = CASE WHEN TRIM(tam1) = 'ต.ธาต' THEN 'ต.ธาตุ' ELSE tam1 END WHERE TRIM(hosp1) = 'รพ.สต.ธาต' OR TRIM(tam1) = 'ต.ธาต';`,
+          mfSql: `UPDATE manpower_framework SET hname = 'รพ.สต.ธาตุ ต.ธาตุ อ.วังหิน' WHERE sml_seq = 82 OR TRIM(hname) LIKE 'รพ.สต.ธาต %';`
+        }
+      ];
+
+      for (const fx of fixes) {
+        await db.query(fx.d70Sql);
+        try { await db.query(fx.personSql); } catch (_) {}
+        try { await ensureManpowerFrameworkTable(db); await db.query(fx.mfSql); } catch (_) {}
+      }
+      // ลบช่องว่างซ้ำใน personnel_data70.hname (เช่น บ้านก้านเหลือง   ต.ก้านเหลือง, บ้านหนองไฮ   ต.หนองไฮ)
+      await db.query(`UPDATE personnel_data70 SET hname = TRIM(REPLACE(REPLACE(REPLACE(hname, '    ', ' '), '   ', ' '), '  ', ' ')) WHERE hname LIKE '%  %';`);
+      try {
+        await ensureHospitalProfileTable(db);
+        await db.query(`UPDATE tb_hospital_profile SET hname = 'รพ.สต.ตะดอบ ต.ตะดอบ อ.เมืองศรีสะเกษ', hosp_short_name = 'รพ.สต.ตะดอบ' WHERE sml_seq = 17;`);
+        await db.query(`UPDATE tb_hospital_profile SET hname = 'รพ.สต.บ้านเก็บงา ต.เมืองจันทร์ อ.เมืองจันทร์', hosp_short_name = 'รพ.สต.บ้านเก็บงา' WHERE sml_seq = 80;`);
+        await db.query(`UPDATE tb_hospital_profile SET hname = 'รพ.สต.ธาตุ ต.ธาตุ อ.วังหิน', hosp_short_name = 'รพ.สต.ธาตุ', tam1 = 'ต.ธาตุ' WHERE sml_seq = 82;`);
+      } catch (_) {}
+
+      await writeAuditLog(db, {
+        actorCid: auth.adminCid,
+        actorName: auth.status?.fullname || '',
+        actorRole: 'super_admin',
+        actionType: 'STANDARDIZE_HOSPITAL_NAMES',
+        targetCid: 'BATCH',
+        targetName: 'ปรับมาตรฐานชื่อ รพ.สต. 145 แห่ง',
+        changedFields: fixes.map((f) => f.label).join(' | ') + ' + ลบช่องว่างซ้อนใน hname',
+        ipAddress: clientIp
+      });
+
+      db.close();
+      return new Response(JSON.stringify({
+        success: true,
+        applied: fixes.map((f) => f.label),
+        message: 'ปรับมาตรฐานชื่อ รพ.สต. ทั้ง 3 แห่ง (รพ.สต.ตะดอบ, รพ.สต.บ้านเก็บงา, รพ.สต.ธาตุ) และลบช่องว่างซ้อนเรียบร้อยแล้ว'
       }), { headers: corsHeaders });
     }
 
@@ -8356,13 +8431,13 @@ export async function onRequest(context) {
       }
 
       const rawSeqs = Array.isArray(body.sml_seqs)
-        ? body.sml_seqs.map((n) => Number(n)).filter((n) => Number.isInteger(n) && n >= 1 && n <= 133)
+        ? body.sml_seqs.map((n) => Number(n)).filter((n) => Number.isInteger(n) && n >= 1 && n <= 999)
         : [];
       const singleSeq = Number(body.sml_seq || 0) || 0;
       let whereSql = '';
       if (rawSeqs.length > 0) {
         whereSql = `WHERE f.sml_seq IN (${Array.from(new Set(rawSeqs)).join(',')})`;
-      } else if (singleSeq >= 1 && singleSeq <= 133) {
+      } else if (singleSeq >= 1 && singleSeq <= 999) {
         whereSql = `WHERE f.sml_seq = ${singleSeq}`;
       }
 
@@ -9520,7 +9595,7 @@ export async function onRequest(context) {
                 fullname = ${sqlEsc(newFullname)},
                 bank_account = CASE WHEN ${sqlEsc(newNobank)} <> '' THEN ${sqlEsc(newNobank)} ELSE bank_account END,
                 hname = CASE WHEN ${sqlEsc(composedHname)} <> '' THEN ${sqlEsc(composedHname)} ELSE hname END
-                ${newSmlSeq >= 1 && newSmlSeq <= 133 ? `, sml_seq = ${newSmlSeq}` : ''}
+                ${newSmlSeq >= 1 && newSmlSeq <= 999 ? `, sml_seq = ${newSmlSeq}` : ''}
               WHERE TRIM(cid) COLLATE utf8_general_ci = ${sqlEsc(oldCid)} COLLATE utf8_general_ci;
             `);
           }
@@ -9672,7 +9747,7 @@ export async function onRequest(context) {
           db.close();
           return new Response(JSON.stringify({ success: false, message: 'กรุณาระบุชื่อ รพ.สต. / สถานพยาบาล ใหม่' }), { headers: corsHeaders });
         }
-        if (!oldHosp1 && !oldHname && !(smlSeq >= 1 && smlSeq <= 133)) {
+        if (!oldHosp1 && !oldHname && !(smlSeq >= 1 && smlSeq <= 999)) {
           db.close();
           return new Response(JSON.stringify({ success: false, message: 'กรุณาเลือก รพ.สต. ต้นทางที่ต้องการแก้ไขก่อน' }), { headers: corsHeaders });
         }
@@ -9681,13 +9756,13 @@ export async function onRequest(context) {
         const personConds = [];
         if (oldHosp1) personConds.push(`TRIM(hosp1) COLLATE utf8_general_ci = ${sqlEsc(oldHosp1)} COLLATE utf8_general_ci`);
         if (oldHname && oldHname !== oldHosp1) personConds.push(`TRIM(hosp1) COLLATE utf8_general_ci = ${sqlEsc(oldHname)} COLLATE utf8_general_ci`);
-        if (smlSeq >= 1 && smlSeq <= 133) {
+        if (smlSeq >= 1 && smlSeq <= 999) {
           personConds.push(`TRIM(idno) COLLATE utf8_general_ci IN (SELECT TRIM(cid) COLLATE utf8_general_ci FROM personnel_data70 WHERE sml_seq = ${smlSeq})`);
         }
         const wherePerson = personConds.length > 0 ? personConds.join(' OR ') : '1=0';
 
         const d70Conds = [];
-        if (smlSeq >= 1 && smlSeq <= 133) d70Conds.push(`sml_seq = ${smlSeq}`);
+        if (smlSeq >= 1 && smlSeq <= 999) d70Conds.push(`sml_seq = ${smlSeq}`);
         if (oldHname) d70Conds.push(`TRIM(hname) COLLATE utf8_general_ci = ${sqlEsc(oldHname)} COLLATE utf8_general_ci`);
         if (oldHosp1 && oldHosp1 !== oldHname) d70Conds.push(`TRIM(hname) COLLATE utf8_general_ci = ${sqlEsc(oldHosp1)} COLLATE utf8_general_ci`);
         const whereD70 = d70Conds.length > 0 ? d70Conds.join(' OR ') : '1=0';
@@ -9824,7 +9899,7 @@ export async function onRequest(context) {
       // กำหนดขอบเขต รพ.สต. อย่างเข้มงวด: ผอ./รักษาการ ถูกบังคับล็อกเฉพาะ รพ.สต. สังกัดตนเองเท่านั้น
       let activeScope = { ...ownScope };
       const requestedSeq = Number(body.sml_seq || 0) || 0;
-      if (adminStatus.isAdmin && requestedSeq >= 1 && requestedSeq <= 133) {
+      if (adminStatus.isAdmin && requestedSeq >= 1 && requestedSeq <= 999) {
         activeScope = {
           isDirector: true,
           isActing: false,
@@ -10174,7 +10249,7 @@ export async function onRequest(context) {
 
       if (action === 'director_save_hospital_profile') {
         const smlSeq = activeScope.smlSeq;
-        if (!(smlSeq >= 1 && smlSeq <= 133)) {
+        if (!(smlSeq >= 1 && smlSeq <= 999)) {
           db.close();
           return new Response(JSON.stringify({ success: false, message: 'ไม่พบรหัสลำดับ รพ.สต. (1–133) ของหน่วยบริการนี้' }), { headers: corsHeaders });
         }

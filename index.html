@@ -1305,7 +1305,7 @@
                 <input type="text" id="d70SearchHosp" oninput="filterD70Hospitals(this.value)" placeholder="พิมพ์ค้นหา เช่น หนองคู, เมือง, กันทรลักษ์..." style="width:100%; padding:7px; font-size:13px; border:1px solid #93c5fd; border-radius:4px; box-sizing:border-box;">
               </div>
               <div style="grid-column: span 2;">
-                <label style="font-size:12px; font-weight:bold; display:block; margin-bottom:3px;">ชื่อ รพ.สต. (133 แห่ง):</label>
+                <label id="d70HospFieldLabel" style="font-size:12px; font-weight:bold; display:block; margin-bottom:3px;">ชื่อ รพ.สต. (145 แห่ง):</label>
                 <select id="d70_hname" onchange="onD70HospitalChange()" style="width:100%; padding:7px; font-size:13px; border:1px solid #2563eb; border-radius:4px; box-sizing:border-box; font-weight:bold; color:#1e3a8a;">
                   <option value="">-- เลือก รพ.สต. --</option>
                 </select>
@@ -1313,7 +1313,7 @@
             </div>
             <div style="display:grid; grid-template-columns:repeat(auto-fit, minmax(160px, 1fr)); gap:8px; margin-top:8px;">
               <div>
-                <label style="font-size:12px; font-weight:bold; display:block; margin-bottom:3px;">ลำดับ sml (1-133):</label>
+                <label id="d70SmlSeqFieldLabel" style="font-size:12px; font-weight:bold; display:block; margin-bottom:3px;">ลำดับ sml (1-145):</label>
                 <input type="number" id="d70_sml_seq" readonly style="width:100%; padding:6px; font-size:13px; background:#e2e8f0; border:1px solid #cbd5e1; border-radius:4px; box-sizing:border-box; font-weight:bold;">
               </div>
               <div>
@@ -1466,7 +1466,7 @@
           <div id="d70EmploymentStatusCard" style="margin-top:12px; background:#f8fafc; border:1px solid #cbd5e1; border-left:4px solid #64748b; border-radius:6px; padding:11px 13px;">
             <div style="display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:8px; margin-bottom:6px;">
               <label for="d70_employment_status" style="font-size:13px; font-weight:bold; color:#0f172a;">
-                📌 สถานะการดำรงตำแหน่งรายบุคคล (ซิงก์อัตโนมัติกับเมนู วางแผนเปลี่ยนกรอบอัตรากำลัง 133 รพ.สต.):
+                📌 สถานะการดำรงตำแหน่งรายบุคคล (ซิงก์อัตโนมัติกับเมนู วางแผนเปลี่ยนกรอบอัตรากำลัง 145 รพ.สต.):
               </label>
               <span id="d70EmploymentStatusPill" style="font-size:11.5px; font-weight:bold; padding:2px 9px; border-radius:999px; background:#dcfce7; color:#166534; border:1px solid #86efac;">✅ ปฏิบัติงานปกติ</span>
             </div>
@@ -1728,7 +1728,7 @@
             💾 สำรองข้อมูล (Backup)
           </button>
           <button type="button" id="btnOpenManpowerModal" onclick="openManpowerFrameworkModal()" style="background:#1e3a8a; color:#fff; border:none; padding:6px 12px; border-radius:5px; font-weight:bold; font-size:12.5px; cursor:pointer;">
-            🏛️ กรอบอัตรากำลัง (133 รพ.สต.)
+            🏛️ กรอบอัตรากำลัง (145 รพ.สต.)
           </button>
           <div class="pr-dropdown" id="reportDropdownWrap">
             <button type="button" id="btnOpenPersonnelReportModal" onclick="togglePersonnelReportDropdown(event)" style="background:#be185d; color:#fff; border:none; padding:6px 12px; border-radius:5px; font-weight:bold; font-size:12.5px; cursor:pointer;">
@@ -1736,13 +1736,13 @@
             </button>
             <div class="pr-dropdown-menu" id="reportDropdownMenu">
               <div style="padding:6px 14px; font-size:11px; color:#9d174d; background:#fdf2f8; font-weight:bold; border-bottom:1px solid #fbcfe8;">
-                📑 เลือกรายงานบุคลากรและอัตรากำลัง รพ.สต. (133 แห่ง)
+                📑 เลือกรายงานบุคลากรและอัตรากำลัง รพ.สต. (145 แห่ง)
               </div>
               <a href="javascript:void(0)" onclick="selectPersonnelReport('data1')">
                 1. รายงานบุคลากร (แบบฟอร์ม dataแบบ1 - เรียงตามขนาด SML)
               </a>
               <a href="javascript:void(0)" onclick="selectPersonnelReport('summary_position')">
-                2. รายงานสรุปอัตรากำลัง แยกตามตำแหน่ง (แผนฯ 2570 — 133 แห่ง)
+                2. รายงานสรุปอัตรากำลัง แยกตามตำแหน่ง (แผนฯ 2570 — 145 แห่ง)
               </a>
               <a href="javascript:void(0)" onclick="selectPersonnelReport('summary_sml')">
                 3. รายงานสรุปอัตรากำลัง แยกตามขนาด S/M/L
@@ -1751,7 +1751,7 @@
                 4. รายงานสรุปอัตรากำลัง แยกตามโซนบริหาร 1–6
               </a>
               <a href="javascript:void(0)" onclick="selectPersonnelReport('vacant_only')">
-                5. รายงานเฉพาะตำแหน่งอัตราว่าง 133 แห่ง
+                5. รายงานเฉพาะตำแหน่งอัตราว่าง 145 แห่ง
               </a>
             </div>
           </div>
@@ -1830,7 +1830,7 @@
       <!-- แถบค้นหาและกรองตาม รพ.สต. และ กลุ่มงาน -->
       <div style="display:grid; grid-template-columns:repeat(auto-fit, minmax(210px, 1fr)); gap:8px; margin-bottom:10px;">
         <div>
-          <label style="font-size:12px; font-weight:bold; display:block; margin-bottom:2px;">🏥 กรองตาม รพ.สต. (133 แห่ง):</label>
+          <label id="admD70FilterHospLabel" style="font-size:12px; font-weight:bold; display:block; margin-bottom:2px;">🏥 กรองตาม รพ.สต. (145 แห่ง):</label>
           <select id="admD70FilterHosp" onchange="loadAdminData70List()" style="width:100%; padding:7px; font-size:13px; border:1px solid #94a3b8; border-radius:4px;"></select>
         </div>
         <div>
@@ -2180,7 +2180,7 @@
       <!-- ส่วนหัว -->
       <div style="display:flex; justify-content:space-between; align-items:center; border-bottom:2px solid #1e3a8a; padding-bottom:10px; margin-bottom:12px; flex-wrap:wrap; gap:8px;">
         <div>
-          <strong style="color:#1e3a8a; font-size:16.5px;">🏛️ วางแผนเปลี่ยนกรอบอัตรากำลังและจัดคนลงสู่ตำแหน่ง (Manpower Framework - 133 รพ.สต.)</strong>
+          <strong style="color:#1e3a8a; font-size:16.5px;">🏛️ วางแผนเปลี่ยนกรอบอัตรากำลังและจัดคนลงสู่ตำแหน่ง (Manpower Framework - 145 รพ.สต.)</strong>
           <div id="mfHeaderSubtitle" style="font-size:12px; color:#475569; margin-top:2px;">
             เชื่อมโยงข้อมูลบุคลากรจริงจากตาราง <code>personnel_data70</code> และ <code>tbmain</code> (ป้องกันผูกคนเดียวซ้ำ 2 ตำแหน่งทั่วทั้งจังหวัด)
           </div>
@@ -2227,7 +2227,7 @@
             </label>
             <div style="display:inline-flex; align-items:center; gap:4px; background:#ecfdf5; border:1px solid #6ee7b7; padding:2px 4px; border-radius:6px;">
               <select id="mfEditableExportScope" style="padding:4px 6px; font-size:11.5px; font-weight:bold; color:#065f46; background:#fff; border:1px solid #6ee7b7; border-radius:4px; cursor:pointer;" title="เลือกขอบเขตข้อมูลที่จะส่งออกเป็นไฟล์แก้ไข (.xlsx)">
-                <option value="all">ทั้งหมด 133 รพ.สต.</option>
+                <option value="all">ทั้งหมด 145 รพ.สต.</option>
                 <option value="current">เฉพาะ รพ.สต. ที่ดูอยู่</option>
                 <option value="zone">เฉพาะโซนของ รพ.สต. นี้</option>
               </select>
@@ -2362,7 +2362,7 @@
           <input type="radio" name="mfUnassignReason" value="move_other_hosp" onchange="onMfUnassignReasonChange(this.value)" style="margin-top:3px;">
           <div>
             <div style="font-weight:bold; color:#0f766e; font-size:13px;">2. 🏥 ย้ายไปลงช่องอื่นๆ ใน รพ.สต.อื่น</div>
-            <div style="font-size:11.5px; color:#475569;">เลือก รพ.สต. ปลายทาง (133 แห่ง) และช่องว่างปลายทาง</div>
+            <div style="font-size:11.5px; color:#475569;">เลือก รพ.สต. ปลายทาง (145 แห่ง) และช่องว่างปลายทาง</div>
           </div>
         </label>
 
@@ -2433,8 +2433,8 @@
 
       <!-- พาเนลข้อ 2: ย้ายไป รพ.สต. อื่น (133 แห่ง) -->
       <div id="mfUnassignOtherHospPanel" style="display:none; background:#f0fdfa; border:1px solid #5eead4; border-radius:8px; padding:11px 13px; margin-bottom:12px;">
-        <div style="font-weight:bold; color:#0f766e; font-size:13px; margin-bottom:6px;">🏥 ค้นหาและเลือก รพ.สต. ปลายทาง (133 แห่ง):</div>
-        <input type="text" id="mfUnassignOtherHospSearch" oninput="filterMfUnassignOtherHospitals(this.value)" placeholder="🔍 พิมพ์ชื่อ รพ.สต. / ตำบล / อำเภอ หรือลำดับ SML (1-133)..." style="width:100%; box-sizing:border-box; padding:6px 9px; font-size:12.5px; border:1px solid #14b8a6; border-radius:5px; margin-bottom:6px; background:#fff;">
+        <div style="font-weight:bold; color:#0f766e; font-size:13px; margin-bottom:6px;">🏥 ค้นหาและเลือก รพ.สต. ปลายทาง (145 แห่ง):</div>
+        <input type="text" id="mfUnassignOtherHospSearch" oninput="filterMfUnassignOtherHospitals(this.value)" placeholder="🔍 พิมพ์ชื่อ รพ.สต. / ตำบล / อำเภอ หรือลำดับ SML (1-145)..." style="width:100%; box-sizing:border-box; padding:6px 9px; font-size:12.5px; border:1px solid #14b8a6; border-radius:5px; margin-bottom:6px; background:#fff;">
         <select id="mfUnassignOtherHospSelect" onchange="onMfUnassignOtherHospChange()" style="width:100%; padding:7px 9px; font-size:12.5px; border:1px solid #0f766e; border-radius:5px; background:#fff; font-weight:bold; color:#134e4a; margin-bottom:8px;"></select>
 
         <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:4px;">
@@ -2682,8 +2682,8 @@
       <!-- Header -->
       <div style="display:flex; justify-content:space-between; align-items:flex-start; border-bottom:2px solid #be185d; padding-bottom:10px; margin-bottom:12px; gap:10px; flex-wrap:wrap;">
         <div>
-          <strong id="prModalMainTitle" style="color:#9d174d; font-size:17px;">📊 รายงานบุคลากร และสรุปอัตรากำลัง รพ.สต. (133 แห่ง)</strong>
-          <div id="prSubtitleText" style="font-size:12.5px; color:#475569; margin-top:3px;">วิเคราะห์จากฐานข้อมูลจริง personnel_data70 + tbmain และแผนอัตรากำลัง รพ.สต. 2570 รวมถ่ายโอน (133 รพ.สต.)</div>
+          <strong id="prModalMainTitle" style="color:#9d174d; font-size:17px;">📊 รายงานบุคลากร และสรุปอัตรากำลัง รพ.สต. (145 แห่ง)</strong>
+          <div id="prSubtitleText" style="font-size:12.5px; color:#475569; margin-top:3px;">วิเคราะห์จากฐานข้อมูลจริง personnel_data70 + tbmain และแผนอัตรากำลัง รพ.สต. 2570 รวมถ่ายโอน (145 รพ.สต.)</div>
         </div>
         <div style="display:flex; gap:6px; flex-wrap:wrap; align-items:center;">
           <select id="prReportTypeSelect" onchange="selectPersonnelReport(this.value)" style="padding:6px 10px; font-size:12.5px; font-weight:bold; color:#831843; background:#fdf2f8; border:2px solid #be185d; border-radius:5px; cursor:pointer;">
@@ -2691,7 +2691,7 @@
             <option value="summary_position">2. รายงานสรุปอัตรากำลัง แยกตามตำแหน่ง (แผนฯ 2570)</option>
             <option value="summary_sml">3. รายงานสรุปอัตรากำลัง แยกตามขนาด S/M/L</option>
             <option value="summary_zone">4. รายงานสรุปอัตรากำลัง แยกตามโซนบริหาร 1–6</option>
-            <option value="vacant_only">5. รายงานเฉพาะตำแหน่งอัตราว่าง 133 แห่ง</option>
+            <option value="vacant_only">5. รายงานเฉพาะตำแหน่งอัตราว่าง 145 แห่ง</option>
           </select>
           <button type="button" id="btnPrRefreshLive" onclick="refreshPersonnelReportLiveData(true)" style="background:#2563eb; color:#fff; border:none; padding:7px 11px; border-radius:5px; font-weight:bold; font-size:12.5px; cursor:pointer;" title="ดึงข้อมูลล่าสุดจากตาราง personnel_data70 ทันที">
             🔄 รีเฟรชข้อมูลล่าสุด
@@ -2715,7 +2715,7 @@
         <div id="prDataSourceWrap">
           <label style="font-size:11.5px; font-weight:bold; color:#831843; display:block; margin-bottom:2px;">📚 แหล่งข้อมูล:</label>
           <select id="prDataSourceSelect" onchange="renderPersonnelReportAll()" style="width:100%; padding:6px 8px; font-size:12.5px; border:1px solid #f472b6; border-radius:4px; background:#fff;">
-            <option value="live_data70" selected>🟢 ฐานข้อมูลล่าสุด (personnel_data70 + กรอบ 133 แห่ง)</option>
+            <option value="live_data70" selected>🟢 ฐานข้อมูลล่าสุด (personnel_data70 + กรอบ 145 แห่ง)</option>
             <option value="merged">🔄 แผนฯ 2570 + กรอบในระบบ (manpower_framework)</option>
             <option value="plan2570">📘 แผนฯ 2570 (เอกสาร PDF ตั้งต้น 133 แห่ง)</option>
           </select>
@@ -2809,7 +2809,7 @@
             🧩 2. แยกตามกลุ่มงาน / ขนาด / อำเภอ
           </button>
           <button type="button" id="prTabBtnHosp" onclick="switchPersonnelReportTab('hospitals')" style="background:#f1f5f9; color:#334155; border:1px solid #cbd5e1; padding:7px 14px; border-radius:6px; font-weight:bold; font-size:13px; cursor:pointer;">
-            🏥 3. สรุปราย รพ.สต. (133 แห่ง)
+            🏥 3. สรุปราย รพ.สต. (145 แห่ง)
           </button>
           <button type="button" id="prTabBtnCompare" onclick="switchPersonnelReportTab('compare')" style="background:#f1f5f9; color:#334155; border:1px solid #cbd5e1; padding:7px 14px; border-radius:6px; font-weight:bold; font-size:13px; cursor:pointer;">
             👥 4. เทียบกับฐานข้อมูลจริง (data70)
@@ -3090,8 +3090,8 @@
         <!-- คอลัมน์ซ้าย: รายชื่อ รพ.สต. -->
         <div style="flex:1.2; min-width:340px;">
           <div style="display:flex; gap:6px; margin-bottom:8px;">
-            <input type="text" id="mcHospSearch" oninput="renderMasterCascadeHospitalList()" placeholder="🔍 ค้นหา รพ.สต. ด้วยลำดับ 1–133, ชื่อ รพ.สต., ตำบล, อำเภอ หรือรหัส 5 หลัก..." style="flex:1; padding:7px 10px; font-size:13px; border:1px solid #94a3b8; border-radius:5px;">
-            <span id="mcHospCountBadge" style="display:inline-flex; align-items:center; padding:0 10px; background:#dcfce7; color:#166534; border:1px solid #86efac; border-radius:5px; font-size:12px; font-weight:bold; white-space:nowrap;">133 แห่ง</span>
+            <input type="text" id="mcHospSearch" oninput="renderMasterCascadeHospitalList()" placeholder="🔍 ค้นหา รพ.สต. ด้วยลำดับ 1–145, ชื่อ รพ.สต., ตำบล, อำเภอ หรือรหัส 5 หลัก..." style="flex:1; padding:7px 10px; font-size:13px; border:1px solid #94a3b8; border-radius:5px;">
+            <span id="mcHospCountBadge" style="display:inline-flex; align-items:center; padding:0 10px; background:#dcfce7; color:#166534; border:1px solid #86efac; border-radius:5px; font-size:12px; font-weight:bold; white-space:nowrap;">145 แห่ง</span>
           </div>
           <div style="border:1px solid #cbd5e1; border-radius:5px; height:490px; overflow:auto; background:#fff;">
             <table width="100%" border="1" cellpadding="5" cellspacing="0" style="border-collapse:collapse; font-size:12px;">
@@ -3674,6 +3674,6 @@
   <script src="app.js?v=20261224b"></script>
   <script src="chospital_sisaket.js?v=20261222b"></script>
   <script src="manpower_plan2570.js?v=20261130j"></script>
-  <script src="data70.js?v=20261224h"></script>
+  <script src="data70.js?v=20261225a"></script>
 </BODY>
 </HTML>

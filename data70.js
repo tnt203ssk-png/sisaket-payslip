@@ -84,7 +84,7 @@ const DATA70_HOSPITALS = [
   { sml_seq: 77, hname: "รพ.สต.บ้านปราสาทเยอเหนือ ต.ปราสาทเยอ อ.ไพรบึง", short_name: "รพ.สต.บ้านปราสาทเยอเหนือ", tam: "ต.ปราสาทเยอ", amp: "อ.ไพรบึง", sml_size: "M", zone: "โซน4" },
   { sml_seq: 78, hname: "รพ.สต.บ้านตาโมกข์ ต.สำโรงพลัน อ.ไพรบึง", short_name: "รพ.สต.บ้านตาโมกข์", tam: "ต.สำโรงพลัน", amp: "อ.ไพรบึง", sml_size: "M", zone: "โซน4" },
   { sml_seq: 79, hname: "รพ.สต.บ้านพะแวะ ต.สุขสวัสดิ์ อ.ไพรบึง", short_name: "รพ.สต.บ้านพะแวะ", tam: "ต.สุขสวัสดิ์", amp: "อ.ไพรบึง", sml_size: "M", zone: "โซน4" },
-  { sml_seq: 80, hname: "รพ.สต.เก็บงา ต.เมืองจันทร์ อ.เมืองจันทร์", short_name: "รพ.สต.เก็บงา", tam: "ต.เมืองจันทร์", amp: "อ.เมืองจันทร์", sml_size: "M", zone: "โซน6" },
+  { sml_seq: 80, hname: "รพ.สต.บ้านเก็บงา ต.เมืองจันทร์ อ.เมืองจันทร์", short_name: "รพ.สต.บ้านเก็บงา", tam: "ต.เมืองจันทร์", amp: "อ.เมืองจันทร์", sml_size: "M", zone: "โซน6" },
   { sml_seq: 81, hname: "รพ.สต.บ้านตาโกน ต.ตาโกน อ.เมืองจันทร์", short_name: "รพ.สต.บ้านตาโกน", tam: "ต.ตาโกน", amp: "อ.เมืองจันทร์", sml_size: "M", zone: "โซน6" },
   { sml_seq: 82, hname: "รพ.สต.ธาตุ ต.ธาตุ อ.วังหิน", short_name: "รพ.สต.ธาตุ", tam: "ต.ธาตุ", amp: "อ.วังหิน", sml_size: "M", zone: "โซน1" },
   { sml_seq: 83, hname: "รพ.สต.บ้านดวนใหญ่ ต.ดวนใหญ่ อ.วังหิน", short_name: "รพ.สต.บ้านดวนใหญ่", tam: "ต.ดวนใหญ่", amp: "อ.วังหิน", sml_size: "M", zone: "โซน1" },
@@ -137,7 +137,20 @@ const DATA70_HOSPITALS = [
   { sml_seq: 130, hname: "รพ.สต.บ้านกันจด ต.กระหวัน อ.ขุนหาญ", short_name: "รพ.สต.บ้านกันจด", tam: "ต.กระหวัน", amp: "อ.ขุนหาญ", sml_size: "M", zone: "โซน4" },
   { sml_seq: 131, hname: "รพ.สต.บ้านกราม ต.ไพร อ.ขุนหาญ", short_name: "รพ.สต.บ้านกราม", tam: "ต.ไพร", amp: "อ.ขุนหาญ", sml_size: "M", zone: "โซน4" },
   { sml_seq: 132, hname: "รพ.สต.บ้านจะกอง ต.สะพุง อ.ศรีรัตนะ", short_name: "รพ.สต.บ้านจะกอง", tam: "ต.สะพุง", amp: "อ.ศรีรัตนะ", sml_size: "M", zone: "โซน2" },
-  { sml_seq: 133, hname: "รพ.สต.บ้านพรานเหนือ ต.พราน อ.ขุนหาญ", short_name: "รพ.สต.บ้านพรานเหนือ", tam: "ต.พราน", amp: "อ.ขุนหาญ", sml_size: "L", zone: "โซน4" }
+  { sml_seq: 133, hname: "รพ.สต.บ้านพรานเหนือ ต.พราน อ.ขุนหาญ", short_name: "รพ.สต.บ้านพรานเหนือ", tam: "ต.พราน", amp: "อ.ขุนหาญ", sml_size: "L", zone: "โซน4" },
+  // รพ.สต. ถ่ายโอนเพิ่มเติม 12 แห่ง (ลำดับที่ 134-145 รวมเป็น 145 แห่ง พร้อมรหัสสถานพยาบาล 5 หลักจาก chospital.sql)
+  { sml_seq: 134, hname: "รพ.สต.หนองหว้า ต.หนองหว้า อ.เบญจลักษ์", short_name: "รพ.สต.หนองหว้า", tam: "ต.หนองหว้า", amp: "อ.เบญจลักษ์", sml_size: "S", zone: "โซน3", hoscode: "03507" },
+  { sml_seq: 135, hname: "รพ.สต.บ้านดอนหลี่ ต.สมอ อ.ปรางค์กู่", short_name: "รพ.สต.บ้านดอนหลี่", tam: "ต.สมอ", amp: "อ.ปรางค์กู่", sml_size: "S", zone: "โซน4", hoscode: "03388" },
+  { sml_seq: 136, hname: "รพ.สต.บ้านหว้าน ต.สำโรงปราสาท อ.ปรางค์กู่", short_name: "รพ.สต.บ้านหว้าน", tam: "ต.สำโรงปราสาท", amp: "อ.ปรางค์กู่", sml_size: "S", zone: "โซน4", hoscode: "03391" },
+  { sml_seq: 137, hname: "รพ.สต.บ้านแซร์สเบาว์ ต.ดงรัก อ.ภูสิงห์", short_name: "รพ.สต.บ้านแซร์สเบาว์", tam: "ต.ดงรัก", amp: "อ.ภูสิงห์", sml_size: "S", zone: "โซน4", hoscode: "03498" },
+  { sml_seq: 138, hname: "รพ.สต.บ้านศรีอุดม ต.จานใหญ่ อ.กันทรลักษ์", short_name: "รพ.สต.บ้านศรีอุดม", tam: "ต.จานใหญ่", amp: "อ.กันทรลักษ์", sml_size: "M", zone: "โซน3", hoscode: "03328" },
+  { sml_seq: 139, hname: "รพ.สต.บ้านหนองเชียงทูน ต.หนองเชียงทูน อ.ปรางค์กู่", short_name: "รพ.สต.บ้านหนองเชียงทูน", tam: "ต.หนองเชียงทูน", amp: "อ.ปรางค์กู่", sml_size: "M", zone: "โซน4", hoscode: "03385" },
+  { sml_seq: 140, hname: "รพ.สต.บ้านหนองอารี ต.ดินแดง อ.ไพรบึง", short_name: "รพ.สต.บ้านหนองอารี", tam: "ต.ดินแดง", amp: "อ.ไพรบึง", sml_size: "M", zone: "โซน4", hoscode: "03376" },
+  { sml_seq: 141, hname: "รพ.สต.นกยูงทอง ต.ห้วยตึ๊กชู อ.ภูสิงห์", short_name: "รพ.สต.นกยูงทอง", tam: "ต.ห้วยตึ๊กชู", amp: "อ.ภูสิงห์", sml_size: "M", zone: "โซน4", hoscode: "03494" },
+  { sml_seq: 142, hname: "รพ.สต.ห้วยตามอญ ต.ห้วยตามอญ อ.ภูสิงห์", short_name: "รพ.สต.ห้วยตามอญ", tam: "ต.ห้วยตามอญ", amp: "อ.ภูสิงห์", sml_size: "M", zone: "โซน4", hoscode: "03493" },
+  { sml_seq: 143, hname: "รพ.สต.บ้านโพธิ์ชัย ต.โพธิ์ชัย อ.อุทุมพรพิสัย", short_name: "รพ.สต.บ้านโพธิ์ชัย", tam: "ต.โพธิ์ชัย", amp: "อ.อุทุมพรพิสัย", sml_size: "M", zone: "โซน5", hoscode: "03444" },
+  { sml_seq: 144, hname: "รพ.สต.รังแร้ง ต.รังแร้ง อ.อุทุมพรพิสัย", short_name: "รพ.สต.รังแร้ง", tam: "ต.รังแร้ง", amp: "อ.อุทุมพรพิสัย", sml_size: "M", zone: "โซน5", hoscode: "03440" },
+  { sml_seq: 145, hname: "รพ.สต.บ้านโคกตาล ต.โคกตาล อ.ภูสิงห์", short_name: "รพ.สต.บ้านโคกตาล", tam: "ต.โคกตาล", amp: "อ.ภูสิงห์", sml_size: "L", zone: "โซน4", hoscode: "03492" }
 ];
 
 // 2. Master Data: รายการตำแหน่งปัจจุบันที่อนุญาต (เฉพาะ 15 ตำแหน่งนี้เท่านั้น)
@@ -920,18 +933,10 @@ function initData70UI() {
   if (data70Initialized) return;
   data70Initialized = true;
 
-  // เติมรายชื่อ รพ.สต. 133 แห่ง
+  // เติมรายชื่อ รพ.สต. ทั้งหมดแบบ Dynamic (145 แห่ง+ รองรับ รพ.สต. ถ่ายโอนใหม่ในอนาคต)
   renderHospitalSelectOptions('');
-
-  // เติมตัวเลือกกรอง รพ.สต. ในหน้า Admin
-  const admHospFilter = document.getElementById('admD70FilterHosp');
-  if (admHospFilter) {
-    let html = '<option value="">-- ทุก รพ.สต. (ทั้งหมด 133 แห่ง) --</option>';
-    for (const h of DATA70_HOSPITALS) {
-      html += `<option value="${h.hname}">[${h.sml_seq}] ${h.hname} (${h.sml_size})</option>`;
-    }
-    admHospFilter.innerHTML = html;
-  }
+  refreshAdminHospitalFilterDropdown();
+  updateDynamicHospitalCountLabels();
 
   // เติม Dropdown ตำแหน่ง ระดับ กลุ่มงาน วุฒิ สหกรณ์ (ตำแหน่งปัจจุบันจำกัดเฉพาะ 15 ตำแหน่ง และระดับปัจจุบันจำกัดเฉพาะ 7 ระดับที่กำหนดเท่านั้น)
   populateSelectOptions(document.getElementById('d70_current_position'), DATA70_CURRENT_POSITIONS, '-- เลือกตำแหน่งปัจจุบัน --');
@@ -999,20 +1004,101 @@ function initData70UI() {
   }
 }
 
+function refreshAdminHospitalFilterDropdown() {
+  const admHospFilter = document.getElementById('admD70FilterHosp');
+  if (!admHospFilter) return;
+  const prevVal = admHospFilter.value || '';
+  const totalCount = DATA70_HOSPITALS.length;
+  let html = `<option value="">-- ทุก รพ.สต. (ทั้งหมด ${totalCount} แห่ง) --</option>`;
+  for (const h of DATA70_HOSPITALS) {
+    html += `<option value="${escapeHtml(h.hname)}" data-sml-seq="${h.sml_seq}">[${h.sml_seq}] ${escapeHtml(h.hname)} (${h.sml_size})</option>`;
+  }
+  admHospFilter.innerHTML = html;
+  if (prevVal) admHospFilter.value = prevVal;
+}
+
+function updateDynamicHospitalCountLabels() {
+  const n = DATA70_HOSPITALS.length;
+  const setText = (id, text) => { const el = document.getElementById(id); if (el) el.textContent = text; };
+  setText('admD70FilterHospLabel', `🏥 กรองตาม รพ.สต. (${n} แห่ง):`);
+  setText('d70HospFieldLabel', `ชื่อ รพ.สต. (${n} แห่ง):`);
+  setText('d70SmlSeqFieldLabel', `ลำดับ sml (1-${n}):`);
+  setText('btnOpenManpowerModal', `🏛️ กรอบอัตรากำลัง (${n} รพ.สต.)`);
+  setText('mcHospCountBadge', `${n} แห่ง`);
+}
+
+function getZoneByAmphoeName(amp) {
+  const a = String(amp || '').replace(/^อ\./, '').trim();
+  if (['เมืองศรีสะเกษ', 'พยุห์', 'วังหิน', 'ยางชุมน้อย'].includes(a)) return 'โซน1';
+  if (['กันทรารมย์', 'น้ำเกลี้ยง', 'โนนคูณ', 'ศรีรัตนะ'].includes(a)) return 'โซน2';
+  if (['กันทรลักษ์', 'เบญจลักษ์'].includes(a)) return 'โซน3';
+  if (['ขุขันธ์', 'ขุนหาญ', 'ปรางค์กู่', 'ไพรบึง', 'ภูสิงห์'].includes(a)) return 'โซน4';
+  if (['อุทุมพรพิสัย', 'ห้วยทับทัน', 'ราษีไศล', 'บึงบูรพ์'].includes(a)) return 'โซน5';
+  if (['โพธิ์ศรีสุวรรณ', 'เมืองจันทร์', 'ศิลาลาด', 'ราษีไศล', 'บึงบูรพ์'].includes(a)) return 'โซน6';
+  return 'โซน1';
+}
+
+function syncDynamicHospitalsFromRows(rows) {
+  if (!Array.isArray(rows) || rows.length === 0) return false;
+  let added = false;
+  const seqSet = new Set(DATA70_HOSPITALS.map((h) => Number(h.sml_seq)));
+
+  for (const r of rows) {
+    const seq = Number(r.sml_seq || 0);
+    const hname = String(r.hname || '').replace(/\s+/g, ' ').trim();
+    if (!hname || seq <= 0 || seqSet.has(seq)) continue;
+    const sz = String(r.facility_size || r.sml_size || 'M').trim().toUpperCase();
+    const m = hname.match(/^(.*?)\s+(ต\.\S+)\s+(อ\.\S+)$/);
+    const shortName = m ? m[1].trim() : hname;
+    const tam = m ? m[2].trim() : '';
+    const amp = m ? m[3].trim() : '';
+    let hc = String(r.hoscode || '').replace(/[^0-9]/g, '').trim();
+    if (hc.length !== 5 && typeof window !== 'undefined' && typeof window.resolveHoscodeFromChospital === 'function') {
+      const resolved = window.resolveHoscodeFromChospital(shortName, tam, amp, '');
+      if (resolved && resolved.hoscode) hc = resolved.hoscode;
+    }
+    const newEntry = {
+      sml_seq: seq,
+      hname,
+      short_name: shortName,
+      tam,
+      amp,
+      sml_size: ['S', 'M', 'L'].includes(sz) ? sz : 'M',
+      zone: getZoneByAmphoeName(amp),
+      hoscode: hc || ''
+    };
+    DATA70_HOSPITALS.push(newEntry);
+    seqSet.add(seq);
+    if (hc && typeof MF_SML_SEQ_TO_HOSCODE !== 'undefined') {
+      MF_SML_SEQ_TO_HOSCODE[seq] = hc;
+      if (typeof MF_HOSCODE_TO_SML_SEQ !== 'undefined') MF_HOSCODE_TO_SML_SEQ[hc] = seq;
+    }
+    added = true;
+  }
+
+  if (added) {
+    DATA70_HOSPITALS.sort((a, b) => Number(a.sml_seq) - Number(b.sml_seq));
+    refreshAdminHospitalFilterDropdown();
+    renderHospitalSelectOptions('');
+    updateDynamicHospitalCountLabels();
+  }
+  return added;
+}
+
 function renderHospitalSelectOptions(filterKeyword, selectedHname) {
   const sel = document.getElementById('d70_hname');
   if (!sel) return;
   const curVal = selectedHname !== undefined ? selectedHname : sel.value;
   const kw = String(filterKeyword || '').trim().toLowerCase();
 
-  let html = '<option value="">-- เลือก รพ.สต. (ทั้งหมด 133 แห่ง) --</option>';
+  let html = `<option value="">-- เลือก รพ.สต. (ทั้งหมด ${DATA70_HOSPITALS.length} แห่ง) --</option>`;
   for (const h of DATA70_HOSPITALS) {
     const label = `[ลำดับ ${h.sml_seq}] ${h.hname} (ขนาด ${h.sml_size})`;
     if (!kw || label.toLowerCase().includes(kw) || h.hname === curVal) {
       html += `<option value="${h.hname}">${label}</option>`;
     }
   }
-  // กรณีค่าเดิมไม่อยู่ใน 133 แห่ง ให้เพิ่มตัวเลือกไว้ด้วย
+  // กรณีค่าเดิมไม่อยู่ในรายการ ให้เพิ่มตัวเลือกไว้ด้วย
   if (curVal && !DATA70_HOSPITALS.some(h => h.hname === curVal)) {
     html += `<option value="${curVal}">${curVal}</option>`;
   }
@@ -2871,7 +2957,9 @@ async function exportMasterAuditReportExcel() {
       return;
     }
 
-    const rows = sortPersonnelForReport(Array.isArray(res.rows) ? res.rows : []);
+    const rawRows = Array.isArray(res.rows) ? res.rows : [];
+    syncDynamicHospitalsFromRows(rawRows);
+    const rows = sortPersonnelForReport(rawRows);
     if (rows.length === 0) {
       alert('ไม่พบข้อมูลบุคลากรในตาราง personnel_data70');
       return;
@@ -2956,12 +3044,17 @@ async function exportMasterAuditReportExcel() {
       s1.push(cellStr(16, rNum, noteText, sLeft));
       s1.push('</row>');
 
-      const hKey = `${String(r.sml_seq || 999999).padStart(6, '0')}|${r.hname || 'ไม่ระบุ รพ.สต.'}`;
+      // รวมกลุ่มสรุปตาม sml_seq เป็นหลัก (ป้องกันการแตกแถวเมื่อชื่อ รพ.สต. สะกดต่างกันเล็กน้อย)
+      const seqNumH = Number(r.sml_seq || 0);
+      const masterH = seqNumH > 0 ? DATA70_HOSPITALS.find((m) => Number(m.sml_seq) === seqNumH) : null;
+      const canonHname = masterH ? masterH.hname : (String(r.hname || '').replace(/\s+/g, ' ').trim() || 'ไม่ระบุ รพ.สต.');
+      const canonSize = (masterH && ['S', 'M', 'L'].includes(masterH.sml_size)) ? masterH.sml_size : normSize;
+      const hKey = seqNumH > 0 ? `SML_${String(seqNumH).padStart(6, '0')}` : `NAME_${canonHname}`;
       if (!hospMap.has(hKey)) {
         hospMap.set(hKey, {
-          sml_seq: r.sml_seq || 0,
-          hname: r.hname || 'ไม่ระบุ รพ.สต.',
-          sml_size: normSize,
+          sml_seq: seqNumH,
+          hname: canonHname,
+          sml_size: canonSize,
           hasPos: 0, waitPos: 0, vacant: 0,
           wgDir: 0, wgAdmin: 0, wgPromo: 0, wgFam: 0,
           v42DirAlert: false
@@ -3381,6 +3474,7 @@ async function loadV42FrameworkAnalysis() {
     }
 
     const rows = Array.isArray(res.rows) ? res.rows : [];
+    syncDynamicHospitalsFromRows(rows);
     const proposals = Array.isArray(res.proposals) ? res.proposals : [];
     const detectedSize = (rows.find((r) => ['S', 'M', 'L'].includes(r.facility_size)) || {}).facility_size || defaultSize;
 
@@ -4538,7 +4632,10 @@ async function loadAdminData70List() {
     closeAdminData70Modal();
     return;
   }
-  const hname = document.getElementById('admD70FilterHosp') ? document.getElementById('admD70FilterHosp').value : '';
+  const hospFilterEl = document.getElementById('admD70FilterHosp');
+  const hname = hospFilterEl ? hospFilterEl.value : '';
+  const selectedHospOpt = (hospFilterEl && hospFilterEl.selectedIndex >= 0) ? hospFilterEl.options[hospFilterEl.selectedIndex] : null;
+  const sml_seq = selectedHospOpt ? (Number(selectedHospOpt.getAttribute('data-sml-seq') || 0) || 0) : 0;
   const work_group = document.getElementById('admD70FilterWorkGroup') ? document.getElementById('admD70FilterWorkGroup').value : '';
   const personnel_type = document.getElementById('admD70FilterType') ? document.getElementById('admD70FilterType').value : '';
   const search = document.getElementById('admD70SearchInput') ? document.getElementById('admD70SearchInput').value.trim() : '';
@@ -4556,6 +4653,7 @@ async function loadAdminData70List() {
       requester_cid: actorCid,
       admin_cid: actorCid,
       hname,
+      sml_seq,
       work_group,
       personnel_type,
       search
@@ -4571,6 +4669,7 @@ async function loadAdminData70List() {
     }
 
     adminData70List = sortPersonnelForReport((res.rows || []).map(standardizeData70RowDates));
+    syncDynamicHospitalsFromRows(adminData70List);
     if (sumEl) {
       const vacCnt = adminData70List.filter((x) => isVacantPersonnelRow(x)).length;
       const waitCnt = adminData70List.filter((x) => !isVacantPersonnelRow(x) && isEmptyPositionNoValue(x.position_no)).length;
@@ -7282,7 +7381,8 @@ async function openManpowerFrameworkModal(initialSmlSeq) {
     const matched = DATA70_HOSPITALS.find((h) => h.hname === filterHospEl.value);
     if (matched) targetSeq = matched.sml_seq;
   }
-  if (targetSeq < 1 || targetSeq > 133) targetSeq = 1;
+  const maxSeq = Math.max(145, DATA70_HOSPITALS.reduce((m, h) => Math.max(m, Number(h.sml_seq) || 0), 0));
+  if (targetSeq < 1 || targetSeq > maxSeq) targetSeq = 1;
 
   modal.style.display = 'flex';
   switchManpowerView('table');
@@ -8466,12 +8566,12 @@ async function saveManpowerFramework(syncToData70) {
   }
 }
 
-const MF_SML_SEQ_TO_HOSCODE = {1:"03283",2:"03313",3:"03338",4:"03344",5:"03352",6:"03353",7:"03379",8:"03382",9:"03386",10:"03389",11:"03393",12:"03341",13:"03287",14:"03277",15:"03278",16:"03279",17:"03280",18:"03281",19:"03282",20:"03285",21:"03286",22:"03288",23:"03289",24:"03290",25:"03291",26:"03292",27:"03293",28:"03303",29:"03304",30:"03305",31:"03306",32:"03307",33:"03308",34:"03309",35:"03310",36:"03311",37:"03312",38:"03314",39:"03315",40:"03316",41:"03317",42:"03318",43:"03319",44:"03320",45:"03294",46:"03295",47:"03297",48:"03298",49:"03300",50:"03301",51:"03296",52:"03321",53:"03323",54:"03324",55:"03325",56:"03326",57:"03327",58:"03328",59:"03329",60:"03335",61:"03336",62:"03367",63:"03368",64:"03372",65:"03373",66:"03364",67:"03358",68:"03383",69:"03334",70:"03385",71:"03387",72:"03388",73:"03390",74:"03391",75:"03392",76:"03330",77:"03331",78:"03332",79:"03333",80:"03380",81:"03381",82:"03374",83:"03375",84:"03376",85:"03377",86:"03378",87:"03365",88:"03366",89:"03339",90:"03340",91:"03359",92:"03360",93:"03361",94:"03362",95:"03363",96:"03342",97:"03343",98:"03345",99:"03346",100:"03347",101:"03348",102:"03349",103:"03350",104:"03351",105:"03354",106:"03355",107:"03357",108:"03284",109:"03299",110:"03302",111:"03322",112:"03337",113:"03356",114:"03369",115:"03370",116:"03371",117:"03384",118:"03463",119:"03464",120:"03466",121:"03467",122:"03502",123:"03334",124:"03336",125:"03400",126:"03470",127:"03416",128:"03321",129:"03327",130:"03404",131:"03402",132:"03476",133:"03398"};
+const MF_SML_SEQ_TO_HOSCODE = {1:"03283",2:"03313",3:"03338",4:"03344",5:"03352",6:"03353",7:"03379",8:"03382",9:"03386",10:"03389",11:"03393",12:"03341",13:"03287",14:"03277",15:"03278",16:"03279",17:"03280",18:"03281",19:"03282",20:"03285",21:"03286",22:"03288",23:"03289",24:"03290",25:"03291",26:"03292",27:"03293",28:"03303",29:"03304",30:"03305",31:"03306",32:"03307",33:"03308",34:"03309",35:"03310",36:"03311",37:"03312",38:"03314",39:"03315",40:"03316",41:"03317",42:"03318",43:"03319",44:"03320",45:"03294",46:"03295",47:"03297",48:"03298",49:"03300",50:"03301",51:"03296",52:"03321",53:"03323",54:"03324",55:"03325",56:"03326",57:"03327",58:"03328",59:"03329",60:"03335",61:"03336",62:"03367",63:"03368",64:"03372",65:"03373",66:"03364",67:"03358",68:"03383",69:"03334",70:"03385",71:"03387",72:"03388",73:"03390",74:"03391",75:"03392",76:"03330",77:"03331",78:"03332",79:"03333",80:"03380",81:"03381",82:"03374",83:"03375",84:"03376",85:"03377",86:"03378",87:"03365",88:"03366",89:"03339",90:"03340",91:"03359",92:"03360",93:"03361",94:"03362",95:"03363",96:"03342",97:"03343",98:"03345",99:"03346",100:"03347",101:"03348",102:"03349",103:"03350",104:"03351",105:"03354",106:"03355",107:"03357",108:"03284",109:"03299",110:"03302",111:"03322",112:"03337",113:"03356",114:"03369",115:"03370",116:"03371",117:"03384",118:"03463",119:"03464",120:"03466",121:"03467",122:"03502",123:"03334",124:"03336",125:"03400",126:"03470",127:"03416",128:"03321",129:"03327",130:"03404",131:"03402",132:"03476",133:"03398",134:"03507",135:"03388",136:"03391",137:"03498",138:"03328",139:"03385",140:"03376",141:"03494",142:"03493",143:"03444",144:"03440",145:"03492"};
 const MF_HOSCODE_TO_SML_SEQ = Object.fromEntries(Object.entries(MF_SML_SEQ_TO_HOSCODE).map(([seq, hc]) => [hc, Number(seq)]));
 
 function resolveMfHospitalFromImport(seqRaw, hoscodeRaw, hnameRaw, fallbackHosp) {
   const seqNum = Number(String(seqRaw || '').replace(/[^0-9]/g, ''));
-  if (seqNum >= 1 && seqNum <= 133) {
+  if (seqNum >= 1 && seqNum <= 999) {
     const bySeq = DATA70_HOSPITALS.find((h) => h.sml_seq === seqNum);
     if (bySeq) return bySeq;
   }
@@ -9070,8 +9170,9 @@ async function exportCurrentManpowerToEditableXlsx() {
 
   try {
     let targetHospitals = DATA70_HOSPITALS.slice();
-    let scopeLabel = 'ทั้งหมด 133 รพ.สต.';
-    let fileTag = '133';
+    const totalHospCount = DATA70_HOSPITALS.length;
+    let scopeLabel = `ทั้งหมด ${totalHospCount} รพ.สต.`;
+    let fileTag = String(totalHospCount);
     const reqBody = {
       action: 'export_manpower_editable_dataset',
       requester_cid: getActiveActorCid(),
@@ -9211,7 +9312,8 @@ async function exportCurrentManpowerToEditableXlsx() {
     staffList.sort((a, b) => a.fullname.localeCompare(b.fullname, 'th'));
 
     // สร้างข้อมูลชีตที่ 3: ข้อมูลอ้างอิง_Dropdown (6 ตารางครบชุด)
-    const refSheet2A = 'รหัสอ้างอิง_133_รพ.สต.';
+    const hospRefEndRow = Math.max(2, DATA70_HOSPITALS.length + 1);
+    const refSheet2A = `รหัสอ้างอิง_${totalHospCount}_รพ.สต.`;
     const refSheet2B = 'ข้อมูลอ้างอิง_Dropdown';
     const mfSizes = ['S', 'M', 'L'];
     const wgSet = new Set(['ผอ.รพ.สต.', 'กลุ่มบริหารสาธารณสุข', 'กลุ่มส่งเสริมป้องกันควบคุมโรค', 'กลุ่มเวชปฏิบัติครอบครัว']);
@@ -9292,9 +9394,9 @@ async function exportCurrentManpowerToEditableXlsx() {
     s1.push('</row>');
 
     // Rows 3 .. 2 + exportDataRows.length (Real Data + Live Formulas on B & K with Pre-Cached Values!)
-    const fHoscode = (r) => `IF($C${r}<>"",IFERROR(INDEX('${refSheet2B}'!$B$2:$B$134,MATCH($C${r},'${refSheet2B}'!$C$2:$C$134,0)),""),IF($A${r}<>"",IFERROR(INDEX('${refSheet2B}'!$B$2:$B$134,MATCH($A${r}*1,'${refSheet2B}'!$A$2:$A$134,0)),""),""))`;
-    const fHname = (r) => `IF($A${r}="","",IFERROR(INDEX('${refSheet2B}'!$C$2:$C$134,MATCH($A${r}*1,'${refSheet2B}'!$A$2:$A$134,0)),""))`;
-    const fSize = (r) => `IF($C${r}<>"",IFERROR(INDEX('${refSheet2B}'!$D$2:$D$134,MATCH($C${r},'${refSheet2B}'!$C$2:$C$134,0)),""),IF($A${r}<>"",IFERROR(INDEX('${refSheet2B}'!$D$2:$D$134,MATCH($A${r}*1,'${refSheet2B}'!$A$2:$A$134,0)),""),""))`;
+    const fHoscode = (r) => `IF($C${r}<>"",IFERROR(INDEX('${refSheet2B}'!$B$2:$B$${hospRefEndRow},MATCH($C${r},'${refSheet2B}'!$C$2:$C$${hospRefEndRow},0)),""),IF($A${r}<>"",IFERROR(INDEX('${refSheet2B}'!$B$2:$B$${hospRefEndRow},MATCH($A${r}*1,'${refSheet2B}'!$A$2:$A$${hospRefEndRow},0)),""),""))`;
+    const fHname = (r) => `IF($A${r}="","",IFERROR(INDEX('${refSheet2B}'!$C$2:$C$${hospRefEndRow},MATCH($A${r}*1,'${refSheet2B}'!$A$2:$A$${hospRefEndRow},0)),""))`;
+    const fSize = (r) => `IF($C${r}<>"",IFERROR(INDEX('${refSheet2B}'!$D$2:$D$${hospRefEndRow},MATCH($C${r},'${refSheet2B}'!$C$2:$C$${hospRefEndRow},0)),""),IF($A${r}<>"",IFERROR(INDEX('${refSheet2B}'!$D$2:$D$${hospRefEndRow},MATCH($A${r}*1,'${refSheet2B}'!$A$2:$A$${hospRefEndRow},0)),""),""))`;
     const fCid = (r) => `IF($L${r}="","",IFERROR(INDEX('${refSheet2B}'!$O$2:$O$${staffEndRow},MATCH($L${r},'${refSheet2B}'!$M$2:$M$${staffEndRow},0)),""))`;
 
     const strCell = (col, r, sIdx, val) => val
@@ -9344,8 +9446,8 @@ async function exportCurrentManpowerToEditableXlsx() {
 
     // Data Validations (8 columns across Rows 3..targetLastRow; M has showErrorMessage="0")
     s1.push('<dataValidations count="8">');
-    s1.push(`<dataValidation type="list" errorStyle="warning" allowBlank="1" showInputMessage="1" showErrorMessage="1" promptTitle="เลือกลำดับ รพ.สต. (1–133)" prompt="เลือกลำดับ รพ.สต. 1–133 ระบบเติม B/C/D อัตโนมัติ" errorTitle="ลำดับไม่ถูกต้อง" error="กรุณาเลือกลำดับ รพ.สต. 1–133 จากดรอปดาวน์" sqref="A3:A${targetLastRow}"><formula1>MF_SmlSeq</formula1></dataValidation>`);
-    s1.push(`<dataValidation type="list" errorStyle="warning" allowBlank="1" showInputMessage="1" showErrorMessage="1" promptTitle="เลือกชื่อ รพ.สต. (133 แห่ง)" prompt="เลือกชื่อ รพ.สต. โดยตรง ระบบเติมรหัส 5 หลักและขนาดอัตโนมัติ" errorTitle="ไม่พบชื่อ รพ.สต." error="กรุณาเลือกชื่อ รพ.สต. จากดรอปดาวน์" sqref="C3:C${targetLastRow}"><formula1>MF_Hname</formula1></dataValidation>`);
+    s1.push(`<dataValidation type="list" errorStyle="warning" allowBlank="1" showInputMessage="1" showErrorMessage="1" promptTitle="เลือกลำดับ รพ.สต. (1–${totalHospCount})" prompt="เลือกลำดับ รพ.สต. 1–${totalHospCount} ระบบเติม B/C/D อัตโนมัติ" errorTitle="ลำดับไม่ถูกต้อง" error="กรุณาเลือกลำดับ รพ.สต. 1–${totalHospCount} จากดรอปดาวน์" sqref="A3:A${targetLastRow}"><formula1>MF_SmlSeq</formula1></dataValidation>`);
+    s1.push(`<dataValidation type="list" errorStyle="warning" allowBlank="1" showInputMessage="1" showErrorMessage="1" promptTitle="เลือกชื่อ รพ.สต. (${totalHospCount} แห่ง)" prompt="เลือกชื่อ รพ.สต. โดยตรง ระบบเติมรหัส 5 หลักและขนาดอัตโนมัติ" errorTitle="ไม่พบชื่อ รพ.สต." error="กรุณาเลือกชื่อ รพ.สต. จากดรอปดาวน์" sqref="C3:C${targetLastRow}"><formula1>MF_Hname</formula1></dataValidation>`);
     s1.push(`<dataValidation type="list" errorStyle="warning" allowBlank="1" showInputMessage="1" showErrorMessage="1" promptTitle="เลือกขนาด รพ.สต. (S/M/L)" prompt="เลือก S, M หรือ L" errorTitle="ขนาดไม่ถูกต้อง" error="กรุณาเลือก S, M หรือ L" sqref="D3:D${targetLastRow}"><formula1>MF_Size</formula1></dataValidation>`);
     s1.push(`<dataValidation type="list" errorStyle="warning" allowBlank="1" showInputMessage="1" showErrorMessage="1" promptTitle="เลือกกลุ่มงาน/สายงาน" prompt="เลือก 1 ใน 4 กลุ่มงานมาตรฐาน" errorTitle="กลุ่มงานไม่ตรงมาตรฐาน" error="กรุณาเลือกกลุ่มงานจากดรอปดาวน์" sqref="E3:E${targetLastRow}"><formula1>MF_WorkGroup</formula1></dataValidation>`);
     s1.push(`<dataValidation type="list" errorStyle="warning" allowBlank="1" showInputMessage="1" showErrorMessage="1" promptTitle="เลือกชื่อตำแหน่งตามกรอบใหม่" prompt="เลือกชื่อตำแหน่งมาตรฐานจากฐานข้อมูลจริง" errorTitle="ชื่อตำแหน่งไม่ตรงรายการ" error="กรุณาเลือกชื่อตำแหน่งจากดรอปดาวน์" sqref="I3:I${targetLastRow}"><formula1>MF_Position</formula1></dataValidation>`);
@@ -9400,7 +9502,7 @@ async function exportCurrentManpowerToEditableXlsx() {
     }
     const sheet3Xml = buildEditableRefSheetXml(
       [
-        'ตาราง 1: ลำดับ (1–133)', 'รหัส 5 หลัก (hoscode)', 'ชื่อ รพ.สต. (hname)', 'ขนาด (S/M/L)', '',
+        `ตาราง 1: ลำดับ (1–${totalHospCount})`, 'รหัส 5 หลัก (hoscode)', 'ชื่อ รพ.สต. (hname)', 'ขนาด (S/M/L)', '',
         'ตาราง 2: ขนาด', 'ตาราง 3: กลุ่มงาน/สายงาน', '',
         'ตาราง 4: ตำแหน่งตามกรอบใหม่', 'ตาราง 5: ระดับตำแหน่ง', '',
         'ตาราง 6: บุคลากร (ชื่อ-ตำแหน่ง/สังกัด)', 'ชื่อ-สกุลล้วน (fullname)', 'ตำแหน่งปัจจุบัน', 'เลขบัตร 13 หลัก (cid)'
@@ -9420,9 +9522,9 @@ async function exportCurrentManpowerToEditableXlsx() {
     <sheet name="${ooxmlEsc(refSheet2B)}" sheetId="3" r:id="rId3"/>
   </sheets>
   <definedNames>
-    <definedName name="MF_SmlSeq">'${ooxmlEsc(refSheet2B)}'!$A$2:$A$134</definedName>
-    <definedName name="MF_Hoscode">'${ooxmlEsc(refSheet2B)}'!$B$2:$B$134</definedName>
-    <definedName name="MF_Hname">'${ooxmlEsc(refSheet2B)}'!$C$2:$C$134</definedName>
+    <definedName name="MF_SmlSeq">'${ooxmlEsc(refSheet2B)}'!$A$2:$A$${hospRefEndRow}</definedName>
+    <definedName name="MF_Hoscode">'${ooxmlEsc(refSheet2B)}'!$B$2:$B$${hospRefEndRow}</definedName>
+    <definedName name="MF_Hname">'${ooxmlEsc(refSheet2B)}'!$C$2:$C$${hospRefEndRow}</definedName>
     <definedName name="MF_Size">'${ooxmlEsc(refSheet2B)}'!$F$2:$F$${mfSizes.length + 1}</definedName>
     <definedName name="MF_WorkGroup">'${ooxmlEsc(refSheet2B)}'!$G$2:$G$${mfWorkGroups.length + 1}</definedName>
     <definedName name="MF_Position">'${ooxmlEsc(refSheet2B)}'!$I$2:$I$${mfPositions.length + 1}</definedName>
@@ -9753,7 +9855,7 @@ function getPlan2570ExpandedHospitals(forceMode) {
 
   const mode = forceMode || (document.getElementById('prDataSourceSelect') ? document.getElementById('prDataSourceSelect').value : 'live_data70');
 
-  // โหมดค่าเริ่มต้น: ดึงข้อมูลล่าสุดจาก personnel_data70 จับคู่กรอบ 133 รพ.สต. (ใช้แหล่งข้อมูลเดียวกับ dataแบบ1)
+  // โหมดค่าเริ่มต้น: ดึงข้อมูลล่าสุดจาก personnel_data70 จับคู่กรอบ รพ.สต. ทั้งหมดแบบ Dynamic (145+ แห่ง)
   if (mode === 'live_data70' && prState.data1Loaded) {
     const liveRows = buildData1ReportRows();
     const rowsBySeq = new Map();
@@ -9761,16 +9863,19 @@ function getPlan2570ExpandedHospitals(forceMode) {
       if (!rowsBySeq.has(r.sml_seq)) rowsBySeq.set(r.sml_seq, []);
       rowsBySeq.get(r.sml_seq).push(r);
     }
-    return rawList.map((h) => {
-      const zone = getHospitalZoneBySeq(h.seq);
-      const hospRows = rowsBySeq.get(Number(h.seq)) || [];
+    return DATA70_HOSPITALS.map((h) => {
+      const seq = Number(h.sml_seq);
+      const zone = h.zone || getHospitalZoneBySeq(seq);
+      const tamClean = String(h.tam || '').replace(/^ต\./, '').trim();
+      const ampClean = String(h.amp || '').replace(/^อ\./, '').trim();
+      const hospRows = rowsBySeq.get(seq) || [];
       const slots = hospRows.map((r) => ({
-        sml_seq: h.seq,
+        sml_seq: seq,
         hname: h.hname,
-        tam: h.tam,
-        amp: h.amp,
+        tam: tamClean,
+        amp: ampClean,
         zone,
-        size: h.size,
+        size: h.sml_size,
         group: r.work_group || 'กลุ่มเวชปฏิบัติครอบครัว',
         order: r.slot_no || 0,
         pos: normalizeReportBasePosition(r.is_vacant ? (r.plan_pos_hint || r.current_position) : r.current_position, r.work_group),
@@ -9783,12 +9888,12 @@ function getPlan2570ExpandedHospitals(forceMode) {
         acting_note: ''
       }));
       return {
-        seq: h.seq,
+        seq,
         hname: h.hname,
-        tam: h.tam,
-        amp: h.amp,
+        tam: tamClean,
+        amp: ampClean,
         zone,
-        size: h.size,
+        size: h.sml_size,
         total: slots.length,
         slots
       };
@@ -9914,6 +10019,7 @@ async function refreshPersonnelReportLiveData(showFeedback = false) {
     if (resData1 && resData1.success) {
       prState.data1Loaded = true;
       prState.data1Personnel = Array.isArray(resData1.personnel) ? resData1.personnel : [];
+      syncDynamicHospitalsFromRows(prState.data1Personnel);
       if (Array.isArray(resData1.framework_saved_rows) && prState.frameworkSavedRows.length === 0) {
         prState.frameworkSavedRows = resData1.framework_saved_rows;
       }
@@ -9923,7 +10029,7 @@ async function refreshPersonnelReportLiveData(showFeedback = false) {
     const nowTh = new Date(Date.now() + (7 * 60 * 60 * 1000));
     const timeStr = `${String(nowTh.getUTCHours()).padStart(2, '0')}:${String(nowTh.getUTCMinutes()).padStart(2, '0')}:${String(nowTh.getUTCSeconds()).padStart(2, '0')} น.`;
     if (subEl) {
-      subEl.textContent = `🟢 ข้อมูลสดจาก personnel_data70 ล่าสุด ณ ${timeStr} (บุคลากรปฏิบัติงานจริง ${activeCount || prState.data70Total} คน / กรอบ 133 รพ.สต. | บันทึกกรอบในระบบ ${savedHospCount} แห่ง)`;
+      subEl.textContent = `🟢 ข้อมูลสดจาก personnel_data70 ล่าสุด ณ ${timeStr} (บุคลากรปฏิบัติงานจริง ${activeCount || prState.data70Total} คน / กรอบ ${DATA70_HOSPITALS.length} รพ.สต. | บันทึกกรอบในระบบ ${savedHospCount} แห่ง)`;
     }
     renderPersonnelReportAll();
     if (showFeedback) {
@@ -9962,11 +10068,10 @@ async function openPersonnelReportModal(requestedType) {
   if (!modal) return;
   modal.style.display = 'flex';
 
-  // เติมรายชื่ออำเภอในตัวกรอง
+  // เติมรายชื่ออำเภอในตัวกรอง (ดึงจาก DATA70_HOSPITALS ทั้ง 145+ แห่งแบบ Dynamic)
   const ampSel = document.getElementById('prFilterAmphoe');
   if (ampSel && ampSel.options.length <= 1) {
-    const rawList = Array.isArray(window.MANPOWER_PLAN_2570_HOSPITALS) ? window.MANPOWER_PLAN_2570_HOSPITALS : [];
-    const amps = Array.from(new Set(rawList.map((h) => h.amp).filter(Boolean))).sort((a, b) => a.localeCompare(b, 'th'));
+    const amps = Array.from(new Set(DATA70_HOSPITALS.map((h) => String(h.amp || '').replace(/^อ\./, '').trim()).filter(Boolean))).sort((a, b) => a.localeCompare(b, 'th'));
     ampSel.innerHTML = '<option value="">-- ทุกอำเภอ (' + amps.length + ' อำเภอ) --</option>' +
       amps.map((a) => `<option value="${escapeHtmlAttr(a)}">อ.${escapeHtml(a)}</option>`).join('');
   }
@@ -10044,12 +10149,13 @@ function renderPersonnelReportAll() {
   const summaryWrap = document.getElementById('prSummaryTabsWrap');
   const dataSrcWrap = document.getElementById('prDataSourceWrap');
 
+  const hCount = DATA70_HOSPITALS.length;
   const titles = {
-    data1: '📊 1. รายงานบุคลากร (แบบฟอร์ม dataแบบ1 - เรียงตามขนาด SML 1–133 | ผอ.รพ.สต. ขึ้นก่อน)',
-    summary_position: '📊 2. รายงานสรุปอัตรากำลัง รพ.สต. แยกตามตำแหน่ง (แผนอัตรากำลัง 2570 — 133 แห่ง)',
-    summary_sml: '📊 3. รายงานสรุปอัตรากำลัง รพ.สต. แยกตามขนาด S / M / L (133 แห่ง)',
-    summary_zone: '📊 4. รายงานสรุปอัตรากำลัง รพ.สต. แยกตามโซนบริหาร 1–6 (133 แห่ง)',
-    vacant_only: '📊 5. รายงานเฉพาะตำแหน่งอัตราว่าง 133 แห่ง (เรียงตามขนาด SML)'
+    data1: `📊 1. รายงานบุคลากร (แบบฟอร์ม dataแบบ1 - เรียงตามขนาด SML 1–${hCount} | ผอ.รพ.สต. ขึ้นก่อน)`,
+    summary_position: `📊 2. รายงานสรุปอัตรากำลัง รพ.สต. แยกตามตำแหน่ง (แผนอัตรากำลัง 2570 — ${hCount} แห่ง)`,
+    summary_sml: `📊 3. รายงานสรุปอัตรากำลัง รพ.สต. แยกตามขนาด S / M / L (${hCount} แห่ง)`,
+    summary_zone: `📊 4. รายงานสรุปอัตรากำลัง รพ.สต. แยกตามโซนบริหาร 1–6 (${hCount} แห่ง)`,
+    vacant_only: `📊 5. รายงานเฉพาะตำแหน่งอัตราว่าง ${hCount} แห่ง (เรียงตามขนาด SML)`
   };
   if (titleEl) titleEl.textContent = titles[rType] || titles.data1;
 
@@ -10563,8 +10669,9 @@ function exportPersonnelReportExcel() {
   // Sheet 1: สรุปแยกตามตำแหน่ง
   const posRows = aggregateByKey(allSlots, (s) => s.pos)
     .sort((a, b) => b.total - a.total || a.key.localeCompare(b.key, 'th'));
+  const hCount = DATA70_HOSPITALS.length;
   const aoa1 = [
-    ['รายงานสรุปอัตรากำลัง รพ.สต. อบจ.ศรีสะเกษ (แผนอัตรากำลัง 2570 รวมถ่ายโอน 133 แห่ง) — แยกตามตำแหน่ง'],
+    [`รายงานสรุปอัตรากำลัง รพ.สต. อบจ.ศรีสะเกษ (แผนอัตรากำลัง 2570 รวมถ่ายโอน ${hCount} แห่ง) — แยกตามตำแหน่ง`],
     [],
     ['ลำดับ', 'ชื่อตำแหน่ง (สายงาน)', 'กรอบอัตรากำลังรวม', 'มีผู้ครองตำแหน่ง', 'รวมรักษาการในตำแหน่ง', 'อัตราว่าง', 'ร้อยละการครองตำแหน่ง (%)']
   ];
@@ -10614,7 +10721,7 @@ function exportPersonnelReportExcel() {
   });
   const ws3 = XLSX.utils.aoa_to_sheet(aoa3);
   ws3['!cols'] = [{ wch: 8 }, { wch: 48 }, { wch: 16 }, { wch: 18 }, { wch: 8 }, { wch: 16 }, { wch: 16 }, { wch: 12 }, { wch: 12 }, { wch: 16 }];
-  XLSX.utils.book_append_sheet(wb, ws3, 'สรุปราย_รพสต_133แห่ง');
+  XLSX.utils.book_append_sheet(wb, ws3, `สรุปราย_รพสต_${hCount}แห่ง`);
 
   // Sheet 4: บัญชีรายตำแหน่งทั้งหมด 1,545 อัตรา (เรียงตามกฎมาตรฐานกลาง sortPersonnelForReport)
   const aoa4 = [
@@ -11272,7 +11379,7 @@ function renderReportSummaryZone(filteredHospitals, rows) {
   const grandPct = sumSlot > 0 ? ((sumFil / sumSlot) * 100) : 0;
   el.innerHTML = `
     <div style="font-size:13px; color:#475569; margin-bottom:8px;">
-      🗺️ สรุปอัตรากำลัง รพ.สต. แยกตาม <b>โซนบริหาร 1–6</b> (รวม 133 แห่ง) — คลิกปุ่มท้ายแถวเพื่อดูรายชื่อ <code>dataแบบ1</code> เฉพาะโซนนั้นได้ทันที
+      🗺️ สรุปอัตรากำลัง รพ.สต. แยกตาม <b>โซนบริหาร 1–6</b> (รวม ${DATA70_HOSPITALS.length} แห่ง) — คลิกปุ่มท้ายแถวเพื่อดูรายชื่อ <code>dataแบบ1</code> เฉพาะโซนนั้นได้ทันที
     </div>
     <div style="overflow-x:auto; border:1px solid #cbd5e1; border-radius:6px;">
       <table style="width:100%; border-collapse:collapse; font-size:13px;">
@@ -11502,7 +11609,8 @@ function exportData1Excel(rType) {
   XLSX.utils.book_append_sheet(wb, wsZone, 'สรุปโซนบริหาร_1-6');
 
   const todayIso = new Date(Date.now() + (7 * 60 * 60 * 1000)).toISOString().slice(0, 10);
-  const prefix = rType === 'summary_sml' ? 'รายงานสรุปขนาดSML' : (rType === 'summary_zone' ? 'รายงานสรุปโซน1-6' : 'dataแบบ1_เรียงSML_133รพสต');
+  const hCount = DATA70_HOSPITALS.length;
+  const prefix = rType === 'summary_sml' ? 'รายงานสรุปขนาดSML' : (rType === 'summary_zone' ? 'รายงานสรุปโซน1-6' : `dataแบบ1_เรียงSML_${hCount}รพสต`);
   XLSX.writeFile(wb, `${prefix}_${todayIso}.xlsx`);
 }
 
@@ -11529,9 +11637,10 @@ function exportVacantOnlyExcel() {
   const ws = XLSX.utils.aoa_to_sheet(aoa);
   ws['!cols'] = [{ wch: 7 }, { wch: 9 }, { wch: 44 }, { wch: 6 }, { wch: 9 }, { wch: 10 }, { wch: 26 }, { wch: 12 }, { wch: 32 }, { wch: 12 }, { wch: 22 }];
   const wb = XLSX.utils.book_new();
-  XLSX.utils.book_append_sheet(wb, ws, 'เฉพาะอัตราว่าง_133แห่ง');
+  const hCount = DATA70_HOSPITALS.length;
+  XLSX.utils.book_append_sheet(wb, ws, `เฉพาะอัตราว่าง_${hCount}แห่ง`);
   const todayIso = new Date(Date.now() + (7 * 60 * 60 * 1000)).toISOString().slice(0, 10);
-  XLSX.writeFile(wb, `รายงานเฉพาะอัตราว่าง_133รพสต_${todayIso}.xlsx`);
+  XLSX.writeFile(wb, `รายงานเฉพาะอัตราว่าง_${hCount}รพสต_${todayIso}.xlsx`);
 }
 
 function printActivePersonnelReport() {
@@ -13071,7 +13180,7 @@ async function loadMasterCascadeData(forceReload = false) {
   const pBody = document.getElementById('mcPersonTableBody');
   const hBody = document.getElementById('mcHospTableBody');
   if (pBody) pBody.innerHTML = '<tr><td colspan="4" align="center" style="padding:22px; color:#64748b;">⏳ กำลังโหลดข้อมูลจากฐานข้อมูล...</td></tr>';
-  if (hBody) hBody.innerHTML = '<tr><td colspan="4" align="center" style="padding:22px; color:#64748b;">⏳ กำลังโหลดข้อมูล 133 รพ.สต....</td></tr>';
+  if (hBody) hBody.innerHTML = `<tr><td colspan="4" align="center" style="padding:22px; color:#64748b;">⏳ กำลังโหลดข้อมูล ${DATA70_HOSPITALS.length} รพ.สต....</td></tr>`;
 
   try {
     const actorCid = getActiveActorCid();
@@ -13479,7 +13588,7 @@ async function previewMasterCascadeHospital() {
         <div style="margin-bottom:5px;">ชื่อเต็มใหม่: <b>${escapeHtml(res.new_hname || payload.new_hosp1)}</b></div>
         <div>• ตาราง <code>person</code> (ข้อมูล รพ.สต./ตำบล/อำเภอ บุคลากร): <b>${imp.person || 0}</b> คน</div>
         <div>• ตาราง <code>personnel_data70</code> (ฐานข้อมูล data70): <b>${imp.personnel_data70 || 0}</b> คน</div>
-        <div>• ตาราง <code>manpower_framework</code> (กรอบอัตรากำลัง 133 รพ.สต.): <b>${imp.manpower_framework || 0}</b> อัตรา</div>
+        <div>• ตาราง <code>manpower_framework</code> (กรอบอัตรากำลัง ${DATA70_HOSPITALS.length} รพ.สต.): <b>${imp.manpower_framework || 0}</b> อัตรา</div>
         <div>• ตาราง <code>namelist</code> (รายชื่ออ้างอิง): <b>${imp.namelist || 0}</b> แถว</div>
         <div style="margin-top:6px; color:#15803d; font-weight:bold;">✅ พร้อมบันทึกภายใต้ Database Transaction — กดปุ่มสีเขียวเพื่อยืนยัน</div>
       `;
@@ -13515,7 +13624,7 @@ async function commitMasterCascadeHospital() {
       return;
     }
     // อัปเดต DATA70_HOSPITALS ในหน่วยความจำของหน้าเว็บทันทีให้สอดคล้องกับฐานข้อมูล
-    if (payload.sml_seq >= 1 && payload.sml_seq <= 133) {
+    if (payload.sml_seq >= 1 && payload.sml_seq <= 999) {
       const dh = DATA70_HOSPITALS.find((x) => x.sml_seq === payload.sml_seq);
       if (dh) {
         dh.short_name = payload.new_hosp1;
@@ -13622,7 +13731,7 @@ async function loadDirectorPortalData(overrideSmlSeq) {
   };
   const admSel = document.getElementById('dirAdminHospSelect');
   const seqToLoad = overrideSmlSeq || (hasData70AdminPermission() && admSel ? Number(admSel.value || 0) : 0);
-  if (hasData70AdminPermission() && seqToLoad >= 1 && seqToLoad <= 133) {
+  if (hasData70AdminPermission() && seqToLoad >= 1 && seqToLoad <= 999) {
     payload.sml_seq = seqToLoad;
     const dh = DATA70_HOSPITALS.find((h) => h.sml_seq === seqToLoad);
     if (dh) {
@@ -13648,7 +13757,7 @@ async function loadDirectorPortalData(overrideSmlSeq) {
     const sc = dirState.scope || {};
     const dh = sc.sml_seq ? DATA70_HOSPITALS.find((h) => h.sml_seq === sc.sml_seq) : null;
     if (badge) {
-      badge.textContent = `🎖️ สิทธิ์: ${sc.role_label || 'ผอ.รพ.สต.'} | หน่วยบริการ: ${sc.hname || sc.hosp1 || '-'} ${sc.sml_seq ? `(ลำดับ ${sc.sml_seq}/133)` : ''} — บุคลากรในสังกัด ${dirState.staff.length} คน`;
+      badge.textContent = `🎖️ สิทธิ์: ${sc.role_label || 'ผอ.รพ.สต.'} | หน่วยบริการ: ${sc.hname || sc.hosp1 || '-'} ${sc.sml_seq ? `(ลำดับ ${sc.sml_seq}/${DATA70_HOSPITALS.length})` : ''} — บุคลากรในสังกัด ${dirState.staff.length} คน`;
     }
 
     // เติมฟอร์มข้อมูลทั่วไปของ รพ.สต. (Tab 2)
