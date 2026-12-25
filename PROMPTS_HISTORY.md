@@ -695,3 +695,17 @@
 - **ผลการตรวจสอบ (Verification):**
   - ผ่าน V8 Engine Check ครบทั้ง 5 ไฟล์ + ตรวจสอบ Security (`Public IP hits = 0`)
   - สั่งรัน `standardize_hospital_names_145` บนฐานข้อมูลจริงและยืนยันใน `export_budget_salary_data` ว่า `sml_seq = 131` ทั้ง 5 รายเปลี่ยนเป็น `รพ.สต.บ้านกราม ต.ไพร อ.ขุนหาญ` (`LONG_PREFIX_ROWS = 0`)
+
+
+---
+
+## #037 — ปรับชื่อมาตรฐาน `รพ.สต.บ้านกระแชง` → `รพ.สต.กระแชง` (`sml_seq = 123`) ครบทั้งโค้ดและฐานข้อมูลทุกตาราง
+- **วันที่/เวลา:** 2026-12-25 14:11 (+07:00)
+- **สรุปคำสั่ง/วัตถุประสงค์:** ปรับชื่อ `รพ.สต.บ้านกระแชง` เป็น `รพ.สต.กระแชง ต.กระแชง อ.กันทรลักษ์` (`sml_seq = 123`) ทั้งใน Master Data และฐานข้อมูลจริงทุกตาราง
+- **ไฟล์ที่แก้ไข:**
+  - `data70.js`: ปรับ `DATA70_HOSPITALS` ลำดับที่ `123` เป็น `รพ.สต.กระแชง ต.กระแชง อ.กันทรลักษ์` (`short_name: "รพ.สต.กระแชง"`)
+  - `functions/api/slip.js`: เพิ่มกฎแปลง `รพ.สต.บ้านกระแชง` → `รพ.สต.กระแชง` ใน `normalizeHospitalShortPrefix()` และ `standardize_hospital_names_145` (ครอบคลุม `personnel_data70`, `person`, `manpower_framework`, `temp_maintenance_personnel`, `tb_hospital_profile`)
+  - `index.html`: อัปเดตเวอร์ชัน Cache Busting เป็น `data70.js?v=20261225j`
+- **ผลการตรวจสอบ (Verification):**
+  - ผ่าน V8 Engine Check ครบทั้ง 5 ไฟล์ + ตรวจสอบ Security (`Public IP hits = 0`)
+  - สั่งรัน `standardize_hospital_names_145` บนฐานข้อมูลจริงและยืนยันลำดับที่ `123` ทั้ง 4 รายเป็น `รพ.สต.กระแชง ต.กระแชง อ.กันทรลักษ์` ครบทั้งหมด
