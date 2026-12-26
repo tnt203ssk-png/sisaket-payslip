@@ -15904,9 +15904,19 @@ async function extractDocxXmlEntriesNative(arrayBuffer) {
   if (!documentXml) throw new Error('ไม่พบเนื้อหา word/document.xml ภายในไฟล์ .docx');
   const getMediaPreviewDataUrls = async (maxCount = 4) => {
     const ordered = [...mediaEntries].sort((a, b) => String(a.fileName || '').localeCompare(String(b.fileName || ''), 'en', { numeric: true }));
-    // หากมีหลายภาพ (เช่น หน้าแรกกรอบเก่า หน้าหลังกรอบใหม่) เลือกเฉพาะภาพครึ่งหลังสำหรับ OCR กรอบใหม่
-    const startIdx = ordered.length >= 2 ? Math.floor(ordered.length / 2) : 0;
-    const selected = ordered.slice(startIdx).slice(0, maxCount);
+    // แยกภาพตารางขนาดใหญ่ (>= 25 KB) ออกจากภาพโลโก้/ลายเซ็นขนาดเล็ก หากมีภาพใหญ่ >= 2 ภาพ เลือกครึ่งหลัง (กรอบใหม่) มิฉะนั้นเลือกภาพที่ใหญ่ที่สุด
+    const sizes = ordered.map((m) => Number(m.uncompSize || m.compSize || 0));
+    const maxSz = sizes.length ? Math.max(...sizes) : 0;
+    const largeItems = ordered.filter((m) => Number(m.uncompSize || m.compSize || 0) >= Math.max(25000, maxSz * 0.35));
+    let selected = [];
+    if (largeItems.length >= 2) {
+      const startIdx = Math.floor(largeItems.length / 2);
+      selected = largeItems.slice(startIdx).slice(0, maxCount);
+    } else if (largeItems.length === 1) {
+      selected = largeItems;
+    } else {
+      selected = [...ordered].sort((a, b) => Number(b.uncompSize || b.compSize || 0) - Number(a.uncompSize || a.compSize || 0)).slice(0, maxCount);
+    }
     const urls = [];
     for (const me of selected) {
       try {
@@ -15915,7 +15925,7 @@ async function extractDocxXmlEntriesNative(arrayBuffer) {
         const dataStart = me.localHeaderOffset + 30 + lNameLen + lExtraLen;
         const compData = bytes.subarray(dataStart, dataStart + me.compSize);
         const imgBytes = await decompressEntry(me.compMethod, compData);
-        if (imgBytes && imgBytes.length > 0 && imgBytes.length <= 10 * 1024 * 1024) {
+        if (imgBytes && imgBytes.length > 0 && imgBytes.length <= 12 * 1024 * 1024) {
           urls.push(bytesToDataUrl2570(imgBytes, inferImageMime2570(me.fileName)));
         }
       } catch (_) {}
@@ -15951,16 +15961,28 @@ async function extractDocxXmlEntries(arrayBuffer) {
         .filter((k) => /^word\/media\/.+\.(?:png|jpe?g|webp|gif|bmp|tiff?)$/i.test(k))
         .sort((a, b) => a.localeCompare(b, 'en', { numeric: true }));
       const getMediaPreviewDataUrls = async (maxCount = 4) => {
-        const startIdx = mediaNames.length >= 2 ? Math.floor(mediaNames.length / 2) : 0;
-        const selected = mediaNames.slice(startIdx).slice(0, maxCount);
-        const urls = [];
-        for (const mk of selected) {
+        // อ่านขนาดไฟล์ภาพใน word/media/ เพื่อคัดแยกภาพตารางขนาดใหญ่ออกจากภาพลายเซ็น/โลโก้ขนาดเล็ก
+        const loaded = [];
+        for (const mk of mediaNames) {
           try {
-            const b64 = await zip.file(mk).async('base64');
-            if (b64) urls.push(`data:${inferImageMime2570(mk)};base64,${b64}`);
+            const u8 = await zip.file(mk).async('uint8array');
+            if (u8 && u8.length > 0 && u8.length <= 12 * 1024 * 1024) {
+              loaded.push({ name: mk, size: u8.length, bytes: u8 });
+            }
           } catch (_) {}
         }
-        return urls;
+        const maxSz = loaded.length ? Math.max(...loaded.map((x) => x.size)) : 0;
+        const largeItems = loaded.filter((x) => x.size >= Math.max(25000, maxSz * 0.35));
+        let selected = [];
+        if (largeItems.length >= 2) {
+          const startIdx = Math.floor(largeItems.length / 2);
+          selected = largeItems.slice(startIdx).slice(0, maxCount);
+        } else if (largeItems.length === 1) {
+          selected = largeItems;
+        } else {
+          selected = [...loaded].sort((a, b) => b.size - a.size).slice(0, maxCount);
+        }
+        return selected.map((it) => bytesToDataUrl2570(it.bytes, inferImageMime2570(it.name))).filter(Boolean);
       };
       return {
         documentXml,
@@ -16086,7 +16108,22 @@ function parseDocxXmlToCleanLines(xmlText) {
   return lines;
 }
 
-// ตัวอ่านไฟล์ Word (.docx) ฝั่งหน้าเว็บด้วย JSZip (+ Native Fallback) พร้อมตรวจจับ Image-in-DOCX (ภาพสแกนใน word/media/)
+// ตรวจสอบว่าข้อความใน .docx มีรายการลำดับตำแหน่ง (1., 2., 3. หรือ ผอ. + ตำแหน่ง) จริงหรือไม่ (แยกกรณีไฟล์ที่มีแค่หัวกระดาษ/ลายเซ็นแต่ตารางเป็นภาพใน word/media/)
+function has2570SlotLinesInText(rawText) {
+  const norm = thaiToArabicDigitsClient(rawText || '').replace(/\r\n/g, '\n').replace(/\r/g, '\n');
+  const lines = norm.split('\n').map((l) => l.replace(/\s+/g, ' ').trim()).filter(Boolean);
+  let numberedSlotHits = 0;
+  let posNoHits = 0;
+  const posWordsRe = /(?:พยาบาลวิชาชีพ|นักวิชาการสาธารณสุข|เจ้าพนักงาน|นักสาธารณสุข|แพทย์แผนไทย|เภสัชกร|นักกายภาพบำบัด|ลูกจ้างประจำ)/;
+  const posNoRe = /55[\s-]*0?1[\s-]*06[\s-]*\d{3,4}[\s-]*\d{1,3}/;
+  for (const ln of lines) {
+    if (/^\d{1,2}\.\s*.+/.test(ln) && posWordsRe.test(ln)) numberedSlotHits++;
+    if (posNoRe.test(ln)) posNoHits++;
+  }
+  return numberedSlotHits >= 2 || posNoHits >= 2;
+}
+
+// ตัวอ่านไฟล์ Word (.docx) ฝั่งหน้าเว็บด้วย JSZip (+ Native Fallback) พร้อมตรวจจับ Image-in-DOCX (ทั้งแบบไม่มี Text เลย และแบบมี Text < 150 ตัว หรือไม่มีลำดับตำแหน่งแต่มีภาพตารางฝังใน word/media/)
 async function extractDocxContentWithMeta(arrayBuffer) {
   const { documentXml, headerXmls, mediaImageCount, getMediaPreviewDataUrls, engine } = await extractDocxXmlEntries(arrayBuffer);
   const bodyLines = parseDocxXmlToCleanLines(documentXml);
@@ -16101,7 +16138,9 @@ async function extractDocxContentWithMeta(arrayBuffer) {
   }
   const combined = [...hdrLines, ...bodyLines].join('\n').trim();
   const bodyTextCompact = bodyLines.join(' ').replace(/\s+/g, '').trim();
-  const isScannedImage = Boolean(mediaImageCount > 0 && bodyTextCompact.length < 50);
+  const hasSlotLines = has2570SlotLinesInText(combined);
+  // ตรวจจับทั้งกรณีข้อความน้อยกว่า 150 ตัวอักษร หรือไม่มีรายการลำดับตำแหน่ง 1, 2, 3... แต่มีรูปภาพตารางฝังอยู่ใน word/media/
+  const isScannedImage = Boolean(mediaImageCount > 0 && (bodyTextCompact.length < 150 || !hasSlotLines));
   let previewDataUrls = [];
   if (isScannedImage && typeof getMediaPreviewDataUrls === 'function') {
     previewDataUrls = await getMediaPreviewDataUrls(4);
@@ -16113,8 +16152,10 @@ async function extractDocxContentWithMeta(arrayBuffer) {
     text: combined,
     engine,
     isScannedImage,
+    hasSlotLines,
     mediaImageCount: Number(mediaImageCount || 0),
-    previewDataUrls
+    previewDataUrls,
+    getMediaPreviewDataUrls
   };
 }
 
@@ -16988,7 +17029,8 @@ async function processManpower2570FileList(rawFiles, sourceLabel, opts) {
           scannedMeta = {
             kind: 'docx_image',
             mediaImageCount: docxMeta.mediaImageCount,
-            previewDataUrls: docxMeta.previewDataUrls || []
+            previewDataUrls: docxMeta.previewDataUrls || [],
+            baseDocText: extractedRawText
           };
         } else {
           if (!isBatchMode) {
@@ -16999,6 +17041,18 @@ async function processManpower2570FileList(rawFiles, sourceLabel, opts) {
             sourceFile: shortDisplay,
             strictHospitalMatch: isBatchMode
           });
+          // Fallback เพิ่มเติม: หาก parse แล้วยังได้ 0 รายการแต่มีรูปภาพใน word/media/ ให้ดึงภาพไปเข้า Auto-OCR ทันที
+          if ((!parsedList || parsedList.length === 0) && docxMeta.mediaImageCount > 0 && typeof docxMeta.getMediaPreviewDataUrls === 'function') {
+            const fallbackUrls = await docxMeta.getMediaPreviewDataUrls(4);
+            if (fallbackUrls.length > 0) {
+              scannedMeta = {
+                kind: 'docx_image',
+                mediaImageCount: docxMeta.mediaImageCount,
+                previewDataUrls: fallbackUrls,
+                baseDocText: extractedRawText
+              };
+            }
+          }
         }
       } else if (ext === 'pdf') {
         const pdfMeta = await extractTextFromPdfArrayBuffer(buf);
@@ -17058,7 +17112,9 @@ async function processManpower2570FileList(rawFiles, sourceLabel, opts) {
             }
           });
           if (ocrRes.text) {
-            extractedRawText = ocrRes.text;
+            const baseText = String(scannedMeta.baseDocText || '').trim();
+            // ประกอบข้อความ Text ส่วนหัวจาก word/document.xml รวมกับข้อความตารางที่สกัดได้จาก OCR อัตโนมัติ
+            extractedRawText = baseText ? `${baseText}\n${ocrRes.text}` : ocrRes.text;
             if (!isBatchMode) {
               const ta = document.getElementById('mf2570PasteTextarea');
               if (ta) ta.value = extractedRawText;
@@ -17508,7 +17564,7 @@ async function runOcrOnPreviewHospital2570(smlSeq) {
     if (taEl) taEl.value = ocrRes.text;
     if (stEl) stEl.textContent = '✅ รัน OCR ใหม่เสร็จสิ้น — ตรวจทานข้อความด้านล่างแล้วกด "✅ บันทึกและตรวจสอบใหม่" ครับ';
   } finally {
-    if (btn) { btn.disabled = false; btn.textContent = '🔎 รัน OCR อ่านภาพสแกนนี้อีกครั้ง'; }
+    if (btn) { btn.disabled = false; btn.textContent = '📷 อ่านภาพสแกนในไฟล์นี้ (OCR)'; }
   }
 }
 
@@ -17525,32 +17581,26 @@ async function runOcrOnScanned2570Issue(issueIdx) {
   if (btn) { btn.disabled = true; btn.textContent = '⏳ กำลังโหลดเครื่องมือ OCR ภาษาไทย...'; }
   if (stEl) stEl.textContent = '⏳ กำลังโหลด Tesseract.js (tha+eng) และประมวลผลภาพสแกน...';
   try {
-    const TesseractLib = await ensureTesseractLoadedFor2570();
-    const recognizedParts = [];
-    for (let p = 0; p < item.preview_data_urls.length; p++) {
-      if (stEl) stEl.textContent = `⏳ กำลังอ่านข้อความ OCR ภาพที่ ${p + 1} / ${item.preview_data_urls.length}...`;
-      const result = await TesseractLib.recognize(item.preview_data_urls[p], 'tha+eng', {
-        logger: (m) => {
-          if (m && m.status === 'recognizing text' && stEl) {
-            stEl.textContent = `⏳ กำลังอ่านข้อความ OCR ภาพที่ ${p + 1}/${item.preview_data_urls.length} (${Math.round((m.progress || 0) * 100)}%)...`;
-          }
-        }
-      });
-      const txt = String(result && result.data && result.data.text || '').trim();
-      if (txt) recognizedParts.push(txt);
-    }
-    const mergedText = recognizedParts.join('\n').trim();
-    if (!mergedText) {
-      if (stEl) stEl.textContent = '⚠️ OCR ไม่พบข้อความที่อ่านได้ชัดเจน กรุณาวางข้อความที่คัดลอกจากไฟล์ต้นฉบับลงในช่องด้านล่างครับ';
+    const ocrRes = await runClientOcrOnDataUrls2570(item.preview_data_urls, {
+      onProgress: (pNo, pTot, pPct) => {
+        if (stEl) stEl.textContent = `⏳ กำลังอ่านข้อความ OCR ภาพที่ ${pNo}/${pTot} (${pPct}%)...`;
+      }
+    });
+    if (!ocrRes.text) {
+      if (stEl) stEl.textContent = '⚠️ OCR ไม่พบข้อความชัดเจน: ' + (ocrRes.error || 'กรุณาวางข้อความที่คัดลอกลงในช่องด้านล่างครับ');
       return;
     }
+    const existingText = String(taEl && taEl.value ? taEl.value : (item.raw_text || '')).trim();
+    const mergedText = (existingText && !existingText.includes(ocrRes.text.slice(0, 30)))
+      ? `${existingText}\n${ocrRes.text}`
+      : ocrRes.text;
     item.raw_text = mergedText;
     if (taEl) taEl.value = mergedText;
     if (stEl) stEl.textContent = '✅ อ่านข้อความ OCR เสร็จสิ้น — กรุณาตรวจทานข้อความด้านล่างแล้วกด "✅ บันทึกและตรวจสอบใหม่" ครับ';
   } catch (err) {
     if (stEl) stEl.textContent = '❌ รัน OCR ไม่สำเร็จ: ' + err.message;
   } finally {
-    if (btn) { btn.disabled = false; btn.textContent = '🔎 รัน OCR อ่านข้อความจากภาพอัตโนมัติ (ไทย)'; }
+    if (btn) { btn.disabled = false; btn.textContent = '📷 อ่านภาพสแกนในไฟล์นี้ (OCR)'; }
   }
 }
 
@@ -17773,12 +17823,13 @@ function renderManpower2570BatchSummaryTable(res) {
         const isEditing = mf2570ImportState.editingIssueIdx === idx;
         const isScanned = it.issue_type === 'scanned_image';
         const prefixId = `mf2570FixIssue_${idx}`;
-        const scanImgsHtml = (isScanned && Array.isArray(it.preview_data_urls) && it.preview_data_urls.length > 0)
+        const hasEmbeddedImgs = Array.isArray(it.preview_data_urls) && it.preview_data_urls.length > 0;
+        const scanImgsHtml = hasEmbeddedImgs
           ? `
             <div style="margin-bottom:8px; padding:7px; background:#fffbeb; border:1px solid #fcd34d; border-radius:5px;">
               <div style="display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:6px; margin-bottom:6px;">
-                <span style="font-size:11.5px; font-weight:bold; color:#92400e;">🖼️ ตัวอย่างภาพสแกนที่ฝังในไฟล์ (${it.preview_data_urls.length}/${it.media_image_count || it.preview_data_urls.length} ภาพ)</span>
-                <button type="button" id="${prefixId}_ocrBtn" onclick="runOcrOnScanned2570Issue(${idx})" style="background:#d97706; color:#fff; border:none; padding:5px 11px; border-radius:4px; font-size:11.5px; font-weight:bold; cursor:pointer;">🔎 รัน OCR อ่านข้อความจากภาพอัตโนมัติ (ไทย)</button>
+                <span style="font-size:11.5px; font-weight:bold; color:#92400e;">🖼️ ภาพตาราง/ภาพสแกนที่ฝังในไฟล์ (${it.preview_data_urls.length}/${it.media_image_count || it.preview_data_urls.length} ภาพ)</span>
+                <button type="button" id="${prefixId}_ocrBtn" onclick="runOcrOnScanned2570Issue(${idx})" style="background:#d97706; color:#fff; border:none; padding:5px 11px; border-radius:4px; font-size:11.5px; font-weight:bold; cursor:pointer;">📷 อ่านภาพสแกนในไฟล์นี้ (OCR)</button>
               </div>
               <div style="display:flex; gap:8px; overflow-x:auto;">
                 ${it.preview_data_urls.map((u, uIdx) => `<a href="${u}" target="_blank" title="คลิกเพื่อเปิดภาพขยายเต็มจอ"><img src="${u}" alt="ภาพสแกน ${uIdx + 1}" style="max-height:170px; border:1px solid #cbd5e1; border-radius:4px; background:#fff;"></a>`).join('')}
@@ -17810,7 +17861,7 @@ function renderManpower2570BatchSummaryTable(res) {
                   <span style="font-size:11px; color:#881337;">${isScanned ? 'วางข้อความแผนผัง 2570 ที่คัดลอกมา (หรือกดรัน OCR อีกครั้ง) แล้วกด "✅ บันทึกและตรวจสอบใหม่" ได้ทันที:' : 'ข้อความที่อ่านได้จากไฟล์ (แก้ไขหรือวางข้อความแผนผัง 2570 ของ รพ.สต. นี้แล้วกดตรวจสอบใหม่):'}</span>
                   <div style="display:flex; gap:6px; flex-wrap:wrap;">
                     <button type="button" onclick="pasteClipboardTo2570Editor('${prefixId}_text')" style="background:#0f766e; color:#fff; border:none; padding:4px 10px; border-radius:4px; font-size:11px; font-weight:bold; cursor:pointer;">📋 วางข้อความแผนผัง 2570</button>
-                    ${(isScanned && Array.isArray(it.preview_data_urls) && it.preview_data_urls.length > 0) ? `<button type="button" onclick="runOcrOnScanned2570Issue(${idx})" style="background:#d97706; color:#fff; border:none; padding:4px 10px; border-radius:4px; font-size:11px; font-weight:bold; cursor:pointer;">🔎 รัน OCR อ่านภาพสแกนนี้อีกครั้ง</button>` : ''}
+                    ${hasEmbeddedImgs ? `<button type="button" onclick="runOcrOnScanned2570Issue(${idx})" style="background:#d97706; color:#fff; border:none; padding:4px 10px; border-radius:4px; font-size:11px; font-weight:bold; cursor:pointer;">📷 อ่านภาพสแกนในไฟล์นี้ (OCR)</button>` : ''}
                   </div>
                 </div>
                 <textarea id="${prefixId}_text" rows="5" placeholder="วางข้อความกรอบอัตรากำลัง 2570 ของ รพ.สต. นี้ที่นี่..." style="width:100%; box-sizing:border-box; padding:6px; font-size:11.5px; border:1px solid #fda4af; border-radius:4px;">${escapeHtml(it.raw_text || '')}</textarea>
@@ -17871,7 +17922,7 @@ function renderManpower2570BatchSummaryTable(res) {
           <div style="margin-top:8px; padding:6px 8px; background:#fffbeb; border:1px solid #fcd34d; border-radius:5px;">
             <div style="display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:6px; margin-bottom:5px;">
               <span style="font-size:11px; font-weight:bold; color:#92400e;">🖼️ ภาพสแกนต้นฉบับ (${prevOcrImgs.length} ภาพ)</span>
-              <button type="button" id="${prefixId}_ocrBtn" onclick="runOcrOnPreviewHospital2570(${h.sml_seq})" style="background:#d97706; color:#fff; border:none; padding:4px 10px; border-radius:4px; font-size:11px; font-weight:bold; cursor:pointer;">🔎 รัน OCR อ่านภาพสแกนนี้อีกครั้ง</button>
+              <button type="button" id="${prefixId}_ocrBtn" onclick="runOcrOnPreviewHospital2570(${h.sml_seq})" style="background:#d97706; color:#fff; border:none; padding:4px 10px; border-radius:4px; font-size:11px; font-weight:bold; cursor:pointer;">📷 อ่านภาพสแกนในไฟล์นี้ (OCR)</button>
             </div>
             <div style="display:flex; gap:8px; overflow-x:auto;">
               ${prevOcrImgs.map((u, uIdx) => `<a href="${u}" target="_blank" title="คลิกเปิดภาพขยายเต็มจอ"><img src="${u}" alt="ภาพสแกน ${uIdx + 1}" style="max-height:150px; border:1px solid #cbd5e1; border-radius:4px; background:#fff;"></a>`).join('')}
