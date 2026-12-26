@@ -15489,7 +15489,7 @@ function get2570WorkGroupBySizeAndOrderClient(sizeRaw, staffOrder, posName) {
 
 function normalize2570AliasNameClient(rawName) {
   let s = thaiToArabicDigitsClient(rawName || '')
-    .replace(/\.[^.]+$/, '')
+    .replace(/\.(?:docx|xlsx|xls|csv|pdf|png|jpe?g|webp|txt)$/i, '')
     .replace(/^\s*\d+\s*[\.\-_)\s]+/, '')
     .replace(/โรงพยาบาลส่งเสริมสุขภาพตำบล\s*/g, 'รพ.สต.')
     .replace(/รพ\.?\s*สต\.?\s*/g, 'รพ.สต.')
@@ -15527,26 +15527,33 @@ function resolve2570HospitalMeta(rawHname, rawSeq, rawHoscode, rawTam, rawAmp, o
     matched = DATA70_HOSPITALS.find((h) => h.hname === cleanName || h.short_name === cleanName) || null;
     if (!matched) {
       const shortCore = cleanName.replace(/\s*(ต\.|ตำบล|อ\.|อำเภอ|ขนาด|\().*$/i, '').trim();
-      const shortNoPrefix = shortCore.replace(/^รพ\.สต\./, '').trim();
+      const shortNoPrefix = shortCore.replace(/^รพ\.สต\.?/, '').trim();
       const ampCore = (String(rawAmp || '').trim() || ((cleanName.match(/(?:อ\.|อำเภอ)\s*([^\s(]+)/) || [])[1] || '')).trim();
       const tamCore = (String(rawTam || '').trim() || ((cleanName.match(/(?:ต\.|ตำบล)\s*([^\s(]+)/) || [])[1] || '')).trim();
-      const cands = DATA70_HOSPITALS.filter((h) => {
-        const hs = String(h.short_name || '').trim();
-        const hsNoPrefix = hs.replace(/^รพ\.สต\./, '').trim();
-        return hs && (
-          shortCore === hs ||
-          (shortCore.length >= 4 && (shortCore.includes(hs) || hs.includes(shortCore))) ||
-          cleanName.includes(hs) ||
-          (shortNoPrefix.length >= 3 && hsNoPrefix && (shortNoPrefix === hsNoPrefix || shortNoPrefix.includes(hsNoPrefix) || hsNoPrefix.includes(shortNoPrefix)))
-        );
-      });
-      if (cands.length === 1) {
-        matched = cands[0];
-      } else if (cands.length > 1) {
-        matched = cands.find((h) => (!tamCore || (h.tam || '').includes(tamCore)) && (!ampCore || (h.amp || '').includes(ampCore)))
-          || cands.find((h) => ampCore && (h.amp || '').includes(ampCore))
-          || cands.find((h) => String(h.short_name || '').trim() === shortCore)
-          || cands[0];
+      if (shortNoPrefix.length >= 2) {
+        // 1. ตรวจจับชื่อสั้นตรงกันเป๊ะก่อนเสมอ (ป้องกันชื่อสั้นไปซ้อนกับหน่วยอื่นในอำเภอเดียวกัน)
+        const exactCands = DATA70_HOSPITALS.filter((h) => {
+          const hs = String(h.short_name || '').trim();
+          const hsNoPrefix = hs.replace(/^รพ\.สต\.?/, '').trim();
+          return hs === shortCore || (hsNoPrefix && hsNoPrefix === shortNoPrefix);
+        });
+        const cands = exactCands.length > 0 ? exactCands : DATA70_HOSPITALS.filter((h) => {
+          const hs = String(h.short_name || '').trim();
+          const hsNoPrefix = hs.replace(/^รพ\.สต\.?/, '').trim();
+          return hs && hsNoPrefix.length >= 2 && (
+            shortCore === hs ||
+            (shortNoPrefix.length >= 3 && (shortNoPrefix.includes(hsNoPrefix) || hsNoPrefix.includes(shortNoPrefix))) ||
+            cleanName.includes(hs)
+          );
+        });
+        if (cands.length === 1) {
+          matched = cands[0];
+        } else if (cands.length > 1) {
+          matched = cands.find((h) => (!tamCore || (h.tam || '').includes(tamCore)) && (!ampCore || (h.amp || '').includes(ampCore)))
+            || cands.find((h) => ampCore && (h.amp || '').includes(ampCore))
+            || cands.find((h) => String(h.short_name || '').trim() === shortCore)
+            || cands[0];
+        }
       }
     }
   }
