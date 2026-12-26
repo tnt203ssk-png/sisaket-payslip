@@ -15452,6 +15452,10 @@ let mf2570ImportState = {
   sourceLabel: '',
   parsedHospitals: [],
   issueItems: [],
+  skippedFiles: [],
+  skippedFilter: 'all',
+  skippedExpanded: true,
+  totalRawFilesCount: 0,
   previewResult: null,
   summaryFilter: 'all',
   selectedSeqs: new Set(),
@@ -15490,7 +15494,7 @@ function get2570WorkGroupBySizeAndOrderClient(sizeRaw, staffOrder, posName) {
 // ทำความสะอาดชื่อไฟล์เอกสารเพื่อสกัดเฉพาะชื่อ รพ.สต. (ตัดคำว่า กรอบโครงสร้าง/ปรับปรุง/ใหม่/ปี พ.ศ./เลขลำดับนำหน้า/นามสกุลไฟล์)
 function clean2570HospitalFilename(rawName) {
   let s = thaiToArabicDigitsClient(rawName || '')
-    .replace(/\.(?:docx|xlsx|xls|csv|pdf|png|jpe?g|webp|txt)$/i, '')
+    .replace(/\.(?:docx|doc|xlsx|xls|csv|pdf|png|jpe?g|webp|txt)$/i, '')
     .replace(/^\s*(?:ลำดับ(?:ที่)?|ที่)?\s*\(?\s*\d{1,3}\s*\)?\s*[\.\-_)\s]+/, '')
     .replace(/โรงพยาบาลส่งเสริมสุขภาพตำบล\s*/g, 'รพ.สต.')
     .replace(/รพ\.?\s*สต\.?\s*/g, 'รพ.สต.');
@@ -16208,6 +16212,126 @@ function autoHealMalformed2570PositionNoClient(rawPosNo, frameworkPos) {
   };
 }
 
+// ตัวอ่านไฟล์ Word รุ่นเก่า (.doc) แบบอัจฉริยะ: รองรับกรณีเป็น .docx เปลี่ยนนามสกุล (PK), RTF, HTML/WordML และลองสกัด UTF-16LE ภาษาไทยจาก OLE2 Binary
+async function extractLegacyDocContentWithMeta(arrayBuffer) {
+  const bytes = new Uint8Array(arrayBuffer || new ArrayBuffer(0));
+  if (bytes.length === 0) {
+    return { format: 'empty', isLegacyBinaryDoc: true, text: '', fromDocAsDocx: false };
+  }
+  // 1. กรณีเป็นไฟล์ ZIP (.docx) ที่ถูกตั้งนามสกุลเป็น .doc
+  if (bytes.length >= 4 && bytes[0] === 0x50 && bytes[1] === 0x4B && bytes[2] === 0x03 && bytes[3] === 0x04) {
+    const docxMeta = await extractDocxContentWithMeta(arrayBuffer);
+    return Object.assign({}, docxMeta, { format: 'docx_zip', isLegacyBinaryDoc: false, fromDocAsDocx: true });
+  }
+  // ตรวจสอบส่วนหัวที่เป็นข้อความ (RTF / HTML / WordML XML)
+  const headSlice = bytes.subarray(0, Math.min(bytes.length, 512));
+  let headAscii = '';
+  for (let i = 0; i < headSlice.length; i++) {
+    headAscii += String.fromCharCode(headSlice[i]);
+  }
+  const headTrim = headAscii.trimStart();
+
+  // 2. กรณีไฟล์ RTF ที่เซฟเป็นนามสกุล .doc
+  if (headTrim.startsWith('{\\rtf')) {
+    let rawRtf = '';
+    try {
+      rawRtf = new TextDecoder('windows-874', { fatal: false }).decode(bytes);
+    } catch (_) {
+      rawRtf = new TextDecoder('latin1', { fatal: false }).decode(bytes);
+    }
+    const rtfText = rawRtf
+      .replace(/\\u(-?\d+)\??/g, (_, numStr) => {
+        let code = parseInt(numStr, 10);
+        if (code < 0) code += 65536;
+        return String.fromCharCode(code);
+      })
+      .replace(/\\'([0-9a-fA-F]{2})/g, (_, hex) => {
+        const b = parseInt(hex, 16);
+        if (b >= 0xA1 && b <= 0xFB) return String.fromCharCode(b + 0x0D60);
+        return String.fromCharCode(b);
+      })
+      .replace(/\\(?:par|line|row|cell)\b\s?/g, '\n')
+      .replace(/\\tab\b\s?/g, ' ')
+      .replace(/\\[a-zA-Z]+-?\d*\s?/g, '')
+      .replace(/[{}]/g, '')
+      .replace(/\r\n?/g, '\n');
+    return { format: 'rtf', isLegacyBinaryDoc: false, text: rtfText.trim(), fromDocAsDocx: false };
+  }
+
+  // 3. กรณี HTML / WordML XML ที่เซฟเป็นนามสกุล .doc
+  if (/^(?:<\?xml|<!doctype\s+html|<html|<w:wordDocument|<head|<body)/i.test(headTrim) || /<html[\s>]/i.test(headTrim)) {
+    let rawHtml = '';
+    try {
+      rawHtml = new TextDecoder('utf-8', { fatal: false }).decode(bytes);
+    } catch (_) {
+      rawHtml = new TextDecoder('windows-874', { fatal: false }).decode(bytes);
+    }
+    if (rawHtml.includes('\uFFFD')) {
+      try { rawHtml = new TextDecoder('windows-874', { fatal: false }).decode(bytes); } catch (_) {}
+    }
+    const plain = rawHtml
+      .replace(/<style[\s\S]*?<\/style>/gi, '\n')
+      .replace(/<script[\s\S]*?<\/script>/gi, '\n')
+      .replace(/<\/(?:p|div|tr|li|h[1-6]|br|w:p|w:tr)>/gi, '\n')
+      .replace(/<br\s*\/?>/gi, '\n')
+      .replace(/<[^>]+>/g, ' ')
+      .replace(/&nbsp;/gi, ' ')
+      .replace(/&amp;/gi, '&')
+      .replace(/&lt;/gi, '<')
+      .replace(/&gt;/gi, '>')
+      .replace(/[ \t]+/g, ' ')
+      .replace(/\n{3,}/g, '\n\n')
+      .trim();
+    return { format: 'html_xml', isLegacyBinaryDoc: false, text: plain, fromDocAsDocx: false };
+  }
+
+  // 4. กรณี OLE2 Binary (Word 97–2003 .doc แท้): สกัดข้อความ UTF-16LE ภาษาไทย/ตัวเลขเท่าที่อ่านได้
+  const isOle2 = bytes.length >= 8 &&
+    bytes[0] === 0xD0 && bytes[1] === 0xCF && bytes[2] === 0x11 && bytes[3] === 0xE0 &&
+    bytes[4] === 0xA1 && bytes[5] === 0xB1 && bytes[6] === 0x1A && bytes[7] === 0xE1;
+  let bestLines = [];
+  if (isOle2 && bytes.length <= 15 * 1024 * 1024) {
+    const view = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
+    let cur = '';
+    let hasThaiInRun = false;
+    const flushRun = () => {
+      if (cur.length >= 4 && (hasThaiInRun || /\d{2}-\d-\d{2}-\d{4}/.test(cur))) {
+        const cleaned = cur.replace(/[\r\x07\x0B\x0C]+/g, '\n').replace(/[ \t]+/g, ' ').trim();
+        if (cleaned) bestLines.push(cleaned);
+      }
+      cur = '';
+      hasThaiInRun = false;
+    };
+    const maxOffset = bytes.length - 1;
+    for (let off = 0; off < maxOffset; off += 2) {
+      const ch = view.getUint16(off, true);
+      const isThai = (ch >= 0x0E01 && ch <= 0x0E5B);
+      const isAsciiPrintable = (ch >= 0x20 && ch <= 0x7E);
+      const isBreak = (ch === 0x0D || ch === 0x0A || ch === 0x09 || ch === 0x07);
+      if (isThai || isAsciiPrintable || isBreak) {
+        if (isThai) hasThaiInRun = true;
+        cur += (ch === 0x07 || ch === 0x0D) ? '\n' : String.fromCharCode(ch);
+      } else {
+        flushRun();
+      }
+    }
+    flushRun();
+  }
+  const mergedOleText = bestLines
+    .join('\n')
+    .split('\n')
+    .map((ln) => ln.trim())
+    .filter((ln) => ln.length >= 2 && (/[ก-๙]/.test(ln) || /\d{2}-\d-\d{2}-\d{4}/.test(ln)))
+    .join('\n');
+
+  return {
+    format: isOle2 ? 'ole2_binary' : 'unknown_doc',
+    isLegacyBinaryDoc: true,
+    text: mergedOleText,
+    fromDocAsDocx: false
+  };
+}
+
 // ปรับช่องว่างแทรกกลางคำภาษาไทยที่พบบ่อยในไฟล์ .docx (เช่น "เลข ที่ตำแหน่ง" -> "เลขที่ตำแหน่ง")
 function normalize2570SpacedThaiLabels(str) {
   return String(str || '')
@@ -16771,6 +16895,10 @@ function openManpower2570ImportModal() {
     sourceLabel: '',
     parsedHospitals: [],
     issueItems: [],
+    skippedFiles: [],
+    skippedFilter: 'all',
+    skippedExpanded: true,
+    totalRawFilesCount: 0,
     previewResult: null,
     summaryFilter: 'all',
     selectedSeqs: new Set(),
@@ -16783,6 +16911,8 @@ function openManpower2570ImportModal() {
   };
   const prevSec = document.getElementById('mf2570PreviewSection');
   if (prevSec) prevSec.style.display = 'none';
+  const skipBanner = document.getElementById('mf2570SkippedFilesBanner');
+  if (skipBanner) { skipBanner.style.display = 'none'; skipBanner.innerHTML = ''; }
   const fStatus = document.getElementById('mf2570FileStatus');
   if (fStatus) fStatus.textContent = '';
   const fInput = document.getElementById('mf2570FileInput');
@@ -17013,8 +17143,8 @@ async function handleManpower2570DocxFolderSelect(event) {
   if (event && event.target) event.target.value = '';
   if (rawList.length === 0) return;
   const firstRel = String(rawList[0].webkitRelativePath || '');
-  const folderName = firstRel.includes('/') ? firstRel.split('/')[0] : `docx_folder_${rawList.length}_files`;
-  await processManpower2570FileList(rawList, `docx_folder:${folderName}`, { docxOnly: true });
+  const folderName = firstRel.includes('/') ? firstRel.split('/')[0] : `doc_pdf_folder_${rawList.length}_files`;
+  await processManpower2570FileList(rawList, `folder_doc_pdf:${folderName}`, { folderMode: 'doc_pdf' });
 }
 
 async function handleManpower2570FolderSelect(event) {
@@ -17023,7 +17153,7 @@ async function handleManpower2570FolderSelect(event) {
   if (rawList.length === 0) return;
   const firstRel = String(rawList[0].webkitRelativePath || '');
   const folderName = firstRel.includes('/') ? firstRel.split('/')[0] : `folder_${rawList.length}_files`;
-  await processManpower2570FileList(rawList, `folder:${folderName}`);
+  await processManpower2570FileList(rawList, `folder:${folderName}`, { folderMode: 'all' });
 }
 
 async function handleManpower2570FileSelect(event) {
@@ -17031,32 +17161,107 @@ async function handleManpower2570FileSelect(event) {
   if (event && event.target) event.target.value = '';
   if (rawList.length === 0) return;
   const label = rawList.length === 1 ? rawList[0].name : `multi_files_${rawList.length}`;
-  await processManpower2570FileList(rawList, label);
+  await processManpower2570FileList(rawList, label, { folderMode: 'all' });
+}
+
+function formatFileSize2570(bytes) {
+  const n = Number(bytes || 0);
+  if (!n || n <= 0) return '0 B';
+  if (n < 1024) return `${n} B`;
+  if (n < 1024 * 1024) return `${(n / 1024).toFixed(1)} KB`;
+  return `${(n / (1024 * 1024)).toFixed(2)} MB`;
+}
+
+function classify2570InputFile(file, opts) {
+  const options = opts || {};
+  const folderMode = options.folderMode || (options.docxOnly ? 'doc_pdf' : 'all');
+  const base = String((file && file.name) || '').trim();
+  const relName = String((file && (file.webkitRelativePath || file._relPath2570 || file.name)) || base);
+  const low = base.toLowerCase();
+  const ext = low.includes('.') ? low.split('.').pop() : '';
+  const sizeBytes = Number((file && file.size) || 0);
+
+  if (!base) {
+    return { supported: false, category: 'system_junk', category_label: 'ไฟล์ขยะระบบ', file_name: relName, short_name: '(ไม่ทราบชื่อ)', ext, size_bytes: sizeBytes, reason: 'ไม่พบชื่อไฟล์' };
+  }
+  if (base.startsWith('~$')) {
+    return { supported: false, category: 'system_junk', category_label: 'ไฟล์ขยะระบบ', file_name: relName, short_name: base, ext, size_bytes: sizeBytes, reason: 'ไฟล์ชั่วคราวของ Microsoft Word (~$...) ที่เปิดค้างไว้ — ข้ามอัตโนมัติ' };
+  }
+  if (base.startsWith('._')) {
+    return { supported: false, category: 'system_junk', category_label: 'ไฟล์ขยะระบบ', file_name: relName, short_name: base, ext, size_bytes: sizeBytes, reason: 'ไฟล์เมทาดาต้าของ macOS (._*) — ข้ามอัตโนมัติ' };
+  }
+  if (base.startsWith('.') || low === 'thumbs.db' || low === 'desktop.ini' || low === '.ds_store') {
+    return { supported: false, category: 'system_junk', category_label: 'ไฟล์ขยะระบบ', file_name: relName, short_name: base, ext, size_bytes: sizeBytes, reason: `ไฟล์ระบบปฏิบัติการ (${base}) — ไม่ใช่ไฟล์เอกสารนำเข้า` };
+  }
+  if (['tmp', 'temp', 'bak', 'lnk', 'ini', 'db', 'crdownload', 'part'].includes(ext)) {
+    return { supported: false, category: 'system_junk', category_label: 'ไฟล์ขยะระบบ', file_name: relName, short_name: base, ext, size_bytes: sizeBytes, reason: `ไฟล์ชั่วคราว/ไฟล์ระบบ (.${ext}) — ข้ามอัตโนมัติ` };
+  }
+  if (sizeBytes === 0 && file && typeof file.size === 'number') {
+    return { supported: false, category: 'empty_file', category_label: 'ไฟล์ว่าง (0 B)', file_name: relName, short_name: base, ext, size_bytes: 0, reason: 'ไฟล์มีขนาด 0 ไบต์ (ไม่มีข้อมูลภายใน)' };
+  }
+
+  const allowedExts = folderMode === 'doc_pdf'
+    ? ['docx', 'doc', 'pdf']
+    : ['docx', 'doc', 'pdf', 'xlsx', 'xls', 'csv', 'png', 'jpg', 'jpeg', 'webp'];
+
+  if (!allowedExts.includes(ext)) {
+    const isOtherImportable = ['xlsx', 'xls', 'csv', 'png', 'jpg', 'jpeg', 'webp'].includes(ext);
+    const reason = (folderMode === 'doc_pdf' && isOtherImportable)
+      ? `นามสกุล .${ext} ไม่อยู่ในโหมดโฟลเดอร์ .docx/.doc/.pdf — หากต้องการนำเข้าให้กดปุ่ม "📁 เลือกโฟลเดอร์รวมทั้งหมด"`
+      : `นามสกุลไฟล์ ${ext ? '.' + ext : '(ไม่มีนามสกุล)'} ไม่รองรับการนำเข้ากรอบ 2570`;
+    return { supported: false, category: 'unsupported_ext', category_label: 'นามสกุลไม่รองรับ', file_name: relName, short_name: base, ext, size_bytes: sizeBytes, reason };
+  }
+  return { supported: true, category: 'ok', file_name: relName, short_name: base, ext, size_bytes: sizeBytes };
 }
 
 function isSupported2570File(file, docxOnly) {
-  if (!file || !file.name) return false;
-  const base = String(file.name).trim();
-  if (!base || base.startsWith('~$') || base.startsWith('.')) return false;
-  const low = base.toLowerCase();
-  if (low === 'thumbs.db' || low === 'desktop.ini') return false;
-  const ext = low.split('.').pop();
-  if (docxOnly) return ext === 'docx';
-  return ['docx', 'xlsx', 'xls', 'csv', 'pdf', 'png', 'jpg', 'jpeg', 'webp'].includes(ext);
+  return classify2570InputFile(file, { folderMode: docxOnly ? 'doc_pdf' : 'all' }).supported;
 }
 
 async function processManpower2570FileList(rawFiles, sourceLabel, opts) {
   const options = opts || {};
-  const docxOnly = Boolean(options.docxOnly);
-  const skippedTempCount = (rawFiles || []).filter((f) => f && f.name && String(f.name).trim().startsWith('~$')).length;
-  const supported = (rawFiles || []).filter((f) => isSupported2570File(f, docxOnly));
+  const folderMode = options.folderMode || (options.docxOnly ? 'doc_pdf' : 'all');
+  const allRaw = Array.from(rawFiles || []);
+  const supported = [];
+  const skippedFiles = [];
+
+  for (const f of allRaw) {
+    const cls = classify2570InputFile(f, { folderMode });
+    if (cls.supported) {
+      supported.push(f);
+    } else {
+      const hint = resolve2570HospitalMeta(cls.short_name, 0, '', '', '', { allowFallbackCurrent: false });
+      skippedFiles.push({
+        category: cls.category,
+        category_label: cls.category_label,
+        file_name: cls.file_name,
+        short_name: cls.short_name,
+        ext: cls.ext,
+        size_bytes: cls.size_bytes,
+        hname: hint.matched_in_master ? hint.hname : '',
+        hoscode: hint.hoscode || '',
+        sml_seq: hint.matched_in_master ? hint.sml_seq : 0,
+        reason: cls.reason,
+        raw_text: ''
+      });
+    }
+  }
+
   const fStatus = document.getElementById('mf2570FileStatus');
   if (supported.length === 0) {
-    const msg = docxOnly
-      ? '⚠️ ไม่พบไฟล์ Microsoft Word (.docx) ในโฟลเดอร์ที่เลือก (ข้ามไฟล์ชั่วคราว ~$ อัตโนมัติ)'
-      : '⚠️ ไม่พบไฟล์ที่รองรับ (.docx / .xlsx / .xls / .csv / .pdf) ในรายการที่เลือก';
+    mf2570ImportState.sourceLabel = sourceLabel || `folder_${allRaw.length}_files`;
+    mf2570ImportState.parsedHospitals = [];
+    mf2570ImportState.issueItems = [];
+    mf2570ImportState.skippedFiles = skippedFiles;
+    mf2570ImportState.skippedFilter = 'all';
+    mf2570ImportState.skippedExpanded = true;
+    mf2570ImportState.totalRawFilesCount = allRaw.length;
+    mf2570ImportState.previewResult = createEmptyManpower2570PreviewResult();
+    const msg = folderMode === 'doc_pdf'
+      ? `⚠️ ไม่พบไฟล์ที่รองรับ (.docx / .doc / .pdf) จากทั้งหมด ${allRaw.length} ไฟล์ (ถูกข้าม/ไม่รองรับ ${skippedFiles.length} ไฟล์ — ดูรายละเอียดในแถบ Skipped Files ด้านล่าง)`
+      : `⚠️ ไม่พบไฟล์ที่รองรับ (.docx / .doc / .pdf / .xlsx / .csv / ภาพ) จากทั้งหมด ${allRaw.length} ไฟล์ (ถูกข้าม/ไม่รองรับ ${skippedFiles.length} ไฟล์)`;
     if (fStatus) fStatus.textContent = msg;
-    alert(msg);
+    renderManpower2570Preview(mf2570ImportState.previewResult);
     return;
   }
 
@@ -17072,10 +17277,18 @@ async function processManpower2570FileList(rawFiles, sourceLabel, opts) {
   setManpower2570ReadProgress(
     true,
     1,
-    `กำลังเตรียมอ่านไฟล์${docxOnly ? ' Word (.docx)' : ''}ทั้งหมด ${totalFiles} ไฟล์...`,
-    `ตัดส่วนกรอบเก่าอัตโนมัติ (อ่านเฉพาะกรอบใหม่ 2570/2569) | ข้ามรูปลายเซ็น${skippedTempCount > 0 ? ` | ข้ามไฟล์ชั่วคราว ~$ จำนวน ${skippedTempCount} ไฟล์` : ''}`
+    `กำลังเตรียมอ่านไฟล์${folderMode === 'doc_pdf' ? ' (.docx / .doc / .pdf)' : ''}ทั้งหมด ${totalFiles} ไฟล์ (จากโฟลเดอร์ ${allRaw.length} ไฟล์)...`,
+    `ตัดส่วนกรอบเก่าอัตโนมัติ (อ่านเฉพาะกรอบใหม่ 2570/2569) | ข้ามรูปลายเซ็น${skippedFiles.length > 0 ? ` | ข้าม/ไม่รองรับเบื้องต้น ${skippedFiles.length} ไฟล์` : ''}`
   );
-  if (fStatus) fStatus.textContent = `⏳ กำลังอ่านไฟล์จำนวน ${totalFiles} ไฟล์...`;
+  if (fStatus) fStatus.textContent = `⏳ กำลังอ่านไฟล์ ${totalFiles} ไฟล์ (จากทั้งหมด ${allRaw.length} ไฟล์ในโฟลเดอร์)...`;
+
+  const getExtPriority2570 = (filePath) => {
+    const e = String(filePath || '').split('.').pop().toLowerCase();
+    if (e === 'docx' || e === 'xlsx') return 3;
+    if (e === 'pdf' || e === 'csv' || e === 'xls') return 2;
+    if (e === 'doc') return 1;
+    return 0;
+  };
 
   for (let i = 0; i < totalFiles; i++) {
     const file = supported[i];
@@ -17086,7 +17299,7 @@ async function processManpower2570FileList(rawFiles, sourceLabel, opts) {
       true,
       pct,
       `กำลังอ่านไฟล์ที่ ${i + 1} / ${totalFiles} (${shortDisplay})`,
-      `อ่านสำเร็จ ${filesOkCount} ไฟล์ | พบปัญหา ${filesErrCount} ไฟล์`
+      `อ่านสำเร็จ ${filesOkCount} ไฟล์ | พบปัญหา ${filesErrCount} ไฟล์ | ข้าม/ไม่รองรับ ${skippedFiles.length} ไฟล์`
     );
     // คืนจังหวะให้ UI อัปเดต Progress Bar ไม่ให้หน้าเว็บค้าง
     await new Promise((r) => setTimeout(r, 0));
@@ -17097,6 +17310,7 @@ async function processManpower2570FileList(rawFiles, sourceLabel, opts) {
       let parsedList = [];
       let extractedRawText = '';
       let scannedMeta = null;
+      let isLegacyDocSkipped = false;
 
       if (ext === 'docx') {
         const docxMeta = await extractDocxContentWithMeta(buf);
@@ -17128,6 +17342,56 @@ async function processManpower2570FileList(rawFiles, sourceLabel, opts) {
                 baseDocText: extractedRawText
               };
             }
+          }
+        }
+      } else if (ext === 'doc') {
+        const docMeta = await extractLegacyDocContentWithMeta(buf);
+        extractedRawText = docMeta.text || '';
+        if (docMeta.fromDocAsDocx && docMeta.isScannedImage) {
+          scannedMeta = {
+            kind: 'docx_image',
+            mediaImageCount: docMeta.mediaImageCount,
+            previewDataUrls: docMeta.previewDataUrls || [],
+            baseDocText: extractedRawText
+          };
+        } else {
+          if (extractedRawText) {
+            parsedList = parseManpower2570DocumentText(extractedRawText, {
+              sourceFile: shortDisplay,
+              strictHospitalMatch: isBatchMode
+            });
+          }
+          if ((!parsedList || parsedList.length === 0) && docMeta.fromDocAsDocx && docMeta.mediaImageCount > 0 && typeof docMeta.getMediaPreviewDataUrls === 'function') {
+            const fallbackUrls = await docMeta.getMediaPreviewDataUrls(4);
+            if (fallbackUrls.length > 0) {
+              scannedMeta = {
+                kind: 'docx_image',
+                mediaImageCount: docMeta.mediaImageCount,
+                previewDataUrls: fallbackUrls,
+                baseDocText: extractedRawText
+              };
+            }
+          }
+          // หากเป็น .doc รุ่นเก่า (Word 97–2003 Binary) ที่อ่านโครงสร้างตารางไม่ได้ → รายงานในแถบ "ไฟล์ที่ถูกข้าม/ไม่รองรับ" ชัดเจน
+          if (!scannedMeta && (!parsedList || parsedList.length === 0)) {
+            isLegacyDocSkipped = true;
+            const fileMetaHint = resolve2570HospitalMeta(shortDisplay, 0, '', '', '', { allowFallbackCurrent: false });
+            skippedFiles.push({
+              category: 'legacy_doc',
+              category_label: 'นามสกุล .doc เก่า',
+              file_name: relName,
+              short_name: shortDisplay,
+              ext: 'doc',
+              size_bytes: Number(file.size || 0),
+              hname: fileMetaHint.hname || clean2570HospitalFilename(shortDisplay),
+              hoscode: fileMetaHint.hoscode || '',
+              sml_seq: fileMetaHint.matched_in_master ? fileMetaHint.sml_seq : 0,
+              reason: 'ไฟล์ Word รุ่นเก่า (.doc / Word 97–2003 Binary) ไม่สามารถอ่านโครงสร้างตารางได้โดยตรง — กรุณาเปิดใน Word แล้ว Save As เป็น .docx หรือ .pdf (หรือกด "✏️ วางข้อความแทน")',
+              raw_text: extractedRawText
+            });
+          } else if (parsedList && parsedList.length > 0 && !isBatchMode) {
+            const ta = document.getElementById('mf2570PasteTextarea');
+            if (ta) ta.value = extractedRawText;
           }
         }
       } else if (ext === 'pdf') {
@@ -17163,6 +17427,10 @@ async function processManpower2570FileList(rawFiles, sourceLabel, opts) {
           sourceFile: shortDisplay,
           strictHospitalMatch: isBatchMode
         });
+      }
+
+      if (isLegacyDocSkipped) {
+        continue;
       }
 
       if (scannedMeta) {
@@ -17262,6 +17530,7 @@ async function processManpower2570FileList(rawFiles, sourceLabel, opts) {
       let hadValidInFile = false;
       for (const hObj of parsedList) {
         hObj.source_file = relName;
+        hObj._file_size = Number(file.size || 0);
         if (!hObj.sml_seq || hObj.sml_seq < 1 || !hObj.matched_in_master) {
           filesErrCount++;
           issueItems.push({
@@ -17278,8 +17547,34 @@ async function processManpower2570FileList(rawFiles, sourceLabel, opts) {
         }
         hadValidInFile = true;
         const prevH = validBySeq.get(hObj.sml_seq);
-        if (!prevH || (hObj.slots.length >= prevH.slots.length)) {
+        if (!prevH) {
           validBySeq.set(hObj.sml_seq, hObj);
+        } else {
+          // ตรวจพบ hoscode / รพ.สต. ซ้ำกันในโฟลเดอร์: เลือกไฟล์ที่ครบอัตราและสกุลไฟล์ดีกว่า พร้อมบันทึกไฟล์ที่ถูกข้ามลง Skipped Files
+          const prevCnt = (prevH.slots && prevH.slots.length) || 0;
+          const curCnt = (hObj.slots && hObj.slots.length) || 0;
+          const prevPrio = getExtPriority2570(prevH.source_file);
+          const curPrio = getExtPriority2570(hObj.source_file);
+          const keepNew = (curCnt > prevCnt) || (curCnt === prevCnt && curPrio > prevPrio);
+          const keptH = keepNew ? hObj : prevH;
+          const droppedH = keepNew ? prevH : hObj;
+          const droppedPath = String(droppedH.source_file || relName);
+          const keptPath = String(keptH.source_file || relName);
+          const hcVal = keptH.hoscode || MF_SML_SEQ_TO_HOSCODE[keptH.sml_seq] || '-';
+          skippedFiles.push({
+            category: 'duplicate_hoscode',
+            category_label: 'hoscode ซ้ำกัน',
+            file_name: droppedPath,
+            short_name: droppedPath.split('/').pop(),
+            ext: (droppedPath.split('.').pop() || '').toLowerCase(),
+            size_bytes: Number(droppedH._file_size || 0),
+            hname: keptH.hname || '',
+            hoscode: hcVal,
+            sml_seq: keptH.sml_seq || 0,
+            reason: `hoscode ${hcVal} (${keptH.sml_seq}. ${keptH.hname}) ซ้ำกับไฟล์ "${keptPath.split('/').pop()}" — ระบบเลือกใช้ไฟล์ที่ครบกว่า (${keptH.slots.length} อัตรา) และข้ามไฟล์นี้ (${droppedH.slots.length} อัตรา)`,
+            raw_text: ''
+          });
+          if (keepNew) validBySeq.set(hObj.sml_seq, hObj);
         }
       }
       if (hadValidInFile) filesOkCount++;
@@ -17302,6 +17597,10 @@ async function processManpower2570FileList(rawFiles, sourceLabel, opts) {
   mf2570ImportState.sourceLabel = sourceLabel || `batch_${totalFiles}_files`;
   mf2570ImportState.parsedHospitals = validHospitals;
   mf2570ImportState.issueItems = issueItems;
+  mf2570ImportState.skippedFiles = skippedFiles;
+  mf2570ImportState.skippedFilter = 'all';
+  mf2570ImportState.skippedExpanded = true;
+  mf2570ImportState.totalRawFilesCount = allRaw.length;
   mf2570ImportState.summaryFilter = 'all';
   mf2570ImportState.focusedSeq = null;
   mf2570ImportState.editingIssueIdx = null;
@@ -17310,14 +17609,14 @@ async function processManpower2570FileList(rawFiles, sourceLabel, opts) {
 
   if (validHospitals.length === 0) {
     setManpower2570ReadProgress(false);
-    if (fStatus) fStatus.textContent = `⚠️ อ่านครบ ${totalFiles} ไฟล์ แต่พบปัญหาทั้งหมด ${issueItems.length} ไฟล์ (คลิกแก้ไขรายแห่งในตารางสรุปด้านล่าง)`;
+    if (fStatus) fStatus.textContent = `⚠️ สแกนครบ ${allRaw.length} ไฟล์ แต่ไม่พบ รพ.สต. ที่นำเข้าได้ทันที (รอแก้ไข ${issueItems.length} ไฟล์ | ข้าม/ไม่รองรับ ${skippedFiles.length} ไฟล์)`;
     mf2570ImportState.previewResult = createEmptyManpower2570PreviewResult();
     renderManpower2570Preview(mf2570ImportState.previewResult);
     return;
   }
 
   if (fStatus) {
-    fStatus.textContent = `✅ อ่านไฟล์ครบ ${totalFiles} ไฟล์: จับคู่ได้ ${validHospitals.length} รพ.สต.${issueItems.length > 0 ? ` | พบปัญหา ${issueItems.length} รายการ` : ''} — กำลังตรวจสอบเทียบฐานข้อมูลแบบแบ่งชุด...`;
+    fStatus.textContent = `✅ สแกนครบ ${allRaw.length} ไฟล์: จับคู่ได้ ${validHospitals.length} รพ.สต.${issueItems.length > 0 ? ` | รอแก้ไข ${issueItems.length} รายการ` : ''}${skippedFiles.length > 0 ? ` | ⏭️ ข้าม/ไม่รองรับ ${skippedFiles.length} ไฟล์` : ''} — กำลังตรวจสอบเทียบฐานข้อมูลแบบแบ่งชุด...`;
   }
   await sendManpower2570PreviewRequest(validHospitals, mf2570ImportState.sourceLabel, { keepIssues: true });
 }
@@ -17410,6 +17709,8 @@ async function runManpower2570PreviewFromText() {
     return;
   }
   mf2570ImportState.issueItems = [];
+  mf2570ImportState.skippedFiles = [];
+  mf2570ImportState.totalRawFilesCount = 0;
   await sendManpower2570PreviewRequest(hospitals, 'pasted_plan_2570_text', { keepIssues: false });
 }
 
@@ -17482,7 +17783,8 @@ async function sendManpower2570PreviewRequest(hospitals, sourceLabel, opts) {
     setManpower2570ReadProgress(false);
     if (fStatus) {
       const errCnt = (mf2570ImportState.issueItems || []).length + (merged.hospitals || []).filter((h) => h.hoscode_missing).length;
-      fStatus.textContent = `✅ ตรวจสอบครบ ${merged.hospitals_count} รพ.สต. (${merged.total_slots} อัตรา)${errCnt > 0 ? ` | ⚠️ รอแก้ไข ${errCnt} รายการ` : ' — พร้อมส่งบันทึกแบบแบ่งชุด (Chunked Save)'}`;
+      const skipCnt = (mf2570ImportState.skippedFiles || []).length;
+      fStatus.textContent = `✅ ตรวจสอบครบ ${merged.hospitals_count} รพ.สต. (${merged.total_slots} อัตรา)${errCnt > 0 ? ` | ⚠️ รอแก้ไข ${errCnt} รายการ` : ''}${skipCnt > 0 ? ` | ⏭️ ข้าม/ไม่รองรับ ${skipCnt} ไฟล์` : ''}${errCnt === 0 && skipCnt === 0 ? ' — พร้อมส่งบันทึกแบบแบ่งชุด (Chunked Save)' : ''}`;
     }
     renderManpower2570Preview(merged);
   } catch (err) {
@@ -18070,9 +18372,172 @@ function renderManpower2570BatchSummaryTable(res) {
   updateManpower2570CommitButtonLabel();
 }
 
+function setManpower2570SkippedFilter(catKey) {
+  mf2570ImportState.skippedFilter = catKey || 'all';
+  mf2570ImportState.skippedExpanded = true;
+  renderManpower2570SkippedFilesBanner();
+}
+
+function toggleManpower2570SkippedPanel(forceOpen) {
+  if (forceOpen === true) {
+    mf2570ImportState.skippedExpanded = true;
+  } else {
+    mf2570ImportState.skippedExpanded = !mf2570ImportState.skippedExpanded;
+  }
+  renderManpower2570SkippedFilesBanner();
+  if (forceOpen === true) {
+    const el = document.getElementById('mf2570SkippedFilesBanner');
+    if (el && el.style.display !== 'none') el.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
+  }
+}
+
+async function copyManpower2570SkippedList() {
+  const list = mf2570ImportState.skippedFiles || [];
+  if (list.length === 0) return;
+  const lines = [
+    `รายงานไฟล์ที่ถูกข้าม / ไม่รองรับ (Skipped Files) — ทั้งหมด ${list.length} ไฟล์ (จาก ${mf2570ImportState.totalRawFilesCount || list.length} ไฟล์):`,
+    ...list.map((s, idx) => `${idx + 1}. [${s.category_label}] ${s.file_name}${s.hoscode ? ` (hoscode: ${s.hoscode})` : ''} — ${s.reason}`)
+  ];
+  const txt = lines.join('\n');
+  try {
+    if (navigator && navigator.clipboard && typeof navigator.clipboard.writeText === 'function') {
+      await navigator.clipboard.writeText(txt);
+      alert(`✅ คัดลอกรายชื่อไฟล์ที่ถูกข้าม ${list.length} รายการลงคลิปบอร์ดแล้วครับ`);
+      return;
+    }
+  } catch (_) {}
+  prompt('คัดลอกรายชื่อไฟล์ที่ถูกข้ามด้านล่าง (Ctrl+C):', txt);
+}
+
+function promoteSkippedDocToIssue(skippedIdx) {
+  const list = mf2570ImportState.skippedFiles || [];
+  const item = list[skippedIdx];
+  if (!item) return;
+  mf2570ImportState.issueItems.push({
+    issue_type: 'parse_error',
+    source_file: item.file_name,
+    hname: item.hname || clean2570HospitalFilename(item.short_name),
+    sml_seq: item.sml_seq || 0,
+    hoscode: item.hoscode || '',
+    reason: 'ไฟล์ Word รุ่นเก่า (.doc) — วางข้อความที่คัดลอกจาก Word ลงในช่องด้านล่างเพื่อนำเข้าแทน',
+    raw_text: item.raw_text || '',
+    preview_data_urls: [],
+    hospital_obj: null
+  });
+  list.splice(skippedIdx, 1);
+  mf2570ImportState.summaryFilter = 'error';
+  mf2570ImportState.editingIssueIdx = mf2570ImportState.issueItems.length - 1;
+  renderManpower2570Preview(mf2570ImportState.previewResult || createEmptyManpower2570PreviewResult());
+  const sumPanel = document.getElementById('mf2570BatchSummaryPanel');
+  if (sumPanel) sumPanel.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
+}
+
+function renderManpower2570SkippedFilesBanner() {
+  const banner = document.getElementById('mf2570SkippedFilesBanner');
+  if (!banner) return;
+  const skipped = mf2570ImportState.skippedFiles || [];
+  if (skipped.length === 0) {
+    banner.style.display = 'none';
+    banner.innerHTML = '';
+    return;
+  }
+  banner.style.display = 'block';
+
+  const counts = {
+    all: skipped.length,
+    legacy_doc: skipped.filter((x) => x.category === 'legacy_doc').length,
+    duplicate_hoscode: skipped.filter((x) => x.category === 'duplicate_hoscode').length,
+    system_junk: skipped.filter((x) => x.category === 'system_junk').length,
+    unsupported_ext: skipped.filter((x) => x.category === 'unsupported_ext').length,
+    empty_file: skipped.filter((x) => x.category === 'empty_file').length
+  };
+  const activeCat = mf2570ImportState.skippedFilter || 'all';
+  const filtered = activeCat === 'all'
+    ? skipped.map((it, origIdx) => ({ it, origIdx }))
+    : skipped.map((it, origIdx) => ({ it, origIdx })).filter((x) => x.it.category === activeCat);
+
+  const catStyle = (cat) => {
+    if (cat === 'legacy_doc') return { bg: '#fef3c7', color: '#92400e', border: '#f59e0b', icon: '📄' };
+    if (cat === 'duplicate_hoscode') return { bg: '#fee2e2', color: '#991b1b', border: '#f87171', icon: '🔁' };
+    if (cat === 'system_junk') return { bg: '#f1f5f9', color: '#475569', border: '#cbd5e1', icon: '🗑️' };
+    if (cat === 'empty_file') return { bg: '#f3f4f6', color: '#374151', border: '#9ca3af', icon: '⬜' };
+    return { bg: '#ffedd5', color: '#9a3412', border: '#fb923c', icon: '🚫' };
+  };
+
+  const makePill = (key, label, cnt) => {
+    if (key !== 'all' && cnt <= 0) return '';
+    const isAct = activeCat === key;
+    return `<button type="button" onclick="setManpower2570SkippedFilter('${key}')" style="background:${isAct ? '#c2410c' : '#fff'}; color:${isAct ? '#fff' : '#9a3412'}; border:1px solid ${isAct ? '#c2410c' : '#fdba74'}; padding:2px 8px; border-radius:999px; font-size:11px; font-weight:bold; cursor:pointer;">${label} (${cnt})</button>`;
+  };
+
+  const totalRawTxt = mf2570ImportState.totalRawFilesCount > 0
+    ? ` (จากทั้งหมด ${mf2570ImportState.totalRawFilesCount} ไฟล์ที่เลือก)`
+    : '';
+
+  const tableHtml = mf2570ImportState.skippedExpanded ? `
+    <div style="margin-top:8px; max-height:210px; overflow-y:auto; background:#fff; border:1px solid #fed7aa; border-radius:5px;">
+      <table width="100%" border="1" cellpadding="5" cellspacing="0" style="border-collapse:collapse; font-size:11.5px;">
+        <thead style="background:#ffedd5; color:#7c2d12; position:sticky; top:0; z-index:1;">
+          <tr>
+            <th width="34">#</th>
+            <th width="230">ชื่อไฟล์ที่ถูกข้าม (พาธในโฟลเดอร์)</th>
+            <th width="135">ประเภทสาเหตุ</th>
+            <th>รายละเอียดสาเหตุ / คำแนะนำ</th>
+            <th width="72">ขนาด</th>
+            <th width="118">จัดการ</th>
+          </tr>
+        </thead>
+        <tbody>
+          ${filtered.length === 0
+            ? `<tr><td colspan="6" align="center" style="padding:10px; color:#64748b;">ไม่มีไฟล์ในหมวดสาเหตุนี้</td></tr>`
+            : filtered.map(({ it, origIdx }, rowNo) => {
+              const st = catStyle(it.category);
+              const hospNote = it.hname
+                ? `<div style="font-size:10.5px; color:#1e40af; margin-top:2px;">🏥 ${escapeHtml(it.hname)}${it.hoscode ? ` [${escapeHtml(it.hoscode)}]` : ''}</div>`
+                : '';
+              const actionBtn = it.category === 'legacy_doc'
+                ? `<button type="button" onclick="promoteSkippedDocToIssue(${origIdx})" style="background:#0f766e; color:#fff; border:none; padding:3px 7px; border-radius:4px; font-size:10.5px; font-weight:bold; cursor:pointer;">✏️ วางข้อความแทน</button>`
+                : `<span style="font-size:10.5px; color:#94a3b8;">ข้ามอัตโนมัติ</span>`;
+              return `
+                <tr style="border-bottom:1px solid #fed7aa;">
+                  <td align="center" style="color:#64748b;">${rowNo + 1}</td>
+                  <td style="word-break:break-word;"><b>${escapeHtml(it.short_name || it.file_name)}</b>${it.file_name && it.file_name !== it.short_name ? `<div style="font-size:10px; color:#64748b;">${escapeHtml(it.file_name)}</div>` : ''}${hospNote}</td>
+                  <td align="center"><span style="display:inline-block; background:${st.bg}; color:${st.color}; border:1px solid ${st.border}; padding:2px 7px; border-radius:999px; font-size:10.5px; font-weight:bold;">${st.icon} ${escapeHtml(it.category_label)}</span></td>
+                  <td style="color:#7c2d12; line-height:1.4;">${escapeHtml(it.reason)}</td>
+                  <td align="right" style="font-family:Consolas,monospace; font-size:10.5px; color:#475569; white-space:nowrap;">${escapeHtml(formatFileSize2570(it.size_bytes))}</td>
+                  <td align="center">${actionBtn}</td>
+                </tr>
+              `;
+            }).join('')}
+        </tbody>
+      </table>
+    </div>
+  ` : '';
+
+  banner.innerHTML = `
+    <div style="display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:8px;">
+      <div style="font-weight:bold; font-size:12.5px; color:#9a3412;">
+        ⏭️ รายการไฟล์ที่ถูกข้าม / ไม่รองรับ (Skipped Files): <span style="background:#ea580c; color:#fff; padding:1px 8px; border-radius:999px; font-size:12px;">${skipped.length} ไฟล์</span>${escapeHtml(totalRawTxt)}
+      </div>
+      <div style="display:flex; gap:5px; flex-wrap:wrap; align-items:center;">
+        ${makePill('all', 'ทั้งหมด', counts.all)}
+        ${makePill('legacy_doc', '📄 .doc เก่า', counts.legacy_doc)}
+        ${makePill('duplicate_hoscode', '🔁 hoscode ซ้ำ', counts.duplicate_hoscode)}
+        ${makePill('system_junk', '🗑️ ขยะระบบ', counts.system_junk)}
+        ${makePill('unsupported_ext', '🚫 ไม่รองรับ', counts.unsupported_ext)}
+        ${makePill('empty_file', '⬜ ไฟล์ว่าง', counts.empty_file)}
+        <button type="button" onclick="copyManpower2570SkippedList()" style="background:#fff; color:#7c2d12; border:1px solid #fb923c; padding:3px 8px; border-radius:4px; font-size:11px; font-weight:bold; cursor:pointer;">📋 คัดลอกรายชื่อ</button>
+        <button type="button" onclick="toggleManpower2570SkippedPanel()" style="background:#ffedd5; color:#9a3412; border:1px solid #fb923c; padding:3px 8px; border-radius:4px; font-size:11px; font-weight:bold; cursor:pointer;">${mf2570ImportState.skippedExpanded ? '🔼 ซ่อนรายการ' : '🔽 แสดงรายการ'}</button>
+      </div>
+    </div>
+    ${tableHtml}
+  `;
+}
+
 function renderManpower2570Preview(res) {
   const sec = document.getElementById('mf2570PreviewSection');
   if (sec) sec.style.display = 'block';
+  renderManpower2570SkippedFilesBanner();
   const setT = (id, v) => { const el = document.getElementById(id); if (el) el.textContent = v; };
   setT('mf2570KpiHosp', res.hospitals_count || 0);
   setT('mf2570KpiTotal', res.total_slots || 0);
@@ -18082,6 +18547,7 @@ function renderManpower2570Preview(res) {
   setT('mf2570KpiDirAlign', res.director_aligned_count || 0);
   setT('mf2570KpiPreserved', res.preserved_web_higher_count || 0);
   setT('mf2570KpiPreservedOcc', res.preserved_occupied_count || 0);
+  setT('mf2570KpiSkipped', (mf2570ImportState.skippedFiles || []).length);
 
   const typoBanner = document.getElementById('mf2570TypoBanner');
   const typoItems = [];
