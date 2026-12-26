@@ -1938,6 +1938,18 @@ function autoHealMalformed2570PositionNo(rawPosNo, frameworkPos) {
   const suf = cleaned.includes('(อ)') ? '(อ)' : '(ถ)';
   const rule = getPositionPrefixRule(frameworkPos || '', 'ข้าราชการ');
 
+  // กรณีที่ 0: พิมพ์เกินหลัก 55-01-06-XXXX-XXX(ถ) (เช่น 55-01-06-4201-128(ถ) -> 55-1-06-4201-128(ถ))
+  const mExtraZero = cleaned.match(/^55[\s-]*01[\s-]*06[\s-]*(\d{4})[\s-]*(\d{1,3})\s*(?:\((ถ|อ)\))?$/);
+  if (mExtraZero) {
+    const run3Ez = String(parseInt(mExtraZero[2], 10)).padStart(3, '0');
+    const healedEz = `55-1-06-${mExtraZero[1]}-${run3Ez}${mExtraZero[3] === 'อ' ? '(อ)' : '(ถ)'}`;
+    return {
+      healed: healedEz,
+      wasHealed: true,
+      reason: `🔧 ซ่อมแซมเลขตำแหน่งพิมพ์เกินหลักอัตโนมัติ: "${cleaned}" → "${healedEz}"`
+    };
+  }
+
   // กรณีที่ 1: มีขีด/ช่องว่างคั่น และกลุ่ม 4 หลักกลางพิมพ์ตกเหลือ 3 หลัก เช่น 55-1-06-460-016 หรือ 55-1-06-360-139
   let mid3 = '';
   let runRaw = '';
@@ -2290,6 +2302,16 @@ function isDummyOrPendingPositionNo(rawPosNo) {
   if (/รอออกเลข|รอเลขตำแหน่ง/i.test(s)) return true;
   if (/x{2,}/i.test(s)) return true; // เช่น 55-1-06-xxxx-xxx (ถ), xxxx-xxx
   if (/[…\.]{2,}/.test(s)) return true;
+  return false;
+}
+
+// ตรวจสอบว่าเป็นเลขที่ตำแหน่งจริงตามโครงสร้างมาตรฐาน อบจ./ถ่ายโอน (ไม่ใช่เลขหลอก xxxx-xxx หรือว่าง/รอออกเลขใหม่)
+function isValidOfficialPositionNo(rawPosNo) {
+  if (isDummyOrPendingPositionNo(rawPosNo)) return false;
+  const fmt = formatPositionNumber(normalizeSpaces(thaiToArabicDigits(rawPosNo || '')));
+  if (isDummyOrPendingPositionNo(fmt)) return false;
+  if (/^\d{2}-\d-\d{2}-\d{4}-\d{3}\([ถอ]\)$/.test(fmt)) return true;
+  if (/^01-0-1\(-ถ\)-\d{3}$/.test(fmt)) return true;
   return false;
 }
 
@@ -10461,6 +10483,7 @@ export async function onRequest(context) {
       let totalReclassOccupiedConflicts = 0;
       let totalIgnoredFileVacant = 0;
       let totalMatchedSupplementary = 0;
+      let totalAddedRealVacantFromFile = 0;
 
       for (const prep of preparedHospitals) {
         const { smlSeq, hname, sourceFile, hoscode, rawSlots, smlSize, expectedQuota } = prep;
@@ -10594,7 +10617,17 @@ export async function onRequest(context) {
         };
 
         // 3. วนประมวลผลเฉพาะรายการจริงใน personnel_data70 (Web-First 100%) แล้วเติมข้อมูลเสริมจากไฟล์ 2570
+        //    พร้อมป้องกันการลดชั้น ผอ.รพ.สต. เดิมออกหากไฟล์ไม่ได้ระบุ ผอ. คนอื่น
+        const fileDirectorEntry = parsedFileEntries.find((fe) => fe.isDirector) || null;
+        const fileDirectorPosKey = fileDirectorEntry ? normalizePositionNoKey(fileDirectorEntry.fileNewPosNo || fileDirectorEntry.fileOldPosNo || '') : '';
+        const fileDirectorCid = fileDirectorEntry ? fileDirectorEntry.fileCid : '';
+        const fileHasOtherRealDirector = Boolean(
+          fileDirectorEntry &&
+          !fileDirectorEntry.isVacantName &&
+          (fileDirectorCid || fileDirectorEntry.rawFullname)
+        );
         let directorAssignedInPlan = false;
+        const usedRealPosKeysInPlan = new Set();
         const processedSlots = [];
         for (let idx = 0; idx < webBaseline.slots.length; idx++) {
           const baseSl = webBaseline.slots[idx];
@@ -10609,11 +10642,19 @@ export async function onRequest(context) {
           const webPos = normalizeSpaces(baseSl.framework_position || '');
           const webLvl = normalizeSpaces(baseSl.framework_level || '');
           const webPosNo = baseSl.new_position_no || '';
+          const webPosKey = normalizePositionNoKey(webPosNo);
           const webCurrentPosLevel = `${webPos}${webLvl ? ' ' + webLvl : ''}`.trim();
 
-          // หน้าที่ 1 (จัดกลุ่มงานจากไฟล์เสริม — จำกัด ผอ.รพ.สต. ไม่เกิน 1 อัตรา)
+          // หน้าที่ 1 (จัดกลุ่มงานจากไฟล์เสริม — จำกัด ผอ.รพ.สต. ไม่เกิน 1 อัตรา และปกป้อง ผอ. เดิมไม่ให้หลุดไปกลุ่มอื่น)
           let workGroup = baseSl.work_group;
-          if (supp && supp.workGroup) {
+          const matchesFileDirector = Boolean(
+            (supp && supp.isDirector) ||
+            (fileDirectorPosKey && webPosKey && fileDirectorPosKey === webPosKey) ||
+            (fileDirectorCid && assignedCid && fileDirectorCid === assignedCid)
+          );
+          if (matchesFileDirector && !directorAssignedInPlan) {
+            workGroup = 'ผอ.รพ.สต.';
+          } else if (supp && supp.workGroup) {
             if (supp.workGroup === 'ผอ.รพ.สต.') {
               if (!directorAssignedInPlan) {
                 workGroup = 'ผอ.รพ.สต.';
@@ -10621,6 +10662,9 @@ export async function onRequest(context) {
                 workGroup = inferDefaultWorkGroupFromPosition(webPos);
                 if (workGroup === 'ผอ.รพ.สต.') workGroup = 'กลุ่มบริหารสาธารณสุข';
               }
+            } else if (baseSl.work_group === 'ผอ.รพ.สต.' && !fileHasOtherRealDirector && !directorAssignedInPlan) {
+              // ป้องกันการลดชั้น ผอ.รพ.สต. เดิมไปอยู่กลุ่มงานอื่นหากในไฟล์ไม่ได้ระบุ ผอ. คนอื่น
+              workGroup = 'ผอ.รพ.สต.';
             } else {
               workGroup = supp.workGroup;
             }
@@ -10634,6 +10678,7 @@ export async function onRequest(context) {
             }
           }
           const isDirector = workGroup === 'ผอ.รพ.สต.';
+          if (webPosKey) usedRealPosKeysInPlan.add(webPosKey);
 
           let effectiveFrameworkPos = webPos;
           let effectiveFrameworkLvl = webLvl;
@@ -10814,6 +10859,78 @@ export async function onRequest(context) {
           });
         }
 
+        // 4. ซิงค์ "อัตราว่างที่มีเลขที่ตำแหน่งจริงตามมาตรฐาน อบจ." จากไฟล์กรอบ 2570 เข้าทั้ง data70 และ Manpower Framework
+        //    (ห้ามสร้างแถวอัตราว่างที่ไม่มีเลขตำแหน่งจริง เช่น 55-1-06-xxxx-xxx / รอออกเลขตำแหน่งใหม่ / ว่าง โดยเด็ดขาด!)
+        for (const fe of parsedFileEntries) {
+          if (fe._used) continue;
+          const candidateRealPosNo = isValidOfficialPositionNo(fe.fileNewPosNo)
+            ? fe.fileNewPosNo
+            : (isValidOfficialPositionNo(fe.fileOldPosNo) ? fe.fileOldPosNo : '');
+          if (!candidateRealPosNo) continue;
+          const candPosKey = normalizePositionNoKey(candidateRealPosNo);
+          if (!candPosKey || usedRealPosKeysInPlan.has(candPosKey)) continue;
+          // ตรวจสอบว่าเลขตำแหน่งนี้ไม่ได้มีคนตัวจริงครองอยู่ใน personnel_data70 (ข้าม รพ.สต. หรือใน รพ.สต. เดียวกัน)
+          const existingOwnerRow = d70ByPosKey.get(candPosKey);
+          if (existingOwnerRow && !isVacantPersonnelRow(existingOwnerRow) && !isSeparatedStatusValue(existingOwnerRow.employment_status)) {
+            continue;
+          }
+          // ป้องกันสร้าง ผอ.รพ.สต. ซ้ำ 2 อัตรา
+          let vacWg = fe.workGroup || inferDefaultWorkGroupFromPosition(fe.frameworkPos);
+          if (vacWg === 'ผอ.รพ.สต.') {
+            if (directorAssignedInPlan) continue;
+            directorAssignedInPlan = true;
+          }
+          fe._used = true;
+          usedRealPosKeysInPlan.add(candPosKey);
+          totalVacant++;
+          totalSlots++;
+          totalAddedRealVacantFromFile++;
+
+          const diagVac = analyze2570PositionNo(candidateRealPosNo, fe.frameworkPos, vacWg === 'ผอ.รพ.สต.', false, fe.autoHealedFromPosNo || '');
+          if (diagVac.hasWarning) totalTypoWarnings++;
+
+          processedSlots.push({
+            slot_order: processedSlots.length + 1,
+            staff_order: fe.staffOrder,
+            work_group: vacWg,
+            framework_position: fe.frameworkPos || 'นักวิชาการสาธารณสุข',
+            framework_level: fe.frameworkLvl || 'ปก./ชก.',
+            old_position_no: candidateRealPosNo,
+            new_position_no: candidateRealPosNo,
+            assigned_cid: '',
+            d70_cid: '',
+            fullname: 'อัตราว่าง',
+            acting_note: fe.actingNote || '',
+            remark: (fe.remark || 'อัตราว่างตามกรอบโครงสร้างอัตรากำลังปีงบประมาณ 2570 (เลขตำแหน่งจริง)').slice(0, 255),
+            is_director: vacWg === 'ผอ.รพ.สต.',
+            is_vacant_web: true,
+            is_new_real_vacant_from_file: true,
+            matched_supplementary: true,
+            is_reclassified: Boolean(fe.isReclassified),
+            reclass_from_position: fe.reclassFromPos || '',
+            reclass_old_position_no: fe.isReclassified ? candidateRealPosNo : '',
+            preserved_occupied_from_web: false,
+            preserved_web_incumbent_name: '',
+            preserved_web_incumbent_pos_lvl: '',
+            reclass_occupied_conflict: false,
+            reclass_occupied_warning: '',
+            director_aligned: false,
+            director_old_db_pos_no: '',
+            rank_decision: 'NORMAL',
+            preserved_web_higher: false,
+            upgraded_from_file: false,
+            web_current_pos_level: '',
+            file_input_pos_level: `${fe.frameworkPos}${fe.frameworkLvl ? ' ' + fe.frameworkLvl : ''}`.trim(),
+            rank_target_cid: '',
+            rank_web_prev_level: '',
+            status_tag: 'VACANT',
+            has_warning: diagVac.hasWarning,
+            warning_text: diagVac.warningText,
+            suggested_fix: diagVac.suggestedFix,
+            old_framework_summary: '(อัตราว่างเลขจริงจากไฟล์ 2570 — ซิงค์ทั้ง 2 เมนู)'
+          });
+        }
+
         // เรียงลำดับ processedSlots ตาม 4 กลุ่มงานมาตรฐาน (ผอ. -> บริหาร -> ส่งเสริม -> เวชปฏิบัติ)
         const wgRankOrder = { 'ผอ.รพ.สต.': 0, 'กลุ่มบริหารสาธารณสุข': 1, 'กลุ่มส่งเสริมป้องกันควบคุมโรค': 2, 'กลุ่มเวชปฏิบัติครอบครัว': 3 };
         processedSlots.sort((a, b) => {
@@ -10828,7 +10945,7 @@ export async function onRequest(context) {
           sl.staff_order = sl.is_director ? 0 : i;
         });
 
-        // รวบรวมแถวในไฟล์เสริมที่ไม่ได้จับคู่กับรายการจริงใน data70 (ไม่นำมาสร้างเป็นอัตราว่างจำลอง!)
+        // รวบรวมแถวในไฟล์เสริมที่ไม่มีเลขตำแหน่งจริง (เช่น 55-1-06-xxxx-xxx / รอออกเลขใหม่ / ว่าง) ไม่นำมาสร้างเป็นอัตราว่างจำลอง!
         const ignoredFileSlots = parsedFileEntries
           .filter((fe) => !fe._used)
           .map((fe) => ({
@@ -10837,7 +10954,7 @@ export async function onRequest(context) {
             framework_level: fe.frameworkLvl,
             position_no: fe.fileNewPosNo || fe.fileOldPosNo || '(ไม่มีเลขตำแหน่งจริง)',
             fullname: fe.isVacantName ? '-ว่าง-' : fe.rawFullname,
-            reason: 'ข้ามอัตโนมัติ (Web-First: ไม่พบรายการนี้ใน personnel_data70 — ไม่สร้างแถวอัตราว่างจำลอง)'
+            reason: 'ข้ามอัตโนมัติ (ไม่มีเลขตำแหน่งจริงตามมาตรฐาน 12 หลัก — ห้ามสร้างแถวอัตราว่างจำลอง 55-1-06-xxxx-xxx / รอออกเลขใหม่)'
           }));
         totalIgnoredFileVacant += ignoredFileSlots.length;
 
@@ -10949,7 +11066,13 @@ export async function onRequest(context) {
           }
         }
 
-        // อัปเดตเฉพาะแถวที่มีอยู่จริงใน personnel_data70 เท่านั้น (ห้าม INSERT แถวใหม่หรือสร้างอัตราว่างจำลองเด็ดขาด!)
+        // อัปเดตแถวที่มีอยู่จริงใน personnel_data70 + ซิงค์แถวอัตราว่างที่มีเลขตำแหน่งจริง (12 หลัก) จากไฟล์ 2570 (ห้ามสร้างเลขจำลอง xxxx-xxx เด็ดขาด!)
+        let nextVacSeqNoReal = 0;
+        if (syncPersonnelData70 && totalAddedRealVacantFromFile > 0) {
+          const qNextSeqR = await db.query("SELECT COALESCE(MAX(seq_no), 0) + 1 AS next_seq FROM personnel_data70;");
+          nextVacSeqNoReal = Number(qNextSeqR.rows[0]?.next_seq || 1);
+        }
+
         for (const hp of hospitalPlans) {
           // ล้างแถวอัตราว่างจำลอง/เลขหลอกเดิมที่ค้างอยู่ใน personnel_data70 ของ รพ.สต. นี้ (ถ้ามี)
           if (Array.isArray(hp.dummy_vacant_cids_to_clean) && hp.dummy_vacant_cids_to_clean.length > 0) {
@@ -11045,6 +11168,33 @@ export async function onRequest(context) {
                   WHERE cid = ${sqlEsc(sl.d70_cid)};
                 `);
               }
+            } else if (sl.is_vacant_web && sl.is_new_real_vacant_from_file && isValidOfficialPositionNo(sl.new_position_no)) {
+              // ซิงค์แถวอัตราว่างที่มีเลขตำแหน่งจริง (12 หลัก) จากไฟล์กรอบ 2570 ลง personnel_data70 ให้ตรงกับ Manpower Framework 100%
+              const newVacCid = await generateUniqueVacantCid(db);
+              const vacHistEntry = `[${todayBe}] นำเข้าอัตราว่างที่มีเลขตำแหน่งจริงตามกรอบโครงสร้างอัตรากำลังปีงบประมาณ 2570 (${sl.work_group} | ${sl.new_position_no})`;
+              await db.query(`
+                INSERT INTO personnel_data70 (
+                  seq_no, sml_seq, hname, sml_size, facility_size, cid, bank_account, fullname, birth_date, transfer_date,
+                  current_position, current_level, work_group, position_no, position_history, edu_degree, edu_major,
+                  salary, allowance, position_allowance, pts_allowance, psr_allowance, house_rent, child_tuition,
+                  gpf_member, gpf_amount, ch11_allowance, total_income, coop_member,
+                  first_appoint_date, first_position, first_level,
+                  phone, email,
+                  employment_status, employment_status_date, employment_status_note,
+                  personnel_type, contract_type, wage_pay_type, contract_start_date, contract_end_date
+                ) VALUES (
+                  ${nextVacSeqNoReal++}, ${hp.sml_seq}, ${sqlEsc(hp.hname)}, ${sqlEsc(hp.sml_size)}, ${sqlEsc(hp.sml_size)},
+                  ${sqlEsc(newVacCid)}, '', 'อัตราว่าง', '', '',
+                  ${sqlEsc(sl.framework_position)}, ${sqlEsc(sl.framework_level)}, ${sqlEsc(sl.work_group)},
+                  ${sqlEsc(sl.new_position_no)}, ${sqlEsc(vacHistEntry)}, '', '',
+                  0, 0, 0, 0, 0, 0, 0,
+                  'ไม่เป็น', 0, 0, 0, 'ไม่ได้เป็นสมาชิกสหกรณ์',
+                  '', '', '', '', '',
+                  '', ${sqlEsc(todayBe)}, ${sqlEsc(sl.remark.slice(0, 255))},
+                  'ข้าราชการ', '', '', '', ''
+                );
+              `);
+              commitNotes.push(`เพิ่มอัตราว่างเลขจริง ${hp.hname}: ${sl.framework_position} (${sl.new_position_no} | ${sl.work_group})`);
             }
           }
         }

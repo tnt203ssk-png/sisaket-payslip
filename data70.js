@@ -16078,7 +16078,7 @@ function parseDocxXmlToCleanLines(xmlText) {
       return;
     }
     if (local === 'tab') {
-      outArr.push(' ');
+      outArr.push('\t');
       return;
     }
     if (local === 't') {
@@ -16096,7 +16096,7 @@ function parseDocxXmlToCleanLines(xmlText) {
     return pieces
       .join('')
       .split('\n')
-      .map((s) => s.replace(/\s+/g, ' ').trim())
+      .map((s) => s.replace(/[ ]*\t+[ ]*/g, '\t').replace(/[ ]{2,}/g, ' ').replace(/^\t+|\t+$/g, '').trim())
       .filter(Boolean)
       .join('\n');
   };
@@ -16201,6 +16201,15 @@ function autoHealMalformed2570PositionNoClient(rawPosNo, frameworkPos) {
   const cleaned = thaiToArabicDigitsClient(rawPosNo || '').replace(/\s+/g, ' ').replace(/[…\.]{2,}/g, '').trim();
   if (!cleaned) return { healed: '', wasHealed: false };
   const suf = cleaned.includes('(อ)') ? '(อ)' : '(ถ)';
+  // กรณีพิมพ์เกินหลัก 55-01-06-XXXX-XXX(ถ) (เช่น 55-01-06-4201-128(ถ) -> 55-1-06-4201-128(ถ))
+  const mExtraZero = cleaned.match(/^55[\s-]*01[\s-]*06[\s-]*(\d{4})[\s-]*(\d{1,3})\s*(?:\((ถ|อ)\))?$/);
+  if (mExtraZero) {
+    const run3Ez = String(parseInt(mExtraZero[2], 10)).padStart(3, '0');
+    return {
+      healed: `55-1-06-${mExtraZero[1]}-${run3Ez}${mExtraZero[3] === 'อ' ? '(อ)' : '(ถ)'}`,
+      wasHealed: true
+    };
+  }
   let mid3 = '';
   let runRaw = '';
   const mMid3 = cleaned.match(/^55[\s-]*0?1[\s-]*06[\s-]*(\d{3})[\s-]+(\d{1,3})\s*(?:\((ถ|อ)\))?$/);
@@ -16430,7 +16439,30 @@ function extractOnlyNewFramework2570Lines(rawLines) {
     return { lines: out, strippedOldSections };
   }
 
-  // กรณีที่ 2: ไม่มีคำว่า "กรอบเก่า" แต่มีตำแหน่ง/ผอ. มาก่อนหัวข้อ "กรอบโครงสร้างอัตรากำลังใหม่ (2570/2569)" (ไฟล์วางตารางเก่าไว้ครึ่งบนแล้วขึ้นกรอบใหม่ครึ่งล่าง)
+  // กรณีที่ 2: มีทั้งหัวข้อปี 2569 (กรอบเก่า) และปี 2570 (กรอบใหม่) ในไฟล์เดียวกันโดยไม่มีคำว่า "เก่า/เดิม" → ตัดบล็อกปี 2569 ออก เหลือเฉพาะตั้งแต่หัวข้อ 2570 เป็นต้นไป
+  const heading2569Indices = [];
+  const heading2570Indices = [];
+  lines.forEach((ln, idx) => {
+    const cleanLn = ln.replace(/\t+/g, ' ').trim();
+    if (/2569/.test(cleanLn) && !/2570/.test(cleanLn) && (/(?:กรอบ|โครงสร้าง|แผนผัง|อัตรากำลัง|ปีงบ)/.test(cleanLn) || /^2569$/.test(cleanLn))) {
+      heading2569Indices.push(idx);
+    }
+    if (/2570/.test(cleanLn) && (/(?:กรอบ|โครงสร้าง|แผนผัง|อัตรากำลัง|ปีงบ)/.test(cleanLn) || /^2570$/.test(cleanLn))) {
+      heading2570Indices.push(idx);
+    }
+  });
+  if (heading2569Indices.length > 0 && heading2570Indices.length > 0 && heading2570Indices[0] > heading2569Indices[0]) {
+    const start2570 = heading2570Indices[0];
+    const topHeaders = lines.slice(0, start2570).filter(isHospHeaderLine).slice(0, 2);
+    const after2570 = lines.slice(start2570);
+    const afterHasHosp = after2570.slice(0, 5).some(isHospHeaderLine);
+    return {
+      lines: afterHasHosp ? after2570 : [...topHeaders, ...after2570],
+      strippedOldSections: 1
+    };
+  }
+
+  // กรณีที่ 3: ไม่มีคำว่า "กรอบเก่า" แต่มีตำแหน่ง/ผอ. มาก่อนหัวข้อ "กรอบโครงสร้างอัตรากำลังใหม่ (2570/2569)" (ไฟล์วางตารางเก่าไว้ครึ่งบนแล้วขึ้นกรอบใหม่ครึ่งล่าง)
   if (newHeadingIndices.length === 1) {
     const firstNewIdx = newHeadingIndices[0];
     const hasSlotsBeforeNew = lines.slice(0, firstNewIdx).some(isSlotLikeLine);
@@ -16448,17 +16480,187 @@ function extractOnlyNewFramework2570Lines(rawLines) {
   return { lines, strippedOldSections: 0 };
 }
 
+// รวมเลขตำแหน่งที่ถูกตัดขึ้นบรรทัดใหม่ตรงเครื่องหมายขีด (เช่น "55-1-06-3617-\n107(ถ)" หรือ "55-1-06-3602-\n008(ถ)") และแยกคอลัมน์แนวนอน 2–3 คอลัมน์ (เช่น "1. ... \t 3. ... \t 5. ...") เป็นบล็อกเรียงทีละช่อง
+function deinterleaveMultiColumn2570Lines(rawLines) {
+  const posWordsSrc = '(?:พยาบาลวิชาชีพ|นักวิชาการสาธารณสุข|เจ้าพนักงานทันตสาธารณสุข|เจ้าพนักงานการเงินและบัญชี|เจ้าพนักงานสาธารณสุข|เจ้าพนักงานเภสัชกรรม|เจ้าพนักงานธุรการ|นักสาธารณสุข|แพทย์แผนไทย|เภสัชกร|นักกายภาพบำบัด|ลูกจ้างประจำ)';
+  const posNoSingleRe = /(?:55[\s-]*0?1[\s-]*06[\s-]*\d{3,4}[\s-]*\d{1,3}|5106\d{7}|5506\d{7}|01[\s-]*0[\s-]*1\s*\(\s*-?\s*ถ\s*\)[\s-]*\d{1,3})\s*(?:\([ถอ]\))?/g;
+  const multiSlotSplitRe = new RegExp(`(?:^|[\\t ]+)(?=(\\d{1,2})\\.\\s*${posWordsSrc})`, 'g');
+
+  // ขั้นตอน A: รวมเลขตำแหน่งที่ตัดบรรทัดตรงขีด เช่น "55-1-06-3617-" ต่อด้วย "107(ถ)" บรรทัดถัดไป
+  const joinedLines = [];
+  for (let i = 0; i < rawLines.length; i++) {
+    let ln = String(rawLines[i] || '');
+    if (joinedLines.length > 0) {
+      const prev = joinedLines[joinedLines.length - 1];
+      const mWrapTail = ln.match(/^(\d{1,3}\s*\([ถอ]\))(.*)$/);
+      if (mWrapTail && /(?:55[\s-]*0?1[\s-]*06[\s-]*\d{3,4}-|01[\s-]*0[\s-]*1\s*\(\s*-?\s*ถ\s*\)-)\s*$/.test(prev)) {
+        joinedLines[joinedLines.length - 1] = prev.replace(/\s+$/, '') + mWrapTail[1];
+        const rest = String(mWrapTail[2] || '').replace(/^\t+/, '').trim();
+        if (rest) joinedLines.push(rest);
+        continue;
+      }
+    }
+    joinedLines.push(ln);
+  }
+
+  // ขั้นตอน B: แยกแถวแนวนอนที่มี 2–3 ช่องตำแหน่งเรียงข้างกัน (เช่น "1. ... 3. ... 5. ..." แล้วบรรทัดถัดไปเป็นชื่อ 3 คน และเลขตำแหน่ง 3 เลข)
+  const out = [];
+  let activeCols = null; // Array<string[]>
+
+  const flushCols = () => {
+    if (!activeCols) return;
+    for (const colLines of activeCols) {
+      for (const cl of colLines) {
+        const cleanCl = cl.replace(/\t+/g, ' ').replace(/\s+/g, ' ').trim();
+        if (cleanCl) out.push(cleanCl);
+      }
+    }
+    activeCols = null;
+  };
+
+  const splitMultiSlotHeaderLine = (ln) => {
+    // ตรวจจับทั้งแบบมี \t และแบบคั่นด้วยช่องว่าง
+    const tabParts = ln.includes('\t') ? ln.split('\t').map((s) => s.trim()).filter(Boolean) : [];
+    const slotStartRe = new RegExp(`^\\d{1,2}\\.\\s*${posWordsSrc}`);
+    if (tabParts.length >= 2 && tabParts.filter((p) => slotStartRe.test(p)).length >= 2) {
+      // รวมเศษที่อาจคั่นด้วยแท็บเข้ากับช่องก่อนหน้า
+      const grouped = [];
+      for (const tp of tabParts) {
+        if (slotStartRe.test(tp) || grouped.length === 0) grouped.push(tp);
+        else grouped[grouped.length - 1] += ' ' + tp;
+      }
+      if (grouped.length >= 2) return grouped;
+    }
+    // แบบไม่มีแท็บ (เช่น PDF.js หรือ Copy-Paste): แยกตามตำแหน่งที่ขึ้นต้นด้วย "N. <ชื่อตำแหน่ง>"
+    const flat = ln.replace(/\t+/g, ' ');
+    const indices = [];
+    const findRe = new RegExp(`(?:^|\\s)(\\d{1,2}\\.\\s*${posWordsSrc})`, 'g');
+    let m;
+    while ((m = findRe.exec(flat)) !== null) {
+      const startPos = m.index + (m[0].length - m[1].length);
+      indices.push(startPos);
+    }
+    if (indices.length >= 2) {
+      const chunks = [];
+      for (let k = 0; k < indices.length; k++) {
+        const s = flat.slice(indices[k], k + 1 < indices.length ? indices[k + 1] : flat.length).trim();
+        if (s) chunks.push(s);
+      }
+      if (chunks.length >= 2) return chunks;
+    }
+    return null;
+  };
+
+  const isBarrierLine = (flat) =>
+    (/^(?:\d+\.\s*)?(?:โรงพยาบาลส่งเสริมสุขภาพตำบล|รพ\.สต\.)/.test(flat) && !/ผู้อำนวยการ/.test(flat)) ||
+    /^(?:[01]\.\s*)?(?:ผู้อำนวยการโรงพยาบาลส่งเสริมสุขภาพตำบล|ผอ\.รพ\.สต\.)/.test(flat) ||
+    /^(?:\d+\.\s*)?กลุ่ม(?:งาน)?(?:บริหารสาธารณสุข|ส่งเสริมป้องกัน|เวชปฏิบัติ)/.test(flat) ||
+    /^(?:ลงชื่อ|ผู้จัดทำ|ผู้ตรวจสอบ|ผู้รับรอง|ผู้เห็นชอบ|ผู้อนุมัติ)(?=\s|[:：.…_(]|$)/.test(flat) ||
+    /ลงชื่อ\s*[\.…_]{3,}/.test(flat) ||
+    /^(?:แผนผัง)?(?:กรอบ(?:โครงสร้าง)?(?:อัตรา)?กำลัง|โครงสร้าง(?:อัตรา)?กำลัง)/.test(flat);
+
+  const tokenizeNamesAndVacant = (flat) => {
+    const tokenRe = /(?:(?:ว่าที่\s*ร\.ต\.หญิง|ว่าที่\s*ร\.ต\.|นางสาว|น\.ส\.|นาง|นาย|ดร\.)\s*[ก-๙]+\s+[ก-๙]+|[-–—]+\s*(?:ตำแหน่ง|อัตรา)?ว่าง\s*[-–—]*|(?:^|(?<=\s))(?:ตำแหน่ง|อัตรา)?ว่าง(?=\s|$))/g;
+    const found = flat.match(tokenRe) || [];
+    return found.map((x) => x.trim()).filter(Boolean);
+  };
+
+  for (let i = 0; i < joinedLines.length; i++) {
+    const ln = joinedLines[i];
+    const flat = ln.replace(/\t+/g, ' ').replace(/\s+/g, ' ').trim();
+    if (!flat) continue;
+
+    if (isBarrierLine(flat)) {
+      flushCols();
+      out.push(flat);
+      continue;
+    }
+
+    const multiSlots = splitMultiSlotHeaderLine(ln);
+    if (multiSlots && multiSlots.length >= 2) {
+      flushCols();
+      activeCols = multiSlots.map((hdrChunk) => [hdrChunk]);
+      continue;
+    }
+
+    // ถ้าเจอบรรทัดขึ้นต้นช่องเดี่ยว "N. <ชื่อตำแหน่ง>" ขณะเปิด activeCols ให้ปิดบล็อกแนวนอนก่อน
+    const singleSlotRe = new RegExp(`^\\d{1,2}\\.\\s*${posWordsSrc}`);
+    if (activeCols && singleSlotRe.test(flat)) {
+      flushCols();
+      out.push(flat);
+      continue;
+    }
+
+    if (!activeCols) {
+      out.push(flat);
+      continue;
+    }
+
+    const colCount = activeCols.length;
+    // 1. กรณีมีแท็บคั่นคอลัมน์ชัดเจน
+    if (ln.includes('\t')) {
+      const tParts = ln.split('\t').map((s) => s.trim()).filter(Boolean);
+      if (tParts.length === colCount) {
+        for (let c = 0; c < colCount; c++) activeCols[c].push(tParts[c]);
+        continue;
+      }
+      if (tParts.length > 1 && tParts.length < colCount) {
+        // จับคู่ชิ้นส่วนที่ไม่ครบจำนวนคอลัมน์ (เช่น มีเลขตำแหน่งแค่ 2 ช่องจาก 3 ช่อง)
+        for (let c = 0; c < tParts.length; c++) activeCols[c].push(tParts[c]);
+        continue;
+      }
+    }
+
+    // 2. กรณีมีเลขที่ตำแหน่งหลายเลขนอนเรียงบนบรรทัดเดียวกัน (เช่น "55-1-06-3601-007(ถ) 55-1-06-3602-008(ถ) 55-1-06-3602-009(ถ)")
+    const posHits = flat.match(posNoSingleRe) || [];
+    if (posHits.length >= 2) {
+      for (let c = 0; c < Math.min(colCount, posHits.length); c++) {
+        activeCols[c].push(`เลขที่ตำแหน่ง ${posHits[c].trim()}`);
+      }
+      continue;
+    }
+
+    // 3. กรณีมีชื่อ-สกุล หรือ "-ว่าง-" หลายรายการนอนเรียงบนบรรทัดเดียวกัน
+    const nameVacTokens = tokenizeNamesAndVacant(flat);
+    if (nameVacTokens.length >= 2) {
+      for (let c = 0; c < Math.min(colCount, nameVacTokens.length); c++) {
+        activeCols[c].push(nameVacTokens[c]);
+      }
+      continue;
+    }
+
+    // 4. กรณีเป็นเลขตำแหน่งเดี่ยวหรือบรรทัดต่อเนื่องเดี่ยว: ใส่เข้าคอลัมน์แรกที่ยังไม่มีข้อมูลประเภทนั้น
+    if (posHits.length === 1) {
+      const targetIdx = activeCols.findIndex((col) => !col.some((x) => { posNoSingleRe.lastIndex = 0; return posNoSingleRe.test(x); }));
+      activeCols[targetIdx >= 0 ? targetIdx : 0].push(flat);
+      continue;
+    }
+    if (nameVacTokens.length === 1) {
+      const targetIdx = activeCols.findIndex((col) => !col.some((x) => tokenizeNamesAndVacant(x).length > 0));
+      activeCols[targetIdx >= 0 ? targetIdx : 0].push(flat);
+      continue;
+    }
+    activeCols[0].push(flat);
+  }
+  flushCols();
+  return out;
+}
+
 function parseManpower2570DocumentText(rawText, options) {
   const opts = options || {};
   const sourceFile = String(opts.sourceFile || '').trim();
   const strictHospitalMatch = Boolean(opts.strictHospitalMatch);
   const normalized = normalize2570SpacedThaiLabels(thaiToArabicDigitsClient(rawText || '')).replace(/\r\n/g, '\n').replace(/\r/g, '\n');
-  const initialLines = normalized.split('\n').map((l) => l.replace(/\s+/g, ' ').trim()).filter(Boolean);
+  const initialLines = normalized
+    .split('\n')
+    .map((l) => l.replace(/[ ]*\t+[ ]*/g, '\t').replace(/[ ]{2,}/g, ' ').replace(/^\t+|\t+$/g, '').trim())
+    .filter(Boolean);
   if (initialLines.length === 0) return [];
 
-  // ตัดส่วนกรอบโครงสร้างอัตรากำลังเก่าออก เหลือเฉพาะกรอบโครงสร้างอัตรากำลังใหม่ (รองรับทั้ง 2570 และ 2569)
+  // ตัดส่วนกรอบโครงสร้างอัตรากำลังเก่า (รวมถึงปี 2569 เมื่อมีปี 2570 ในไฟล์เดียวกัน) เหลือเฉพาะกรอบใหม่ 2570
   const filtered = extractOnlyNewFramework2570Lines(initialLines);
-  const rawLines = filtered.lines;
+  // รวมเลขตำแหน่งที่ถูกตัดบรรทัดตรงขีด และแยกคอลัมน์แนวนอน 2–3 คอลัมน์ (1. / 3. / 5.) เป็นทีละช่องอย่างแม่นยำ
+  const rawLines = deinterleaveMultiColumn2570Lines(filtered.lines);
   if (rawLines.length === 0) return [];
 
   const knownPositions = [
@@ -16480,7 +16682,7 @@ function parseManpower2570DocumentText(rawText, options) {
   // รองรับทั้งเลข 4 หลักกลางปกติ และเลขพิมพ์ตกหลัก 3 หลักกลาง (เช่น 55-1-06-460-016, 55-1-06-360-139) เพื่อ Auto-Heal และแจ้งเตือนสีเหลือง
   const posNoRegex = /((?:55[\s-]*0?1[\s-]*06[\s-]*\d{3,4}[\s-]*\d{1,3}|5106\d{7}|5506\d{7}|01[\s-]*0[\s-]*1\s*\(\s*-?\s*ถ\s*\)[\s-]*\d{1,3})\s*(?:\([ถอ]\))?)/g;
   const isSignatureStopLine = (ln) =>
-    /^(?:ลงชื่อ\b|ผู้จัดทำ\b|ผู้ตรวจสอบ\b|ผู้รับรอง\b|ผู้เห็นชอบ\b|ผู้อนุมัติ\b|หมายเหตุท้ายตาราง)/.test(ln) ||
+    /^(?:ลงชื่อ|ผู้จัดทำ|ผู้ตรวจสอบ|ผู้รับรอง|ผู้เห็นชอบ|ผู้อนุมัติ|หมายเหตุท้ายตาราง)(?=\s|[:：.…_(]|$)/.test(ln) ||
     /ลงชื่อ\s*[\.…_]{3,}/.test(ln);
 
   const hospitals = [];
