@@ -923,3 +923,21 @@
 - **ผลการตรวจสอบ (Verification):**
   - ทดสอบ Parser ใน V8 Engine ด้วยเคสเอกสาร `.docx` จำลองจริง (มีกรอบเก่า+กรอบใหม่ 2569/2570, เลขไทย `๐–๙`, ต./อ.แยกบรรทัด, ตารางแยกคอลัมน์ลำดับ, ปรับเปลี่ยนจาก+จุดไข่ปลา `……`, ผอ.ปรับเลข, บล็อกลงชื่อท้ายเอกสาร) — ตัดกรอบเก่าออก 100%, จับคู่ `hoscode` 5 หลักครบ, และไม่ดึงชื่อผู้ลงนามผิดพลาด
   - ผ่าน V8 Syntax & Combined Global Load Check ครบทั้ง 5 ไฟล์ (`V8_ALL_5_OK=True`), Security (`Public IP hits = 0`), และทดสอบ Live บน `https://sisaket-payslip.pages.dev/` ผ่าน 100%
+
+
+---
+
+## #050 — แก้ไข HTTP 503 Timeout ในการนำเข้ากรอบโครงสร้างอัตรากำลัง 2570 (ลด Chunk เหลือ 3 รพ.สต./Request + Auto-Retry 3 ครั้ง/1.5 วิ + Backend Batch SELECT/Multi-Row INSERT แก้ N+1 Query)
+- **วันที่/เวลา:** 2026-12-26 11:20 (+07:00)
+- **สรุปคำสั่ง/วัตถุประสงค์:** แก้ไขข้อผิดพลาด `"เซิร์ฟเวอร์ตอบกลับชั่วคราวไม่พร้อมให้บริการ (HTTP 503)"` ในขั้นตอนตรวจสอบเทียบฐานข้อมูล (Preview) และบันทึกข้อมูลของฟีเจอร์นำเข้ากรอบโครงสร้างอัตรากำลังปีงบประมาณ 2570 โดยลดขนาด Chunk ฝั่งหน้าเว็บเหลือ `3` รพ.สต./Request + เพิ่ม Auto-Retry (สูงสุด 3 ครั้ง เว้น 1.5 วินาที พร้อมแสดงสถานะบน Progress Bar ไม่เด้ง Alert ขัดจังหวะ) และแก้ปัญหา N+1 Query + Full-Table Scan ฝั่ง Backend (`slip.js`) ด้วย Batch `SELECT ... WHERE ... IN (...)`, In-Memory Map, Multi-Row `INSERT` และ `_ensuredTablesCache`
+- **ไฟล์ที่แก้ไข:**
+  - `functions/api/slip.js`:
+    - เพิ่ม `data70Nullable: false` ใน `_ensuredTablesCache` และข้าม `ensureAdminAuditLogTable` ในโหมด `dry_run`
+    - ปรับ `import_manpower_2570` ให้ดึงข้อมูลเฉพาะชุด รพ.สต. ใน Request นั้นด้วย **1 Batch `SELECT`** บน `personnel_data70` (`WHERE sml_seq IN (...) OR cid/fullname/position_no IN (...)`), **1 Batch `SELECT`** บน `manpower_framework` (`WHERE sml_seq IN (...)`), และดึง `person` (`WHERE hoscode IN (...)`) / `tbmain` เฉพาะกรณีมีชื่อที่ยังหาไม่เจอใน `personnel_data70` แทนการดึงทั้งตารางและ Query ในลูป (แก้ N+1 Query 100%)
+    - ปรับ Transaction Commit ให้ใช้ Batch `DELETE ... WHERE sml_seq IN (...)`, Batch `UPDATE` เคลียร์ `assigned_cid` ซ้ำข้ามหน่วย, **Multi-Row `INSERT INTO manpower_framework`** เพียง 1 Query เดียว, และค้นหาแถวอัตราว่างเดิมจาก `d70VacantBySeqPosKey` ในหน่วยความจำ
+  - `data70.js`: ลด `MF2570_CHUNK_SIZE` จาก `12` เหลือ `3` รพ.สต./Request ทั้ง Preview และ Commit, เพิ่ม `apiPost2570WithRetry()` (Auto-Retry สูงสุด 3 ครั้ง เว้นระยะ `1500 ms` เมื่อพบ HTTP 503/502/504 พร้อมอัปเดตข้อความบน Progress Bar `"กำลังลองเชื่อมต่อชุดที่ X ใหม่ (ครั้งที่ 1/3)..."`) และเชื่อมเข้าทุกจุดเรียก `import_manpower_2570`
+  - `index.html`: อัปเดตเวอร์ชัน Cache Busting เป็น `data70.js?v=20261226a`
+  - `.antigravityrules`: ต่อยอด **กฎข้อ 16** (และปรับให้สอดคล้องในกฎข้อ 19) เรื่อง Chunk Size = 3 หน่วยบริการ, Auto-Retry 3 ครั้ง/1.5 วินาที, และ Batch Query + Multi-Row INSERT แก้ N+1 Query
+- **ผลการตรวจสอบ (Verification):**
+  - ผ่าน V8 Syntax & Combined Global Load Check ครบทั้ง 5 ไฟล์ (`V8_ALL_5_OK=True`), Security (`Public IP hits = 0`)
+  - ทดสอบ Live Dry-Run `import_manpower_2570` (ชุด 3 รพ.สต.) บน `https://sisaket-payslip.pages.dev/` วัดเวลาตอบกลับจริง (HTTP 200 รวดเร็วไม่เกิด 503) และทดสอบ Rule #9 Accounts ผ่าน 100%

@@ -15406,7 +15406,47 @@ async function saveDirectorHospitalProfile() {
 // ระบบนำเข้า "กรอบโครงสร้างอัตรากำลังปีงบประมาณ 2570" (145 รพ.สต. | Size S=7, M=12, L=14)
 // รองรับ Excel (.xlsx) / CSV / Word (.docx) / วางข้อความ + แปลงเลขไทย + ตรวจจับปรับเกลี่ย/ผอ./เลขพิมพ์ผิด
 // ============================================================================
-const MF2570_CHUNK_SIZE = 12; // แบ่งชุดละ 12 รพ.สต. ต่อ 1 Request (อยู่ในช่วง 10-15) เพื่อป้องกัน Cloudflare Worker HTTP 503 Timeout
+const MF2570_CHUNK_SIZE = 3; // แบ่งชุดละ 3 รพ.สต. ต่อ 1 Request (ทั้ง Preview และ Commit) เพื่อไม่เกินขีดจำกัด CPU Time / HTTP 503 Timeout บน Cloudflare Worker
+const MF2570_AUTO_RETRY_MAX = 3; // ลองเชื่อมต่อใหม่อัตโนมัติสูงสุด 3 ครั้ง เมื่อพบ HTTP 503/502/504
+const MF2570_AUTO_RETRY_DELAY_MS = 1500; // เว้นระยะ 1.5 วินาทีต่อรอบ Retry
+
+function isTransient2570RetryableError(err) {
+  if (!err) return false;
+  const st = Number(err.httpStatus || err.status || 0);
+  if (st === 502 || st === 503 || st === 504 || st === 429 || st === 520 || st === 522 || st === 524) return true;
+  if (err.retryable === true) return true;
+  const msg = String(err.message || err || '');
+  return /\b(502|503|504|520|522|524|429)\b|ไม่พร้อมให้บริการ|timeout|failed to fetch|networkerror|load failed/i.test(msg);
+}
+
+// Helper เรียก API กรอบ 2570 พร้อม Auto-Retry (สูงสุด 3 ครั้ง เว้นระยะ 1.5 วินาที) พร้อมอัปเดตข้อความบน Progress Bar ไม่เด้ง Alert ขัดจังหวะ
+async function apiPost2570WithRetry(payload, opts) {
+  const options = opts || {};
+  const maxRetries = Number(options.maxRetries || MF2570_AUTO_RETRY_MAX);
+  const delayMs = Number(options.delayMs || MF2570_AUTO_RETRY_DELAY_MS);
+  const onRetry = typeof options.onRetry === 'function' ? options.onRetry : null;
+
+  let lastErr = null;
+  for (let retry = 0; retry <= maxRetries; retry++) {
+    try {
+      // ส่ง maxRetries = 1 เข้า apiPost เพื่อให้ควบคุมจังหวะ Retry 1.5 วินาที และแสดงข้อความบน Progress Bar ได้ตรงจุด
+      const res = await apiPost(payload, 1);
+      return res;
+    } catch (err) {
+      lastErr = err;
+      if (retry < maxRetries && isTransient2570RetryableError(err)) {
+        const attemptNo = retry + 1;
+        if (onRetry) {
+          try { onRetry(attemptNo, maxRetries, err); } catch (_) {}
+        }
+        await new Promise((r) => setTimeout(r, delayMs));
+        continue;
+      }
+      throw err;
+    }
+  }
+  throw lastErr || new Error('เชื่อมต่อเซิร์ฟเวอร์ไม่สำเร็จ');
+}
 
 let mf2570ImportState = {
   sourceLabel: '',
@@ -16837,15 +16877,15 @@ async function sendManpower2570PreviewRequest(hospitals, sourceLabel, opts) {
       const startIdx = c * MF2570_CHUNK_SIZE + 1;
       const endIdx = Math.min(totalH, (c + 1) * MF2570_CHUNK_SIZE);
       const pct = 60 + Math.round(((c + 1) / chunks.length) * 40);
-      if (chunks.length > 1 || totalH > 3) {
+      if (chunks.length > 1 || totalH > 1) {
         setManpower2570ReadProgress(
           true,
           pct,
           `🔍 กำลังตรวจสอบเทียบฐานข้อมูลชุดที่ ${c + 1} / ${chunks.length} (รพ.สต.ที่ ${startIdx}–${endIdx} จาก ${totalH} แห่ง)`,
-          'ตรวจสอบกฎ Non-Downgrade, Preserve Occupied, ปรับเกลี่ย 2570 และรหัส 5 หลัก (hoscode)'
+          'ส่งแบบแบ่งชุดละ 3 แห่ง (Batch Query + Auto-Retry 503/502/504 อัตโนมัติ)'
         );
       }
-      const res = await apiPost({
+      const res = await apiPost2570WithRetry({
         action: 'import_manpower_2570',
         requester_cid: actorCid,
         admin_cid: actorCid,
@@ -16856,6 +16896,15 @@ async function sendManpower2570PreviewRequest(hospitals, sourceLabel, opts) {
         total_hospitals_in_batch: totalH,
         file_name: mf2570ImportState.sourceLabel,
         hospitals: ch
+      }, {
+        onRetry: (attemptNo, maxRetries, retryErr) => {
+          setManpower2570ReadProgress(
+            true,
+            pct,
+            `⏳ กำลังลองเชื่อมต่อชุดที่ ${c + 1} / ${chunks.length} ใหม่ (ครั้งที่ ${attemptNo}/${maxRetries})...`,
+            `พบสถานะชั่วคราว (${retryErr && retryErr.httpStatus ? 'HTTP ' + retryErr.httpStatus : 'รอเซิร์ฟเวอร์ตอบกลับ'}) — เว้นระยะ 1.5 วินาทีแล้วลองใหม่อัตโนมัติ`
+          );
+        }
       });
       if (!res || !res.success) {
         throw new Error((res && res.message) || `ตรวจสอบข้อมูลชุดที่ ${c + 1}/${chunks.length} ไม่สำเร็จ`);
@@ -17035,7 +17084,7 @@ async function applyManpower2570FixIssue(issueIdx) {
 
   try {
     const actorCid = getActiveActorCid();
-    const res = await apiPost({
+    const res = await apiPost2570WithRetry({
       action: 'import_manpower_2570',
       requester_cid: actorCid,
       admin_cid: actorCid,
@@ -17094,7 +17143,7 @@ async function applyManpower2570FixPreviewHospital(origSeq) {
 
   try {
     const actorCid = getActiveActorCid();
-    const res = await apiPost({
+    const res = await apiPost2570WithRetry({
       action: 'import_manpower_2570',
       requester_cid: actorCid,
       admin_cid: actorCid,
@@ -17582,7 +17631,7 @@ async function executeManpower2570CommitChunks(chunksList, batchMeta) {
         `💾 กำลังบันทึกชุดที่ ${chObj.chunkIndex} / ${batchMeta.chunkTotal} (${chObj.hospitals.length} รพ.สต.) — ห้ามปิดหน้าต่าง...`
       );
       try {
-        const res = await apiPost({
+        const res = await apiPost2570WithRetry({
           action: 'import_manpower_2570',
           requester_cid: actorCid,
           admin_cid: actorCid,
@@ -17594,6 +17643,15 @@ async function executeManpower2570CommitChunks(chunksList, batchMeta) {
           total_hospitals_in_batch: batchMeta.totalHospitals,
           file_name: batchMeta.sourceLabel,
           hospitals: chObj.hospitals
+        }, {
+          onRetry: (attemptNo, maxRetries, retryErr) => {
+            setManpower2570CommitProgress(
+              true,
+              Math.max(5, pctStart),
+              `⏳ กำลังลองเชื่อมต่อชุดที่ ${chObj.chunkIndex} / ${batchMeta.chunkTotal} ใหม่ (ครั้งที่ ${attemptNo}/${maxRetries})...`,
+              `⏳ ชุดที่ ${chObj.chunkIndex}/${batchMeta.chunkTotal}: ลองเชื่อมต่อใหม่ครั้งที่ ${attemptNo}/${maxRetries} (${retryErr && retryErr.httpStatus ? 'HTTP ' + retryErr.httpStatus : 'รอเซิร์ฟเวอร์ตอบกลับ'})`
+            );
+          }
         });
         if (!res || !res.success) {
           throw new Error((res && res.message) || 'Backend ตอบกลับไม่สำเร็จ');
