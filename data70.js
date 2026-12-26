@@ -16392,7 +16392,7 @@ function extractOnlyNewFramework2570Lines(rawLines) {
     /^(?:กรอบเก่า|กรอบเดิม|โครงสร้างเดิม)\b/.test(ln);
   const isNewHeading = (ln) =>
     /(?:กรอบ(?:โครงสร้าง)?(?:อัตรา)?กำลัง|โครงสร้าง(?:อัตรา)?กำลัง|แผนผัง(?:กรอบ)?(?:โครงสร้าง)?)\s*(?:ใหม่|ปรับปรุงใหม่)/.test(ln) ||
-    /(?:กรอบ(?:โครงสร้าง)?(?:อัตรา)?กำลัง|โครงสร้าง(?:อัตรา)?กำลัง).*(?:ใหม่|2570|2569)/.test(ln) ||
+    /(?:กรอบ(?:โครงสร้าง)?(?:อัตรา)?กำลัง|โครงสร้าง(?:อัตรา)?กำลัง|แผนผัง|ปีงบประมาณ|พ\.ศ\.).*(?:ใหม่|2570)/.test(ln) ||
     /^(?:กรอบใหม่|โครงสร้างใหม่)\b/.test(ln);
   const isSlotLikeLine = (ln) =>
     /^(?:[01]\.\s*)?(?:ผู้อำนวยการโรงพยาบาลส่งเสริมสุขภาพตำบล|ผอ\.รพ\.สต\.)/.test(ln) ||
@@ -16486,16 +16486,26 @@ function deinterleaveMultiColumn2570Lines(rawLines) {
   const posNoSingleRe = /(?:55[\s-]*0?1[\s-]*06[\s-]*\d{3,4}[\s-]*\d{1,3}|5106\d{7}|5506\d{7}|01[\s-]*0[\s-]*1\s*\(\s*-?\s*ถ\s*\)[\s-]*\d{1,3})\s*(?:\([ถอ]\))?/g;
   const multiSlotSplitRe = new RegExp(`(?:^|[\\t ]+)(?=(\\d{1,2})\\.\\s*${posWordsSrc})`, 'g');
 
-  // ขั้นตอน A: รวมเลขตำแหน่งที่ตัดบรรทัดตรงขีด เช่น "55-1-06-3617-" ต่อด้วย "107(ถ)" บรรทัดถัดไป
+  // ขั้นตอน A: รวมเลขตำแหน่งที่ตัดบรรทัดตรงขีด ทุกรูปแบบ:
+  //   1) "55-1-06-3617-" + "123 (ถ)" / "018(ถ)"
+  //   2) "55-1-06-" + "3602-044(ถ)" / "4609-002(ถ)" / "3605-004(ถ)" / "3617-124(ถ)"
+  //   3) "01-0-1(-ถ)-" + "012"
   const joinedLines = [];
   for (let i = 0; i < rawLines.length; i++) {
     let ln = String(rawLines[i] || '');
     if (joinedLines.length > 0) {
       const prev = joinedLines[joinedLines.length - 1];
-      const mWrapTail = ln.match(/^(\d{1,3}\s*\([ถอ]\))(.*)$/);
-      if (mWrapTail && /(?:55[\s-]*0?1[\s-]*06[\s-]*\d{3,4}-|01[\s-]*0[\s-]*1\s*\(\s*-?\s*ถ\s*\)-)\s*$/.test(prev)) {
-        joinedLines[joinedLines.length - 1] = prev.replace(/\s+$/, '') + mWrapTail[1];
-        const rest = String(mWrapTail[2] || '').replace(/^\t+/, '').trim();
+      const mWrapTail3 = ln.match(/^(\d{1,3}\s*\([ถอ]\))(.*)$/);
+      if (mWrapTail3 && /(?:55[\s-]*0?1[\s-]*06[\s-]*\d{3,4}-|01[\s-]*0[\s-]*1\s*\(\s*-?\s*ถ\s*\)-)\s*$/.test(prev)) {
+        joinedLines[joinedLines.length - 1] = prev.replace(/\s+$/, '') + mWrapTail3[1].replace(/\s+\(/, '(');
+        const rest = String(mWrapTail3[2] || '').replace(/^\t+/, '').trim();
+        if (rest) joinedLines.push(rest);
+        continue;
+      }
+      const mWrapTailMid = ln.match(/^(\d{3,4}[\s-]+\d{1,3}\s*(?:\([ถอ]\))?)(.*)$/);
+      if (mWrapTailMid && /55[\s-]*0?1[\s-]*06-\s*$/.test(prev)) {
+        joinedLines[joinedLines.length - 1] = prev.replace(/\s+$/, '') + mWrapTailMid[1].replace(/\s+\(/, '(');
+        const rest = String(mWrapTailMid[2] || '').replace(/^\t+/, '').trim();
         if (rest) joinedLines.push(rest);
         continue;
       }
@@ -16681,9 +16691,22 @@ function parseManpower2570DocumentText(rawText, options) {
   const levelRegex = /\(?\s*(ปก\.\/ชก\.|ปง\.\/ชง\.|ปฏิบัติการ|ชำนาญการพิเศษ|ชำนาญการ|ปฏิบัติงาน|ชำนาญงาน|อาวุโส|เชี่ยวชาญ|ทักษะพิเศษ)\s*\)?/;
   // รองรับทั้งเลข 4 หลักกลางปกติ และเลขพิมพ์ตกหลัก 3 หลักกลาง (เช่น 55-1-06-460-016, 55-1-06-360-139) เพื่อ Auto-Heal และแจ้งเตือนสีเหลือง
   const posNoRegex = /((?:55[\s-]*0?1[\s-]*06[\s-]*\d{3,4}[\s-]*\d{1,3}|5106\d{7}|5506\d{7}|01[\s-]*0[\s-]*1\s*\(\s*-?\s*ถ\s*\)[\s-]*\d{1,3})\s*(?:\([ถอ]\))?)/g;
-  const isSignatureStopLine = (ln) =>
-    /^(?:ลงชื่อ|ผู้จัดทำ|ผู้ตรวจสอบ|ผู้รับรอง|ผู้เห็นชอบ|ผู้อนุมัติ|หมายเหตุท้ายตาราง)(?=\s|[:：.…_(]|$)/.test(ln) ||
-    /ลงชื่อ\s*[\.…_]{3,}/.test(ln);
+  const isSignatureStopLine = (ln, nextLn, hasExistingSlots) => {
+    if (/^(?:ลงชื่อ|ผู้จัดทำ|ผู้ตรวจสอบ|ผู้รับรอง|ผู้เห็นชอบ|ผู้อนุมัติ|หมายเหตุท้ายตาราง)(?=\s|[:：.…_(]|$)/.test(ln) || /ลงชื่อ\s*[\.…_]{3,}/.test(ln)) {
+      return true;
+    }
+    // ตรวจจับบล็อกลายเซ็นท้ายเอกสารที่ไม่มีคำว่า "ลงชื่อ" เช่น "(นายธนโชติ ดวงตะวัน)" ตามด้วย "ผอ.รพ.สต.บ้านหนองคู" หรือ "ผู้อำนวยการโรงพยาบาลส่งเสริมสุขภาพตำบลบ้าน..."
+    if (hasExistingSlots) {
+      const isParenNameOnly = /^\(\s*(?:ว่าที่\s*ร\.ต\.หญิง|ว่าที่\s*ร\.ต\.|นางสาว|น\.ส\.|นาง|นาย|ดร\.)\s*[ก-๙]+\s+[ก-๙]+\s*\)$/.test(ln);
+      const nextIsSigTitle = Boolean(nextLn && /^(?:ผู้อำนวยการโรงพยาบาลส่งเสริมสุขภาพตำบล|ผอ\.รพ\.สต\.|รักษาการ(?:ในตำแหน่ง)?\s*ผอ\.)/.test(nextLn) && !/(?:55-1-06|เลขที่ตำแหน่ง|ปฏิบัติการ|ชำนาญการ)/.test(nextLn));
+      if (isParenNameOnly && nextIsSigTitle) return true;
+      // บรรทัดตำแหน่งลายเซ็นที่มีชื่อ รพ.สต. ต่อท้าย เช่น "ผอ.รพ.สต.บ้านหนองคู" หลังอ่านตำแหน่งไปแล้วหลายช่อง
+      if (/^(?:ผู้อำนวยการโรงพยาบาลส่งเสริมสุขภาพตำบล|ผอ\.รพ\.สต\.)\s*(?:บ้าน)?[ก-๙]{2,}/.test(ln) && !/(?:55-1-06|เลขที่ตำแหน่ง|\(ชำนาญการ|\(ปฏิบัติการ)/.test(ln)) {
+        return true;
+      }
+    }
+    return false;
+  };
 
   const hospitals = [];
   let curHosp = null;
@@ -16754,8 +16777,10 @@ function parseManpower2570DocumentText(rawText, options) {
       continue;
     }
 
-    // ข้ามบล็อกลายเซ็นท้ายเอกสาร (ไม่ให้ชื่อผู้ลงนามหลุดไปผูกกับช่องสุดท้าย)
-    if (isSignatureStopLine(line)) {
+    // ข้ามบล็อกลายเซ็นท้ายเอกสาร (รวมทั้งแบบมีคำว่า "ลงชื่อ" และแบบ "(ชื่อ-สกุล)\nผอ.รพ.สต.บ้าน..." ไม่มีคำว่า "ลงชื่อ")
+    const nextLinePreview = (i + 1 < rawLines.length) ? rawLines[i + 1] : '';
+    const hasParsedSlots = Boolean(curHosp && (curHosp.slots.length >= 2 || (curHosp.slots.length >= 1 && pendingEntry)));
+    if (isSignatureStopLine(line, nextLinePreview, hasParsedSlots)) {
       flushEntry();
       inSignatureFooter = true;
       continue;
@@ -16815,10 +16840,15 @@ function parseManpower2570DocumentText(rawText, options) {
       continue;
     }
 
-    // กรณีตาราง Word แยกคอลัมน์เลขลำดับไว้เดี่ยวๆ ในเซลล์แรก (เช่น "1." หรือ "1") แล้วชื่อตำแหน่งอยู่บรรทัดถัดไป
-    const mStandaloneOrd = line.match(/^(\d{1,2})\.?$/);
+    // กรณีตาราง Word แยกคอลัมน์เลขลำดับไว้เดี่ยวๆ ในเซลล์แรก ต้องมีจุดต่อท้ายเท่านั้น (เช่น "1.", "2.")
+    // ห้ามจับตัวเลขล้วนไม่มีจุด (เช่น "7", "12", "14", "3", "5") เพราะเป็นตัวเลขโควตาในกล่องหัวตาราง ผอ./กลุ่มงาน!
+    const mStandaloneOrd = line.match(/^(\d{1,2})\.$/);
     if (mStandaloneOrd && Number(mStandaloneOrd[1]) >= 1 && Number(mStandaloneOrd[1]) <= 20) {
       pendingStandaloneOrder = Number(mStandaloneOrd[1]);
+      continue;
+    }
+    // ข้ามตัวเลขโควตาล้วนๆ ในกล่องหัวตาราง (เช่น "7", "12", "14", "2", "3", "4", "5", "6") ไม่ให้รบกวน pendingEntry
+    if (/^\d{1,2}$/.test(line)) {
       continue;
     }
 

@@ -10589,7 +10589,8 @@ export async function onRequest(context) {
           const basePosKey = normalizePositionNoKey(baseSlot.new_position_no || '');
           const baseCid = cleanCid13(baseSlot.assigned_cid || '');
           const baseName = normalizeSpaces(baseSlot.person_fullname || '');
-          // 1. จับคู่ตามเลขตำแหน่ง (new_position_no / old_position_no)
+          const baseIsDirector = baseSlot.work_group === 'ผอ.รพ.สต.';
+          // 1. จับคู่ตามเลขตำแหน่ง (new_position_no / old_position_no) — แม่นยำสูงสุด
           if (basePosKey) {
             const byPos = parsedFileEntries.find((fe) =>
               !fe._used && (
@@ -10599,7 +10600,13 @@ export async function onRequest(context) {
             );
             if (byPos) return byPos;
           }
-          // 2. จับคู่ตามเลข 13 หลัก หรือ ชื่อ-สกุล
+          // 2. หากบุคลากรในเว็บเป็น ผอ.รพ.สต. อยู่แล้ว ให้จับคู่กับช่อง ผอ.รพ.สต. ในไฟล์ก่อนเสมอ (ห้ามจับคู่ชื่อกับช่องล่างๆ ที่อาจหลุดมาจากลายเซ็น)
+          if (baseIsDirector) {
+            const byDir = parsedFileEntries.find((fe) => !fe._used && fe.isDirector);
+            if (byDir) return byDir;
+            return null;
+          }
+          // 3. จับคู่ตามเลข 13 หลัก หรือ ชื่อ-สกุล
           if (baseCid.length === 13) {
             const byCid = parsedFileEntries.find((fe) => !fe._used && fe.fileCid === baseCid);
             if (byCid) return byCid;
@@ -10608,24 +10615,15 @@ export async function onRequest(context) {
             const byName = parsedFileEntries.find((fe) => !fe._used && !fe.isVacantName && normalizeSpaces(fe.rawFullname) === baseName);
             if (byName) return byName;
           }
-          // 3. จับคู่ช่อง ผอ.รพ.สต.
-          if (baseSlot.work_group === 'ผอ.รพ.สต.') {
-            const byDir = parsedFileEntries.find((fe) => !fe._used && fe.isDirector);
-            if (byDir) return byDir;
-          }
           return null;
         };
 
         // 3. วนประมวลผลเฉพาะรายการจริงใน personnel_data70 (Web-First 100%) แล้วเติมข้อมูลเสริมจากไฟล์ 2570
-        //    พร้อมป้องกันการลดชั้น ผอ.รพ.สต. เดิมออกหากไฟล์ไม่ได้ระบุ ผอ. คนอื่น
+        //    พร้อมป้องกันการลดชั้น ผอ.รพ.สต. เดิมออกหากไฟล์ไม่ได้ระบุ ผอ. คนอื่น (เปรียบเทียบ CID/ชื่อจริง)
         const fileDirectorEntry = parsedFileEntries.find((fe) => fe.isDirector) || null;
         const fileDirectorPosKey = fileDirectorEntry ? normalizePositionNoKey(fileDirectorEntry.fileNewPosNo || fileDirectorEntry.fileOldPosNo || '') : '';
         const fileDirectorCid = fileDirectorEntry ? fileDirectorEntry.fileCid : '';
-        const fileHasOtherRealDirector = Boolean(
-          fileDirectorEntry &&
-          !fileDirectorEntry.isVacantName &&
-          (fileDirectorCid || fileDirectorEntry.rawFullname)
-        );
+        const fileDirectorName = fileDirectorEntry ? normalizeSpaces(fileDirectorEntry.rawFullname || '') : '';
         let directorAssignedInPlan = false;
         const usedRealPosKeysInPlan = new Set();
         const processedSlots = [];
@@ -10644,13 +10642,25 @@ export async function onRequest(context) {
           const webPosNo = baseSl.new_position_no || '';
           const webPosKey = normalizePositionNoKey(webPosNo);
           const webCurrentPosLevel = `${webPos}${webLvl ? ' ' + webLvl : ''}`.trim();
+          const baseNameNorm = normalizeSpaces(baseSl.person_fullname || '');
+
+          // ตรวจว่าไฟล์ระบุ ผอ.รพ.สต. เป็น "บุคคลอื่น" จริงๆ หรือไม่ (ไม่ใช่ตัวคนเดิมเอง และไม่ใช่ช่องว่าง)
+          const fileHasDifferentRealDirector = Boolean(
+            fileDirectorEntry &&
+            !fileDirectorEntry.isVacantName &&
+            (
+              (fileDirectorCid && assignedCid && fileDirectorCid !== assignedCid) ||
+              (!fileDirectorCid && fileDirectorName && baseNameNorm && fileDirectorName !== baseNameNorm)
+            )
+          );
 
           // หน้าที่ 1 (จัดกลุ่มงานจากไฟล์เสริม — จำกัด ผอ.รพ.สต. ไม่เกิน 1 อัตรา และปกป้อง ผอ. เดิมไม่ให้หลุดไปกลุ่มอื่น)
           let workGroup = baseSl.work_group;
           const matchesFileDirector = Boolean(
             (supp && supp.isDirector) ||
             (fileDirectorPosKey && webPosKey && fileDirectorPosKey === webPosKey) ||
-            (fileDirectorCid && assignedCid && fileDirectorCid === assignedCid)
+            (fileDirectorCid && assignedCid && fileDirectorCid === assignedCid) ||
+            (fileDirectorName && baseNameNorm && fileDirectorName === baseNameNorm)
           );
           if (matchesFileDirector && !directorAssignedInPlan) {
             workGroup = 'ผอ.รพ.สต.';
@@ -10662,7 +10672,7 @@ export async function onRequest(context) {
                 workGroup = inferDefaultWorkGroupFromPosition(webPos);
                 if (workGroup === 'ผอ.รพ.สต.') workGroup = 'กลุ่มบริหารสาธารณสุข';
               }
-            } else if (baseSl.work_group === 'ผอ.รพ.สต.' && !fileHasOtherRealDirector && !directorAssignedInPlan) {
+            } else if (baseSl.work_group === 'ผอ.รพ.สต.' && !fileHasDifferentRealDirector && !directorAssignedInPlan) {
               // ป้องกันการลดชั้น ผอ.รพ.สต. เดิมไปอยู่กลุ่มงานอื่นหากในไฟล์ไม่ได้ระบุ ผอ. คนอื่น
               workGroup = 'ผอ.รพ.สต.';
             } else {
