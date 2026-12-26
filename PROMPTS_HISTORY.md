@@ -1035,3 +1035,21 @@
     - เพิ่ม `renderManpower2570SkippedFilesBanner()`, `setManpower2570SkippedFilter()`, `toggleManpower2570SkippedPanel()`, `copyManpower2570SkippedList()` และ `promoteSkippedDocToIssue()` แสดงตัวกรองแยกหมวดสาเหตุ, ตารางรายชื่อไฟล์พร้อมเหตุผลและคำแนะนำ, และปุ่มคัดลอกรายชื่อ
 - **ผลการตรวจสอบ (Verification):**
   - ผ่าน V8 Syntax & Global Load Check ครบทั้ง 5 ไฟล์, Unit Test การจำแนกไฟล์ `.docx`/`.doc`/`.pdf` + ไฟล์ขยะระบบ + `.doc` เก่า + `hoscode` ซ้ำ, Security (`Public IP hits = 0`), Deploy ขึ้น Cloudflare Pages และตรวจสอบหน้าเว็บจริง + Rule #9 ผ่าน 100%
+
+
+---
+
+## #056 — อัปเกรดปุ่ม "เลือกโฟลเดอร์นำเข้ากรอบ 2570 (Batch Folder Upload)" รองรับทุกนามสกุลปนกัน (`.docx/.doc/.xlsx/.xls/.csv/.pdf`) + แจ้งเตือนไฟล์บีบอัด `.rar/.zip`
+- **วันที่/เวลา:** 2026-12-26 15:35 (+07:00)
+- **สรุปคำสั่ง/วัตถุประสงค์:** อัปเกรดปุ่มเลือกโฟลเดอร์นำเข้ากรอบ 2570 ให้รองรับไฟล์ปนหลายนามสกุลในโฟลเดอร์เดียวกันพร้อมกัน (`.docx`, `.doc`, `.xlsx`, `.xls`, `.csv`, `.pdf`) แสดงแถบสรุป "ไฟล์ที่ถูกข้าม/ไม่รองรับ (Skipped Files)" ด้านบนสุด (`.doc` เก่า, ไฟล์ขยะระบบ, `hoscode` ซ้ำ, ไฟล์ว่าง) และแจ้งเตือนชัดเจนเมื่อพบไฟล์บีบอัด `.rar` / `.zip` ให้แตกไฟล์ก่อนอัปโหลด
+- **ไฟล์ที่แก้ไข:**
+  - `index.html`:
+    - อัปเดต `#mf2570DocxFolderInput` เป็น `accept=".docx,.doc,.xlsx,.xls,.csv,.pdf"` และปรับป้ายปุ่มเป็น `📁 เลือกโฟลเดอร์นำเข้ากรอบ 2570 (Batch Folder Upload: .docx/.doc/.xlsx/.xls/.csv/.pdf)`
+    - อัปเดตคำอธิบาย, tooltip ของ `#mf2570KpiSkipped` และขยับ Cache Busting เป็น `data70.js?v=20261226h`
+  - `data70.js`:
+    - อัปเกรด `handleManpower2570DocxFolderSelect()` ให้ใช้ `folderMode: 'all'` เพื่ออ่านไฟล์ `.docx`, `.doc`, `.xlsx`, `.xls`, `.csv`, `.pdf` (และภาพสแกน) ที่ปนอยู่ในโฟลเดอร์เดียวกันพร้อมกัน
+    - เพิ่มหมวด `archive_file` (`📦 ไฟล์บีบอัด (.rar/.zip)`) ใน `classify2570InputFile()` รองรับ `.rar`, `.zip`, `.7z`, `.tar`, `.gz`
+    - เพิ่มการแจ้งเตือน `alert()` ทันทีและกล่องแจ้งเตือนสีแดงเด่นชัดด้านบนสุดใน `renderManpower2570SkippedFilesBanner()` เมื่อพบไฟล์ `.rar` / `.zip` ให้แตกไฟล์ก่อนอัปโหลด พร้อมตัวกรองแยกหมวด `📦 ไฟล์บีบอัด .rar/.zip`
+    - เพิ่มตัวถอดรหัสภาษาไทย UTF-8 / Windows-874 สำหรับ `.csv` และ Fallback อ่าน Excel/CSV แบบแผนผังข้อความผ่าน `parseManpower2570DocumentText()` เมื่อไม่ตรงโครงสร้างคอลัมน์ Template
+- **ผลการตรวจสอบ (Verification):**
+  - ผ่าน V8 Syntax & Global Load Check ครบ 5 ไฟล์ (`V8_ALL_5_OK=True`), Unit Test 14 กรณี (`.docx/.doc/.xlsx/.xls/.csv/.pdf`, `.rar/.zip/.7z`, `~$`/`Thumbs.db`/`.DS_Store`, ไฟล์ว่าง, นามสกุลไม่รองรับ + alert & banner ไฟล์บีบอัด) ผ่าน 100%, Security (`PUBLIC_IP_HITS=0`), Deploy ขึ้น Cloudflare Pages และตรวจเว็บจริง + Rule #9 ผ่านครบ

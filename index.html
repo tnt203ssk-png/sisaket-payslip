@@ -2454,17 +2454,17 @@
             📁 วิธีที่ 1: อัปโหลดแบบยกโฟลเดอร์ (Batch Folder Upload) / หลายไฟล์ / ลากวาง
           </div>
           <div style="font-size:12px; color:#475569; margin-bottom:9px; line-height:1.5;">
-            รองรับการเลือกโฟลเดอร์นำเข้ากรอบ 2570 ทั้งไฟล์ <b><code>.docx</code>, <code>.doc</code> และ <code>.pdf</code></b> (อ่าน XML ตาราง, PDF + Auto-OCR ภาพสแกน, ตรวจสอบไฟล์ <code>.doc</code> เก่า และรายงานรายการ <b>"ไฟล์ที่ถูกข้าม/ไม่รองรับ (Skipped Files)"</b> เช่น <code>.doc</code> เก่า, ไฟล์ขยะระบบ หรือ <code>hoscode</code> ซ้ำกัน ให้ทราบทันที) รวมถึง <code>.xlsx</code>, <code>.csv</code>, ภาพสแกน <code>.png/.jpg</code> หรือ <b>ลากโฟลเดอร์/หลายไฟล์มาวางในกรอบนี้</b>
+            รองรับการเลือกโฟลเดอร์นำเข้ากรอบ 2570 แบบปนหลายนามสกุลพร้อมกันในโฟลเดอร์เดียว ได้แก่ <b><code>.docx</code>, <code>.doc</code>, <code>.xlsx</code>, <code>.xls</code>, <code>.csv</code> และ <code>.pdf</code></b> (อ่าน XML ตาราง, Excel/CSV, PDF + Auto-OCR ภาพสแกน, แจ้งเตือนไฟล์บีบอัด <code>.rar/.zip</code> ให้แตกไฟล์ก่อนอัปโหลด และแสดงรายการ <b>"ไฟล์ที่ถูกข้าม/ไม่รองรับ (Skipped Files)"</b> เช่น <code>.doc</code> เก่า, <code>.rar/.zip</code>, ไฟล์ขยะระบบ หรือ <code>hoscode</code> ซ้ำกัน ด้านบนทันที) หรือ <b>ลากโฟลเดอร์/หลายไฟล์มาวางในกรอบนี้</b>
           </div>
           <div style="display:flex; gap:7px; flex-wrap:wrap; align-items:center;">
-            <input type="file" id="mf2570DocxFolderInput" webkitdirectory directory multiple accept=".docx,.doc,.pdf" onchange="handleManpower2570DocxFolderSelect(event)" style="display:none;">
-            <input type="file" id="mf2570FolderInput" webkitdirectory directory multiple onchange="handleManpower2570FolderSelect(event)" style="display:none;">
-            <input type="file" id="mf2570FileInput" accept=".xlsx,.xls,.csv,.docx,.doc,.pdf,.png,.jpg,.jpeg,.webp" multiple onchange="handleManpower2570FileSelect(event)" style="display:none;">
+            <input type="file" id="mf2570DocxFolderInput" webkitdirectory directory multiple accept=".docx,.doc,.xlsx,.xls,.csv,.pdf" onchange="handleManpower2570DocxFolderSelect(event)" style="display:none;">
+            <input type="file" id="mf2570FolderInput" webkitdirectory directory multiple accept=".docx,.doc,.xlsx,.xls,.csv,.pdf,.png,.jpg,.jpeg,.webp" onchange="handleManpower2570FolderSelect(event)" style="display:none;">
+            <input type="file" id="mf2570FileInput" accept=".docx,.doc,.xlsx,.xls,.csv,.pdf,.png,.jpg,.jpeg,.webp" multiple onchange="handleManpower2570FileSelect(event)" style="display:none;">
             <button type="button" id="btnMf2570SelectDocxFolder" onclick="document.getElementById('mf2570DocxFolderInput').click()" style="background:#1e40af; color:#fff; border:none; padding:8px 13px; border-radius:5px; font-weight:bold; font-size:12.5px; cursor:pointer; box-shadow:0 2px 5px rgba(30,64,175,0.3);">
-              📘 เลือกโฟลเดอร์นำเข้ากรอบ 2570 (.docx / .doc / .pdf)
+              📁 เลือกโฟลเดอร์นำเข้ากรอบ 2570 (Batch Folder Upload: .docx/.doc/.xlsx/.xls/.csv/.pdf)
             </button>
             <button type="button" id="btnMf2570SelectFolder" onclick="document.getElementById('mf2570FolderInput').click()" style="background:#2563eb; color:#fff; border:none; padding:8px 12px; border-radius:5px; font-weight:bold; font-size:12px; cursor:pointer;">
-              📁 เลือกโฟลเดอร์รวมทั้งหมด (.docx/.doc/.pdf/.xlsx/.csv)
+              🖼️ เลือกโฟลเดอร์รวมไฟล์ภาพสแกนทั้งหมด
             </button>
             <button type="button" onclick="document.getElementById('mf2570FileInput').click()" style="background:#4338ca; color:#fff; border:none; padding:8px 12px; border-radius:5px; font-weight:bold; font-size:12px; cursor:pointer;">
               📤 เลือกไฟล์เดี่ยว / หลายไฟล์
@@ -2543,7 +2543,7 @@
             <div style="font-size:11px; color:#065f46; font-weight:bold;">🛡️ คงผู้ครองจากเว็บ</div>
             <div id="mf2570KpiPreservedOcc" style="font-size:19px; font-weight:bold; color:#059669;">0</div>
           </div>
-          <div style="background:#fff7ed; border:1px solid #fb923c; border-radius:6px; padding:7px 9px; text-align:center; cursor:pointer;" onclick="toggleManpower2570SkippedPanel(true)" title="จำนวนไฟล์ในโฟลเดอร์ที่ถูกข้าม/ไม่รองรับ (เช่น .doc เก่า, ไฟล์ขยะระบบ, hoscode ซ้ำ)">
+          <div style="background:#fff7ed; border:1px solid #fb923c; border-radius:6px; padding:7px 9px; text-align:center; cursor:pointer;" onclick="toggleManpower2570SkippedPanel(true)" title="จำนวนไฟล์ในโฟลเดอร์ที่ถูกข้าม/ไม่รองรับ (เช่น .rar/.zip, .doc เก่า, ไฟล์ขยะระบบ, hoscode ซ้ำ)">
             <div style="font-size:11px; color:#9a3412; font-weight:bold;">⏭️ ไฟล์ที่ถูกข้าม</div>
             <div id="mf2570KpiSkipped" style="font-size:19px; font-weight:bold; color:#ea580c;">0</div>
           </div>
@@ -4032,6 +4032,6 @@
   <script src="app.js?v=20261225b"></script>
   <script src="chospital_sisaket.js?v=20261225b"></script>
   <script src="manpower_plan2570.js?v=20261225b"></script>
-  <script src="data70.js?v=20261226g"></script>
+  <script src="data70.js?v=20261226h"></script>
 </BODY>
 </HTML>

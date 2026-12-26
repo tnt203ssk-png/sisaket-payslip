@@ -17143,8 +17143,8 @@ async function handleManpower2570DocxFolderSelect(event) {
   if (event && event.target) event.target.value = '';
   if (rawList.length === 0) return;
   const firstRel = String(rawList[0].webkitRelativePath || '');
-  const folderName = firstRel.includes('/') ? firstRel.split('/')[0] : `doc_pdf_folder_${rawList.length}_files`;
-  await processManpower2570FileList(rawList, `folder_doc_pdf:${folderName}`, { folderMode: 'doc_pdf' });
+  const folderName = firstRel.includes('/') ? firstRel.split('/')[0] : `batch_folder_${rawList.length}_files`;
+  await processManpower2570FileList(rawList, `folder:${folderName}`, { folderMode: 'all' });
 }
 
 async function handleManpower2570FolderSelect(event) {
@@ -17199,16 +17199,28 @@ function classify2570InputFile(file, opts) {
   if (sizeBytes === 0 && file && typeof file.size === 'number') {
     return { supported: false, category: 'empty_file', category_label: 'ไฟล์ว่าง (0 B)', file_name: relName, short_name: base, ext, size_bytes: 0, reason: 'ไฟล์มีขนาด 0 ไบต์ (ไม่มีข้อมูลภายใน)' };
   }
+  if (['rar', 'zip', '7z', 'tar', 'gz'].includes(ext)) {
+    return {
+      supported: false,
+      category: 'archive_file',
+      category_label: 'ไฟล์บีบอัด (.rar/.zip)',
+      file_name: relName,
+      short_name: base,
+      ext,
+      size_bytes: sizeBytes,
+      reason: `พบไฟล์บีบอัด (.${ext}) — ระบบไม่สามารถอ่านไฟล์ภายในไฟล์บีบอัดได้โดยตรง กรุณาแตกไฟล์ (Extract) ลงในโฟลเดอร์ก่อนแล้วอัปโหลดใหม่อีกครั้ง`
+    };
+  }
 
   const allowedExts = folderMode === 'doc_pdf'
     ? ['docx', 'doc', 'pdf']
-    : ['docx', 'doc', 'pdf', 'xlsx', 'xls', 'csv', 'png', 'jpg', 'jpeg', 'webp'];
+    : ['docx', 'doc', 'xlsx', 'xls', 'csv', 'pdf', 'png', 'jpg', 'jpeg', 'webp'];
 
   if (!allowedExts.includes(ext)) {
     const isOtherImportable = ['xlsx', 'xls', 'csv', 'png', 'jpg', 'jpeg', 'webp'].includes(ext);
     const reason = (folderMode === 'doc_pdf' && isOtherImportable)
-      ? `นามสกุล .${ext} ไม่อยู่ในโหมดโฟลเดอร์ .docx/.doc/.pdf — หากต้องการนำเข้าให้กดปุ่ม "📁 เลือกโฟลเดอร์รวมทั้งหมด"`
-      : `นามสกุลไฟล์ ${ext ? '.' + ext : '(ไม่มีนามสกุล)'} ไม่รองรับการนำเข้ากรอบ 2570`;
+      ? `นามสกุล .${ext} ไม่อยู่ในโหมดโฟลเดอร์ .docx/.doc/.pdf — กรุณาใช้ปุ่มเลือกโฟลเดอร์รวมทั้งหมด`
+      : `นามสกุลไฟล์ ${ext ? '.' + ext : '(ไม่มีนามสกุล)'} ไม่รองรับการนำเข้ากรอบ 2570 (รองรับ .docx, .doc, .xlsx, .xls, .csv, .pdf)`;
     return { supported: false, category: 'unsupported_ext', category_label: 'นามสกุลไม่รองรับ', file_name: relName, short_name: base, ext, size_bytes: sizeBytes, reason };
   }
   return { supported: true, category: 'ok', file_name: relName, short_name: base, ext, size_bytes: sizeBytes };
@@ -17247,19 +17259,34 @@ async function processManpower2570FileList(rawFiles, sourceLabel, opts) {
     }
   }
 
+  const archiveFiles = skippedFiles.filter((x) => x.category === 'archive_file');
+  if (archiveFiles.length > 0 && typeof alert === 'function') {
+    const archiveNames = archiveFiles.slice(0, 10).map((x) => `• ${x.short_name || x.file_name}`).join('\n');
+    const moreArchiveTxt = archiveFiles.length > 10 ? `\n... และอีก ${archiveFiles.length - 10} ไฟล์` : '';
+    const extraProceedTxt = supported.length > 0
+      ? `\n\nℹ️ ระบบจะข้ามไฟล์บีบอัดเหล่านี้ และดำเนินการอ่านไฟล์เอกสารปกติอีก ${supported.length} ไฟล์ให้ต่อทันที`
+      : '';
+    alert(
+      `📦 แจ้งเตือน: พบไฟล์บีบอัด (.rar / .zip) จำนวน ${archiveFiles.length} ไฟล์ในโฟลเดอร์ที่เลือก!\n\n` +
+      `${archiveNames}${moreArchiveTxt}\n\n` +
+      `กรุณาแตกไฟล์ (Extract) ออกเป็นไฟล์เอกสาร (.docx, .xlsx, .xls, .csv, .pdf) ก่อนแล้วจึงอัปโหลดใหม่อีกครั้งครับ${extraProceedTxt}`
+    );
+  }
+
   const fStatus = document.getElementById('mf2570FileStatus');
   if (supported.length === 0) {
     mf2570ImportState.sourceLabel = sourceLabel || `folder_${allRaw.length}_files`;
     mf2570ImportState.parsedHospitals = [];
     mf2570ImportState.issueItems = [];
     mf2570ImportState.skippedFiles = skippedFiles;
-    mf2570ImportState.skippedFilter = 'all';
+    mf2570ImportState.skippedFilter = archiveFiles.length > 0 ? 'archive_file' : 'all';
     mf2570ImportState.skippedExpanded = true;
     mf2570ImportState.totalRawFilesCount = allRaw.length;
     mf2570ImportState.previewResult = createEmptyManpower2570PreviewResult();
-    const msg = folderMode === 'doc_pdf'
-      ? `⚠️ ไม่พบไฟล์ที่รองรับ (.docx / .doc / .pdf) จากทั้งหมด ${allRaw.length} ไฟล์ (ถูกข้าม/ไม่รองรับ ${skippedFiles.length} ไฟล์ — ดูรายละเอียดในแถบ Skipped Files ด้านล่าง)`
-      : `⚠️ ไม่พบไฟล์ที่รองรับ (.docx / .doc / .pdf / .xlsx / .csv / ภาพ) จากทั้งหมด ${allRaw.length} ไฟล์ (ถูกข้าม/ไม่รองรับ ${skippedFiles.length} ไฟล์)`;
+    const archiveNotice = archiveFiles.length > 0
+      ? ` — 📦 พบไฟล์บีบอัด (.rar/.zip) ${archiveFiles.length} ไฟล์ กรุณาแตกไฟล์ก่อนอัปโหลด!`
+      : '';
+    const msg = `⚠️ ไม่พบไฟล์เอกสารที่รองรับ (.docx / .doc / .xlsx / .xls / .csv / .pdf) จากทั้งหมด ${allRaw.length} ไฟล์ (ถูกข้าม/ไม่รองรับ ${skippedFiles.length} ไฟล์${archiveNotice})`;
     if (fStatus) fStatus.textContent = msg;
     renderManpower2570Preview(mf2570ImportState.previewResult);
     return;
@@ -17422,11 +17449,52 @@ async function processManpower2570FileList(rawFiles, sourceLabel, opts) {
         };
       } else {
         if (typeof XLSX === 'undefined') throw new Error('ไม่พบไลบรารี SheetJS (XLSX) กรุณารีเฟรชหน้าเว็บ');
-        const wb = XLSX.read(new Uint8Array(buf), { type: 'array', cellFormula: false, cellText: true });
+        let wb;
+        if (ext === 'csv') {
+          let csvText = '';
+          try {
+            csvText = new TextDecoder('utf-8', { fatal: false }).decode(new Uint8Array(buf));
+            if (csvText.includes('\uFFFD')) {
+              try { csvText = new TextDecoder('windows-874').decode(new Uint8Array(buf)); } catch (_) {}
+            }
+          } catch (_) {
+            csvText = '';
+          }
+          wb = csvText
+            ? XLSX.read(csvText, { type: 'string', cellFormula: false, cellText: true })
+            : XLSX.read(new Uint8Array(buf), { type: 'array', cellFormula: false, cellText: true });
+        } else {
+          wb = XLSX.read(new Uint8Array(buf), { type: 'array', cellFormula: false, cellText: true });
+        }
         parsedList = parseManpower2570SpreadsheetWorkbook(wb, {
           sourceFile: shortDisplay,
           strictHospitalMatch: isBatchMode
         });
+        // Fallback สำหรับไฟล์ Excel/CSV ที่จัดวางเป็นแผนผังข้อความ (ไม่ใช่คอลัมน์ Template ตาราง)
+        if (!parsedList || parsedList.length === 0) {
+          const sheetLines = [];
+          for (const sName of (wb.SheetNames || [])) {
+            const ws = wb.Sheets[sName];
+            if (!ws) continue;
+            const sRows = XLSX.utils.sheet_to_json(ws, { header: 1, defval: '', raw: false });
+            for (const sRow of (sRows || [])) {
+              if (!Array.isArray(sRow)) continue;
+              const joined = sRow.map((c) => String(c || '').trim()).filter(Boolean).join(' ');
+              if (joined) sheetLines.push(joined);
+            }
+          }
+          extractedRawText = sheetLines.join('\n').trim();
+          if (extractedRawText) {
+            if (!isBatchMode) {
+              const ta = document.getElementById('mf2570PasteTextarea');
+              if (ta) ta.value = extractedRawText;
+            }
+            parsedList = parseManpower2570DocumentText(extractedRawText, {
+              sourceFile: shortDisplay,
+              strictHospitalMatch: isBatchMode
+            });
+          }
+        }
       }
 
       if (isLegacyDocSkipped) {
@@ -18445,6 +18513,7 @@ function renderManpower2570SkippedFilesBanner() {
 
   const counts = {
     all: skipped.length,
+    archive_file: skipped.filter((x) => x.category === 'archive_file').length,
     legacy_doc: skipped.filter((x) => x.category === 'legacy_doc').length,
     duplicate_hoscode: skipped.filter((x) => x.category === 'duplicate_hoscode').length,
     system_junk: skipped.filter((x) => x.category === 'system_junk').length,
@@ -18457,6 +18526,7 @@ function renderManpower2570SkippedFilesBanner() {
     : skipped.map((it, origIdx) => ({ it, origIdx })).filter((x) => x.it.category === activeCat);
 
   const catStyle = (cat) => {
+    if (cat === 'archive_file') return { bg: '#fef2f2', color: '#b91c1c', border: '#ef4444', icon: '📦' };
     if (cat === 'legacy_doc') return { bg: '#fef3c7', color: '#92400e', border: '#f59e0b', icon: '📄' };
     if (cat === 'duplicate_hoscode') return { bg: '#fee2e2', color: '#991b1b', border: '#f87171', icon: '🔁' };
     if (cat === 'system_junk') return { bg: '#f1f5f9', color: '#475569', border: '#cbd5e1', icon: '🗑️' };
@@ -18514,6 +18584,14 @@ function renderManpower2570SkippedFilesBanner() {
     </div>
   ` : '';
 
+  const archiveCalloutHtml = counts.archive_file > 0 ? `
+    <div style="margin-top:8px; padding:8px 11px; background:#fef2f2; border:1px solid #ef4444; border-left:4px solid #dc2626; border-radius:6px; color:#991b1b; font-size:12px; line-height:1.5;">
+      <b>📦 แจ้งเตือนพบไฟล์บีบอัด (<code>.rar</code> / <code>.zip</code>) จำนวน ${counts.archive_file} ไฟล์:</b>
+      ${skipped.filter((x) => x.category === 'archive_file').slice(0, 6).map((x) => `<code>${escapeHtml(x.short_name || x.file_name)}</code>`).join(', ')}${counts.archive_file > 6 ? ` และอีก ${counts.archive_file - 6} ไฟล์` : ''}
+      — <b>กรุณาแตกไฟล์ (Extract) ออกเป็นไฟล์เอกสาร (.docx, .xlsx, .xls, .csv, .pdf) ก่อนแล้วจึงอัปโหลดใหม่อีกครั้ง</b>
+    </div>
+  ` : '';
+
   banner.innerHTML = `
     <div style="display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:8px;">
       <div style="font-weight:bold; font-size:12.5px; color:#9a3412;">
@@ -18521,6 +18599,7 @@ function renderManpower2570SkippedFilesBanner() {
       </div>
       <div style="display:flex; gap:5px; flex-wrap:wrap; align-items:center;">
         ${makePill('all', 'ทั้งหมด', counts.all)}
+        ${makePill('archive_file', '📦 ไฟล์บีบอัด .rar/.zip', counts.archive_file)}
         ${makePill('legacy_doc', '📄 .doc เก่า', counts.legacy_doc)}
         ${makePill('duplicate_hoscode', '🔁 hoscode ซ้ำ', counts.duplicate_hoscode)}
         ${makePill('system_junk', '🗑️ ขยะระบบ', counts.system_junk)}
@@ -18530,6 +18609,7 @@ function renderManpower2570SkippedFilesBanner() {
         <button type="button" onclick="toggleManpower2570SkippedPanel()" style="background:#ffedd5; color:#9a3412; border:1px solid #fb923c; padding:3px 8px; border-radius:4px; font-size:11px; font-weight:bold; cursor:pointer;">${mf2570ImportState.skippedExpanded ? '🔼 ซ่อนรายการ' : '🔽 แสดงรายการ'}</button>
       </div>
     </div>
+    ${archiveCalloutHtml}
     ${tableHtml}
   `;
 }
