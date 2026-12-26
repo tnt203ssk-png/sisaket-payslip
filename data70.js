@@ -16523,8 +16523,32 @@ function parseManpower2570DocumentText(rawText, options) {
   }
   flushEntry();
 
-  // จัดขนาดและกลุ่มงานอัตโนมัติตาม S/M/L + ทำ Auto-Heal เลขตำแหน่งตกหลัก (เช่น 55-1-06-460-016 -> 55-1-06-4601-016(ถ))
+  // Deduplicate ช่องซ้ำจากเซลล์ Word XML (เช่น กรณี รพ.สต.บ้านผักแพว ที่มีข้อความซ้ำ 2 รอบในเซลล์เดียว), บังคับ ผอ.รพ.สต. สูงสุด 1 อัตรา, และ Map กลุ่มงานตามเลขลำดับข้อ (S=1..6, M=1..11, L=1..13) 100%
   for (const h of hospitals) {
+    const byOrder = new Map();
+    for (const rawSl of (h.slots || [])) {
+      const isDir = Number(rawSl.staff_order) === 0 || /ผู้อำนวยการ|ผอ\./.test(rawSl.framework_position || '');
+      const ordKey = isDir ? 0 : Number(rawSl.staff_order || 0);
+      const sl = { ...rawSl, staff_order: ordKey };
+      if (!byOrder.has(ordKey)) {
+        byOrder.set(ordKey, sl);
+      } else {
+        // ผสานข้อมูลที่ไม่ว่างจากสำเนาซ้ำเข้าช่องเดียว เพื่อไม่ให้นับเบิ้ลและไม่เสียเลขตำแหน่ง/ชื่อจริง
+        const ex = byOrder.get(ordKey);
+        if (!ex.new_position_no && sl.new_position_no) ex.new_position_no = sl.new_position_no;
+        if (!ex.old_position_no && sl.old_position_no) ex.old_position_no = sl.old_position_no;
+        if ((!ex.fullname || ex.fullname === '-ว่าง-') && sl.fullname && sl.fullname !== '-ว่าง-') ex.fullname = sl.fullname;
+        if (!ex.acting_note && sl.acting_note) ex.acting_note = sl.acting_note;
+        if (!ex.is_reclassified && sl.is_reclassified) {
+          ex.is_reclassified = true;
+          ex.reclass_from_position = sl.reclass_from_position || ex.reclass_from_position;
+          ex.reclass_old_position_no = sl.reclass_old_position_no || ex.reclass_old_position_no;
+          ex.remark = sl.remark || ex.remark;
+        }
+      }
+    }
+    h.slots = Array.from(byOrder.values()).sort((a, b) => Number(a.staff_order || 0) - Number(b.staff_order || 0));
+
     const qMap = h.work_group_quotas || {};
     const qSum = Object.values(qMap).reduce((a, b) => a + Number(b || 0), 0);
     if (!['S', 'M', 'L'].includes(h.sml_size)) {
@@ -16533,8 +16557,14 @@ function parseManpower2570DocumentText(rawText, options) {
     }
     delete h.raw_header_acc;
     h.slots.forEach((sl, idx) => {
-      if (!sl.work_group) {
-        sl.work_group = get2570WorkGroupBySizeAndOrderClient(h.sml_size, sl.staff_order !== undefined ? sl.staff_order : idx, sl.framework_position);
+      // บังคับจับคู่กลุ่มงานตามขนาด S/M/L และเลขลำดับข้อเสมอ (ห้ามยึด curWorkGroupHint จากหัวตาราง 3 คอลัมน์ที่อาจสลับกลุ่มงาน)
+      const ordVal = sl.staff_order !== undefined ? Number(sl.staff_order) : idx;
+      if (ordVal === 0 || /ผู้อำนวยการ|ผอ\./.test(sl.framework_position || '')) {
+        sl.work_group = 'ผอ.รพ.สต.';
+      } else if (ordVal >= 1 && ordVal <= 13) {
+        sl.work_group = get2570WorkGroupBySizeAndOrderClient(h.sml_size, ordVal, sl.framework_position);
+      } else if (!sl.work_group) {
+        sl.work_group = get2570WorkGroupBySizeAndOrderClient(h.sml_size, idx, sl.framework_position);
       }
       if (sl.new_position_no) {
         const healed = autoHealMalformed2570PositionNoClient(sl.new_position_no, sl.framework_position);
@@ -16775,6 +16805,52 @@ function openManpower2570ImportModal() {
 function closeManpower2570ImportModal() {
   const modal = document.getElementById('mfImport2570Modal');
   if (modal) modal.style.display = 'none';
+}
+
+// ปุ่ม "🔄 ซิงค์ข้อมูลจาก data70 ให้ตรงกัน 100%" ในหน้า Manpower Framework (Single Source of Truth #054)
+async function syncCurrentManpowerFromData70() {
+  if (!hasData70AdminPermission()) {
+    alert('⛔ เฉพาะผู้ดูแลระบบ (Admin/Super Admin) เท่านั้นที่สามารถสั่งซิงค์ข้อมูลได้');
+    return;
+  }
+  const smlSeq = Number((mfState && mfState.currentSmlSeq) || 1);
+  const hosp = getMfHospitalBySmlSeq(smlSeq);
+  const ok = confirm(
+    `ยืนยันซิงค์ข้อมูลของ "${hosp.sml_seq}. ${hosp.hname}" (ขนาด ${hosp.sml_size || 'S'}) จากตาราง personnel_data70 ให้ตรงกัน 100% ทั้ง 2 เมนูหรือไม่?\n\n` +
+    `• ล้างโครงสร้างซ้ำซ้อน (เช่น ผอ.รพ.สต. ซ้ำ 2 แถว หรือแถวอัตราว่าง VAC ซ้ำซ้อน)\n` +
+    `• จัดคนครองตำแหน่งตัวจริงทุกคนลงกลุ่มงานและเลขตำแหน่งตาม personnel_data70\n` +
+    `• เติมและซิงค์แถว "อัตราว่าง" ให้ครบตามกรอบมาตรฐาน (S=7, M=12, L=14) ตรงกันทั้งหน้า data70 และหน้า Manpower Framework`
+  );
+  if (!ok) return;
+
+  const btn = document.getElementById('btnMfSyncFromData70');
+  const origTxt = btn ? btn.textContent : '';
+  if (btn) { btn.disabled = true; btn.textContent = '⏳ กำลังซิงค์ข้อมูลให้ตรงกัน 100%...'; }
+  try {
+    const actorCid = getActiveActorCid();
+    const res = await apiPost2570WithRetry({
+      action: 'sync_manpower_from_data70',
+      requester_cid: actorCid,
+      admin_cid: actorCid,
+      sml_seq: smlSeq,
+      hname: hosp.hname,
+      sml_size: hosp.sml_size || ''
+    });
+    if (!res || !res.success) {
+      alert((res && res.message) || 'ซิงค์ข้อมูลไม่สำเร็จ');
+      return;
+    }
+    alert('✅ ' + res.message);
+    await loadManpowerFramework(smlSeq, true);
+    const admModal = document.getElementById('adminData70Modal');
+    if (admModal && admModal.style.display === 'flex') {
+      loadAdminData70List();
+    }
+  } catch (err) {
+    alert('เกิดข้อผิดพลาดขณะซิงค์ข้อมูล: ' + err.message);
+  } finally {
+    if (btn) { btn.disabled = false; btn.textContent = origTxt || '🔄 ซิงค์ข้อมูลจาก data70 ให้ตรงกัน 100%'; }
+  }
 }
 
 function setManpower2570ReadProgress(show, pct, text, subText) {
