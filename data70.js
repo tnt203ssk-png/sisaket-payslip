@@ -15487,14 +15487,35 @@ function get2570WorkGroupBySizeAndOrderClient(sizeRaw, staffOrder, posName) {
   return 'กลุ่มเวชปฏิบัติครอบครัว';
 }
 
-function normalize2570AliasNameClient(rawName) {
+// ทำความสะอาดชื่อไฟล์เอกสารเพื่อสกัดเฉพาะชื่อ รพ.สต. (ตัดคำว่า กรอบโครงสร้าง/ปรับปรุง/ใหม่/ปี พ.ศ./เลขลำดับนำหน้า/นามสกุลไฟล์)
+function clean2570HospitalFilename(rawName) {
   let s = thaiToArabicDigitsClient(rawName || '')
     .replace(/\.(?:docx|xlsx|xls|csv|pdf|png|jpe?g|webp|txt)$/i, '')
-    .replace(/^\s*\d+\s*[\.\-_)\s]+/, '')
+    .replace(/^\s*(?:ลำดับ(?:ที่)?|ที่)?\s*\(?\s*\d{1,3}\s*\)?\s*[\.\-_)\s]+/, '')
     .replace(/โรงพยาบาลส่งเสริมสุขภาพตำบล\s*/g, 'รพ.สต.')
-    .replace(/รพ\.?\s*สต\.?\s*/g, 'รพ.สต.')
+    .replace(/รพ\.?\s*สต\.?\s*/g, 'รพ.สต.');
+
+  // ตัดคำฟุ่มเฟือยที่มักติดมากับชื่อไฟล์เอกสารกรอบอัตรากำลัง
+  s = s
+    .replace(/(?:แผนผัง)?(?:กรอบ(?:โครงสร้าง)?(?:อัตรา)?กำลัง|โครงสร้าง(?:อัตรา)?กำลัง|กรอบโครงสร้าง|กรอบอัตรากำลัง)/g, ' ')
+    .replace(/(?:ฉบับแก้ไข|ฉบับสมบูรณ์|ปรับปรุงใหม่|ปรับปรุง|ลงนามแล้ว|ลงนาม|แก้ไข|ใหม่|เดิม|เก่า)/g, ' ')
+    .replace(/(?:ปีงบประมาณ|ปีงบ|พ\.ศ\.|ปี)\s*(?:25\d{2}|\d{2})?/g, ' ')
+    .replace(/\b(?:256[5-9]|257[0-5]|final|scanned|scan|signed|ocr)\b/gi, ' ')
+    .replace(/[_\[\]]+/g, ' ')
     .replace(/\s+/g, ' ')
     .trim();
+
+  // หากมีคำว่า "รพ.สต." อยู่ภายใน ให้ดึงตั้งแต่คำว่า "รพ.สต." เป็นต้นไปเพื่อตัดเศษคำนำหน้าทั้งหมด
+  const idxRpst = s.indexOf('รพ.สต.');
+  if (idxRpst > 0) {
+    s = s.slice(idxRpst).trim();
+  }
+  s = s.replace(/^[\s\-–—._()]+|[\s\-–—._()]+$/g, '').replace(/\s+/g, ' ').trim();
+  return s;
+}
+
+function normalize2570AliasNameClient(rawName) {
+  let s = clean2570HospitalFilename(rawName || '');
   const aliasPairs = [
     ['รพ.สต.บ้านตะดอบ', 'รพ.สต.ตะดอบ'],
     ['รพ.สต.เก็บงา', 'รพ.สต.บ้านเก็บงา'],
@@ -15511,7 +15532,10 @@ function normalize2570AliasNameClient(rawName) {
 function resolve2570HospitalMeta(rawHname, rawSeq, rawHoscode, rawTam, rawAmp, opts) {
   const options = opts || {};
   const allowFallbackCurrent = options.allowFallbackCurrent !== false;
-  const cleanName = normalize2570AliasNameClient(rawHname || '');
+  const rawStr = thaiToArabicDigitsClient(rawHname || '');
+  const mLeadSeq = rawStr.match(/^\s*(?:ลำดับ(?:ที่)?|ที่)?\s*(\d{1,3})\s*[\.\-_)\s]+/);
+  const leadingSeqHint = mLeadSeq ? Number(mLeadSeq[1]) : 0;
+  const cleanName = normalize2570AliasNameClient(rawStr);
   const seqNum = Number(String(thaiToArabicDigitsClient(rawSeq || '')).replace(/[^0-9]/g, '')) || 0;
   let hcDigits = String(thaiToArabicDigitsClient(rawHoscode || '')).replace(/[^0-9]/g, '');
   if (hcDigits.length === 4) hcDigits = hcDigits.padStart(5, '0');
@@ -15526,35 +15550,50 @@ function resolve2570HospitalMeta(rawHname, rawSeq, rawHoscode, rawTam, rawAmp, o
   if (!matched && cleanName) {
     matched = DATA70_HOSPITALS.find((h) => h.hname === cleanName || h.short_name === cleanName) || null;
     if (!matched) {
-      const shortCore = cleanName.replace(/\s*(ต\.|ตำบล|อ\.|อำเภอ|ขนาด|\().*$/i, '').trim();
+      const shortCore = cleanName.replace(/(?:\s+(?:ต\.|ตำบล|อ\.|อำเภอ|ขนาด)|\s*\().*$/i, '').trim();
       const shortNoPrefix = shortCore.replace(/^รพ\.สต\.?/, '').trim();
-      const ampCore = (String(rawAmp || '').trim() || ((cleanName.match(/(?:อ\.|อำเภอ)\s*([^\s(]+)/) || [])[1] || '')).trim();
-      const tamCore = (String(rawTam || '').trim() || ((cleanName.match(/(?:ต\.|ตำบล)\s*([^\s(]+)/) || [])[1] || '')).trim();
+      const shortNoBan = shortNoPrefix.replace(/^บ้าน/, '').trim();
+      const ampCore = (String(rawAmp || '').trim() || ((cleanName.match(/(?:^|\s)(?:อ\.|อำเภอ)\s*([^\s(]+)/) || [])[1] || '')).trim();
+      const tamCore = (String(rawTam || '').trim() || ((cleanName.match(/(?:^|\s)(?:ต\.|ตำบล)\s*([^\s(]+)/) || [])[1] || '')).trim();
       if (shortNoPrefix.length >= 2) {
-        // 1. ตรวจจับชื่อสั้นตรงกันเป๊ะก่อนเสมอ (ป้องกันชื่อสั้นไปซ้อนกับหน่วยอื่นในอำเภอเดียวกัน)
+        // 1. ตรวจจับชื่อสั้นตรงกันเป๊ะก่อนเสมอ (รองรับทั้งมีและไม่มีคำว่า "บ้าน" เช่น บ้านละลาย <-> ละลาย)
         const exactCands = DATA70_HOSPITALS.filter((h) => {
           const hs = String(h.short_name || '').trim();
           const hsNoPrefix = hs.replace(/^รพ\.สต\.?/, '').trim();
-          return hs === shortCore || (hsNoPrefix && hsNoPrefix === shortNoPrefix);
+          const hsNoBan = hsNoPrefix.replace(/^บ้าน/, '').trim();
+          return hs === shortCore ||
+            (hsNoPrefix && hsNoPrefix === shortNoPrefix) ||
+            (shortNoBan.length >= 2 && hsNoBan && hsNoBan === shortNoBan);
         });
         const cands = exactCands.length > 0 ? exactCands : DATA70_HOSPITALS.filter((h) => {
           const hs = String(h.short_name || '').trim();
           const hsNoPrefix = hs.replace(/^รพ\.สต\.?/, '').trim();
+          const hsNoBan = hsNoPrefix.replace(/^บ้าน/, '').trim();
           return hs && hsNoPrefix.length >= 2 && (
             shortCore === hs ||
             (shortNoPrefix.length >= 3 && (shortNoPrefix.includes(hsNoPrefix) || hsNoPrefix.includes(shortNoPrefix))) ||
+            (shortNoBan.length >= 3 && hsNoBan.length >= 3 && (shortNoBan.includes(hsNoBan) || hsNoBan.includes(shortNoBan))) ||
             cleanName.includes(hs)
           );
         });
         if (cands.length === 1) {
           matched = cands[0];
         } else if (cands.length > 1) {
-          matched = cands.find((h) => (!tamCore || (h.tam || '').includes(tamCore)) && (!ampCore || (h.amp || '').includes(ampCore)))
+          matched = cands.find((h) => leadingSeqHint > 0 && h.sml_seq === leadingSeqHint)
+            || cands.find((h) => (!tamCore || (h.tam || '').includes(tamCore)) && (!ampCore || (h.amp || '').includes(ampCore)))
             || cands.find((h) => ampCore && (h.amp || '').includes(ampCore))
             || cands.find((h) => String(h.short_name || '').trim() === shortCore)
             || cands[0];
         }
       }
+    }
+  }
+  // กรณีชื่อไฟล์ขึ้นต้นด้วยเลขลำดับ 1–145 แต่ชื่อยังไม่จับคู่ได้ ให้ตรวจสอบความสอดคล้องจาก chospital_sisaket.js ด้วย
+  if (!matched && cleanName && typeof resolveHoscodeFromChospital === 'function') {
+    const chTry = resolveHoscodeFromChospital(cleanName, rawTam || '', rawAmp || '', '');
+    if (chTry && chTry.hoscode && Object.prototype.hasOwnProperty.call(MF_HOSCODE_TO_SML_SEQ, chTry.hoscode)) {
+      matched = DATA70_HOSPITALS.find((h) => h.sml_seq === MF_HOSCODE_TO_SML_SEQ[chTry.hoscode]) || null;
+      if (!hcDigits) hcDigits = chTry.hoscode;
     }
   }
 
@@ -15565,7 +15604,8 @@ function resolve2570HospitalMeta(rawHname, rawSeq, rawHoscode, rawTam, rawAmp, o
   if (!resolvedHoscode && typeof resolveHoscodeFromChospital === 'function') {
     const tamVal = String(rawTam || '').trim() || ((cleanName.match(/(?:ต\.|ตำบล)\s*([^\s(]+)/) || [])[1] || '');
     const ampVal = String(rawAmp || '').trim() || ((cleanName.match(/(?:อ\.|อำเภอ)\s*([^\s(]+)/) || [])[1] || '');
-    const ch = resolveHoscodeFromChospital(matched ? matched.hname : cleanName, tamVal, ampVal, '');
+    const ch = resolveHoscodeFromChospital(matched ? matched.hname : cleanName, tamVal, ampVal, '')
+      || (matched ? resolveHoscodeFromChospital(cleanName, matched.tam || tamVal, matched.amp || ampVal, '') : null);
     if (ch && ch.hoscode) resolvedHoscode = ch.hoscode;
   }
 
@@ -15644,27 +15684,35 @@ async function extractTextFromPdfArrayBuffer(arrayBuffer) {
     }
   }
   const fullText = pageTexts.join('\n').trim();
-  if (!fullText) {
-    // ไฟล์ PDF สแกนไม่มีชั้นข้อความ: เรนเดอร์หน้าแรกเป็นภาพพรีวิวเพื่อให้แอดมินดูหรือรัน OCR/วางข้อความได้ทันที
+  const compactTextLen = fullText.replace(/\s+/g, '').length;
+  if (compactTextLen < 50) {
+    // ไฟล์ PDF ภาพสแกน (ข้อความน้อยกว่า 50 ตัวอักษร): เรนเดอร์เฉพาะหน้าครึ่งหลัง ("กรอบโครงสร้างอัตรากำลังใหม่") ความละเอียดสูง (scale 2.0) สำหรับ Client-Side OCR อัตโนมัติ
     const previewDataUrls = [];
+    const totalPages = pdfDoc.numPages || 1;
+    const startPage = totalPages >= 2 ? (Math.floor(totalPages / 2) + 1) : 1;
+    const ocrPageNumbers = [];
     try {
-      if (typeof document !== 'undefined' && pdfDoc.numPages > 0) {
-        const page1 = await pdfDoc.getPage(1);
-        const vp = page1.getViewport({ scale: 1.4 });
-        const canvas = document.createElement('canvas');
-        canvas.width = vp.width;
-        canvas.height = vp.height;
-        const ctx2d = canvas.getContext('2d');
-        if (ctx2d) {
-          await page1.render({ canvasContext: ctx2d, viewport: vp }).promise;
-          previewDataUrls.push(canvas.toDataURL('image/png'));
+      if (typeof document !== 'undefined') {
+        for (let p = startPage; p <= totalPages && ocrPageNumbers.length < 4; p++) {
+          const pageObj = await pdfDoc.getPage(p);
+          const vp = pageObj.getViewport({ scale: 2.0 });
+          const canvas = document.createElement('canvas');
+          canvas.width = vp.width;
+          canvas.height = vp.height;
+          const ctx2d = canvas.getContext('2d');
+          if (ctx2d) {
+            await pageObj.render({ canvasContext: ctx2d, viewport: vp }).promise;
+            previewDataUrls.push(canvas.toDataURL('image/png'));
+            ocrPageNumbers.push(p);
+          }
         }
       }
     } catch (_) {}
     return {
-      text: '',
+      text: fullText,
       isScannedImage: true,
-      mediaImageCount: pdfDoc.numPages || 1,
+      mediaImageCount: totalPages,
+      ocrPageNumbers,
       previewDataUrls
     };
   }
@@ -15672,8 +15720,36 @@ async function extractTextFromPdfArrayBuffer(arrayBuffer) {
     text: fullText,
     isScannedImage: false,
     mediaImageCount: 0,
+    ocrPageNumbers: [],
     previewDataUrls: []
   };
+}
+
+// รัน Client-Side OCR (Tesseract.js tha+eng) กับชุดภาพสแกนโดยอัตโนมัติ พร้อมรายงานความคืบหน้าบน Progress Bar
+async function runClientOcrOnDataUrls2570(dataUrls, opts) {
+  const urls = Array.isArray(dataUrls) ? dataUrls.filter(Boolean) : [];
+  if (urls.length === 0) return { text: '', error: 'ไม่พบภาพสแกนสำหรับรัน OCR' };
+  const options = opts || {};
+  const onProgress = typeof options.onProgress === 'function' ? options.onProgress : null;
+  try {
+    const TesseractLib = await ensureTesseractLoadedFor2570();
+    const parts = [];
+    for (let i = 0; i < urls.length; i++) {
+      if (onProgress) onProgress(i + 1, urls.length, 0);
+      const res = await TesseractLib.recognize(urls[i], 'tha+eng', {
+        logger: (m) => {
+          if (m && m.status === 'recognizing text' && onProgress) {
+            onProgress(i + 1, urls.length, Math.round((m.progress || 0) * 100));
+          }
+        }
+      });
+      const txt = String(res && res.data && res.data.text || '').trim();
+      if (txt) parts.push(txt);
+    }
+    return { text: parts.join('\n').trim(), error: '' };
+  } catch (err) {
+    return { text: '', error: String(err && err.message || err || 'OCR ไม่สำเร็จ') };
+  }
 }
 
 function bytesToDataUrl2570(bytes, mime) {
@@ -15826,17 +15902,20 @@ async function extractDocxXmlEntriesNative(arrayBuffer) {
   }
 
   if (!documentXml) throw new Error('ไม่พบเนื้อหา word/document.xml ภายในไฟล์ .docx');
-  const getMediaPreviewDataUrls = async (maxCount = 2) => {
-    const sorted = [...mediaEntries].sort((a, b) => (b.uncompSize || b.compSize) - (a.uncompSize || a.compSize)).slice(0, maxCount);
+  const getMediaPreviewDataUrls = async (maxCount = 4) => {
+    const ordered = [...mediaEntries].sort((a, b) => String(a.fileName || '').localeCompare(String(b.fileName || ''), 'en', { numeric: true }));
+    // หากมีหลายภาพ (เช่น หน้าแรกกรอบเก่า หน้าหลังกรอบใหม่) เลือกเฉพาะภาพครึ่งหลังสำหรับ OCR กรอบใหม่
+    const startIdx = ordered.length >= 2 ? Math.floor(ordered.length / 2) : 0;
+    const selected = ordered.slice(startIdx).slice(0, maxCount);
     const urls = [];
-    for (const me of sorted) {
+    for (const me of selected) {
       try {
         const lNameLen = view.getUint16(me.localHeaderOffset + 26, true);
         const lExtraLen = view.getUint16(me.localHeaderOffset + 28, true);
         const dataStart = me.localHeaderOffset + 30 + lNameLen + lExtraLen;
         const compData = bytes.subarray(dataStart, dataStart + me.compSize);
         const imgBytes = await decompressEntry(me.compMethod, compData);
-        if (imgBytes && imgBytes.length > 0 && imgBytes.length <= 8 * 1024 * 1024) {
+        if (imgBytes && imgBytes.length > 0 && imgBytes.length <= 10 * 1024 * 1024) {
           urls.push(bytesToDataUrl2570(imgBytes, inferImageMime2570(me.fileName)));
         }
       } catch (_) {}
@@ -15868,10 +15947,14 @@ async function extractDocxXmlEntries(arrayBuffer) {
           if (hStr) headerXmls.push(hStr);
         } catch (_) {}
       }
-      const mediaNames = Object.keys(zip.files || {}).filter((k) => /^word\/media\/.+\.(?:png|jpe?g|webp|gif|bmp|tiff?)$/i.test(k)).sort();
-      const getMediaPreviewDataUrls = async (maxCount = 2) => {
+      const mediaNames = Object.keys(zip.files || {})
+        .filter((k) => /^word\/media\/.+\.(?:png|jpe?g|webp|gif|bmp|tiff?)$/i.test(k))
+        .sort((a, b) => a.localeCompare(b, 'en', { numeric: true }));
+      const getMediaPreviewDataUrls = async (maxCount = 4) => {
+        const startIdx = mediaNames.length >= 2 ? Math.floor(mediaNames.length / 2) : 0;
+        const selected = mediaNames.slice(startIdx).slice(0, maxCount);
         const urls = [];
-        for (const mk of mediaNames.slice(0, maxCount)) {
+        for (const mk of selected) {
           try {
             const b64 = await zip.file(mk).async('base64');
             if (b64) urls.push(`data:${inferImageMime2570(mk)};base64,${b64}`);
@@ -16018,10 +16101,10 @@ async function extractDocxContentWithMeta(arrayBuffer) {
   }
   const combined = [...hdrLines, ...bodyLines].join('\n').trim();
   const bodyTextCompact = bodyLines.join(' ').replace(/\s+/g, '').trim();
-  const isScannedImage = Boolean(mediaImageCount > 0 && bodyTextCompact.length < 25);
+  const isScannedImage = Boolean(mediaImageCount > 0 && bodyTextCompact.length < 50);
   let previewDataUrls = [];
   if (isScannedImage && typeof getMediaPreviewDataUrls === 'function') {
-    previewDataUrls = await getMediaPreviewDataUrls(2);
+    previewDataUrls = await getMediaPreviewDataUrls(4);
   }
   if (typeof mf2570ImportState === 'object' && mf2570ImportState) {
     mf2570ImportState.lastDocxEngine = engine;
@@ -16953,26 +17036,78 @@ async function processManpower2570FileList(rawFiles, sourceLabel, opts) {
       }
 
       if (scannedMeta) {
-        filesErrCount++;
+        // ระบบ Auto-OCR Fallback (PDF.js + Tesseract.js tha+eng): ห้ามหยุดทำงาน ให้สกัดข้อความจากภาพสแกนและส่งเข้า Parser อัตโนมัติทันที
         const fileMetaHint = resolve2570HospitalMeta(shortDisplay, 0, '', '', '', { allowFallbackCurrent: false });
-        const scanDesc = scannedMeta.kind === 'docx_image'
-          ? `ไฟล์นี้เป็นภาพสแกนไม่มีข้อความ Text (พบภาพสแกนฝังใน word/media/ จำนวน ${scannedMeta.mediaImageCount} ภาพ) — คลิก "แก้ไข" เพื่อรัน OCR หรือวางข้อความที่คัดลอกได้ทันที`
-          : (scannedMeta.kind === 'scanned_pdf'
-            ? `ไฟล์นี้เป็นภาพสแกนไม่มีข้อความ Text (PDF สแกน ${scannedMeta.mediaImageCount} หน้า) — คลิก "แก้ไข" เพื่อรัน OCR หรือวางข้อความได้ทันที`
-            : `ไฟล์นี้เป็นภาพสแกนไม่มีข้อความ Text (${shortDisplay}) — คลิก "แก้ไข" เพื่อรัน OCR หรือวางข้อความได้ทันที`);
-        issueItems.push({
-          issue_type: 'scanned_image',
-          source_file: relName,
-          hname: fileMetaHint.hname || normalize2570AliasNameClient(shortDisplay),
-          sml_seq: fileMetaHint.matched_in_master ? fileMetaHint.sml_seq : 0,
-          hoscode: fileMetaHint.hoscode || '',
-          reason: scanDesc,
-          raw_text: extractedRawText,
-          preview_data_urls: scannedMeta.previewDataUrls || [],
-          media_image_count: scannedMeta.mediaImageCount || 1,
-          hospital_obj: null
-        });
-        continue;
+        const cleanDisplayHosp = fileMetaHint.hname || clean2570HospitalFilename(shortDisplay) || shortDisplay;
+        let ocrErrorMsg = '';
+        if (Array.isArray(scannedMeta.previewDataUrls) && scannedMeta.previewDataUrls.length > 0) {
+          setManpower2570ReadProgress(
+            true,
+            pct,
+            `🔎 กำลังอ่านข้อความจากภาพสแกน (OCR): ${cleanDisplayHosp}...`,
+            `ไฟล์ ${i + 1}/${totalFiles} — ใช้ Tesseract.js (tha+eng) อ่านภาพหน้ากรอบใหม่ (${scannedMeta.previewDataUrls.length} ภาพ)`
+          );
+          const ocrRes = await runClientOcrOnDataUrls2570(scannedMeta.previewDataUrls, {
+            onProgress: (imgNo, imgTot, imgPct) => {
+              setManpower2570ReadProgress(
+                true,
+                pct,
+                `🔎 กำลังอ่านข้อความจากภาพสแกน (OCR): ${cleanDisplayHosp} (ภาพที่ ${imgNo}/${imgTot} • ${imgPct}%)...`,
+                `กำลังสกัดข้อความภาษาไทย+อังกฤษเข้าสู่ตัวแยกตำแหน่ง (Parser) อัตโนมัติ`
+              );
+            }
+          });
+          if (ocrRes.text) {
+            extractedRawText = ocrRes.text;
+            if (!isBatchMode) {
+              const ta = document.getElementById('mf2570PasteTextarea');
+              if (ta) ta.value = extractedRawText;
+            }
+            const ocrHeaderPrefix = fileMetaHint.matched_in_master
+              ? `${fileMetaHint.hname} ขนาด ${fileMetaHint.sml_size || 'M'}\n`
+              : '';
+            parsedList = parseManpower2570DocumentText(`${ocrHeaderPrefix}${extractedRawText}`, {
+              sourceFile: shortDisplay,
+              strictHospitalMatch: isBatchMode
+            });
+            for (const hOcr of parsedList) {
+              hOcr.from_ocr = true;
+              hOcr.ocr_raw_text = extractedRawText;
+              hOcr.ocr_preview_data_urls = scannedMeta.previewDataUrls;
+              hOcr.media_image_count = scannedMeta.mediaImageCount || scannedMeta.previewDataUrls.length;
+              if ((!hOcr.sml_seq || !hOcr.matched_in_master) && fileMetaHint.matched_in_master) {
+                hOcr.sml_seq = fileMetaHint.sml_seq;
+                hOcr.hname = fileMetaHint.hname;
+                hOcr.hoscode = fileMetaHint.hoscode;
+                hOcr.sml_size = hOcr.sml_size || fileMetaHint.sml_size;
+                hOcr.tam = fileMetaHint.tam;
+                hOcr.amp = fileMetaHint.amp;
+                hOcr.matched_in_master = true;
+              }
+            }
+          } else {
+            ocrErrorMsg = ocrRes.error || 'ไม่พบข้อความชัดเจนจากภาพสแกน';
+          }
+        }
+
+        // หาก OCR ยังแยกตำแหน่งไม่ได้เลย ให้เก็บเข้ากลุ่มรอแก้ไขพร้อมชื่อ รพ.สต. + hoscode 5 หลักที่สกัดจากชื่อไฟล์แล้ว + ปุ่มวางข้อความ/รัน OCR ซ้ำ
+        if (!parsedList || parsedList.length === 0) {
+          filesErrCount++;
+          const scanDesc = `🖼️ ภาพสแกน (${scannedMeta.kind === 'scanned_pdf' ? `PDF ${scannedMeta.mediaImageCount} หน้า` : `${scannedMeta.mediaImageCount} ภาพ`}) — รัน OCR อัตโนมัติแล้วแต่ยังแยกตำแหน่งไม่สำเร็จ${ocrErrorMsg ? ` (${ocrErrorMsg})` : ''} คลิกแก้ไขเพื่อวางข้อความหรือรัน OCR อีกครั้ง`;
+          issueItems.push({
+            issue_type: 'scanned_image',
+            source_file: relName,
+            hname: cleanDisplayHosp,
+            sml_seq: fileMetaHint.matched_in_master ? fileMetaHint.sml_seq : 0,
+            hoscode: fileMetaHint.hoscode || '',
+            reason: scanDesc,
+            raw_text: extractedRawText,
+            preview_data_urls: scannedMeta.previewDataUrls || [],
+            media_image_count: scannedMeta.mediaImageCount || 1,
+            hospital_obj: null
+          });
+          continue;
+        }
       }
 
       if (!parsedList || parsedList.length === 0) {
@@ -17328,6 +17463,55 @@ function onManpower2570FixHospSelectChange(prefixId) {
   if (szSel && h.sml_size) szSel.value = h.sml_size;
 }
 
+async function pasteClipboardTo2570Editor(textareaId) {
+  const ta = document.getElementById(textareaId);
+  if (!ta) return;
+  try {
+    if (navigator && navigator.clipboard && typeof navigator.clipboard.readText === 'function') {
+      const clipText = await navigator.clipboard.readText();
+      if (clipText && clipText.trim()) {
+        ta.value = clipText.trim();
+        ta.focus();
+        return;
+      }
+    }
+  } catch (_) {}
+  ta.focus();
+  ta.select();
+  alert('กรุณากด Ctrl+V (หรือคลิกขวา → วาง) เพื่อวางข้อความแผนผัง 2570 ลงในช่องข้อความที่ไฮไลต์ไว้ครับ');
+}
+
+async function runOcrOnPreviewHospital2570(smlSeq) {
+  const parsedObj = (mf2570ImportState.parsedHospitals || []).find((x) => Number(x.sml_seq) === Number(smlSeq));
+  const urls = parsedObj && Array.isArray(parsedObj.ocr_preview_data_urls) ? parsedObj.ocr_preview_data_urls : [];
+  if (urls.length === 0) {
+    alert('ไม่พบภาพสแกนต้นฉบับในรายการนี้ กรุณากดปุ่ม "📋 วางข้อความแผนผัง 2570" แทนครับ');
+    return;
+  }
+  const prefixId = `mf2570FixPrev_${smlSeq}`;
+  const btn = document.getElementById(`${prefixId}_ocrBtn`);
+  const stEl = document.getElementById(`${prefixId}_ocrStatus`);
+  const taEl = document.getElementById(`${prefixId}_text`);
+  if (btn) { btn.disabled = true; btn.textContent = '⏳ กำลังรัน OCR อ่านภาพสแกนอีกครั้ง...'; }
+  if (stEl) stEl.textContent = '⏳ กำลังอ่านข้อความ OCR (ภาษาไทย+อังกฤษ)...';
+  try {
+    const ocrRes = await runClientOcrOnDataUrls2570(urls, {
+      onProgress: (pNo, pTot, pPct) => {
+        if (stEl) stEl.textContent = `⏳ กำลังอ่านข้อความ OCR ภาพที่ ${pNo}/${pTot} (${pPct}%)...`;
+      }
+    });
+    if (!ocrRes.text) {
+      if (stEl) stEl.textContent = '⚠️ OCR ไม่พบข้อความชัดเจน: ' + (ocrRes.error || 'กรุณาวางข้อความในช่องด้านล่าง');
+      return;
+    }
+    parsedObj.ocr_raw_text = ocrRes.text;
+    if (taEl) taEl.value = ocrRes.text;
+    if (stEl) stEl.textContent = '✅ รัน OCR ใหม่เสร็จสิ้น — ตรวจทานข้อความด้านล่างแล้วกด "✅ บันทึกและตรวจสอบใหม่" ครับ';
+  } finally {
+    if (btn) { btn.disabled = false; btn.textContent = '🔎 รัน OCR อ่านภาพสแกนนี้อีกครั้ง'; }
+  }
+}
+
 async function runOcrOnScanned2570Issue(issueIdx) {
   const item = mf2570ImportState.issueItems[issueIdx];
   if (!item || !Array.isArray(item.preview_data_urls) || item.preview_data_urls.length === 0) {
@@ -17458,6 +17642,7 @@ async function applyManpower2570FixPreviewHospital(origSeq) {
   const hoscodeRaw = String(document.getElementById(`${prefixId}_hoscode`)?.value || '').replace(/[^0-9]/g, '');
   const hoscode = hoscodeRaw.length === 4 ? hoscodeRaw.padStart(5, '0') : hoscodeRaw;
   const smlSize = String(document.getElementById(`${prefixId}_size`)?.value || '').trim().toUpperCase();
+  const taEl = document.getElementById(`${prefixId}_text`);
 
   if (hoscode.length !== 5 || hoscode === '00000') {
     alert('กรุณาระบุรหัสสถานพยาบาล 5 หลัก (hoscode) ให้ครบถ้วนครับ');
@@ -17474,6 +17659,22 @@ async function applyManpower2570FixPreviewHospital(origSeq) {
   }
   targetObj.hoscode = hoscode;
   if (['S', 'M', 'L'].includes(smlSize)) targetObj.sml_size = smlSize;
+
+  // หากมีการวางหรือแก้ไขข้อความแผนผัง 2570 ในช่อง Inline Editor ให้แยกตำแหน่ง (Parser) ใหม่ก่อนตรวจสอบ
+  if (taEl && taEl.value.trim()) {
+    const editedTxt = taEl.value.trim();
+    const reParsed = parseManpower2570DocumentText(`${targetObj.hname} ขนาด ${targetObj.sml_size || 'M'}\n${editedTxt}`, {
+      sourceFile: targetObj.source_file || '',
+      strictHospitalMatch: false
+    });
+    if (reParsed && reParsed.length > 0 && Array.isArray(reParsed[0].slots) && reParsed[0].slots.length > 0) {
+      targetObj.slots = reParsed[0].slots;
+      targetObj.ocr_raw_text = editedTxt;
+    } else {
+      alert('ยังไม่พบรายการตำแหน่งในข้อความที่แก้ไข กรุณาตรวจสอบว่ามีลำดับตำแหน่ง 1., 2., ... แล้วลองใหม่อีกครั้งครับ');
+      return;
+    }
+  }
 
   try {
     const actorCid = getActiveActorCid();
@@ -17605,7 +17806,13 @@ function renderManpower2570BatchSummaryTable(res) {
               </div>
               ${scanImgsHtml}
               ${!it.hospital_obj ? `
-                <div style="font-size:11px; color:#881337; margin-bottom:3px;">${isScanned ? 'วางข้อความกรอบ 2570 ที่คัดลอกมา (หรือกดปุ่ม OCR ด้านบน) แล้วกด "✅ บันทึกและตรวจสอบใหม่" ได้ทันที:' : 'ข้อความที่อ่านได้จากไฟล์ (แก้ไขหรือวางข้อความแผนผัง 2570 ของ รพ.สต. นี้แล้วกดตรวจสอบใหม่):'}</div>
+                <div style="display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:6px; margin-bottom:4px;">
+                  <span style="font-size:11px; color:#881337;">${isScanned ? 'วางข้อความแผนผัง 2570 ที่คัดลอกมา (หรือกดรัน OCR อีกครั้ง) แล้วกด "✅ บันทึกและตรวจสอบใหม่" ได้ทันที:' : 'ข้อความที่อ่านได้จากไฟล์ (แก้ไขหรือวางข้อความแผนผัง 2570 ของ รพ.สต. นี้แล้วกดตรวจสอบใหม่):'}</span>
+                  <div style="display:flex; gap:6px; flex-wrap:wrap;">
+                    <button type="button" onclick="pasteClipboardTo2570Editor('${prefixId}_text')" style="background:#0f766e; color:#fff; border:none; padding:4px 10px; border-radius:4px; font-size:11px; font-weight:bold; cursor:pointer;">📋 วางข้อความแผนผัง 2570</button>
+                    ${(isScanned && Array.isArray(it.preview_data_urls) && it.preview_data_urls.length > 0) ? `<button type="button" onclick="runOcrOnScanned2570Issue(${idx})" style="background:#d97706; color:#fff; border:none; padding:4px 10px; border-radius:4px; font-size:11px; font-weight:bold; cursor:pointer;">🔎 รัน OCR อ่านภาพสแกนนี้อีกครั้ง</button>` : ''}
+                  </div>
+                </div>
                 <textarea id="${prefixId}_text" rows="5" placeholder="วางข้อความกรอบอัตรากำลัง 2570 ของ รพ.สต. นี้ที่นี่..." style="width:100%; box-sizing:border-box; padding:6px; font-size:11.5px; border:1px solid #fda4af; border-radius:4px;">${escapeHtml(it.raw_text || '')}</textarea>
               ` : ''}
             </td>
@@ -17637,12 +17844,18 @@ function renderManpower2570BatchSummaryTable(res) {
       const isChecked = mf2570ImportState.selectedSeqs.has(Number(h.sml_seq));
       const isEditing = mf2570ImportState.editingPreviewSeq === Number(h.sml_seq);
       const prefixId = `mf2570FixPrev_${h.sml_seq}`;
+      const parsedRef = (mf2570ImportState.parsedHospitals || []).find((x) => Number(x.sml_seq) === Number(h.sml_seq));
+      const isFromOcr = Boolean(parsedRef && parsedRef.from_ocr);
+      const isIncompleteQuota = !h.quota_matched;
 
       const badges = [];
       if (h.hoscode_missing) {
         badges.push(`<span style="background:#fee2e2; color:#991b1b; border:1px solid #fca5a5; padding:1px 6px; border-radius:4px; font-size:10.5px; font-weight:bold;">❌ ขาด hoscode 5 หลัก</span>`);
       } else if (row.bucket === 'ready') {
         badges.push(`<span style="background:#dcfce7; color:#166534; padding:1px 6px; border-radius:4px; font-size:10.5px; font-weight:bold;">✅ จับคู่สำเร็จพร้อมบันทึก</span>`);
+      }
+      if (isFromOcr) {
+        badges.push(`<span style="background:#fef3c7; color:#92400e; border:1px solid #f59e0b; padding:1px 6px; border-radius:4px; font-size:10.5px; font-weight:bold;">🔎 OCR${isIncompleteQuota ? ` (${h.new_slot_count}/${h.expected_quota} อัตรา — ตรวจเพิ่ม)` : ' สำเร็จ'}</span>`);
       }
       if (presOccCnt > 0) badges.push(`<span style="background:#d1fae5; color:#065f46; border:1px solid #34d399; padding:1px 6px; border-radius:4px; font-size:10.5px; font-weight:bold;">🛡️ คงผู้ครอง ${presOccCnt}</span>`);
       if (presHiCnt > 0) badges.push(`<span style="background:#cffafe; color:#0e7490; border:1px solid #22d3ee; padding:1px 6px; border-radius:4px; font-size:10.5px; font-weight:bold;">🛡️ คงระดับสูงกว่า ${presHiCnt}</span>`);
@@ -17652,10 +17865,32 @@ function renderManpower2570BatchSummaryTable(res) {
       if (warnCnt > 0) badges.push(`<span style="background:#fef9c3; color:#854d0e; border:1px solid #eab308; padding:1px 6px; border-radius:4px; font-size:10.5px; font-weight:bold;">⚠️ เลขผิดรูป ${warnCnt}</span>`);
 
       const rowBg = h.hoscode_missing ? '#fef2f2' : (row.bucket === 'changed' ? '#fffbeb' : '#ffffff');
+      const prevOcrImgs = (parsedRef && Array.isArray(parsedRef.ocr_preview_data_urls)) ? parsedRef.ocr_preview_data_urls : [];
+      const prevOcrBlockHtml = (isFromOcr || isIncompleteQuota) ? `
+        ${prevOcrImgs.length > 0 ? `
+          <div style="margin-top:8px; padding:6px 8px; background:#fffbeb; border:1px solid #fcd34d; border-radius:5px;">
+            <div style="display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:6px; margin-bottom:5px;">
+              <span style="font-size:11px; font-weight:bold; color:#92400e;">🖼️ ภาพสแกนต้นฉบับ (${prevOcrImgs.length} ภาพ)</span>
+              <button type="button" id="${prefixId}_ocrBtn" onclick="runOcrOnPreviewHospital2570(${h.sml_seq})" style="background:#d97706; color:#fff; border:none; padding:4px 10px; border-radius:4px; font-size:11px; font-weight:bold; cursor:pointer;">🔎 รัน OCR อ่านภาพสแกนนี้อีกครั้ง</button>
+            </div>
+            <div style="display:flex; gap:8px; overflow-x:auto;">
+              ${prevOcrImgs.map((u, uIdx) => `<a href="${u}" target="_blank" title="คลิกเปิดภาพขยายเต็มจอ"><img src="${u}" alt="ภาพสแกน ${uIdx + 1}" style="max-height:150px; border:1px solid #cbd5e1; border-radius:4px; background:#fff;"></a>`).join('')}
+            </div>
+            <div id="${prefixId}_ocrStatus" style="margin-top:4px; font-size:11px; color:#b45309; font-weight:bold;"></div>
+          </div>
+        ` : ''}
+        <div style="margin-top:7px;">
+          <div style="display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:6px; margin-bottom:4px;">
+            <span style="font-size:11px; color:#1e3a8a; font-weight:bold;">📝 แก้ไข/วางข้อความแผนผัง 2570 เพิ่มเติม (หากตำแหน่งยังไม่ครบ ${h.expected_quota} อัตรา):</span>
+            <button type="button" onclick="pasteClipboardTo2570Editor('${prefixId}_text')" style="background:#0f766e; color:#fff; border:none; padding:4px 10px; border-radius:4px; font-size:11px; font-weight:bold; cursor:pointer;">📋 วางข้อความแผนผัง 2570</button>
+          </div>
+          <textarea id="${prefixId}_text" rows="4" placeholder="วางข้อความแผนผัง 2570 ที่สมบูรณ์ของ รพ.สต. นี้แล้วกด '✅ บันทึกและตรวจสอบใหม่'..." style="width:100%; box-sizing:border-box; padding:6px; font-size:11.5px; border:1px solid #93c5fd; border-radius:4px;">${escapeHtml((parsedRef && parsedRef.ocr_raw_text) || '')}</textarea>
+        </div>
+      ` : '';
       const editorTr = isEditing ? `
         <tr style="background:#eff6ff;">
           <td colspan="6" style="padding:8px 10px;">
-            <div style="font-weight:bold; color:#1e40af; font-size:12px; margin-bottom:6px;">🛠️ แก้ไขรหัส hoscode / รพ.สต. สำหรับลำดับ ${h.sml_seq}. ${escapeHtml(h.hname)}</div>
+            <div style="font-weight:bold; color:#1e40af; font-size:12px; margin-bottom:6px;">🛠️ แก้ไขรหัส hoscode / รพ.สต. / ข้อความแผนผัง สำหรับลำดับ ${h.sml_seq}. ${escapeHtml(h.hname)}</div>
             <div style="display:flex; gap:8px; flex-wrap:wrap; align-items:center;">
               <select id="${prefixId}_hosp" onchange="onManpower2570FixHospSelectChange('${prefixId}')" style="min-width:290px; max-width:440px; padding:5px; border:1px solid #60a5fa; border-radius:4px; font-size:12px;">
                 ${buildManpower2570HospitalOptionsHtml(h.sml_seq)}
@@ -17669,6 +17904,7 @@ function renderManpower2570BatchSummaryTable(res) {
               <button type="button" onclick="applyManpower2570FixPreviewHospital(${h.sml_seq})" style="background:#059669; color:#fff; border:none; padding:6px 12px; border-radius:4px; font-size:12px; font-weight:bold; cursor:pointer;">✅ บันทึกและตรวจสอบใหม่</button>
               <button type="button" onclick="openManpower2570FixPreviewHospital(${h.sml_seq})" style="background:#fff; color:#475569; border:1px solid #cbd5e1; padding:5px 10px; border-radius:4px; font-size:12px; cursor:pointer;">ยกเลิก</button>
             </div>
+            ${prevOcrBlockHtml}
           </td>
         </tr>
       ` : '';
