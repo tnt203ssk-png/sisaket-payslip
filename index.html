@@ -2451,12 +2451,12 @@
             📁 วิธีที่ 1: อัปโหลดแบบยกโฟลเดอร์ (Batch Folder Upload) / หลายไฟล์ / ลากวาง
           </div>
           <div style="font-size:12px; color:#475569; margin-bottom:9px; line-height:1.5;">
-            รองรับไฟล์ Word <b><code>.docx</code> ล้วนยกโฟลเดอร์ (133 รพ.สต.)</b> ด้วย <code>JSZip + XML Parser</code> (ตัดส่วนกรอบเก่าออกอัตโนมัติ, อ่านเฉพาะกรอบใหม่ 2570/2569, ข้ามรูปลายเซ็น, ข้ามไฟล์ชั่วคราว <code>~$</code>) รวมถึง <code>.xlsx</code>, <code>.csv</code>, <code>.pdf</code> หรือ <b>ลากโฟลเดอร์/หลายไฟล์มาวางในกรอบนี้</b>
+            รองรับไฟล์ Word <b><code>.docx</code> ล้วนยกโฟลเดอร์ (133 รพ.สต.)</b> ด้วย <code>JSZip + XML Parser</code> (ตัดกรอบเก่าออก, อ่านกรอบใหม่ 2570/2569, แจ้งเตือนไฟล์ภาพสแกนพร้อมพรีวิวภาพ + ปุ่ม OCR/วางข้อความ, ซ่อมเลขตำแหน่งตกหลักอัตโนมัติ) รวมถึง <code>.xlsx</code>, <code>.csv</code>, <code>.pdf</code>, ภาพสแกน <code>.png/.jpg</code> หรือ <b>ลากโฟลเดอร์/หลายไฟล์มาวางในกรอบนี้</b>
           </div>
           <div style="display:flex; gap:7px; flex-wrap:wrap; align-items:center;">
             <input type="file" id="mf2570DocxFolderInput" webkitdirectory directory multiple accept=".docx" onchange="handleManpower2570DocxFolderSelect(event)" style="display:none;">
             <input type="file" id="mf2570FolderInput" webkitdirectory directory multiple onchange="handleManpower2570FolderSelect(event)" style="display:none;">
-            <input type="file" id="mf2570FileInput" accept=".xlsx,.xls,.csv,.docx,.pdf" multiple onchange="handleManpower2570FileSelect(event)" style="display:none;">
+            <input type="file" id="mf2570FileInput" accept=".xlsx,.xls,.csv,.docx,.pdf,.png,.jpg,.jpeg,.webp" multiple onchange="handleManpower2570FileSelect(event)" style="display:none;">
             <button type="button" id="btnMf2570SelectDocxFolder" onclick="document.getElementById('mf2570DocxFolderInput').click()" style="background:#1e40af; color:#fff; border:none; padding:8px 13px; border-radius:5px; font-weight:bold; font-size:12.5px; cursor:pointer; box-shadow:0 2px 5px rgba(30,64,175,0.3);">
               📘 เลือกโฟลเดอร์ Word (.docx ล้วน — 133 แห่ง)
             </button>
@@ -4022,6 +4022,6 @@
   <script src="app.js?v=20261225b"></script>
   <script src="chospital_sisaket.js?v=20261225b"></script>
   <script src="manpower_plan2570.js?v=20261225b"></script>
-  <script src="data70.js?v=20261226a"></script>
+  <script src="data70.js?v=20261226b"></script>
 </BODY>
 </HTML>

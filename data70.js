@@ -15638,9 +15638,77 @@ async function extractTextFromPdfArrayBuffer(arrayBuffer) {
   }
   const fullText = pageTexts.join('\n').trim();
   if (!fullText) {
-    throw new Error('ไฟล์ PDF นี้ไม่มีชั้นข้อความ (อาจเป็นไฟล์สแกนรูปภาพ) กรุณาใช้ไฟล์ .docx / .xlsx หรือคัดลอกข้อความวางแทน');
+    // ไฟล์ PDF สแกนไม่มีชั้นข้อความ: เรนเดอร์หน้าแรกเป็นภาพพรีวิวเพื่อให้แอดมินดูหรือรัน OCR/วางข้อความได้ทันที
+    const previewDataUrls = [];
+    try {
+      if (typeof document !== 'undefined' && pdfDoc.numPages > 0) {
+        const page1 = await pdfDoc.getPage(1);
+        const vp = page1.getViewport({ scale: 1.4 });
+        const canvas = document.createElement('canvas');
+        canvas.width = vp.width;
+        canvas.height = vp.height;
+        const ctx2d = canvas.getContext('2d');
+        if (ctx2d) {
+          await page1.render({ canvasContext: ctx2d, viewport: vp }).promise;
+          previewDataUrls.push(canvas.toDataURL('image/png'));
+        }
+      }
+    } catch (_) {}
+    return {
+      text: '',
+      isScannedImage: true,
+      mediaImageCount: pdfDoc.numPages || 1,
+      previewDataUrls
+    };
   }
-  return fullText;
+  return {
+    text: fullText,
+    isScannedImage: false,
+    mediaImageCount: 0,
+    previewDataUrls: []
+  };
+}
+
+function bytesToDataUrl2570(bytes, mime) {
+  if (!bytes || !bytes.length) return '';
+  let binary = '';
+  const step = 0x8000;
+  for (let i = 0; i < bytes.length; i += step) {
+    binary += String.fromCharCode.apply(null, bytes.subarray(i, i + step));
+  }
+  return `data:${mime || 'image/png'};base64,${btoa(binary)}`;
+}
+
+function inferImageMime2570(fileName) {
+  const ext = String(fileName || '').split('.').pop().toLowerCase();
+  if (ext === 'jpg' || ext === 'jpeg') return 'image/jpeg';
+  if (ext === 'webp') return 'image/webp';
+  if (ext === 'gif') return 'image/gif';
+  if (ext === 'bmp') return 'image/bmp';
+  return 'image/png';
+}
+
+// โหลด Tesseract.js แบบ On-Demand เฉพาะเมื่อแอดมินกดปุ่ม OCR บนไฟล์ภาพสแกน (ไม่เพิ่มภาระตอนเปิดเว็บปกติ)
+async function ensureTesseractLoadedFor2570() {
+  if (typeof window !== 'undefined' && window.Tesseract) return window.Tesseract;
+  if (typeof document === 'undefined') throw new Error('ไม่สามารถรัน OCR นอกเบราว์เซอร์ได้');
+  await new Promise((resolve, reject) => {
+    const existing = document.getElementById('tesseract-cdn-script-2570');
+    if (existing) {
+      if (window.Tesseract) return resolve();
+      existing.addEventListener('load', () => resolve(), { once: true });
+      existing.addEventListener('error', () => reject(new Error('โหลด Tesseract.js OCR ไม่สำเร็จ')), { once: true });
+      return;
+    }
+    const sc = document.createElement('script');
+    sc.id = 'tesseract-cdn-script-2570';
+    sc.src = 'https://cdn.jsdelivr.net/npm/tesseract.js@5/dist/tesseract.min.js';
+    sc.onload = () => resolve();
+    sc.onerror = () => reject(new Error('ไม่สามารถโหลดไลบรารี OCR (Tesseract.js) จาก CDN ได้ กรุณาวางข้อความที่คัดลอกลงในช่องข้อความแทนครับ'));
+    document.head.appendChild(sc);
+  });
+  if (!window.Tesseract) throw new Error('ไม่พบ window.Tesseract หลังโหลดสคริปต์');
+  return window.Tesseract;
 }
 
 // โหลด JSZip ผ่าน CDN มาตรฐานพร้อม Fallback อัตโนมัติ (ไม่บล็อกการทำงานหาก CDN ล่มหรือออฟไลน์)
@@ -15669,7 +15737,7 @@ async function ensureJsZipLoadedFor2570() {
   }
 }
 
-// ตัวแตกไฟล์ .docx แบบ Native Fallback (Pure Browser JS ใช้ DecompressionStream) เมื่อ JSZip ไม่พร้อมใช้งาน
+// ตัวแตกไฟล์ .docx แบบ Native Fallback (Pure Browser JS ใช้ DecompressionStream) เมื่อ JSZip ไม่พร้อมใช้งาน + ตรวจจับภาพสแกนใน word/media/
 async function extractDocxXmlEntriesNative(arrayBuffer) {
   const bytes = new Uint8Array(arrayBuffer);
   const view = new DataView(arrayBuffer);
@@ -15687,12 +15755,43 @@ async function extractDocxXmlEntriesNative(arrayBuffer) {
   const dec = new TextDecoder('utf-8');
   let documentXml = '';
   const headerXmls = [];
+  const mediaEntries = [];
+
+  const decompressEntry = async (compMethod, compData) => {
+    if (compMethod === 0) return compData;
+    if (compMethod === 8) {
+      if (typeof DecompressionStream === 'undefined') {
+        throw new Error('เบราว์เซอร์นี้ไม่รองรับการแตกไฟล์ .docx อัตโนมัติ (JSZip โหลดไม่สำเร็จ และไม่รองรับ DecompressionStream)');
+      }
+      const ds = new DecompressionStream('deflate-raw');
+      const writer = ds.writable.getWriter();
+      writer.write(compData);
+      writer.close();
+      const chunks = [];
+      const reader = ds.readable.getReader();
+      while (true) {
+        const { done, value } = await reader.read();
+        if (done) break;
+        chunks.push(value);
+      }
+      const totalLen = chunks.reduce((acc, c) => acc + c.length, 0);
+      const out = new Uint8Array(totalLen);
+      let pos = 0;
+      for (const c of chunks) {
+        out.set(c, pos);
+        pos += c.length;
+      }
+      return out;
+    }
+    return null;
+  };
 
   let ptr = cdOffset;
   for (let e = 0; e < cdEntries; e++) {
     if (view.getUint32(ptr, true) !== 0x02014b50) break;
     const compMethod = view.getUint16(ptr + 10, true);
     const compSize = view.getUint32(ptr + 20, true);
+    const uncompSize = view.getUint32(ptr + 24, true);
     const nameLen = view.getUint16(ptr + 28, true);
     const extraLen = view.getUint16(ptr + 30, true);
     const commentLen = view.getUint16(ptr + 32, true);
@@ -15701,48 +15800,49 @@ async function extractDocxXmlEntriesNative(arrayBuffer) {
 
     const isDoc = fileName === 'word/document.xml';
     const isHdr = /^word\/header\d*\.xml$/i.test(fileName);
+    const isMediaImg = /^word\/media\/.+\.(?:png|jpe?g|webp|gif|bmp|tiff?)$/i.test(fileName);
     if (isDoc || isHdr) {
       const lNameLen = view.getUint16(localHeaderOffset + 26, true);
       const lExtraLen = view.getUint16(localHeaderOffset + 28, true);
       const dataStart = localHeaderOffset + 30 + lNameLen + lExtraLen;
       const compData = bytes.subarray(dataStart, dataStart + compSize);
-      let xmlBytes = null;
-      if (compMethod === 0) {
-        xmlBytes = compData;
-      } else if (compMethod === 8) {
-        if (typeof DecompressionStream === 'undefined') {
-          throw new Error('เบราว์เซอร์นี้ไม่รองรับการแตกไฟล์ .docx อัตโนมัติ (JSZip โหลดไม่สำเร็จ และไม่รองรับ DecompressionStream)');
-        }
-        const ds = new DecompressionStream('deflate-raw');
-        const writer = ds.writable.getWriter();
-        writer.write(compData);
-        writer.close();
-        const chunks = [];
-        const reader = ds.readable.getReader();
-        while (true) {
-          const { done, value } = await reader.read();
-          if (done) break;
-          chunks.push(value);
-        }
-        const totalLen = chunks.reduce((acc, c) => acc + c.length, 0);
-        xmlBytes = new Uint8Array(totalLen);
-        let pos = 0;
-        for (const c of chunks) {
-          xmlBytes.set(c, pos);
-          pos += c.length;
-        }
-      }
+      const xmlBytes = await decompressEntry(compMethod, compData);
       if (xmlBytes) {
         const xmlStr = dec.decode(xmlBytes);
         if (isDoc) documentXml = xmlStr;
         else headerXmls.push(xmlStr);
       }
+    } else if (isMediaImg) {
+      mediaEntries.push({ fileName, compMethod, compSize, uncompSize, localHeaderOffset });
     }
     ptr += 46 + nameLen + extraLen + commentLen;
   }
 
   if (!documentXml) throw new Error('ไม่พบเนื้อหา word/document.xml ภายในไฟล์ .docx');
-  return { documentXml, headerXmls, engine: 'NativeZip' };
+  const getMediaPreviewDataUrls = async (maxCount = 2) => {
+    const sorted = [...mediaEntries].sort((a, b) => (b.uncompSize || b.compSize) - (a.uncompSize || a.compSize)).slice(0, maxCount);
+    const urls = [];
+    for (const me of sorted) {
+      try {
+        const lNameLen = view.getUint16(me.localHeaderOffset + 26, true);
+        const lExtraLen = view.getUint16(me.localHeaderOffset + 28, true);
+        const dataStart = me.localHeaderOffset + 30 + lNameLen + lExtraLen;
+        const compData = bytes.subarray(dataStart, dataStart + me.compSize);
+        const imgBytes = await decompressEntry(me.compMethod, compData);
+        if (imgBytes && imgBytes.length > 0 && imgBytes.length <= 8 * 1024 * 1024) {
+          urls.push(bytesToDataUrl2570(imgBytes, inferImageMime2570(me.fileName)));
+        }
+      } catch (_) {}
+    }
+    return urls;
+  };
+  return {
+    documentXml,
+    headerXmls,
+    mediaImageCount: mediaEntries.length,
+    getMediaPreviewDataUrls,
+    engine: 'NativeZip'
+  };
 }
 
 async function extractDocxXmlEntries(arrayBuffer) {
@@ -15761,9 +15861,25 @@ async function extractDocxXmlEntries(arrayBuffer) {
           if (hStr) headerXmls.push(hStr);
         } catch (_) {}
       }
-      return { documentXml, headerXmls, engine: 'JSZip' };
+      const mediaNames = Object.keys(zip.files || {}).filter((k) => /^word\/media\/.+\.(?:png|jpe?g|webp|gif|bmp|tiff?)$/i.test(k)).sort();
+      const getMediaPreviewDataUrls = async (maxCount = 2) => {
+        const urls = [];
+        for (const mk of mediaNames.slice(0, maxCount)) {
+          try {
+            const b64 = await zip.file(mk).async('base64');
+            if (b64) urls.push(`data:${inferImageMime2570(mk)};base64,${b64}`);
+          } catch (_) {}
+        }
+        return urls;
+      };
+      return {
+        documentXml,
+        headerXmls,
+        mediaImageCount: mediaNames.length,
+        getMediaPreviewDataUrls,
+        engine: 'JSZip'
+      };
     } catch (jzErr) {
-      // Fallback ไปยัง Native ZIP Parser หาก JSZip เกิดข้อผิดพลาดที่ไม่ใช่ไฟล์เสีย
       if (String(jzErr && jzErr.message || '').includes('word/document.xml')) throw jzErr;
       return await extractDocxXmlEntriesNative(arrayBuffer);
     }
@@ -15880,9 +15996,9 @@ function parseDocxXmlToCleanLines(xmlText) {
   return lines;
 }
 
-// ตัวอ่านไฟล์ Word (.docx) ฝั่งหน้าเว็บด้วย JSZip (+ Native Fallback) พร้อมข้ามรูปลายเซ็นและรวมหัวกระดาษ (header.xml)
-async function extractTextFromDocxArrayBuffer(arrayBuffer) {
-  const { documentXml, headerXmls, engine } = await extractDocxXmlEntries(arrayBuffer);
+// ตัวอ่านไฟล์ Word (.docx) ฝั่งหน้าเว็บด้วย JSZip (+ Native Fallback) พร้อมตรวจจับ Image-in-DOCX (ภาพสแกนใน word/media/)
+async function extractDocxContentWithMeta(arrayBuffer) {
+  const { documentXml, headerXmls, mediaImageCount, getMediaPreviewDataUrls, engine } = await extractDocxXmlEntries(arrayBuffer);
   const bodyLines = parseDocxXmlToCleanLines(documentXml);
   const hdrLines = [];
   for (const hXml of (headerXmls || [])) {
@@ -15894,10 +16010,81 @@ async function extractTextFromDocxArrayBuffer(arrayBuffer) {
     }
   }
   const combined = [...hdrLines, ...bodyLines].join('\n').trim();
+  const bodyTextCompact = bodyLines.join(' ').replace(/\s+/g, '').trim();
+  const isScannedImage = Boolean(mediaImageCount > 0 && bodyTextCompact.length < 25);
+  let previewDataUrls = [];
+  if (isScannedImage && typeof getMediaPreviewDataUrls === 'function') {
+    previewDataUrls = await getMediaPreviewDataUrls(2);
+  }
   if (typeof mf2570ImportState === 'object' && mf2570ImportState) {
     mf2570ImportState.lastDocxEngine = engine;
   }
-  return combined;
+  return {
+    text: combined,
+    engine,
+    isScannedImage,
+    mediaImageCount: Number(mediaImageCount || 0),
+    previewDataUrls
+  };
+}
+
+async function extractTextFromDocxArrayBuffer(arrayBuffer) {
+  const res = await extractDocxContentWithMeta(arrayBuffer);
+  return res.text;
+}
+
+// ซ่อมแซมเลขตำแหน่งพิมพ์ตกหลักในกลุ่ม 4 หลักกลางฝั่งหน้าเว็บ (เช่น 55-1-06-460-016 -> 55-1-06-4601-016(ถ), 55-1-06-360-139 -> 55-1-06-3601-139(ถ))
+function autoHealMalformed2570PositionNoClient(rawPosNo, frameworkPos) {
+  const cleaned = thaiToArabicDigitsClient(rawPosNo || '').replace(/\s+/g, ' ').replace(/[…\.]{2,}/g, '').trim();
+  if (!cleaned) return { healed: '', wasHealed: false };
+  const suf = cleaned.includes('(อ)') ? '(อ)' : '(ถ)';
+  let mid3 = '';
+  let runRaw = '';
+  const mMid3 = cleaned.match(/^55[\s-]*0?1[\s-]*06[\s-]*(\d{3})[\s-]+(\d{1,3})\s*(?:\((ถ|อ)\))?$/);
+  if (mMid3) {
+    mid3 = mMid3[1];
+    runRaw = mMid3[2];
+  } else {
+    const digitsOnly = cleaned.replace(/[^0-9]/g, '');
+    if (digitsOnly.length === 11 && digitsOnly.startsWith('55106')) {
+      mid3 = digitsOnly.slice(5, 8);
+      runRaw = digitsOnly.slice(8, 11);
+    }
+  }
+  if (!mid3 || !runRaw) return { healed: '', wasHealed: false };
+  const run3 = String(parseInt(runRaw, 10)).padStart(3, '0');
+  const pos = String(frameworkPos || '').trim();
+  let healedMid4 = '';
+  const rule = (typeof getPositionPrefixRuleClient === 'function')
+    ? getPositionPrefixRuleClient(pos, 'ข้าราชการ')
+    : ((typeof POSITION_PREFIX_RULES !== 'undefined' && Array.isArray(POSITION_PREFIX_RULES))
+      ? POSITION_PREFIX_RULES.find((r) => !r.isPermanentEmployee && pos && (pos === r.position || pos.includes(r.position)))
+      : null);
+  if (rule && rule.digits9 && rule.digits9.startsWith('55106')) {
+    const expectedMid4 = rule.digits9.slice(5, 9);
+    if (expectedMid4.startsWith(mid3) || expectedMid4.endsWith(mid3) || (expectedMid4[0] === mid3[0] && expectedMid4[1] === mid3[1])) {
+      healedMid4 = expectedMid4;
+    }
+  }
+  if (!healedMid4) {
+    const fallbackMid = { '460': '4601', '360': '3601', '420': '4201', '410': '4101', '361': '3617' };
+    if (fallbackMid[mid3]) healedMid4 = fallbackMid[mid3];
+  }
+  if (!healedMid4) return { healed: '', wasHealed: false };
+  return {
+    healed: `55-1-06-${healedMid4}-${run3}${suf}`,
+    wasHealed: true
+  };
+}
+
+// ปรับช่องว่างแทรกกลางคำภาษาไทยที่พบบ่อยในไฟล์ .docx (เช่น "เลข ที่ตำแหน่ง" -> "เลขที่ตำแหน่ง")
+function normalize2570SpacedThaiLabels(str) {
+  return String(str || '')
+    .replace(/เลข\s*ที่\s*ตำแหน่ง/g, 'เลขที่ตำแหน่ง')
+    .replace(/เลข\s*ตำแหน่ง/g, 'เลขตำแหน่ง')
+    .replace(/ปรับ\s*เปลี่ยน\s*จาก/g, 'ปรับเปลี่ยนจาก')
+    .replace(/รักษา\s*การ\s*ใน\s*ตำแหน่ง/g, 'รักษาการในตำแหน่ง')
+    .replace(/รักษา\s*ราชการ\s*แทน/g, 'รักษาราชการแทน');
 }
 
 // คัดกรองตัดส่วน "กรอบโครงสร้างอัตรากำลังเก่า/เดิม" ออก และดึงเฉพาะส่วน "กรอบโครงสร้างอัตรากำลังใหม่" (รองรับทั้งหัวข้อ 2570 และ 2569)
@@ -15916,7 +16103,7 @@ function extractOnlyNewFramework2570Lines(rawLines) {
     /(?:กรอบ(?:โครงสร้าง)?(?:อัตรา)?กำลัง|โครงสร้าง(?:อัตรา)?กำลัง).*(?:ใหม่|2570|2569)/.test(ln) ||
     /^(?:กรอบใหม่|โครงสร้างใหม่)\b/.test(ln);
   const isSlotLikeLine = (ln) =>
-    /^(?:0\.\s*)?(?:ผู้อำนวยการโรงพยาบาลส่งเสริมสุขภาพตำบล|ผอ\.รพ\.สต\.)/.test(ln) ||
+    /^(?:[01]\.\s*)?(?:ผู้อำนวยการโรงพยาบาลส่งเสริมสุขภาพตำบล|ผอ\.รพ\.สต\.)/.test(ln) ||
     /^\d{1,2}\.\s*(?:พยาบาลวิชาชีพ|นักวิชาการสาธารณสุข|เจ้าพนักงาน|นักสาธารณสุข|แพทย์แผนไทย|เภสัชกร|นักกายภาพบำบัด|ลูกจ้างประจำ)/.test(ln);
 
   const hasExplicitOld = lines.some(isOldHeading);
@@ -15982,7 +16169,7 @@ function parseManpower2570DocumentText(rawText, options) {
   const opts = options || {};
   const sourceFile = String(opts.sourceFile || '').trim();
   const strictHospitalMatch = Boolean(opts.strictHospitalMatch);
-  const normalized = thaiToArabicDigitsClient(rawText || '').replace(/\r\n/g, '\n').replace(/\r/g, '\n');
+  const normalized = normalize2570SpacedThaiLabels(thaiToArabicDigitsClient(rawText || '')).replace(/\r\n/g, '\n').replace(/\r/g, '\n');
   const initialLines = normalized.split('\n').map((l) => l.replace(/\s+/g, ' ').trim()).filter(Boolean);
   if (initialLines.length === 0) return [];
 
@@ -16007,7 +16194,8 @@ function parseManpower2570DocumentText(rawText, options) {
     'ลูกจ้างประจำ'
   ];
   const levelRegex = /\(?\s*(ปก\.\/ชก\.|ปง\.\/ชง\.|ปฏิบัติการ|ชำนาญการพิเศษ|ชำนาญการ|ปฏิบัติงาน|ชำนาญงาน|อาวุโส|เชี่ยวชาญ|ทักษะพิเศษ)\s*\)?/;
-  const posNoRegex = /((?:55[\s-]*0?1[\s-]*06[\s-]*\d{4}[\s-]*\d{1,3}|5106\d{7}|5506\d{7}|01[\s-]*0[\s-]*1\s*\(\s*-?\s*ถ\s*\)[\s-]*\d{1,3})\s*(?:\([ถอ]\))?)/g;
+  // รองรับทั้งเลข 4 หลักกลางปกติ และเลขพิมพ์ตกหลัก 3 หลักกลาง (เช่น 55-1-06-460-016, 55-1-06-360-139) เพื่อ Auto-Heal และแจ้งเตือนสีเหลือง
+  const posNoRegex = /((?:55[\s-]*0?1[\s-]*06[\s-]*\d{3,4}[\s-]*\d{1,3}|5106\d{7}|5506\d{7}|01[\s-]*0[\s-]*1\s*\(\s*-?\s*ถ\s*\)[\s-]*\d{1,3})\s*(?:\([ถอ]\))?)/g;
   const isSignatureStopLine = (ln) =>
     /^(?:ลงชื่อ\b|ผู้จัดทำ\b|ผู้ตรวจสอบ\b|ผู้รับรอง\b|ผู้เห็นชอบ\b|ผู้อนุมัติ\b|หมายเหตุท้ายตาราง)/.test(ln) ||
     /ลงชื่อ\s*[\.…_]{3,}/.test(ln);
@@ -16112,8 +16300,8 @@ function parseManpower2570DocumentText(rawText, options) {
       continue;
     }
 
-    // ตรวจจับหัวกลุ่มงานและโควตา 3 กลุ่มงาน (รองรับทั้ง "กลุ่มบริหารสาธารณสุข (2 อัตรา)" และ "1. กลุ่มบริหารสาธารณสุข")
-    const mWgAdmin = line.match(/^(?:\d+\.\s*)?กลุ่มบริหารสาธารณสุข(?:\s*\(?\s*(?:จำนวน\s*)?(\d+)\s*อัตรา\s*\)?)?/);
+    // ตรวจจับหัวกลุ่มงานและโควตา 3 กลุ่มงาน (รองรับทั้ง "กลุ่ม..." และ "กลุ่มงาน..." เช่น "กลุ่มงานบริหารสาธารณสุข")
+    const mWgAdmin = line.match(/^(?:\d+\.\s*)?กลุ่ม(?:งาน)?บริหารสาธารณสุข(?:\s*\(?\s*(?:จำนวน\s*)?(\d+)\s*อัตรา\s*\)?)?/);
     if (mWgAdmin) {
       flushEntry();
       pendingStandaloneOrder = null;
@@ -16121,7 +16309,7 @@ function parseManpower2570DocumentText(rawText, options) {
       if (mWgAdmin[1]) curHosp.work_group_quotas[curWorkGroupHint] = Number(mWgAdmin[1]);
       continue;
     }
-    const mWgPromo = line.match(/^(?:\d+\.\s*)?กลุ่มส่งเสริมป้องกัน(?:และ)?ควบคุมโรค(?:\s*\(?\s*(?:จำนวน\s*)?(\d+)\s*อัตรา\s*\)?)?/);
+    const mWgPromo = line.match(/^(?:\d+\.\s*)?กลุ่ม(?:งาน)?ส่งเสริมป้องกัน(?:และ)?ควบคุมโรค(?:\s*\(?\s*(?:จำนวน\s*)?(\d+)\s*อัตรา\s*\)?)?/);
     if (mWgPromo) {
       flushEntry();
       pendingStandaloneOrder = null;
@@ -16129,7 +16317,7 @@ function parseManpower2570DocumentText(rawText, options) {
       if (mWgPromo[1]) curHosp.work_group_quotas[curWorkGroupHint] = Number(mWgPromo[1]);
       continue;
     }
-    const mWgFamily = line.match(/^(?:\d+\.\s*)?กลุ่มเวชปฏิบัติ(?:ครอบครัว)?(?:\s*\(?\s*(?:จำนวน\s*)?(\d+)\s*อัตรา\s*\)?)?/);
+    const mWgFamily = line.match(/^(?:\d+\.\s*)?กลุ่ม(?:งาน)?เวชปฏิบัติ(?:ครอบครัว)?(?:\s*\(?\s*(?:จำนวน\s*)?(\d+)\s*อัตรา\s*\)?)?/);
     if (mWgFamily) {
       flushEntry();
       pendingStandaloneOrder = null;
@@ -16149,8 +16337,20 @@ function parseManpower2570DocumentText(rawText, options) {
       continue;
     }
 
-    // ตรวจจับตำแหน่ง ผอ.รพ.สต. หรือตำแหน่งมีลำดับเลข (1., 2., ..., 13.) หรือตำแหน่งที่ต่อจากเลขลำดับแยกเซลล์
-    const isDirLine = /^(?:0\.\s*)?(?:ผู้อำนวยการโรงพยาบาลส่งเสริมสุขภาพตำบล|ผอ\.รพ\.สต\.)/.test(line);
+    // ป้องกันกรณีคำว่า "รักษาการในตำแหน่ง" ขึ้นบรรทัดใหม่ด้วย "ผอ.รพ.สต." หรือ "ผู้อำนวยการ..." ไม่ให้ไปแตกเป็นช่อง ผอ. ใหม่
+    const isWrappedActingContinuation = Boolean(
+      pendingEntry &&
+      pendingEntry.acting_note &&
+      /(?:รักษาการในตำแหน่ง|รักษาราชการแทน)\s*$/.test(pendingEntry.acting_note) &&
+      /^(?:ผู้อำนวยการโรงพยาบาลส่งเสริมสุขภาพตำบล|ผอ\.รพ\.สต\.|หัวหน้ากลุ่ม(?:งาน)?)/.test(line)
+    );
+    if (isWrappedActingContinuation) {
+      pendingEntry.acting_note = `${pendingEntry.acting_note} ${line.replace(/[()]/g, '').trim()}`.replace(/\s+/g, ' ').trim();
+      continue;
+    }
+
+    // ตรวจจับตำแหน่ง ผอ.รพ.สต. (รองรับทั้งไม่มีเลข, 0., และ ๑./1. เช่น "๑.ผู้อำนวยการโรงพยาบาลส่งเสริมสุขภาพตำบล")
+    const isDirLine = /^(?:[01]\.\s*)?(?:ผู้อำนวยการโรงพยาบาลส่งเสริมสุขภาพตำบล|ผอ\.รพ\.สต\.)/.test(line);
     const mNumSlot = line.match(/^(\d{1,2})\.\s*(.+)$/);
     const matchedPos = knownPositions.find((p) => line.includes(p));
     const isStandaloneFollowedByPos = Boolean(pendingStandaloneOrder !== null && matchedPos && !line.startsWith('ปรับเปลี่ยนจาก'));
@@ -16159,7 +16359,9 @@ function parseManpower2570DocumentText(rawText, options) {
       flushEntry();
       const staffOrd = isDirLine ? 0 : (isStandaloneFollowedByPos ? pendingStandaloneOrder : Number(mNumSlot[1]));
       pendingStandaloneOrder = null;
-      const restText = (isDirLine || isStandaloneFollowedByPos) ? line : mNumSlot[2];
+      const restText = isDirLine
+        ? line.replace(/^[01]\.\s*/, '')
+        : (isStandaloneFollowedByPos ? line : mNumSlot[2]);
       const fPos = isDirLine
         ? 'ผู้อำนวยการโรงพยาบาลส่งเสริมสุขภาพตำบล'
         : (knownPositions.find((p) => restText.includes(p)) || restText.split(/[\s(]/)[0].trim());
@@ -16173,6 +16375,7 @@ function parseManpower2570DocumentText(rawText, options) {
         framework_level: fLvl,
         new_position_no: '',
         old_position_no: '',
+        auto_healed_from_pos_no: '',
         fullname: '',
         assigned_cid: '',
         acting_note: '',
@@ -16189,7 +16392,7 @@ function parseManpower2570DocumentText(rawText, options) {
   }
   flushEntry();
 
-  // จัดขนาดและกลุ่มงานอัตโนมัติตาม S/M/L (อ้างอิงโควตาที่ระบุในเอกสารก่อน แล้วค่อยเทียบจำนวนอัตรา)
+  // จัดขนาดและกลุ่มงานอัตโนมัติตาม S/M/L + ทำ Auto-Heal เลขตำแหน่งตกหลัก (เช่น 55-1-06-460-016 -> 55-1-06-4601-016(ถ))
   for (const h of hospitals) {
     const qMap = h.work_group_quotas || {};
     const qSum = Object.values(qMap).reduce((a, b) => a + Number(b || 0), 0);
@@ -16202,13 +16405,40 @@ function parseManpower2570DocumentText(rawText, options) {
       if (!sl.work_group) {
         sl.work_group = get2570WorkGroupBySizeAndOrderClient(h.sml_size, sl.staff_order !== undefined ? sl.staff_order : idx, sl.framework_position);
       }
+      if (sl.new_position_no) {
+        const healed = autoHealMalformed2570PositionNoClient(sl.new_position_no, sl.framework_position);
+        if (healed.wasHealed) {
+          sl.auto_healed_from_pos_no = sl.new_position_no;
+          sl.new_position_no = healed.healed;
+        }
+      }
     });
   }
   return hospitals.filter((h) => h.slots.length > 0);
 }
 
+// แยกชื่อ-สกุลออกจากข้อความตำแหน่ง/ระดับและข้อความ "รักษาการในตำแหน่ง..." อัตโนมัติ
+// ตัวอย่าง: "(นางสุมนา ในทอง พยาบาลวิชาชีพชำนาญการ รักษาการในตำแหน่ง ผอ.รพ.สต.)" -> fullname="นางสุมนา ในทอง", acting="รักษาการในตำแหน่ง ผอ.รพ.สต."
+function extractNameAndActingFrom2570Line(txt) {
+  const clean = String(txt || '').replace(/[()]/g, ' ').replace(/\s+/g, ' ').trim();
+  let acting = '';
+  const mAct = clean.match(/((?:รักษาการในตำแหน่ง|รักษาราชการแทน)[^;]*)/);
+  if (mAct) {
+    acting = mAct[1].replace(/\s+/g, ' ').trim();
+  }
+  const beforeActing = mAct ? clean.slice(0, mAct.index).trim() : clean;
+  // ตัดคำนำหน้าตำแหน่ง/ระดับ/คำว่าเลขที่ตำแหน่งออกก่อนดึงชื่อ-สกุล เพื่อป้องกันชื่อตำแหน่งติดมากับนามสกุล
+  const stopWordsRe = /\s*(?:ผู้อำนวยการ|ผอ\.|พยาบาลวิชาชีพ|นักวิชาการสาธารณสุข|นักสาธารณสุข|เจ้าพนักงาน|แพทย์แผนไทย|เภสัชกร|นักกายภาพบำบัด|ลูกจ้างประจำ|หัวหน้ากลุ่ม|ปฏิบัติการ|ชำนาญการ|ปฏิบัติงาน|ชำนาญงาน|อาวุโส|เชี่ยวชาญ|ทักษะพิเศษ|ปก\.\/ชก\.|ปง\.\/ชง\.|เลขที่ตำแหน่ง|เลขตำแหน่ง).*$/;
+  const mName = beforeActing.match(/((?:ว่าที่\s*ร\.ต\.หญิง|ว่าที่\s*ร\.ต\.|นางสาว|น\.ส\.|นาง|นาย|ดร\.)\s*[ก-๙]+\s+[ก-๙]+)/);
+  let fullname = '';
+  if (mName) {
+    fullname = mName[1].replace(stopWordsRe, '').replace(/\s+/g, ' ').trim();
+  }
+  return { fullname, acting };
+}
+
 function enrich2570EntryFromLine(entry, line, skipPosName, posNoRegex) {
-  const txt = String(line || '').trim();
+  const txt = normalize2570SpacedThaiLabels(String(line || '')).trim();
   if (!txt) return;
 
   // 1. ตรวจจับ "ปรับเปลี่ยนจาก [ตำแหน่งเดิม] เลขที่ตำแหน่ง [เลขเดิม]" (รองรับทั้งแบบจุดไข่ปลา …… และแบบใส่เลขเดิมชั่วคราว)
@@ -16228,12 +16458,7 @@ function enrich2570EntryFromLine(entry, line, skipPosName, posNoRegex) {
     return;
   }
 
-  // 2. ตรวจจับ รักษาการในตำแหน่ง
-  if (/รักษาการในตำแหน่ง|รักษาราชการแทน/.test(txt)) {
-    entry.acting_note = entry.acting_note ? `${entry.acting_note} ${txt}` : txt;
-  }
-
-  // 3. ตรวจจับเลขที่ตำแหน่ง (รองรับทั้ง ปรับจาก เลขเดิม -> เลขใหม่, เลขปกติ, และจุดไข่ปลา …… / รอออกเลข)
+  // 2. ตรวจจับเลขที่ตำแหน่ง (รองรับทั้ง ปรับจาก เลขเดิม -> เลขใหม่, เลขปกติ, เลขตกหลัก 3 หลักกลาง, และจุดไข่ปลา …… / รอออกเลข)
   const foundPosNos = txt.match(posNoRegex) || [];
   if (foundPosNos.length >= 2 && /เดิม|ปรับ|->|→/.test(txt)) {
     entry.old_position_no = foundPosNos[0].trim();
@@ -16248,14 +16473,23 @@ function enrich2570EntryFromLine(entry, line, skipPosName, posNoRegex) {
     if (!entry.new_position_no) entry.new_position_no = '';
   }
 
-  // 4. ตรวจจับชื่อ-สกุลผู้ครองตำแหน่ง หรือ -ว่าง-
-  if (/(?:^|\s)[-–—]*\s*ว่าง\s*[-–—]*(?:\s|$)/.test(txt)) {
-    if (!entry.fullname) entry.fullname = '-ว่าง-';
-  } else {
-    const mName = txt.match(/((?:นาย|นางสาว|นาง|ว่าที่\s*ร\.ต\.|น\.ส\.|ดร\.)\s*[ก-๙]+\s+[ก-๙]+)/);
-    if (mName && (!entry.fullname || entry.fullname === '-ว่าง-')) {
-      entry.fullname = mName[1].replace(/\s+/g, ' ').trim();
+  // 3. แยกชื่อ-สกุลและสถานะ "รักษาการในตำแหน่ง..." (รองรับทั้ง [ชื่อ-สกุล -> เลขตำแหน่ง] และ [เลขตำแหน่ง -> (ชื่อ-สกุล ... รักษาการในตำแหน่ง ...)])
+  const { fullname: parsedName, acting: parsedActing } = extractNameAndActingFrom2570Line(txt);
+  if (parsedActing) {
+    entry.acting_note = entry.acting_note
+      ? (entry.acting_note.includes(parsedActing) ? entry.acting_note : `${entry.acting_note} ${parsedActing}`)
+      : parsedActing;
+  }
+  if (parsedName && (!entry.fullname || entry.fullname === '-ว่าง-')) {
+    entry.fullname = parsedName;
+    // หากบรรทัดในวงเล็บระบุระดับชัดเจน (เช่น พยาบาลวิชาชีพชำนาญการ) และกรอบเดิมเป็นแบบกว้าง (ปก./ชก.) ให้เก็บระดับที่ชัดเจนไว้ด้วย
+    if (/^(?:ปก\.\/ชก\.|ปง\.\/ชง\.)$/.test(entry.framework_level || '')) {
+      const mSubLvl = txt.match(/(ปฏิบัติการ|ชำนาญการพิเศษ|ชำนาญการ|ปฏิบัติงาน|ชำนาญงาน|อาวุโส|เชี่ยวชาญ|ทักษะพิเศษ)/);
+      if (mSubLvl) entry.framework_level = mSubLvl[1];
     }
+  } else if (/(?:^|[\s(])[-–—]*\s*(?:ตำแหน่ง|อัตรา)?ว่าง\s*[-–—]*(?:[\s),]|$)/.test(txt)) {
+    // รองรับทั้ง "-ว่าง-" และ "ว่าง" (ไม่มีขีดหน้า-หลัง)
+    if (!entry.fullname) entry.fullname = '-ว่าง-';
   }
 }
 
@@ -16601,7 +16835,7 @@ function isSupported2570File(file, docxOnly) {
   if (low === 'thumbs.db' || low === 'desktop.ini') return false;
   const ext = low.split('.').pop();
   if (docxOnly) return ext === 'docx';
-  return ['docx', 'xlsx', 'xls', 'csv', 'pdf'].includes(ext);
+  return ['docx', 'xlsx', 'xls', 'csv', 'pdf', 'png', 'jpg', 'jpeg', 'webp'].includes(ext);
 }
 
 async function processManpower2570FileList(rawFiles, sourceLabel, opts) {
@@ -16655,27 +16889,53 @@ async function processManpower2570FileList(rawFiles, sourceLabel, opts) {
       const buf = await file.arrayBuffer();
       let parsedList = [];
       let extractedRawText = '';
+      let scannedMeta = null;
 
       if (ext === 'docx') {
-        extractedRawText = await extractTextFromDocxArrayBuffer(buf);
-        if (!isBatchMode) {
-          const ta = document.getElementById('mf2570PasteTextarea');
-          if (ta) ta.value = extractedRawText;
+        const docxMeta = await extractDocxContentWithMeta(buf);
+        extractedRawText = docxMeta.text || '';
+        if (docxMeta.isScannedImage) {
+          scannedMeta = {
+            kind: 'docx_image',
+            mediaImageCount: docxMeta.mediaImageCount,
+            previewDataUrls: docxMeta.previewDataUrls || []
+          };
+        } else {
+          if (!isBatchMode) {
+            const ta = document.getElementById('mf2570PasteTextarea');
+            if (ta) ta.value = extractedRawText;
+          }
+          parsedList = parseManpower2570DocumentText(extractedRawText, {
+            sourceFile: shortDisplay,
+            strictHospitalMatch: isBatchMode
+          });
         }
-        parsedList = parseManpower2570DocumentText(extractedRawText, {
-          sourceFile: shortDisplay,
-          strictHospitalMatch: isBatchMode
-        });
       } else if (ext === 'pdf') {
-        extractedRawText = await extractTextFromPdfArrayBuffer(buf);
-        if (!isBatchMode) {
-          const ta = document.getElementById('mf2570PasteTextarea');
-          if (ta) ta.value = extractedRawText;
+        const pdfMeta = await extractTextFromPdfArrayBuffer(buf);
+        extractedRawText = (pdfMeta && typeof pdfMeta === 'object') ? (pdfMeta.text || '') : String(pdfMeta || '');
+        if (pdfMeta && pdfMeta.isScannedImage) {
+          scannedMeta = {
+            kind: 'scanned_pdf',
+            mediaImageCount: pdfMeta.mediaImageCount || 1,
+            previewDataUrls: pdfMeta.previewDataUrls || []
+          };
+        } else {
+          if (!isBatchMode) {
+            const ta = document.getElementById('mf2570PasteTextarea');
+            if (ta) ta.value = extractedRawText;
+          }
+          parsedList = parseManpower2570DocumentText(extractedRawText, {
+            sourceFile: shortDisplay,
+            strictHospitalMatch: isBatchMode
+          });
         }
-        parsedList = parseManpower2570DocumentText(extractedRawText, {
-          sourceFile: shortDisplay,
-          strictHospitalMatch: isBatchMode
-        });
+      } else if (['png', 'jpg', 'jpeg', 'webp'].includes(ext)) {
+        const imgUrl = bytesToDataUrl2570(new Uint8Array(buf), inferImageMime2570(shortDisplay));
+        scannedMeta = {
+          kind: 'image_file',
+          mediaImageCount: 1,
+          previewDataUrls: imgUrl ? [imgUrl] : []
+        };
       } else {
         if (typeof XLSX === 'undefined') throw new Error('ไม่พบไลบรารี SheetJS (XLSX) กรุณารีเฟรชหน้าเว็บ');
         const wb = XLSX.read(new Uint8Array(buf), { type: 'array', cellFormula: false, cellText: true });
@@ -16685,16 +16945,41 @@ async function processManpower2570FileList(rawFiles, sourceLabel, opts) {
         });
       }
 
+      if (scannedMeta) {
+        filesErrCount++;
+        const fileMetaHint = resolve2570HospitalMeta(shortDisplay, 0, '', '', '', { allowFallbackCurrent: false });
+        const scanDesc = scannedMeta.kind === 'docx_image'
+          ? `ไฟล์นี้เป็นภาพสแกนไม่มีข้อความ Text (พบภาพสแกนฝังใน word/media/ จำนวน ${scannedMeta.mediaImageCount} ภาพ) — คลิก "แก้ไข" เพื่อรัน OCR หรือวางข้อความที่คัดลอกได้ทันที`
+          : (scannedMeta.kind === 'scanned_pdf'
+            ? `ไฟล์นี้เป็นภาพสแกนไม่มีข้อความ Text (PDF สแกน ${scannedMeta.mediaImageCount} หน้า) — คลิก "แก้ไข" เพื่อรัน OCR หรือวางข้อความได้ทันที`
+            : `ไฟล์นี้เป็นภาพสแกนไม่มีข้อความ Text (${shortDisplay}) — คลิก "แก้ไข" เพื่อรัน OCR หรือวางข้อความได้ทันที`);
+        issueItems.push({
+          issue_type: 'scanned_image',
+          source_file: relName,
+          hname: fileMetaHint.hname || normalize2570AliasNameClient(shortDisplay),
+          sml_seq: fileMetaHint.matched_in_master ? fileMetaHint.sml_seq : 0,
+          hoscode: fileMetaHint.hoscode || '',
+          reason: scanDesc,
+          raw_text: extractedRawText,
+          preview_data_urls: scannedMeta.previewDataUrls || [],
+          media_image_count: scannedMeta.mediaImageCount || 1,
+          hospital_obj: null
+        });
+        continue;
+      }
+
       if (!parsedList || parsedList.length === 0) {
         filesErrCount++;
+        const fileMetaHint = resolve2570HospitalMeta(shortDisplay, 0, '', '', '', { allowFallbackCurrent: false });
         issueItems.push({
           issue_type: 'parse_error',
           source_file: relName,
-          hname: normalize2570AliasNameClient(shortDisplay),
-          sml_seq: 0,
-          hoscode: '',
+          hname: fileMetaHint.hname || normalize2570AliasNameClient(shortDisplay),
+          sml_seq: fileMetaHint.matched_in_master ? fileMetaHint.sml_seq : 0,
+          hoscode: fileMetaHint.hoscode || '',
           reason: 'ไม่พบรายการตำแหน่งกรอบอัตรากำลัง 2570 ในไฟล์นี้ (อาจรูปแบบต่างจากมาตรฐานหรือเป็นไฟล์สแกน)',
           raw_text: extractedRawText,
+          preview_data_urls: [],
           hospital_obj: null
         });
         continue;
@@ -17036,6 +17321,48 @@ function onManpower2570FixHospSelectChange(prefixId) {
   if (szSel && h.sml_size) szSel.value = h.sml_size;
 }
 
+async function runOcrOnScanned2570Issue(issueIdx) {
+  const item = mf2570ImportState.issueItems[issueIdx];
+  if (!item || !Array.isArray(item.preview_data_urls) || item.preview_data_urls.length === 0) {
+    alert('ไม่พบภาพสแกนสำหรับรัน OCR ในรายการนี้ กรุณาวางข้อความในช่องด้านล่างแทนครับ');
+    return;
+  }
+  const prefixId = `mf2570FixIssue_${issueIdx}`;
+  const btn = document.getElementById(`${prefixId}_ocrBtn`);
+  const stEl = document.getElementById(`${prefixId}_ocrStatus`);
+  const taEl = document.getElementById(`${prefixId}_text`);
+  if (btn) { btn.disabled = true; btn.textContent = '⏳ กำลังโหลดเครื่องมือ OCR ภาษาไทย...'; }
+  if (stEl) stEl.textContent = '⏳ กำลังโหลด Tesseract.js (tha+eng) และประมวลผลภาพสแกน...';
+  try {
+    const TesseractLib = await ensureTesseractLoadedFor2570();
+    const recognizedParts = [];
+    for (let p = 0; p < item.preview_data_urls.length; p++) {
+      if (stEl) stEl.textContent = `⏳ กำลังอ่านข้อความ OCR ภาพที่ ${p + 1} / ${item.preview_data_urls.length}...`;
+      const result = await TesseractLib.recognize(item.preview_data_urls[p], 'tha+eng', {
+        logger: (m) => {
+          if (m && m.status === 'recognizing text' && stEl) {
+            stEl.textContent = `⏳ กำลังอ่านข้อความ OCR ภาพที่ ${p + 1}/${item.preview_data_urls.length} (${Math.round((m.progress || 0) * 100)}%)...`;
+          }
+        }
+      });
+      const txt = String(result && result.data && result.data.text || '').trim();
+      if (txt) recognizedParts.push(txt);
+    }
+    const mergedText = recognizedParts.join('\n').trim();
+    if (!mergedText) {
+      if (stEl) stEl.textContent = '⚠️ OCR ไม่พบข้อความที่อ่านได้ชัดเจน กรุณาวางข้อความที่คัดลอกจากไฟล์ต้นฉบับลงในช่องด้านล่างครับ';
+      return;
+    }
+    item.raw_text = mergedText;
+    if (taEl) taEl.value = mergedText;
+    if (stEl) stEl.textContent = '✅ อ่านข้อความ OCR เสร็จสิ้น — กรุณาตรวจทานข้อความด้านล่างแล้วกด "✅ บันทึกและตรวจสอบใหม่" ครับ';
+  } catch (err) {
+    if (stEl) stEl.textContent = '❌ รัน OCR ไม่สำเร็จ: ' + err.message;
+  } finally {
+    if (btn) { btn.disabled = false; btn.textContent = '🔎 รัน OCR อ่านข้อความจากภาพอัตโนมัติ (ไทย)'; }
+  }
+}
+
 async function applyManpower2570FixIssue(issueIdx) {
   const item = mf2570ImportState.issueItems[issueIdx];
   if (!item) return;
@@ -17236,11 +17563,26 @@ function renderManpower2570BatchSummaryTable(res) {
         const it = row.it;
         const idx = row.idx;
         const isEditing = mf2570ImportState.editingIssueIdx === idx;
+        const isScanned = it.issue_type === 'scanned_image';
         const prefixId = `mf2570FixIssue_${idx}`;
+        const scanImgsHtml = (isScanned && Array.isArray(it.preview_data_urls) && it.preview_data_urls.length > 0)
+          ? `
+            <div style="margin-bottom:8px; padding:7px; background:#fffbeb; border:1px solid #fcd34d; border-radius:5px;">
+              <div style="display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:6px; margin-bottom:6px;">
+                <span style="font-size:11.5px; font-weight:bold; color:#92400e;">🖼️ ตัวอย่างภาพสแกนที่ฝังในไฟล์ (${it.preview_data_urls.length}/${it.media_image_count || it.preview_data_urls.length} ภาพ)</span>
+                <button type="button" id="${prefixId}_ocrBtn" onclick="runOcrOnScanned2570Issue(${idx})" style="background:#d97706; color:#fff; border:none; padding:5px 11px; border-radius:4px; font-size:11.5px; font-weight:bold; cursor:pointer;">🔎 รัน OCR อ่านข้อความจากภาพอัตโนมัติ (ไทย)</button>
+              </div>
+              <div style="display:flex; gap:8px; overflow-x:auto;">
+                ${it.preview_data_urls.map((u, uIdx) => `<a href="${u}" target="_blank" title="คลิกเพื่อเปิดภาพขยายเต็มจอ"><img src="${u}" alt="ภาพสแกน ${uIdx + 1}" style="max-height:170px; border:1px solid #cbd5e1; border-radius:4px; background:#fff;"></a>`).join('')}
+              </div>
+              <div id="${prefixId}_ocrStatus" style="margin-top:4px; font-size:11px; color:#b45309; font-weight:bold;"></div>
+            </div>
+          `
+          : '';
         const editorTr = isEditing ? `
           <tr style="background:#fff1f2;">
             <td colspan="6" style="padding:8px 10px;">
-              <div style="font-weight:bold; color:#9f1239; font-size:12px; margin-bottom:6px;">🛠️ แก้ไขจับคู่ รพ.สต. / รหัส 5 หลัก สำหรับไฟล์: ${escapeHtml(it.source_file)}</div>
+              <div style="font-weight:bold; color:#9f1239; font-size:12px; margin-bottom:6px;">🛠️ ${isScanned ? 'จัดการไฟล์ภาพสแกน (OCR หรือวางข้อความที่คัดลอก)' : 'แก้ไขจับคู่ รพ.สต. / รหัส 5 หลัก'} สำหรับไฟล์: ${escapeHtml(it.source_file)}</div>
               <div style="display:flex; gap:8px; flex-wrap:wrap; align-items:center; margin-bottom:6px;">
                 <select id="${prefixId}_hosp" onchange="onManpower2570FixHospSelectChange('${prefixId}')" style="min-width:290px; max-width:440px; padding:5px; border:1px solid #fb7185; border-radius:4px; font-size:12px;">
                   ${buildManpower2570HospitalOptionsHtml(it.sml_seq)}
@@ -17254,22 +17596,23 @@ function renderManpower2570BatchSummaryTable(res) {
                 <button type="button" onclick="applyManpower2570FixIssue(${idx})" style="background:#059669; color:#fff; border:none; padding:6px 12px; border-radius:4px; font-size:12px; font-weight:bold; cursor:pointer;">✅ บันทึกและตรวจสอบใหม่</button>
                 <button type="button" onclick="openManpower2570FixIssue(${idx})" style="background:#fff; color:#475569; border:1px solid #cbd5e1; padding:5px 10px; border-radius:4px; font-size:12px; cursor:pointer;">ยกเลิก</button>
               </div>
+              ${scanImgsHtml}
               ${!it.hospital_obj ? `
-                <div style="font-size:11px; color:#881337; margin-bottom:3px;">ข้อความที่อ่านได้จากไฟล์ (แก้ไขหรือวางข้อความแผนผัง 2570 ของ รพ.สต. นี้แล้วกดตรวจสอบใหม่):</div>
-                <textarea id="${prefixId}_text" rows="4" style="width:100%; box-sizing:border-box; padding:6px; font-size:11.5px; border:1px solid #fda4af; border-radius:4px;">${escapeHtml(it.raw_text || '')}</textarea>
+                <div style="font-size:11px; color:#881337; margin-bottom:3px;">${isScanned ? 'วางข้อความกรอบ 2570 ที่คัดลอกมา (หรือกดปุ่ม OCR ด้านบน) แล้วกด "✅ บันทึกและตรวจสอบใหม่" ได้ทันที:' : 'ข้อความที่อ่านได้จากไฟล์ (แก้ไขหรือวางข้อความแผนผัง 2570 ของ รพ.สต. นี้แล้วกดตรวจสอบใหม่):'}</div>
+                <textarea id="${prefixId}_text" rows="5" placeholder="วางข้อความกรอบอัตรากำลัง 2570 ของ รพ.สต. นี้ที่นี่..." style="width:100%; box-sizing:border-box; padding:6px; font-size:11.5px; border:1px solid #fda4af; border-radius:4px;">${escapeHtml(it.raw_text || '')}</textarea>
               ` : ''}
             </td>
           </tr>
         ` : '';
         return `
-          <tr style="background:#fef2f2; border-bottom:1px solid #fecaca;">
+          <tr style="background:${isScanned ? '#fffbeb' : '#fef2f2'}; border-bottom:1px solid #fecaca;">
             <td align="center"><input type="checkbox" disabled title="กรุณาแก้ไขรายการนี้ก่อนจึงจะเลือกบันทึกได้"></td>
-            <td style="font-size:11px; color:#7f1d1d;">📄 ${escapeHtml(it.source_file)}</td>
+            <td style="font-size:11px; color:#7f1d1d;">${isScanned ? '🖼️' : '📄'} ${escapeHtml(it.source_file)}</td>
             <td><b style="color:#991b1b;">${escapeHtml(it.hname || '(ไม่ทราบชื่อ รพ.สต.)')}</b><div style="font-size:10.5px; color:#b91c1c;">hoscode: ${escapeHtml(it.hoscode || 'ไม่พบ')}</div></td>
-            <td align="center" style="font-size:11px; color:#991b1b;">${it.hospital_obj ? `${it.hospital_obj.slots.length} อัตรา` : '0 อัตรา'}</td>
-            <td><span style="background:#fee2e2; color:#991b1b; border:1px solid #fca5a5; padding:1px 6px; border-radius:4px; font-size:10.5px; font-weight:bold;">❌ ${escapeHtml(it.reason)}</span></td>
+            <td align="center" style="font-size:11px; color:#991b1b;">${it.hospital_obj ? `${it.hospital_obj.slots.length} อัตรา` : (isScanned ? 'ภาพสแกน' : '0 อัตรา')}</td>
+            <td><span style="background:${isScanned ? '#fef3c7' : '#fee2e2'}; color:${isScanned ? '#92400e' : '#991b1b'}; border:1px solid ${isScanned ? '#f59e0b' : '#fca5a5'}; padding:1px 6px; border-radius:4px; font-size:10.5px; font-weight:bold;">${isScanned ? '🖼️' : '❌'} ${escapeHtml(it.reason)}</span></td>
             <td align="center">
-              <button type="button" onclick="openManpower2570FixIssue(${idx})" style="background:#dc2626; color:#fff; border:none; padding:3px 9px; border-radius:4px; font-size:11px; font-weight:bold; cursor:pointer;">✏️ แก้ไข</button>
+              <button type="button" onclick="openManpower2570FixIssue(${idx})" style="background:${isScanned ? '#d97706' : '#dc2626'}; color:#fff; border:none; padding:3px 9px; border-radius:4px; font-size:11px; font-weight:bold; cursor:pointer;">${isScanned ? '🖼️ OCR/วางข้อความ' : '✏️ แก้ไข'}</button>
             </td>
           </tr>
           ${editorTr}

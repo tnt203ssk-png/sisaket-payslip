@@ -941,3 +941,21 @@
 - **ผลการตรวจสอบ (Verification):**
   - ผ่าน V8 Syntax & Combined Global Load Check ครบทั้ง 5 ไฟล์ (`V8_ALL_5_OK=True`), Security (`Public IP hits = 0`)
   - ทดสอบ Live Dry-Run `import_manpower_2570` (ชุด 3 รพ.สต.) บน `https://sisaket-payslip.pages.dev/` วัดเวลาตอบกลับจริง (HTTP 200 รวดเร็วไม่เกิด 503) และทดสอบ Rule #9 Accounts ผ่าน 100%
+
+
+---
+
+## #051 — อัปเกรดตัวอ่านกรอบ 2570 รองรับไฟล์ภาพสแกน (Image-in-DOCX / Scanned PDF + OCR), เคสจัดวางพิเศษ (`รพ.สต.บ้านตาโมกข์` / `รพ.สต.ละลาย`), แยกชื่อกรณี "รักษาการในตำแหน่ง" และ Auto-Heal เลขตำแหน่งพิมพ์ตกหลัก 4 หลักกลาง
+- **วันที่/เวลา:** 2026-12-26 13:32 (+07:00)
+- **สรุปคำสั่ง/วัตถุประสงค์:** อัปเกรดตัวอ่านไฟล์นำเข้ากรอบโครงสร้างอัตรากำลังปีงบประมาณ 2570 ให้รองรับเอกสารจริงกลุ่มที่ยังนำเข้าไม่สำเร็จ (เช่น `รพ.สต.บ้านตาโมกข์ อ.ไพรบึง` และ `รพ.สต.ละลาย อ.กันทรลักษ์`): (1) ตรวจจับ Image-in-DOCX (`word/media/`) และ Scanned PDF/ภาพ พร้อมแจ้งเตือนชัดเจน พรีวิวภาพสแกน ปุ่มรัน OCR ภาษาไทย (`Tesseract.js` On-Demand) และช่องวางข้อความทันที (2) ปรับปรุง Parser รองรับ `"ว่าง"` ไม่มีขีด, สลับบรรทัด `[เลขตำแหน่ง -> (ชื่อ-สกุล ... รักษาการในตำแหน่ง ...)]`, แยกชื่อ-สกุลออกจากตำแหน่ง/รักษาการอัตโนมัติ, `"กลุ่มงาน..."` และ `"๑.ผู้อำนวยการ..."` (3) ซ่อมแซม `"เลข ที่ตำแหน่ง"` และเลขตำแหน่งพิมพ์ตกหลักในกลุ่ม 4 หลักกลาง (`55-1-06-460-016` → `55-1-06-4601-016(ถ)`, `55-1-06-360-139` → `55-1-06-3601-139(ถ)`) อัตโนมัติพร้อมแจ้งเตือนสีเหลืองใน Preview
+- **ไฟล์ที่แก้ไข:**
+  - `functions/api/slip.js`: เพิ่ม `autoHealMalformed2570PositionNo()` และอัปเกรด `analyze2570PositionNo()` + `import_manpower_2570` ให้เติมหลัก 4 หลักกลางที่พิมพ์ตกอัตโนมัติก่อนจับคู่ DB (Preserve Occupied / Non-Downgrade) พร้อมส่งคำเตือนสีเหลืองให้แอดมินตรวจสอบ
+  - `data70.js`:
+    - อัปเกรด `extractDocxXmlEntriesNative()`, `extractDocxXmlEntries()`, `extractDocxContentWithMeta()`, และ `extractTextFromPdfArrayBuffer()` ให้ตรวจจับภาพสแกน (`word/media/` / Scanned PDF) และสร้างภาพพรีวิว Data URL
+    - เพิ่ม `ensureTesseractLoadedFor2570()` และ `runOcrOnScanned2570Issue()` สำหรับรัน OCR ภาษาไทยบนภาพสแกน และเพิ่มพรีวิวภาพ + ปุ่ม OCR + ช่องวางข้อความทันทีในตาราง Batch Summary Preview
+    - เพิ่ม `normalize2570SpacedThaiLabels()`, `extractNameAndActingFrom2570Line()`, และ `autoHealMalformed2570PositionNoClient()` อัปเกรด `parseManpower2570DocumentText()` และ `enrich2570EntryFromLine()` รองรับทุกเคสของ `รพ.สต.บ้านตาโมกข์` และกลุ่ม 11 ไฟล์
+  - `index.html`: ขยาย `accept` ให้รองรับ `.png,.jpg,.jpeg,.webp` และอัปเดตเวอร์ชัน Cache Busting เป็น `data70.js?v=20261226b`
+  - `.antigravityrules`: เพิ่มกฎรองรับเอกสารสแกน, การแยกชื่อกรณี `"รักษาการในตำแหน่ง"` และ Auto-Heal เลขตำแหน่งพิมพ์ตกหลัก (`#051`) ใต้ **กฎข้อ 19**
+- **ผลการตรวจสอบ (Verification):**
+  - ทดสอบ Unit Test ใน V8 Engine ด้วยเคสจริง `รพ.สต.บ้านตาโมกข์` (`๑.ผู้อำนวยการ...`, `กลุ่มงานบริหารสาธารณสุข`, `ว่าง` ไม่มีขีด, สลับบรรทัด `[เลข ที่ตำแหน่ง -> (นางสุมนา ในทอง พยาบาลวิชาชีพชำนาญการ รักษาการในตำแหน่ง ผอ.รพ.สต.)]`, `55-1-06-460-016` → `55-1-06-4601-016(ถ)`, `55-1-06-360-139` → `55-1-06-3601-139(ถ)`) ผ่าน 100%
+  - ผ่าน V8 Syntax & Combined Global Load Check ครบ 5 ไฟล์ (`V8_ALL_5_OK=True`), Security (`Public IP hits = 0`), และทดสอบ Live Auto-Heal Dry-Run + Rule #9 บน `https://sisaket-payslip.pages.dev/` ผ่าน 100%

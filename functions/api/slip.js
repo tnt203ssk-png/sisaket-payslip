@@ -1931,21 +1931,92 @@ function get2570WorkGroupBySizeAndOrder(sizeRaw, staffOrder, posName = '') {
   return 'กลุ่มเวชปฏิบัติครอบครัว';
 }
 
-function analyze2570PositionNo(rawPosNo, frameworkPos, isDirector = false, isReclassified = false) {
+// ซ่อมแซมเลขตำแหน่งที่พิมพ์ตกหลักในกลุ่ม 4 หลักกลาง เช่น 55-1-06-460-016 (จพ.สธ.) -> 55-1-06-4601-016(ถ) หรือ 55-1-06-360-139 (นักวิชาการสาธารณสุข) -> 55-1-06-3601-139(ถ)
+function autoHealMalformed2570PositionNo(rawPosNo, frameworkPos) {
+  const cleaned = normalizeSpaces(thaiToArabicDigits(rawPosNo || '')).replace(/[…\.]{2,}/g, '').trim();
+  if (!cleaned) return { healed: '', wasHealed: false, reason: '' };
+  const suf = cleaned.includes('(อ)') ? '(อ)' : '(ถ)';
+  const rule = getPositionPrefixRule(frameworkPos || '', 'ข้าราชการ');
+
+  // กรณีที่ 1: มีขีด/ช่องว่างคั่น และกลุ่ม 4 หลักกลางพิมพ์ตกเหลือ 3 หลัก เช่น 55-1-06-460-016 หรือ 55-1-06-360-139
+  let mid3 = '';
+  let runRaw = '';
+  const mMid3 = cleaned.match(/^55[\s-]*0?1[\s-]*06[\s-]*(\d{3})[\s-]+(\d{1,3})\s*(?:\((ถ|อ)\))?$/);
+  if (mMid3) {
+    mid3 = mMid3[1];
+    runRaw = mMid3[2];
+  } else {
+    const digitsOnly = cleaned.replace(/[^0-9]/g, '');
+    if (digitsOnly.length === 11 && digitsOnly.startsWith('55106')) {
+      mid3 = digitsOnly.slice(5, 8);
+      runRaw = digitsOnly.slice(8, 11);
+    }
+  }
+
+  if (mid3 && runRaw) {
+    const run3 = String(parseInt(runRaw, 10)).padStart(3, '0');
+    let healedMid4 = '';
+    if (rule && !rule.isPermanentEmployee && rule.digits9 && rule.digits9.startsWith('55106')) {
+      const expectedMid4 = rule.digits9.slice(5, 9);
+      // ตรวจสอบว่า mid3 เป็นส่วนย่อยของ expectedMid4 (เช่น 460 -> 4601, 360 -> 3601/3602/3605)
+      if (expectedMid4.startsWith(mid3) || expectedMid4.endsWith(mid3) || (expectedMid4[0] === mid3[0] && expectedMid4[1] === mid3[1])) {
+        healedMid4 = expectedMid4;
+      }
+    }
+    if (!healedMid4) {
+      const fallbackMidMap = {
+        '460': '4601',
+        '360': '3601',
+        '420': '4201',
+        '410': '4101',
+        '361': '3617'
+      };
+      if (fallbackMidMap[mid3]) healedMid4 = fallbackMidMap[mid3];
+    }
+    if (healedMid4) {
+      const healed = `55-1-06-${healedMid4}-${run3}${suf}`;
+      return {
+        healed,
+        wasHealed: true,
+        reason: `🔧 ซ่อมแซมเลขตำแหน่งพิมพ์ตกหลักอัตโนมัติ: "${cleaned}" → "${healed}" (กรุณาตรวจสอบ)`
+      };
+    }
+  }
+  return { healed: '', wasHealed: false, reason: '' };
+}
+
+function analyze2570PositionNo(rawPosNo, frameworkPos, isDirector = false, isReclassified = false, autoHealedFrom = '') {
   const cleaned = normalizeSpaces(thaiToArabicDigits(rawPosNo || '')).replace(/[…\.]{2,}/g, '').trim();
   if (!cleaned || cleaned === '-' || cleaned === 'ว่าง' || cleaned === 'รอออกเลขตำแหน่งใหม่' || cleaned === 'รอเลขตำแหน่ง') {
-    return { formatted: '', hasWarning: false, warningText: '', suggestedFix: '' };
+    return { formatted: '', hasWarning: false, warningText: '', suggestedFix: '', autoHealed: false };
   }
   const warnings = [];
   let suggested = formatPositionNumber(cleaned);
+  let autoHealed = false;
+
+  if (autoHealedFrom) {
+    const cleanFrom = normalizeSpaces(thaiToArabicDigits(autoHealedFrom));
+    if (cleanFrom && cleanFrom !== suggested) {
+      warnings.push(`🔧 ซ่อมแซมเลขตำแหน่งพิมพ์ตกหลักอัตโนมัติ: "${cleanFrom}" → "${suggested}" (กรุณาตรวจสอบ)`);
+      autoHealed = true;
+    }
+  }
+
+  // 0. ตรวจจับและซ่อมแซมเลขพิมพ์ตกหลักในกลุ่ม 4 หลักกลาง (เช่น 55-1-06-460-016 -> 55-1-06-4601-016(ถ))
+  const healCheck = autoHealMalformed2570PositionNo(cleaned, frameworkPos);
+  if (healCheck.wasHealed) {
+    suggested = healCheck.healed;
+    warnings.push(healCheck.reason);
+    autoHealed = true;
+  }
 
   // 1. ตรวจจับเลขพิมพ์เกินหลัก เช่น 55-01-06-4201-128(ถ) (01 แทน 1)
-  const mExtraZero = cleaned.match(/^55[\s-]*01[\s-]*06[\s-]*(\d{4})[\s-]*(\d{1,3})\s*(?:\((ถ|อ)\))?$/);
+  const mExtraZero = !healCheck.wasHealed ? cleaned.match(/^55[\s-]*01[\s-]*06[\s-]*(\d{4})[\s-]*(\d{1,3})\s*(?:\((ถ|อ)\))?$/) : null;
   if (mExtraZero) {
     const suf = mExtraZero[3] === 'อ' ? '(อ)' : '(ถ)';
     suggested = `55-1-06-${mExtraZero[1]}-${String(parseInt(mExtraZero[2], 10)).padStart(3, '0')}${suf}`;
     warnings.push(`เลขตำแหน่งพิมพ์เกินหลัก "${cleaned}" → ควรเป็น "${suggested}"`);
-  } else {
+  } else if (!healCheck.wasHealed) {
     const digitsOnly = cleaned.replace(/[^0-9]/g, '');
     if (digitsOnly.length === 13 && digitsOnly.startsWith('550106')) {
       const suf = cleaned.includes('(อ)') ? '(อ)' : '(ถ)';
@@ -1975,10 +2046,11 @@ function analyze2570PositionNo(rawPosNo, frameworkPos, isDirector = false, isRec
   }
 
   return {
-    formatted: formatPositionNumber(cleaned),
+    formatted: healCheck.wasHealed ? healCheck.healed : formatPositionNumber(cleaned),
     hasWarning: warnings.length > 0,
     warningText: warnings.join(' ; '),
-    suggestedFix: warnings.length > 0 ? suggested : ''
+    suggestedFix: warnings.length > 0 ? suggested : '',
+    autoHealed
   };
 }
 
@@ -9724,10 +9796,12 @@ export async function onRequest(context) {
           }
           const posCands = [s.new_position_no, s.old_position_no, s.reclass_old_position_no];
           const remStr = normalizeSpaces(thaiToArabicDigits(s.remark || ''));
-          const mRemPos = remStr.match(/(?:55[\s-]*0?1[\s-]*06[\s-]*\d{4}[\s-]*\d{1,3}|01[\s-]*0[\s-]*1\s*\(\s*-?\s*ถ\s*\)[\s-]*\d{1,3})\s*(?:\([ถอ]\))?/g);
+          const mRemPos = remStr.match(/(?:55[\s-]*0?1[\s-]*06[\s-]*\d{3,4}[\s-]*\d{1,3}|01[\s-]*0[\s-]*1\s*\(\s*-?\s*ถ\s*\)[\s-]*\d{1,3})\s*(?:\([ถอ]\))?/g);
           if (mRemPos) posCands.push(...mRemPos);
           for (const pc of posCands) {
-            const fp = formatPositionNumber(normalizeSpaces(thaiToArabicDigits(pc || '')).replace(/[…\.]{2,}/g, '').trim());
+            const pcClean = normalizeSpaces(thaiToArabicDigits(pc || '')).replace(/[…\.]{2,}/g, '').trim();
+            const healedPc = autoHealMalformed2570PositionNo(pcClean, s.framework_position || '');
+            const fp = healedPc.wasHealed ? healedPc.healed : formatPositionNumber(pcClean);
             const pk = normalizePositionNoKey(fp);
             if (pk) chunkCompactPosSet.add(pk);
           }
@@ -9888,7 +9962,10 @@ export async function onRequest(context) {
           const isReclassified = Boolean(s.is_reclassified || reclassFromPos || /ปรับเปลี่ยนจาก|ปรับเกลี่ยกรอบ/.test(remark));
 
           let finalOldPosNo = formatPositionNumber(rawOldPosNo.replace(/[…\.]{2,}/g, '').trim());
-          let finalNewPosNo = formatPositionNumber(rawNewPosNo.replace(/[…\.]{2,}/g, '').trim());
+          const rawNewCleanForHeal = rawNewPosNo.replace(/[…\.]{2,}/g, '').trim();
+          const healNew = autoHealMalformed2570PositionNo(rawNewCleanForHeal, frameworkPos);
+          const autoHealedFromPosNo = normalizeSpaces(thaiToArabicDigits(s.auto_healed_from_pos_no || '')) || (healNew.wasHealed ? rawNewCleanForHeal : '');
+          let finalNewPosNo = healNew.wasHealed ? healNew.healed : formatPositionNumber(rawNewCleanForHeal);
           if (isEmptyPositionNoValue(finalNewPosNo)) finalNewPosNo = '';
           if (isEmptyPositionNoValue(finalOldPosNo)) finalOldPosNo = '';
 
@@ -9973,7 +10050,7 @@ export async function onRequest(context) {
             }
           }
 
-          const diag = analyze2570PositionNo(finalNewPosNo, frameworkPos, isDirector, isReclassified);
+          const diag = analyze2570PositionNo(finalNewPosNo, frameworkPos, isDirector, isReclassified, autoHealedFromPosNo);
           if (diag.hasWarning) totalTypoWarnings++;
 
           // จับคู่เปรียบเทียบกับกรอบเดิมใน manpower_framework
