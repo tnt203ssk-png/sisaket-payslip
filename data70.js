@@ -8423,70 +8423,71 @@ function navigateManpowerHospital(delta) {
   loadManpowerFramework(next, false);
 }
 
-function buildStandardDraftSlotsForHospital(hosp, localStaff) {
-  const sizeKey = MF_SIZE_TEMPLATES[hosp.sml_size] ? hosp.sml_size : 'M';
-  const baseTpl = MF_SIZE_TEMPLATES[sizeKey].map((t, i) => ({
-    sml_seq: hosp.sml_seq,
-    hname: hosp.hname,
-    work_group: t.work_group,
-    slot_order: i + 1,
-    old_position_no: '',
-    new_position_no: '',
-    framework_position: t.framework_position,
-    framework_level: t.framework_level,
-    assigned_cid: '',
-    acting_note: '',
-    remark: ''
-  }));
+function isDummyOrPendingPositionNoClient(rawPosNo) {
+  const s = String(rawPosNo || '').trim().replace(/\s+/g, ' ');
+  if (!s) return true;
+  if (/^[-–—]+$/.test(s)) return true;
+  if (/^(ว่าง|ไม่มี|รอออกเลขตำแหน่งใหม่|รอเลขตำแหน่ง|รอเลข|pending|null|none|n\/a)$/i.test(s)) return true;
+  if (/รอออกเลข|รอเลขตำแหน่ง/i.test(s)) return true;
+  if (/x{2,}/i.test(s)) return true;
+  if (/[…\.]{2,}/.test(s)) return true;
+  return false;
+}
 
-  // จับคู่บุคลากรจริงใน รพ.สต. นี้ลงตำแหน่งตามกลุ่มงานอัตโนมัติ (ไม่ซ้ำกับ รพ.สต. อื่น และไม่ดึงผู้ที่พ้นจากตำแหน่งข้อ 3-6)
+function buildStandardDraftSlotsForHospital(hosp, localStaff) {
+  // กฎ Web-First Single Source of Truth (#057):
+  // สร้างรายการช่องกรอบจากข้อมูลจริงใน personnel_data70 ของ รพ.สต. นี้เท่านั้น
+  // (เฉพาะประเภท 1 ข้าราชการ + ประเภท 2 ลูกจ้างประจำที่มีตัวตนจริง + แถวอัตราว่างที่มีเลขตำแหน่งจริงใน data70)
+  // ห้ามสร้างแถวอัตราว่างสมมติ (55-1-06-xxxx-xxx / รอออกเลขตำแหน่งใหม่) ที่ไม่มีใน data70 เด็ดขาด
+  const slots = [];
   const usedCids = new Set();
-  const remainingStaff = [];
+  const usedPosKeys = new Set();
+  let hasDirector = false;
+
+  const inferWg = (posName) => {
+    const p = String(posName || '').trim();
+    if (/ผู้อำนวยการ|ผอ\./.test(p)) return 'ผอ.รพ.สต.';
+    if (/การเงินและบัญชี|ธุรการ/.test(p)) return 'กลุ่มบริหารสาธารณสุข';
+    if (/แพทย์แผนไทย|เภสัช|ทันต|กายภาพ|พยาบาล/.test(p)) return 'กลุ่มเวชปฏิบัติครอบครัว';
+    if (/เจ้าพนักงานสาธารณสุข|นักวิชาการสาธารณสุข|นักสาธารณสุข/.test(p)) return 'กลุ่มส่งเสริมป้องกันควบคุมโรค';
+    return 'กลุ่มเวชปฏิบัติครอบครัว';
+  };
+
+  // รอบที่ 1: บุคลากรที่มีตัวตนจริง (ประเภท 1 และ 2 ที่ยังไม่พ้นสภาพ)
+  const vacCandidates = [];
   for (const p of (localStaff || [])) {
     if (isSeparatedEmploymentStatus(p.employment_status)) continue;
+    if (isTempMaintenancePersonnelType(p.personnel_type || '')) continue;
     const cid = String(p.cid || '').replace(/[^0-9]/g, '').trim();
-    if (cid.length !== 13) continue;
+    const rawCid = String(p.raw_cid || p.cid || '').trim();
+    const fname = String(p.fullname || '').trim();
+    const isVac = rawCid.toUpperCase().startsWith('VAC') || cid.length !== 13 || !fname || fname === 'อัตราว่าง' || fname === 'ว่าง';
+    if (isVac) {
+      vacCandidates.push(p);
+      continue;
+    }
+    if (usedCids.has(cid)) continue;
     const otherAssign = mfState.allAssignedMap.get(cid);
     if (otherAssign && otherAssign.sml_seq !== hosp.sml_seq) continue;
 
-    const wg = normalizeMfWorkGroupClient(p.work_group);
-    const emptySlot = baseTpl.find((sl) => sl.work_group === wg && !sl.assigned_cid);
-    if (emptySlot) {
-      emptySlot.assigned_cid = cid;
-      emptySlot.old_position_no = String(p.position_no || '').trim();
-      emptySlot.new_position_no = String(p.position_no || '').trim();
-      if (p.current_position) {
-        const parsedPos = parseBudgetPositionAndLevel(p.current_position, p.current_level, '');
-        if (wg === 'ผอ.รพ.สต.') {
-          emptySlot.framework_position = `ผู้อำนวยการโรงพยาบาลส่งเสริมสุขภาพตำบล (${parsedPos.positionName})`;
-        } else {
-          emptySlot.framework_position = parsedPos.positionName;
-        }
-        if (p.current_level && p.current_level !== 'ไม่มี') {
-          emptySlot.framework_level = p.current_level;
-        }
-      }
-      usedCids.add(cid);
-    } else {
-      remainingStaff.push(p);
+    let wg = normalizeMfWorkGroupClient(p.work_group) || inferWg(p.current_position);
+    if (wg === 'ผอ.รพ.สต.') {
+      if (hasDirector) wg = 'กลุ่มบริหารสาธารณสุข';
+      else hasDirector = true;
     }
-  }
-
-  // หากมีบุคลากรจริงเกินจำนวนช่องในกลุ่มงาน ให้เติมลงช่องว่างกลุ่มอื่นหรือเพิ่มช่องให้อัตโนมัติ
-  for (const p of remainingStaff) {
-    const cid = String(p.cid || '').replace(/[^0-9]/g, '').trim();
-    if (!cid || usedCids.has(cid)) continue;
-    const wg = normalizeMfWorkGroupClient(p.work_group);
+    const posNoClean = isDummyOrPendingPositionNoClient(p.position_no) ? '' : String(p.position_no || '').trim();
+    const pk = posNoClean.replace(/[-\s]/g, '').toLowerCase();
+    if (pk) usedPosKeys.add(pk);
     const parsedPos = parseBudgetPositionAndLevel(p.current_position, p.current_level, '');
-    baseTpl.push({
+    slots.push({
       sml_seq: hosp.sml_seq,
       hname: hosp.hname,
       work_group: wg,
-      slot_order: baseTpl.length + 1,
-      old_position_no: String(p.position_no || '').trim(),
-      new_position_no: String(p.position_no || '').trim(),
+      slot_order: slots.length + 1,
+      old_position_no: posNoClean,
+      new_position_no: posNoClean,
       framework_position: parsedPos.positionName || p.current_position || '',
-      framework_level: p.current_level || 'ปก./ชก.',
+      framework_level: (p.current_level && p.current_level !== 'ไม่มี') ? p.current_level : '',
       assigned_cid: cid,
       acting_note: '',
       remark: ''
@@ -8494,8 +8495,35 @@ function buildStandardDraftSlotsForHospital(hosp, localStaff) {
     usedCids.add(cid);
   }
 
-  resequenceMfSlots(baseTpl);
-  return baseTpl;
+  // รอบที่ 2: แถวอัตราว่างที่มีเลขตำแหน่งจริงอยู่ใน personnel_data70 เท่านั้น (ข้ามเลขหลอก xxxx / รอออกเลขใหม่ / ว่าง)
+  for (const vp of vacCandidates) {
+    const posNoClean = String(vp.position_no || '').trim();
+    if (isDummyOrPendingPositionNoClient(posNoClean)) continue;
+    const pk = posNoClean.replace(/[-\s]/g, '').toLowerCase();
+    if (!pk || usedPosKeys.has(pk)) continue;
+    usedPosKeys.add(pk);
+    let wg = normalizeMfWorkGroupClient(vp.work_group) || inferWg(vp.current_position);
+    if (wg === 'ผอ.รพ.สต.') {
+      if (hasDirector) wg = 'กลุ่มบริหารสาธารณสุข';
+      else hasDirector = true;
+    }
+    slots.push({
+      sml_seq: hosp.sml_seq,
+      hname: hosp.hname,
+      work_group: wg,
+      slot_order: slots.length + 1,
+      old_position_no: posNoClean,
+      new_position_no: posNoClean,
+      framework_position: vp.current_position || 'นักวิชาการสาธารณสุข',
+      framework_level: vp.current_level || 'ปก./ชก.',
+      assigned_cid: '',
+      acting_note: '',
+      remark: vp.employment_status_note || ''
+    });
+  }
+
+  resequenceMfSlots(slots);
+  return slots;
 }
 
 function resequenceMfSlots(slots) {
@@ -8729,9 +8757,9 @@ function renderManpowerEditor() {
               <td align="center" style="font-weight:bold; color:#1e3a8a; padding-top:10px;">${slot.slot_order}</td>
               <td>
                 <div style="font-size:10.5px; color:#64748b; margin-bottom:2px;">เดิม:</div>
-                <input type="text" value="${escAdminHtml(slot.old_position_no)}" onchange="updateMfSlotField(${idx}, 'old_position_no', this.value)" placeholder="55-1-06-xxxx-xxx (ถ)" style="width:100%; box-sizing:border-box; padding:4px 6px; font-size:11.5px; font-family:Consolas, monospace; border:1px solid #cbd5e1; border-radius:4px; margin-bottom:4px;">
+                <input type="text" value="${escAdminHtml(slot.old_position_no)}" onchange="updateMfSlotField(${idx}, 'old_position_no', this.value)" placeholder="เลขตำแหน่งจริง เช่น 55-1-06-3601-001(ถ)" style="width:100%; box-sizing:border-box; padding:4px 6px; font-size:11.5px; font-family:Consolas, monospace; border:1px solid #cbd5e1; border-radius:4px; margin-bottom:4px;">
                 <div style="font-size:10.5px; color:#1d4ed8; font-weight:bold; margin-bottom:2px;">ใหม่ →:</div>
-                <input type="text" value="${escAdminHtml(slot.new_position_no)}" onchange="updateMfSlotField(${idx}, 'new_position_no', this.value)" placeholder="55-1-06-xxxx-xxx (ถ)" style="width:100%; box-sizing:border-box; padding:4px 6px; font-size:11.5px; font-family:Consolas, monospace; border:1px solid #2563eb; border-radius:4px; background:#eff6ff; font-weight:bold;">
+                <input type="text" value="${escAdminHtml(slot.new_position_no)}" onchange="updateMfSlotField(${idx}, 'new_position_no', this.value)" placeholder="เลขตำแหน่งจริง เช่น 55-1-06-3601-001(ถ)" style="width:100%; box-sizing:border-box; padding:4px 6px; font-size:11.5px; font-family:Consolas, monospace; border:1px solid #2563eb; border-radius:4px; background:#eff6ff; font-weight:bold;">
               </td>
               <td>
                 <input type="text" value="${escAdminHtml(slot.framework_position)}" onchange="updateMfSlotField(${idx}, 'framework_position', this.value)" placeholder="ชื่อตำแหน่งตามกรอบใหม่..." style="width:100%; box-sizing:border-box; padding:5px 6px; font-size:12px; border:1px solid #94a3b8; border-radius:4px; margin-bottom:5px; font-weight:bold;">
@@ -16937,7 +16965,7 @@ function closeManpower2570ImportModal() {
   if (modal) modal.style.display = 'none';
 }
 
-// ปุ่ม "🔄 ซิงค์ข้อมูลจาก data70 ให้ตรงกัน 100%" ในหน้า Manpower Framework (Single Source of Truth #054)
+// ปุ่ม "🔄 ซิงค์ข้อมูลจาก data70 ให้ตรงกัน 100%" ในหน้า Manpower Framework (Web-First Single Source of Truth #057)
 async function syncCurrentManpowerFromData70() {
   if (!hasData70AdminPermission()) {
     alert('⛔ เฉพาะผู้ดูแลระบบ (Admin/Super Admin) เท่านั้นที่สามารถสั่งซิงค์ข้อมูลได้');
@@ -16946,10 +16974,10 @@ async function syncCurrentManpowerFromData70() {
   const smlSeq = Number((mfState && mfState.currentSmlSeq) || 1);
   const hosp = getMfHospitalBySmlSeq(smlSeq);
   const ok = confirm(
-    `ยืนยันซิงค์ข้อมูลของ "${hosp.sml_seq}. ${hosp.hname}" (ขนาด ${hosp.sml_size || 'S'}) จากตาราง personnel_data70 ให้ตรงกัน 100% ทั้ง 2 เมนูหรือไม่?\n\n` +
-    `• ล้างโครงสร้างซ้ำซ้อน (เช่น ผอ.รพ.สต. ซ้ำ 2 แถว หรือแถวอัตราว่าง VAC ซ้ำซ้อน)\n` +
-    `• จัดคนครองตำแหน่งตัวจริงทุกคนลงกลุ่มงานและเลขตำแหน่งตาม personnel_data70\n` +
-    `• เติมและซิงค์แถว "อัตราว่าง" ให้ครบตามกรอบมาตรฐาน (S=7, M=12, L=14) ตรงกันทั้งหน้า data70 และหน้า Manpower Framework`
+    `ยืนยันซิงค์ข้อมูลแบบ Web-First ของ "${hosp.sml_seq}. ${hosp.hname}" จากตาราง personnel_data70 ให้ตรงกัน 100% ทั้ง 2 เมนูหรือไม่?\n\n` +
+    `• ยึดรายชื่อบุคลากร (ประเภท 1 ข้าราชการ / ประเภท 2 ลูกจ้างประจำ) และแถว "อัตราว่าง" ที่มีเลขตำแหน่งจริงใน data70 เป็นตัวตั้งหลัก 100%\n` +
+    `• ล้างแถวอัตราว่างจำลอง/เลขหลอก (55-1-06-xxxx-xxx / รอออกเลขตำแหน่งใหม่) และแถวซ้ำซ้อน (เช่น ผอ. ซ้ำ 2 แถว) ออกทั้งหมด\n` +
+    `• ทำให้ตัวเลขสรุป "กรอบทั้งหมด / มีคนครอง / อัตราว่าง" ตรงกัน 100% ระหว่างหน้า data70 และหน้า Manpower Framework`
   );
   if (!ok) return;
 
@@ -17705,6 +17733,8 @@ function createEmptyManpower2570PreviewResult() {
     reclass_occupied_conflict_count: 0,
     typo_warning_count: 0,
     hoscode_auto_resolved: 0,
+    ignored_file_vacant_count: 0,
+    matched_supplementary_count: 0,
     skipped_invalid_hospitals: [],
     hospitals: []
   };
@@ -17726,6 +17756,8 @@ function mergeManpower2570PreviewResults(results) {
     merged.reclass_occupied_conflict_count += Number(r.reclass_occupied_conflict_count || 0);
     merged.typo_warning_count += Number(r.typo_warning_count || 0);
     merged.hoscode_auto_resolved += Number(r.hoscode_auto_resolved || 0);
+    merged.ignored_file_vacant_count += Number(r.ignored_file_vacant_count || 0);
+    merged.matched_supplementary_count += Number(r.matched_supplementary_count || 0);
     if (Array.isArray(r.hospitals)) merged.hospitals.push(...r.hospitals);
     if (Array.isArray(r.skipped_invalid_hospitals)) merged.skipped_invalid_hospitals.push(...r.skipped_invalid_hospitals);
   }
@@ -18645,6 +18677,15 @@ function renderManpower2570Preview(res) {
 
   if (typoBanner) {
     const blocks = [];
+    const ignoredFileVacCnt = Number(res.ignored_file_vacant_count || 0);
+    if (ignoredFileVacCnt > 0) {
+      blocks.push(`
+        <div style="margin-bottom:${(conflictItems.length > 0 || typoItems.length > 0) ? '8px' : '0'}; padding:6px 9px; background:#eff6ff; border:1px solid #93c5fd; border-radius:5px; color:#1e3a8a;">
+          <b>🛡️ โหมดยึดฐานข้อมูลเว็บเป็นหลัก 100% (Web-First Supplementary Mode):</b>
+          ระบบข้ามแถวอัตราว่าง/รายการจากไฟล์ที่ไม่มีอยู่ใน <code>personnel_data70</code> จำนวน <b>${ignoredFileVacCnt}</b> รายการ เพื่อไม่ให้สร้างแถวอัตราว่างจำลอง (<code>55-1-06-xxxx-xxx</code>) — ใช้ไฟล์นำเข้าเป็นข้อมูลเสริมสำหรับจัดกลุ่มงาน, ปรับตำแหน่งเฉพาะอัตราว่างที่มีเลขจริงในเว็บ และคงระดับสูงกว่าจากเว็บเท่านั้น
+        </div>
+      `);
+    }
     if (conflictItems.length > 0) {
       const shownConflicts = conflictItems.slice(0, 15);
       const cHtml = shownConflicts.map((it) => `
@@ -18773,7 +18814,7 @@ function renderManpower2570DetailCards(res) {
           ? `<div style="margin-top:3px; font-size:10.5px; color:#b45309; font-weight:bold;">⚠️ ${escapeHtml(sl.warning_text)}</div>`
           : '';
         const newPosDisplay = sl.is_reclassified
-          ? `<span style="color:#c2410c; font-weight:bold;">รอออกเลขตำแหน่งใหม่</span><div style="font-size:10.5px; color:#7c2d12;">(เดิม: ${escapeHtml(sl.reclass_from_position || '-')} / ${escapeHtml(sl.reclass_old_position_no || '-')})</div>`
+          ? `<span style="font-family:Consolas,monospace; font-weight:bold; color:#c2410c;">${escapeHtml(sl.new_position_no || sl.reclass_old_position_no || '-')}</span><div style="font-size:10.5px; color:#7c2d12;">(ปรับตำแหน่งว่างจริงจาก: ${escapeHtml(sl.reclass_from_position || '-')})</div>`
           : (sl.director_aligned
             ? `<span style="color:#64748b; text-decoration:line-through; font-family:Consolas,monospace;">${escapeHtml(sl.director_old_db_pos_no)}</span> → <b style="color:#3730a3; font-family:Consolas,monospace;">${escapeHtml(sl.new_position_no)}</b>`
             : `<span style="font-family:Consolas,monospace; font-weight:bold;">${escapeHtml(sl.new_position_no || '-')}</span>`);
@@ -19025,14 +19066,16 @@ async function commitManpower2570Import() {
   const skippedErrCnt = (mf2570ImportState.issueItems || []).length + (prev.hospitals || []).filter((h) => h.hoscode_missing).length;
   const syncData70 = Boolean(document.getElementById('mf2570SyncData70Chk')?.checked);
 
+  const ignoredFileVacCnt = Number(prev.ignored_file_vacant_count || 0);
   const ok = confirm(
-    `ยืนยันนำเข้ากรอบโครงสร้างอัตรากำลังปีงบประมาณ 2570 จำนวน ${toCommit.length} รพ.สต. (${selSlots} อัตรา) ลงฐานข้อมูลจริงหรือไม่?\n` +
-    `(ระบบจะทยอยส่งบันทึกแบบแบ่งชุด ${chunkCount} ชุด ชุดละไม่เกิน ${MF2570_CHUNK_SIZE} รพ.สต. เพื่อป้องกัน Timeout และอัปเดตเฉพาะ ${toCommit.length} แห่งนี้โดยไม่กระทบ รพ.สต. อื่นในระบบ 145+ แห่ง)\n\n` +
-    `• มีผู้ครองตำแหน่ง: ${selOcc} คน | อัตราว่าง: ${selVac} อัตรา\n` +
+    `ยืนยันนำเข้าข้อมูลเสริมกรอบโครงสร้างปีงบประมาณ 2570 (โหมด Web-First ยึด data70 เป็นหลัก 100%) จำนวน ${toCommit.length} รพ.สต. (${selSlots} อัตราจริงในเว็บ) ลงฐานข้อมูลหรือไม่?\n` +
+    `(ระบบจะทยอยส่งบันทึกแบบแบ่งชุด ${chunkCount} ชุด ชุดละไม่เกิน ${MF2570_CHUNK_SIZE} รพ.สต. — ห้ามเพิ่ม/ลบคนใน data70 และห้ามสร้างแถวอัตราว่างจำลอง 55-1-06-xxxx-xxx)\n\n` +
+    `• ยึดข้อมูลจริงในเว็บ: มีผู้ครอง ${selOcc} คน | อัตราว่างที่มีเลขจริง ${selVac} อัตรา\n` +
+    `• ข้ามแถวอัตราว่างจากไฟล์ที่ไม่มีใน data70: ${ignoredFileVacCnt} รายการ (ไม่สร้างแถวจำลอง)\n` +
     `• คงผู้ครองตำแหน่งปัจจุบันจากเว็บ (Preserve Occupied): ${selPresOcc} รายการ\n` +
     `• คงระดับสูงกว่าจากเว็บ (Non-Downgrade): ${selPresHi} รายการ | ปรับระดับสูงขึ้นตามไฟล์: ${selUp} รายการ\n` +
-    `• ปรับเปลี่ยนตำแหน่ง (ปรับเกลี่ย 2570): ${selRc} รายการ (รอออกเลขตำแหน่งใหม่ + เก็บเลขเดิมใน position_history)\n` +
-    `• ผอ.รพ.สต. ปรับเลขตรงสายงาน: ${selDir} รายการ (อัปเดตตรงตัว ไม่สร้างอัตราว่างซ้ำ)` +
+    `• อัปเดตตำแหน่งเฉพาะอัตราว่างที่มีเลขจริงในเว็บ: ${selRc} รายการ (คงเลขจริง + เก็บประวัติใน position_history)\n` +
+    `• ผอ.รพ.สต. ปรับเลขตรงสายงาน: ${selDir} รายการ` +
     (skippedErrCnt > 0 ? `\n• ⚠️ ข้ามรายการที่มีปัญหา/ขาด hoscode: ${skippedErrCnt} รายการ (ไม่ถูกบันทึก)` : '')
   );
   if (!ok) return;

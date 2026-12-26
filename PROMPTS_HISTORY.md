@@ -1053,3 +1053,25 @@
     - เพิ่มตัวถอดรหัสภาษาไทย UTF-8 / Windows-874 สำหรับ `.csv` และ Fallback อ่าน Excel/CSV แบบแผนผังข้อความผ่าน `parseManpower2570DocumentText()` เมื่อไม่ตรงโครงสร้างคอลัมน์ Template
 - **ผลการตรวจสอบ (Verification):**
   - ผ่าน V8 Syntax & Global Load Check ครบ 5 ไฟล์ (`V8_ALL_5_OK=True`), Unit Test 14 กรณี (`.docx/.doc/.xlsx/.xls/.csv/.pdf`, `.rar/.zip/.7z`, `~$`/`Thumbs.db`/`.DS_Store`, ไฟล์ว่าง, นามสกุลไม่รองรับ + alert & banner ไฟล์บีบอัด) ผ่าน 100%, Security (`PUBLIC_IP_HITS=0`), Deploy ขึ้น Cloudflare Pages และตรวจเว็บจริง + Rule #9 ผ่านครบ
+
+
+---
+
+## #057 — ยึดฐานข้อมูลปัจจุบันบนเว็บ (`personnel_data70`) เป็นหลัก 100% (Web-First Single Source of Truth) + โหมดข้อมูลเสริมกรอบ 2570 + ล้างเลขจำลอง `55-1-06-xxxx-xxx` ทั้งระบบ
+- **วันที่/เวลา:** 2026-12-26 16:05 (+07:00)
+- **สรุปคำสั่ง/วัตถุประสงค์:** ปรับหลักการทำงานระหว่างหน้า `data70` และหน้า `Manpower Framework (145 รพ.สต.)` ให้ยึดฐานข้อมูลจริงใน `personnel_data70` (ประเภท 1 ข้าราชการ, ประเภท 2 ลูกจ้างประจำ และแถว `"อัตราว่าง"` ที่มีเลขตำแหน่งจริง) เป็นหลัก 100% ยกเลิกการสร้างแถวอัตราว่างจำลอง (`55-1-06-xxxx-xxx (ถ)` / `รอออกเลขตำแหน่งใหม่`) ใช้ไฟล์นำเข้ากรอบ 2570 เป็นเพียงข้อมูลเสริมสำหรับจัดกลุ่มงาน, อัปเดตเฉพาะอัตราว่างที่มีเลขจริงที่ปรับเปลี่ยนตำแหน่ง และคงระดับสูงกว่าจากเว็บ พร้อมล้างข้อมูลจำลองที่ค้างอยู่ในฐานข้อมูลจริงทั้งระบบและบันทึกกฎข้อ 22 ใน `.antigravityrules`
+- **ไฟล์ที่แก้ไข:**
+  - `functions/api/slip.js`:
+    - เพิ่ม `isDummyOrPendingPositionNo()` และ `buildWebFirstSlotsForHospital()` เป็นแหล่งข้อมูลจริงหนึ่งเดียวแบบ Web-First 100% จาก `personnel_data70`
+    - ปรับ `get_manpower_framework` ให้สร้างรายการช่องแสดงผลแบบ 1-ต่อ-1 จาก `personnel_data70` โดยใช้ `manpower_framework` เป็นเพียง Metadata Overlay และตัดแถวจำลอง `xxxx-xxx`/`รอออกเลขตำแหน่งใหม่` ออกทั้งหมด
+    - ปรับ `sync_manpower_from_data70` และเพิ่ม `cleanup_dummy_vacant_all` สำหรับล้างแถวอัตราว่างจำลอง/เลขหลอกออกจากทั้ง `personnel_data70` และ `manpower_framework` แล้วซิงค์ 1-ต่อ-1 ครบทุก รพ.สต.
+    - ปรับ `save_manpower_framework` ไม่ให้บันทึกแถวอัตราว่างจำลองที่ไม่มีเลขตำแหน่งจริง
+    - ปรับ `import_manpower_2570` เป็นโหมด Supplementary Data 100% (ห้าม `INSERT` แถวใหม่เข้า `personnel_data70`, ข้ามแถวว่างจากไฟล์ที่ไม่มีใน `data70` พร้อมรายงาน `ignored_file_vacant_count`, ทำหน้าที่จัดกลุ่มงาน, อัปเดตเฉพาะอัตราว่างจริงที่ปรับเปลี่ยนตำแหน่งพร้อมเก็บประวัติลง `position_history`, คงผู้ครองเดิม และคงระดับสูงกว่าจากเว็บ)
+  - `data70.js`:
+    - เพิ่ม `isDummyOrPendingPositionNoClient()` และปรับ `buildStandardDraftSlotsForHospital()` เป็น Web-First 100% (ไม่สร้างช่องว่างจำลองจาก `MF_SIZE_TEMPLATES`)
+    - เปลี่ยน placeholder ช่องเลขตำแหน่งใน `renderManpowerEditor()` จาก `55-1-06-xxxx-xxx (ถ)` เป็น `เลขตำแหน่งจริง เช่น 55-1-06-3601-001(ถ)`
+    - อัปเดต `syncCurrentManpowerFromData70()`, `renderManpower2570Preview()`, `renderManpower2570DetailCards()` และ `commitManpower2570Import()` แสดงแบนเนอร์โหมด Web-First และจำนวนแถวว่างจากไฟล์ที่ถูกข้าม
+  - `index.html`: อัปเดตข้อความอธิบายโหมด Web-First ใน `#mfImport2570Modal` และขยับ Cache Busting เป็น `data70.js?v=20261226i`
+  - `.antigravityrules`: เพิ่มกฎถาวร **ข้อ 22 (`Web-First Source of Truth & Supplementary Import Rule - #057`)**
+- **ผลการตรวจสอบ (Verification):**
+  - ผ่าน V8 Syntax & Global Load Check ครบ 5 ไฟล์ (`V8_ALL_5_OK=True`), Unit Test โหมด Web-First (`WEB_FIRST_UNIT_TESTS_OK=True`), Security (`Public IP hits = 0`), Push ขึ้น GitHub (`origin/main`), และรัน `cleanup_dummy_vacant_all` ล้างเลขจำลอง `55-1-06-xxxx-xxx`/`รอออกเลขตำแหน่งใหม่` และซิงค์ Web-First ครบทุก รพ.สต. บนฐานข้อมูลจริงเรียบร้อยแล้ว

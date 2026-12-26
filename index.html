@@ -2435,9 +2435,9 @@
     <div class="modal-card" style="width:1180px; max-width:99%; max-height:94vh; overflow-y:auto; padding:18px 20px; border:2px solid #4338ca; font-family:Tahoma, sans-serif;">
       <div style="display:flex; justify-content:space-between; align-items:center; border-bottom:2px solid #4338ca; padding-bottom:10px; margin-bottom:12px; flex-wrap:wrap; gap:8px;">
         <div>
-          <strong style="color:#312e81; font-size:16.5px;">📋 นำเข้ากรอบโครงสร้างอัตรากำลังปีงบประมาณ 2570 (145 รพ.สต. | Size S=7, M=12, L=14)</strong>
+          <strong style="color:#312e81; font-size:16.5px;">📋 นำเข้าข้อมูลเสริมกรอบโครงสร้างอัตรากำลังปีงบประมาณ 2570 (โหมด Web-First ยึดฐานข้อมูล data70 เป็นหลัก 100%)</strong>
           <div style="font-size:12px; color:#475569; margin-top:2px;">
-            แปลงเลขไทย (๐–๙) → อารบิกอัตโนมัติ | จับคู่รหัส 5 หลัก (<code>hoscode</code>) จาก <code>chospital.sql</code> | ตรวจจับการปรับเกลี่ยตำแหน่ง, ปรับเลข ผอ. และเลขพิมพ์ผิดก่อนบันทึกจริง
+            ใช้ไฟล์ 2570 เป็นข้อมูลเสริมจัดกลุ่มงานและอัปเดตเฉพาะอัตราว่างที่มีเลขตำแหน่งจริงใน <code>personnel_data70</code> | ห้ามเพิ่ม/ลดคนหรือสร้างแถวอัตราว่างจำลอง (<code>55-1-06-xxxx-xxx</code>) | คงระดับสูงกว่าและผู้ครองจากเว็บเสมอ
           </div>
         </div>
         <button type="button" onclick="closeManpower2570ImportModal()" style="border:none; background:#f1f5f9; padding:6px 12px; border-radius:4px; cursor:pointer; font-weight:bold; font-size:14px;">✕</button>
@@ -2591,7 +2591,7 @@
         <div style="display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:10px; background:#f0fdfa; border:1px solid #99f6e4; border-radius:6px; padding:10px 12px;">
           <label style="display:inline-flex; align-items:center; gap:6px; font-size:12.5px; font-weight:bold; color:#115e59; cursor:pointer;">
             <input type="checkbox" id="mf2570SyncData70Chk" checked>
-            🔄 ซิงก์อัปเดตเลข ผอ. ที่ปรับตรงสายงาน และปรับรายการอัตราว่างที่ปรับเกลี่ยลง <code>personnel_data70</code> (พร้อมเก็บประวัติ <code>position_history</code>)
+            🔄 ซิงก์อัปเดตเฉพาะกลุ่มงาน, อัตราว่างที่มีเลขจริงที่ปรับตำแหน่ง และระดับที่สูงขึ้นลง <code>personnel_data70</code> (โหมด Web-First: ห้ามเพิ่ม/ลบแถวหรือสร้างเลขจำลอง)
           </label>
           <div style="display:flex; gap:8px;">
             <button type="button" onclick="closeManpower2570ImportModal()" style="background:#fff; color:#334155; border:1px solid #cbd5e1; padding:8px 14px; border-radius:5px; font-weight:bold; font-size:13px; cursor:pointer;">
@@ -4032,6 +4032,6 @@
   <script src="app.js?v=20261225b"></script>
   <script src="chospital_sisaket.js?v=20261225b"></script>
   <script src="manpower_plan2570.js?v=20261225b"></script>
-  <script src="data70.js?v=20261226h"></script>
+  <script src="data70.js?v=20261226i"></script>
 </BODY>
 </HTML>
