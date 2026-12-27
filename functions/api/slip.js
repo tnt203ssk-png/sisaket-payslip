@@ -2370,12 +2370,33 @@ function inferDefaultWorkGroupFromPosition(posName) {
   return 'กลุ่มเวชปฏิบัติครอบครัว';
 }
 
-function isSameJobFamilyPosition2570(posA, posB) {
-  const cleanTitle = (raw) => normalizeSpaces(String(raw || ''))
+function cleanPositionBaseTitle2570(raw) {
+  return normalizeSpaces(String(raw || ''))
     .replace(/\s*(ปก\.\/ชก\.|ปง\.\/ชง\.|ชำนาญการพิเศษ|ชำนาญการ|ปฏิบัติการ|ปฎิบัติการ|ชำนาญงาน|ปฏิบัติงาน|ปฎิบัติงาน|อาวุโส|เชี่ยวชาญ|ทักษะพิเศษ).*$/i, '')
     .trim();
-  const a = cleanTitle(posA);
-  const b = cleanTitle(posB);
+}
+
+function isExactSamePositionBase2570(posA, posB) {
+  const a = cleanPositionBaseTitle2570(posA);
+  const b = cleanPositionBaseTitle2570(posB);
+  return Boolean(a && b && a === b);
+}
+
+const CLINICAL_SPECIALIST_BASE_TITLES_2570 = new Set([
+  'แพทย์แผนไทย',
+  'เจ้าพนักงานทันตสาธารณสุข',
+  'เจ้าพนักงานเภสัชกรรม',
+  'นักกายภาพบำบัด',
+  'เภสัชกร'
+]);
+
+function isClinicalSpecialistPosition2570(pos) {
+  return CLINICAL_SPECIALIST_BASE_TITLES_2570.has(cleanPositionBaseTitle2570(pos));
+}
+
+function isSameJobFamilyPosition2570(posA, posB) {
+  const a = cleanPositionBaseTitle2570(posA);
+  const b = cleanPositionBaseTitle2570(posB);
   if (!a || !b) return false;
   if (a === b) return true;
   const ra = getPositionPrefixRule(a, 'ข้าราชการ');
@@ -2420,12 +2441,18 @@ const STANDARD_VACANT_DEFAULTS_BY_GROUP = {
   ]
 };
 
-function pickDefaultVacantTemplateForGroup(wg, existingInGroup) {
+function pickDefaultVacantTemplateForGroup(wg, existingInGroup, allSlotsInHospital) {
   const pool = STANDARD_VACANT_DEFAULTS_BY_GROUP[wg] || [{ pos: 'นักวิชาการสาธารณสุข', lvl: 'ปก./ชก.' }];
   const list = Array.isArray(existingInGroup) ? existingInGroup : [];
+  const allList = Array.isArray(allSlotsInHospital) ? allSlotsInHospital : list;
   for (const cand of pool) {
-    const alreadyExists = list.some((sl) => isSameJobFamilyPosition2570(sl.framework_position, cand.pos));
-    if (!alreadyExists) return cand;
+    const alreadyInGroup = list.some((sl) => isSameJobFamilyPosition2570(sl.framework_position, cand.pos));
+    if (alreadyInGroup) continue;
+    // ห้ามเติมช่องว่างสายวิชาชีพเฉพาะทาง (แพทย์แผนไทย/ทันตฯ/เภสัชฯ/กายภาพฯ) ซ้ำ หากใน รพ.สต. มีคนครองหรือช่องตำแหน่งนี้อยู่แล้วในกลุ่มอื่น (#068)
+    if (isClinicalSpecialistPosition2570(cand.pos) && allList.some((sl) => isExactSamePositionBase2570(sl.framework_position, cand.pos))) {
+      continue;
+    }
+    return cand;
   }
   return pool[list.length % pool.length];
 }
@@ -2691,66 +2718,148 @@ function buildWebFirstSlotsForHospital(dRows, mRows, fallbackHname, seq, opts) {
   if (enforceQuota) {
     const getTotalCount = () => groupOrder.reduce((sum, wg) => sum + slotsByGroup[wg].length, 0);
 
-    // Pass A (#064): ยุบรวมการ์ด "[อัตราว่าง]" ที่ซ้อนทับกับคนครองตำแหน่งตัวจริงในกลุ่มงานเดียวกันและสายงานเดียวกัน
-    // (ทำงานเมื่อกลุ่มงานเกินโควตา หรือยอดรวมเกินเกณฑ์ S=7/M=12/L=14)
-    for (const wg of subGroupOrder) {
-      let guard = 0;
-      while ((slotsByGroup[wg].length > quotaSpec.groups[wg] || getTotalCount() > quotaSpec.total) && guard++ < 30) {
-        const list = slotsByGroup[wg];
+    // Pass A0 (#068): ซ่อมแซมสายงานเฉพาะทาง (แพทย์แผนไทย/เจ้าพนักงานทันตฯ/เจ้าพนักงานเภสัชฯ/นักกายภาพฯ) ที่หลุดไปอยู่กลุ่มบริหารฯ
+    // และยุบรวมการ์ด "[อัตราว่าง]" สายงานเฉพาะทางที่ซ้ำซ้อนกับคนครองตำแหน่งตัวจริงสายงานเดียวกัน (Exact Position Base Match)
+    // A0-1: ย้ายสายวิชาชีพเฉพาะทางที่หลุดไปอยู่ "กลุ่มบริหารสาธารณสุข" กลับเข้า "กลุ่มเวชปฏิบัติครอบครัว" (และแทนที่ช่องว่างเฉพาะทางเดิมหากมีซ้อน)
+    for (let i = slotsByGroup['กลุ่มบริหารสาธารณสุข'].length - 1; i >= 0; i--) {
+      const sl = slotsByGroup['กลุ่มบริหารสาธารณสุข'][i];
+      if (sl.is_vacant || !isClinicalSpecialistPosition2570(sl.framework_position)) continue;
+      const movedSpec = slotsByGroup['กลุ่มบริหารสาธารณสุข'].splice(i, 1)[0];
+      movedSpec.work_group = 'กลุ่มเวชปฏิบัติครอบครัว';
+      movedSpec.person_work_group = 'กลุ่มเวชปฏิบัติครอบครัว';
+      // หากในกลุ่มเวชปฏิบัติฯ มีช่องว่างตำแหน่งเดียวกันเป๊ะอยู่แล้ว ให้สวมลำดับแทนและพัก/ลบช่องว่างซ้อนนั้นทันที
+      const dupVacIdx = slotsByGroup['กลุ่มเวชปฏิบัติครอบครัว'].findIndex((v) => v.is_vacant && isExactSamePositionBase2570(v.framework_position, movedSpec.framework_position));
+      if (dupVacIdx !== -1) {
+        const dupVac = slotsByGroup['กลุ่มเวชปฏิบัติครอบครัว'].splice(dupVacIdx, 1)[0];
+        movedSpec._sort_hint = Math.min(Number(movedSpec._sort_hint || 999), Number(dupVac._sort_hint || 999));
+        dedupedVacantCount++;
+        const isAutoGenDup = /ออกเลขตำแหน่งอัตโนมัติ/.test(dupVac.remark || '');
+        if (isAutoGenDup) {
+          const vCid = String(dupVac.d70_cid || '').trim();
+          if (vCid && vCid.toUpperCase().startsWith('VAC') && !excessVacCidsToDelete.includes(vCid)) {
+            excessVacCidsToDelete.push(vCid);
+          }
+        } else {
+          archiveExcessVacantSlot(
+            dupVac,
+            movedSpec,
+            `ย้าย ${movedSpec.person_fullname} (${movedSpec.framework_position}) จากกลุ่มบริหารฯ เข้ากลุ่มเวชปฏิบัติครอบครัว แทนช่องว่างซ้อน (${dupVac.new_position_no || '-'})`
+          );
+        }
+      }
+      slotsByGroup['กลุ่มเวชปฏิบัติครอบครัว'].push(movedSpec);
+    }
+
+    // A0-2: หากมีบุคลากรตัวจริงสายเฉพาะทาง (แพทย์แผนไทย/ทันตฯ/เภสัชฯ/กายภาพฯ) และยังมีช่องว่างตำแหน่งเดียวกันเป๊ะอยู่ใน รพ.สต. เดียวกัน (ไม่ว่ากลุ่มใด)
+    // ให้ยุบรวมช่องว่างซ้อนนั้นและย้ายคนครองเข้ากลุ่ม/ลำดับของช่องว่างนั้นหากเดิมอยู่คนละกลุ่ม
+    for (const occWg of subGroupOrder) {
+      for (let oi = slotsByGroup[occWg].length - 1; oi >= 0; oi--) {
+        const occ = slotsByGroup[occWg][oi];
+        if (occ.is_vacant || !isClinicalSpecialistPosition2570(occ.framework_position)) continue;
+        let foundVacWg = '';
         let foundVacIdx = -1;
-        let foundOcc = null;
-        for (let vi = 0; vi < list.length; vi++) {
-          const v = list[vi];
-          if (!v.is_vacant) continue;
-          const matchOcc = list.find((o) => !o.is_vacant && isSameJobFamilyPosition2570(v.framework_position, o.framework_position));
-          if (matchOcc) {
+        for (const vWg of subGroupOrder) {
+          const vi = slotsByGroup[vWg].findIndex((v) => v.is_vacant && isExactSamePositionBase2570(v.framework_position, occ.framework_position));
+          if (vi !== -1) {
+            foundVacWg = vWg;
             foundVacIdx = vi;
-            foundOcc = matchOcc;
             break;
           }
         }
-        if (foundVacIdx === -1 || !foundOcc) break;
-        const removedVac = list.splice(foundVacIdx, 1)[0];
-        // คงลำดับที่ถูกต้องตามไฟล์ Word โดยให้คนครองตำแหน่งจริงสวมลำดับที่เร็วกว่าของช่องนั้นทันที
-        foundOcc._sort_hint = Math.min(Number(foundOcc._sort_hint || 999), Number(removedVac._sort_hint || 999));
+        if (foundVacIdx === -1) continue;
+        // ข้ามกรณีช่องว่างนั้นเป็นช่องปรับเกลี่ยที่เพิ่งขอเปิดเพิ่มจริงในกลุ่มเดียวกันและมีเลขตำแหน่งต่าง prefix
+        const dupVac = slotsByGroup[foundVacWg][foundVacIdx];
+        if (/ปรับเปลี่ยนจาก/.test(dupVac.remark || '') && getTotalCount() <= quotaSpec.total) continue;
+        slotsByGroup[foundVacWg].splice(foundVacIdx, 1);
         dedupedVacantCount++;
-        archiveExcessVacantSlot(
-          removedVac,
-          foundOcc,
-          `ยุบรวมอัตราว่างซ้อนกับบุคลากรตัวจริงในสายงานเดียวกัน (${foundOcc.person_fullname} ${foundOcc.framework_position} เลขจริง ${foundOcc.new_position_no || '-'}) — พักเลขว่างเดิม (${removedVac.new_position_no || '-'}) ไว้รอขอใช้ในอนาคต`
-        );
+        const isAutoGenDup = /ออกเลขตำแหน่งอัตโนมัติ/.test(dupVac.remark || '');
+        if (foundVacWg !== occWg && foundVacWg === 'กลุ่มเวชปฏิบัติครอบครัว') {
+          slotsByGroup[occWg].splice(oi, 1);
+          occ.work_group = foundVacWg;
+          occ.person_work_group = foundVacWg;
+          occ._sort_hint = Number(dupVac._sort_hint || occ._sort_hint || 999);
+          slotsByGroup[foundVacWg].push(occ);
+        } else {
+          occ._sort_hint = Math.min(Number(occ._sort_hint || 999), Number(dupVac._sort_hint || 999));
+        }
+        if (isAutoGenDup) {
+          const vCid = String(dupVac.d70_cid || '').trim();
+          if (vCid && vCid.toUpperCase().startsWith('VAC') && !excessVacCidsToDelete.includes(vCid)) {
+            excessVacCidsToDelete.push(vCid);
+          }
+        } else {
+          archiveExcessVacantSlot(
+            dupVac,
+            occ,
+            `ยุบรวมอัตราว่างสายเฉพาะทางซ้อนกับบุคลากรตัวจริง (${occ.person_fullname} ${occ.framework_position} เลขจริง ${occ.new_position_no || '-'}) — พักเลขว่างเดิม (${dupVac.new_position_no || '-'}) ไว้รอขอใช้ในอนาคต`
+          );
+        }
       }
     }
 
-    // Pass B (#064): ยุบรวมการ์ด "[อัตราว่าง]" ที่ซ้อนทับกับคนครองตำแหน่งตัวจริงข้ามกลุ่มงาน (กรณีกลุ่มยังเกินโควตาหรือยอดรวมเกินเกณฑ์)
-    let guardB = 0;
-    while ((getTotalCount() > quotaSpec.total || subGroupOrder.some((wg) => slotsByGroup[wg].length > quotaSpec.groups[wg])) && guardB++ < 30) {
-      let merged = false;
-      const allOcc = groupOrder.flatMap((wg) => slotsByGroup[wg].filter((s) => !s.is_vacant));
-      const candidateGroups = subGroupOrder
-        .filter((wg) => slotsByGroup[wg].length > quotaSpec.groups[wg])
-        .concat(getTotalCount() > quotaSpec.total ? subGroupOrder.filter((wg) => slotsByGroup[wg].length <= quotaSpec.groups[wg]) : []);
-      for (const wg of candidateGroups) {
-        const list = slotsByGroup[wg];
-        for (let vi = 0; vi < list.length; vi++) {
-          const v = list[vi];
-          if (!v.is_vacant) continue;
-          const matchOcc = allOcc.find((o) => isSameJobFamilyPosition2570(v.framework_position, o.framework_position));
-          if (matchOcc) {
-            list.splice(vi, 1);
-            dedupedVacantCount++;
-            archiveExcessVacantSlot(
-              v,
-              matchOcc,
-              `ยุบรวมอัตราว่างซ้อนข้ามกลุ่มงานกับบุคลากรตัวจริง (${matchOcc.person_fullname} ${matchOcc.framework_position} เลขจริง ${matchOcc.new_position_no || '-'}) — พักเลขว่างเดิมไว้รอขอใช้ในอนาคต`
-            );
-            merged = true;
-            break;
+    // Pass A (#064/#068): ยุบรวมการ์ด "[อัตราว่าง]" ที่ซ้อนทับกับคนครองตำแหน่งตัวจริง (ยึด Exact Position Base Match ก่อนเสมอ แล้วจึงเทียบ Job Family)
+    for (const matchFn of [isExactSamePositionBase2570, isSameJobFamilyPosition2570]) {
+      for (const wg of subGroupOrder) {
+        let guard = 0;
+        while ((slotsByGroup[wg].length > quotaSpec.groups[wg] || getTotalCount() > quotaSpec.total) && guard++ < 30) {
+          const list = slotsByGroup[wg];
+          let foundVacIdx = -1;
+          let foundOcc = null;
+          for (let vi = 0; vi < list.length; vi++) {
+            const v = list[vi];
+            if (!v.is_vacant) continue;
+            const matchOcc = list.find((o) => !o.is_vacant && matchFn(v.framework_position, o.framework_position));
+            if (matchOcc) {
+              foundVacIdx = vi;
+              foundOcc = matchOcc;
+              break;
+            }
           }
+          if (foundVacIdx === -1 || !foundOcc) break;
+          const removedVac = list.splice(foundVacIdx, 1)[0];
+          // คงลำดับที่ถูกต้องตามไฟล์ Word โดยให้คนครองตำแหน่งจริงสวมลำดับที่เร็วกว่าของช่องนั้นทันที
+          foundOcc._sort_hint = Math.min(Number(foundOcc._sort_hint || 999), Number(removedVac._sort_hint || 999));
+          dedupedVacantCount++;
+          archiveExcessVacantSlot(
+            removedVac,
+            foundOcc,
+            `ยุบรวมอัตราว่างซ้อนกับบุคลากรตัวจริงในสายงานเดียวกัน (${foundOcc.person_fullname} ${foundOcc.framework_position} เลขจริง ${foundOcc.new_position_no || '-'}) — พักเลขว่างเดิม (${removedVac.new_position_no || '-'}) ไว้รอขอใช้ในอนาคต`
+          );
         }
-        if (merged) break;
       }
-      if (!merged) break;
+    }
+
+    // Pass B (#064/#068): ยุบรวมการ์ด "[อัตราว่าง]" ที่ซ้อนทับกับคนครองตำแหน่งตัวจริงข้ามกลุ่มงาน (Exact Match ก่อน แล้วจึงเทียบ Job Family)
+    for (const matchFn of [isExactSamePositionBase2570, isSameJobFamilyPosition2570]) {
+      let guardB = 0;
+      while ((getTotalCount() > quotaSpec.total || subGroupOrder.some((wg) => slotsByGroup[wg].length > quotaSpec.groups[wg])) && guardB++ < 30) {
+        let merged = false;
+        const allOcc = groupOrder.flatMap((wg) => slotsByGroup[wg].filter((s) => !s.is_vacant));
+        const candidateGroups = subGroupOrder
+          .filter((wg) => slotsByGroup[wg].length > quotaSpec.groups[wg])
+          .concat(getTotalCount() > quotaSpec.total ? subGroupOrder.filter((wg) => slotsByGroup[wg].length <= quotaSpec.groups[wg]) : []);
+        for (const wg of candidateGroups) {
+          const list = slotsByGroup[wg];
+          for (let vi = 0; vi < list.length; vi++) {
+            const v = list[vi];
+            if (!v.is_vacant) continue;
+            const matchOcc = allOcc.find((o) => matchFn(v.framework_position, o.framework_position));
+            if (matchOcc) {
+              list.splice(vi, 1);
+              dedupedVacantCount++;
+              archiveExcessVacantSlot(
+                v,
+                matchOcc,
+                `ยุบรวมอัตราว่างซ้อนข้ามกลุ่มงานกับบุคลากรตัวจริง (${matchOcc.person_fullname} ${matchOcc.framework_position} เลขจริง ${matchOcc.new_position_no || '-'}) — พักเลขว่างเดิมไว้รอขอใช้ในอนาคต`
+              );
+              merged = true;
+              break;
+            }
+          }
+          if (merged) break;
+        }
+        if (!merged) break;
+      }
     }
 
     // Pass C (#064): เกลี่ยกลุ่มงานที่เกินโควตาไปยังกลุ่มงานที่ยังขาดโควตา (เช่น แพทย์แผนไทยจากกลุ่มส่งเสริมฯ 3 → กลุ่มเวชปฏิบัติฯ 1 ในขนาด S)
@@ -2825,7 +2934,8 @@ function buildWebFirstSlotsForHospital(dRows, mRows, fallbackHname, seq, opts) {
         const savedTpl = (savedPlaceholderByWg[wg] && savedPlaceholderByWg[wg].length > 0)
           ? savedPlaceholderByWg[wg].shift()
           : null;
-        const defTpl = pickDefaultVacantTemplateForGroup(wg, slotsByGroup[wg]);
+        const allSlotsNow = groupOrder.flatMap((g) => slotsByGroup[g]);
+        const defTpl = pickDefaultVacantTemplateForGroup(wg, slotsByGroup[wg], allSlotsNow);
         const posTitle = normalizeSpaces((savedTpl && savedTpl.framework_position) || defTpl.pos);
         const posLvl = normalizeSpaces((savedTpl && savedTpl.framework_level) || defTpl.lvl);
         slotsByGroup[wg].push({
@@ -11592,12 +11702,12 @@ export async function onRequest(context) {
           const remark = normalizeSpaces(thaiToArabicDigits(s.remark || ''));
           let reclassFromPos = normalizeSpaces(thaiToArabicDigits(s.reclass_from_position || ''));
 
-          const mReclassNote = `${remark} ${rawNewPosNo} ${rawOldPosNo}`.match(/ปรับเปลี่ยนจาก\s*(.+?)(?=\s*(?:เลขที่ตำแหน่ง|เลขตำแหน่ง|เลขเดิม|เป็น|\(|[0-9]{2,}|$))(?:\s*(?:เลขที่ตำแหน่ง|เลขตำแหน่ง|เลขเดิม)?\s*[:：]?\s*([0-9\-\s()ถอ…\.]+))?/);
+          const mReclassNote = `${remark} ${rawNewPosNo} ${rawOldPosNo}`.match(/(?:ปรับเปลี่ยนจาก|เปลี่ยนจาก)\s*(.+?)(?=\s*(?:เลขที่ตำแหน่ง|เลขตำแหน่ง|เลขเดิม|เป็น|\(|[0-9]{2,}|$))(?:\s*(?:เลขที่ตำแหน่ง|เลขตำแหน่ง|เลขเดิม)?\s*[:：]?\s*([0-9\-\s()ถอ…\.]+))?/);
           if (mReclassNote) {
             if (!reclassFromPos && mReclassNote[1]) reclassFromPos = normalizeSpaces(mReclassNote[1]);
             if (!rawOldPosNo && mReclassNote[2]) rawOldPosNo = normalizeSpaces(mReclassNote[2]);
           }
-          const isReclassified = Boolean(s.is_reclassified || reclassFromPos || /ปรับเปลี่ยนจาก|ปรับเกลี่ยกรอบ/.test(remark));
+          const isReclassified = Boolean(s.is_reclassified || reclassFromPos || /ปรับเปลี่ยนจาก|เปลี่ยนจาก|เปลี่ยนเป็น|ปรับเกลี่ยกรอบ/.test(remark));
 
           const rawNewCleanForHeal = rawNewPosNo.replace(/[…\.]{2,}/g, '').trim();
           const healNew = autoHealMalformed2570PositionNo(rawNewCleanForHeal, frameworkPos);
@@ -11631,6 +11741,11 @@ export async function onRequest(context) {
         const extractThaiFirstName2570 = (fullName) => {
           const clean = normalizeSpaces(fullName || '').replace(/^(?:ว่าที่\s*ร\.ต\.หญิง|ว่าที่\s*ร\.ต\.|นางสาว|น\.ส\.|นาง|นาย|ดร\.|พ\.ต\.ท\.|ร\.ต\.อ\.)\s*/, '').trim();
           return (clean.split(/\s+/)[0] || '').trim();
+        };
+        const extractThaiLastName2570 = (fullName) => {
+          const clean = normalizeSpaces(fullName || '').replace(/^(?:ว่าที่\s*ร\.ต\.หญิง|ว่าที่\s*ร\.ต\.|นางสาว|น\.ส\.|นาง|นาย|ดร\.|พ\.ต\.ท\.|ร\.ต\.อ\.)\s*/, '').trim();
+          const parts = clean.split(/\s+/).filter(Boolean);
+          return parts.length >= 2 ? parts[parts.length - 1].trim() : '';
         };
 
         // ตรวจหาเลขตำแหน่งที่ซ้ำกันเองในบุคลากรตัวจริงของ รพ.สต. นี้ (เช่น กรณีกรอกเลข ผอ. ซ้ำลงบนบุคลากรอื่น)
@@ -11744,6 +11859,33 @@ export async function onRequest(context) {
           }
         }
 
+        // Pass 3A-2b (Same Surname + Same Job-Family + Unique Match สำหรับกรณีคำนำหน้า/ชื่อตัวสะกดผิดในไฟล์ Word เช่น นางวางอรุณี ผาสิน <-> นางสาว อรุณนี ผาสิน #068):
+        for (let idx = 0; idx < webBaseline.slots.length; idx++) {
+          if (exactMatchByBaseIdx.has(idx)) continue;
+          const baseSl = webBaseline.slots[idx];
+          if (baseSl.is_vacant) continue;
+          const lastNameWeb = extractThaiLastName2570(baseSl.person_fullname || '');
+          const pPos = normalizeSpaces(baseSl.framework_position || '');
+          if (!lastNameWeb || lastNameWeb.length < 2) continue;
+          const cands = parsedFileEntries.filter((fe) => {
+            if (fe._used || fe.isVacantName || !fe.rawFullname) return false;
+            const lastNameFile = extractThaiLastName2570(fe.rawFullname);
+            return lastNameFile && lastNameFile === lastNameWeb && isSameJobFamilyPosition2570(pPos, fe.frameworkPos);
+          });
+          if (cands.length === 1) {
+            const typoFe = cands[0];
+            // จับคู่เฉพาะเมื่อเลขตำแหน่งจริงของคนในเว็บไม่ได้ตรงกับช่องอื่นชัดเจนในไฟล์ (ป้องกันแย่งเลข)
+            const basePosKey = normalizePositionNoKey(baseSl.new_position_no || '');
+            const hasExactPosOther = Boolean(basePosKey && parsedFileEntries.some((fe) => !fe._used && fe !== typoFe && normalizePositionNoKey(fe.fileNewPosNo || '') === basePosKey));
+            if (!hasExactPosOther) {
+              typoFe._used = true;
+              typoFe._matchedBaseIdx = idx;
+              exactMatchByBaseIdx.set(idx, typoFe);
+              totalMatchedSupplementary++;
+            }
+          }
+        }
+
         // Pass 3A-3 (Position-No Match สำหรับแถวที่เหลือ — ทั้งคนครองตำแหน่งและแถวอัตราว่างจริง):
         for (let idx = 0; idx < webBaseline.slots.length; idx++) {
           if (exactMatchByBaseIdx.has(idx)) continue;
@@ -11798,19 +11940,21 @@ export async function onRequest(context) {
           const pWg = baseSl.work_group || '';
           const pRealPosNo = baseSl.new_position_no || '';
 
-          // ลำดับความสำคัญ: (1) ช่องปรับเปลี่ยนสายงานที่ตรงสายงาน -> (2) ช่องว่างในกลุ่มงานเดียวกันที่ตรงสายงาน -> (3) ช่องว่างใดก็ได้ในไฟล์ที่ตรงสายงาน
-          let candFe = parsedFileEntries.find((fe) =>
-            !fe._used && !fe.isDirector && fe.isReclassified && isSameJobFamilyPosition2570(pPos, fe.frameworkPos)
-          );
-          if (!candFe) {
+          // ลำดับความสำคัญ (#068): ยึด Exact Position Base Match (เช่น ทันตฯ===ทันตฯ, พยาบาล===พยาบาล, แพทย์แผนไทย===แพทย์แผนไทย) ก่อนเสมอ แล้วจึงเทียบ Job Family!
+          let candFe = null;
+          for (const matchFn of [isExactSamePositionBase2570, isSameJobFamilyPosition2570]) {
             candFe = parsedFileEntries.find((fe) =>
-              !fe._used && !fe.isDirector && fe.isVacantName && fe.workGroup === pWg && isSameJobFamilyPosition2570(pPos, fe.frameworkPos)
+              !fe._used && !fe.isDirector && fe.isReclassified && matchFn(pPos, fe.frameworkPos)
             );
-          }
-          if (!candFe) {
+            if (candFe) break;
             candFe = parsedFileEntries.find((fe) =>
-              !fe._used && !fe.isDirector && (fe.isVacantName || fe.isReclassified) && isSameJobFamilyPosition2570(pPos, fe.frameworkPos)
+              !fe._used && !fe.isDirector && fe.isVacantName && fe.workGroup === pWg && matchFn(pPos, fe.frameworkPos)
             );
+            if (candFe) break;
+            candFe = parsedFileEntries.find((fe) =>
+              !fe._used && !fe.isDirector && (fe.isVacantName || fe.isReclassified) && matchFn(pPos, fe.frameworkPos)
+            );
+            if (candFe) break;
           }
           if (!candFe) continue;
 
@@ -11868,6 +12012,8 @@ export async function onRequest(context) {
 
         let directorAssignedInPlan = false;
         const usedRealPosKeysInPlan = new Set();
+        const releasedPosKeysFromDirectorAlign = new Set();
+        const alignedDirectorNewPosKeys = new Set();
         const vacCidsToArchiveDelete = [];
         const processedSlots = [];
         for (let idx = 0; idx < webBaseline.slots.length; idx++) {
@@ -12025,10 +12171,20 @@ export async function onRequest(context) {
 
               // ปรับเลข ผอ.รพ.สต. เฉพาะเมื่อไฟล์มีเลขตำแหน่งจริงที่ถูกต้องและต่างจากในเว็บ (ไม่ใช้เลขหลอก)
               if (isDirector && supp.fileNewPosNo && !isDummyOrPendingPositionNo(supp.fileNewPosNo) && webPosNo && normalizePositionNoKey(webPosNo) !== normalizePositionNoKey(supp.fileNewPosNo)) {
+                const oldDirKey = normalizePositionNoKey(webPosNo);
+                const newDirKey = normalizePositionNoKey(supp.fileNewPosNo);
                 directorAligned = true;
                 directorOldDbPosNo = webPosNo;
                 finalOldPosNo = webPosNo;
                 finalNewPosNo = supp.fileNewPosNo;
+                if (oldDirKey) {
+                  usedRealPosKeysInPlan.delete(oldDirKey);
+                  releasedPosKeysFromDirectorAlign.add(oldDirKey);
+                }
+                if (newDirKey) {
+                  usedRealPosKeysInPlan.add(newDirKey);
+                  alignedDirectorNewPosKeys.add(newDirKey);
+                }
                 totalDirectorAligned++;
               }
             } else if (isRealVacantInWeb) {
@@ -12142,6 +12298,24 @@ export async function onRequest(context) {
           });
         }
 
+        // หาก ผอ.รพ.สต. ถูกปรับเลขตำแหน่งไปใช้เลขที่เคยอยู่บนแถวอัตราว่าง (เช่น 17. ตะดอบ: ผอ. สวม 4601-010 แล้วปล่อย 3601-071 ให้ช่อง 1 #068)
+        // ให้ถอดแถวอัตราว่างเก่าที่ชนกับเลขใหม่ของ ผอ. ออกจาก processedSlots และลบ VAC เก่าทิ้งโดยไม่พักซ้ำ
+        if (alignedDirectorNewPosKeys.size > 0) {
+          for (let pi = processedSlots.length - 1; pi >= 0; pi--) {
+            const psl = processedSlots[pi];
+            if (!psl.is_vacant_web) continue;
+            const pk = normalizePositionNoKey(psl.new_position_no || '');
+            if (pk && alignedDirectorNewPosKeys.has(pk)) {
+              processedSlots.splice(pi, 1);
+              totalVacant = Math.max(0, totalVacant - 1);
+              totalSlots = Math.max(0, totalSlots - 1);
+              if (psl.d70_cid && String(psl.d70_cid).toUpperCase().startsWith('VAC')) {
+                vacCidsToArchiveDelete.push(String(psl.d70_cid).trim());
+              }
+            }
+          }
+        }
+
         // 4. ซิงค์ "อัตราว่างที่มีเลขที่ตำแหน่งจริงตามมาตรฐาน อบจ." จากไฟล์กรอบ 2570 เข้าทั้ง data70 และ Manpower Framework
         //    (ห้ามสร้างแถวเลขหลอก 55-1-06-xxxx-xxx / รอออกเลขตำแหน่งใหม่ และห้ามเพิ่มเลขที่ถูกแยกพักเข้ากล่องพักแล้ว!)
         for (const fe of parsedFileEntries) {
@@ -12153,7 +12327,7 @@ export async function onRequest(context) {
           const candPosKey = normalizePositionNoKey(candidateRealPosNo);
           if (!candPosKey || usedRealPosKeysInPlan.has(candPosKey) || archivedPosKeysSet.has(candPosKey)) continue;
           const existingOwnerRow = d70ByPosKey.get(candPosKey);
-          if (existingOwnerRow && !isVacantPersonnelRow(existingOwnerRow) && !isSeparatedStatusValue(existingOwnerRow.employment_status)) {
+          if (existingOwnerRow && !isVacantPersonnelRow(existingOwnerRow) && !isSeparatedStatusValue(existingOwnerRow.employment_status) && !releasedPosKeysFromDirectorAlign.has(candPosKey)) {
             continue;
           }
           let vacWg = fe.workGroup || inferDefaultWorkGroupFromPosition(fe.frameworkPos);
@@ -12240,50 +12414,94 @@ export async function onRequest(context) {
           return rm;
         };
 
-        // 4B-1: ยุบรวมช่อง "[อัตราว่าง]" ที่ซ้อนทับกับคนครองตัวจริงในกลุ่มงานเดียวกันและสายงานเดียวกัน (คงลำดับไฟล์ Word ของช่องที่เร็วกว่า)
-        for (const wg of impSubGroups) {
-          let gLoop = 0;
-          while ((countImpGroup(wg) > impQuotaSpec.groups[wg] || processedSlots.length > impQuotaSpec.total) && gLoop++ < 30) {
-            let vIdx = -1;
-            let occMatch = null;
-            for (let i = 0; i < processedSlots.length; i++) {
-              const s = processedSlots[i];
-              if (s.work_group !== wg || !s.is_vacant_web) continue;
-              const o = processedSlots.find((cand) => cand.work_group === wg && !cand.is_vacant_web && isSameJobFamilyPosition2570(s.framework_position, cand.framework_position));
-              if (o) { vIdx = i; occMatch = o; break; }
+        // 4B-0 (#068): ย้ายสายเฉพาะทาง (แพทย์แผนไทย/ทันตฯ/เภสัชฯ/กายภาพฯ) ออกจากกลุ่มบริหารฯ และยุบรวมช่องว่างสายเฉพาะทางซ้อนทันที
+        for (const sl of processedSlots) {
+          if (!sl.is_vacant_web && sl.work_group === 'กลุ่มบริหารสาธารณสุข' && isClinicalSpecialistPosition2570(sl.framework_position)) {
+            sl.work_group = 'กลุ่มเวชปฏิบัติครอบครัว';
+          }
+        }
+        for (let oi = 0; oi < processedSlots.length; oi++) {
+          const occ = processedSlots[oi];
+          if (occ.is_vacant_web || !isClinicalSpecialistPosition2570(occ.framework_position)) continue;
+          const dupVacIdx = processedSlots.findIndex((v) =>
+            v.is_vacant_web && v.work_group !== 'ผอ.รพ.สต.' && isExactSamePositionBase2570(v.framework_position, occ.framework_position) &&
+            !(/ปรับเปลี่ยนจาก/.test(v.remark || '') && processedSlots.length <= impQuotaSpec.total)
+          );
+          if (dupVacIdx !== -1) {
+            const vTarget = processedSlots[dupVacIdx];
+            const isAutoGenDup = /ออกเลขตำแหน่งอัตโนมัติ/.test(vTarget.remark || '');
+            if (vTarget.work_group === 'กลุ่มเวชปฏิบัติครอบครัว' && occ.work_group !== 'กลุ่มเวชปฏิบัติครอบครัว') {
+              occ.work_group = 'กลุ่มเวชปฏิบัติครอบครัว';
+              if (Number.isFinite(Number(vTarget._word_order)) && Number(vTarget._word_order) < 900) {
+                occ._word_order = Number(vTarget._word_order);
+              }
             }
-            if (vIdx === -1 || !occMatch) break;
-            const rm = removeVacantFromProcessed(
-              vIdx,
-              occMatch,
-              `ยุบรวมอัตราว่างซ้อนกับบุคลากรตัวจริงในสายงานเดียวกัน (${occMatch.fullname} ${occMatch.framework_position} เลขจริง ${occMatch.new_position_no || '-'}) — พักเลขว่างเดิม (${processedSlots[vIdx]?.new_position_no || ''}) ไว้รอขอใช้ในอนาคต`
-            );
-            if (Number.isFinite(Number(rm._word_order)) && Number(rm._word_order) < Number(occMatch._word_order || 999)) {
-              occMatch._word_order = Number(rm._word_order);
+            if (isAutoGenDup) {
+              const rmAuto = processedSlots.splice(dupVacIdx, 1)[0];
+              totalVacant = Math.max(0, totalVacant - 1);
+              totalSlots = Math.max(0, totalSlots - 1);
+              if (rmAuto.d70_cid && String(rmAuto.d70_cid).toUpperCase().startsWith('VAC')) {
+                vacCidsToArchiveDelete.push(String(rmAuto.d70_cid).trim());
+              }
+            } else {
+              removeVacantFromProcessed(
+                dupVacIdx,
+                occ,
+                `ยุบรวมอัตราว่างสายเฉพาะทางซ้อนกับบุคลากรตัวจริง (${occ.fullname} ${occ.framework_position} เลขจริง ${occ.new_position_no || '-'}) — พักเลขว่างเดิม (${vTarget.new_position_no || '-'}) ไว้รอขอใช้ในอนาคต`
+              );
             }
           }
         }
 
-        // 4B-2: ยุบรวมช่อง "[อัตราว่าง]" ที่ซ้อนทับกับคนครองตัวจริงข้ามกลุ่มงานหากยอดรวมหรือกลุ่มงานยังเกินเกณฑ์
-        let gLoop2 = 0;
-        while ((processedSlots.length > impQuotaSpec.total || impSubGroups.some((wg) => countImpGroup(wg) > impQuotaSpec.groups[wg])) && gLoop2++ < 30) {
-          let merged = false;
-          for (let i = processedSlots.length - 1; i >= 0; i--) {
-            const s = processedSlots[i];
-            if (!s.is_vacant_web || s.work_group === 'ผอ.รพ.สต.') continue;
-            if (processedSlots.length <= impQuotaSpec.total && countImpGroup(s.work_group) <= impQuotaSpec.groups[s.work_group]) continue;
-            const o = processedSlots.find((cand) => !cand.is_vacant_web && isSameJobFamilyPosition2570(s.framework_position, cand.framework_position));
-            if (o) {
-              removeVacantFromProcessed(
-                i,
-                o,
-                `ยุบรวมอัตราว่างซ้อนข้ามกลุ่มงานกับบุคลากรตัวจริง (${o.fullname} ${o.framework_position} เลขจริง ${o.new_position_no || '-'}) — พักเลขว่างเดิมไว้รอขอใช้ในอนาคต`
+        // 4B-1 (#064/#068): ยุบรวมช่อง "[อัตราว่าง]" ที่ซ้อนทับกับคนครองตัวจริงในกลุ่มงานเดียวกัน (Exact Position Match ก่อน แล้วจึงเทียบ Job Family)
+        for (const matchFn of [isExactSamePositionBase2570, isSameJobFamilyPosition2570]) {
+          for (const wg of impSubGroups) {
+            let gLoop = 0;
+            while ((countImpGroup(wg) > impQuotaSpec.groups[wg] || processedSlots.length > impQuotaSpec.total) && gLoop++ < 30) {
+              let vIdx = -1;
+              let occMatch = null;
+              for (let i = 0; i < processedSlots.length; i++) {
+                const s = processedSlots[i];
+                if (s.work_group !== wg || !s.is_vacant_web) continue;
+                const o = processedSlots.find((cand) => cand.work_group === wg && !cand.is_vacant_web && matchFn(s.framework_position, cand.framework_position));
+                if (o) { vIdx = i; occMatch = o; break; }
+              }
+              if (vIdx === -1 || !occMatch) break;
+              const vOldNo = processedSlots[vIdx]?.new_position_no || '-';
+              const rm = removeVacantFromProcessed(
+                vIdx,
+                occMatch,
+                `ยุบรวมอัตราว่างซ้อนกับบุคลากรตัวจริงในสายงานเดียวกัน (${occMatch.fullname} ${occMatch.framework_position} เลขจริง ${occMatch.new_position_no || '-'}) — พักเลขว่างเดิม (${vOldNo}) ไว้รอขอใช้ในอนาคต`
               );
-              merged = true;
-              break;
+              if (Number.isFinite(Number(rm._word_order)) && Number(rm._word_order) < Number(occMatch._word_order || 999)) {
+                occMatch._word_order = Number(rm._word_order);
+              }
             }
           }
-          if (!merged) break;
+        }
+
+        // 4B-2 (#064/#068): ยุบรวมช่อง "[อัตราว่าง]" ที่ซ้อนทับกับคนครองตัวจริงข้ามกลุ่มงาน (Exact Match ก่อน แล้วจึงเทียบ Job Family)
+        for (const matchFn of [isExactSamePositionBase2570, isSameJobFamilyPosition2570]) {
+          let gLoop2 = 0;
+          while ((processedSlots.length > impQuotaSpec.total || impSubGroups.some((wg) => countImpGroup(wg) > impQuotaSpec.groups[wg])) && gLoop2++ < 30) {
+            let merged = false;
+            for (let i = processedSlots.length - 1; i >= 0; i--) {
+              const s = processedSlots[i];
+              if (!s.is_vacant_web || s.work_group === 'ผอ.รพ.สต.') continue;
+              if (processedSlots.length <= impQuotaSpec.total && countImpGroup(s.work_group) <= impQuotaSpec.groups[s.work_group]) continue;
+              const o = processedSlots.find((cand) => !cand.is_vacant_web && matchFn(s.framework_position, cand.framework_position));
+              if (o) {
+                removeVacantFromProcessed(
+                  i,
+                  o,
+                  `ยุบรวมอัตราว่างซ้อนข้ามกลุ่มงานกับบุคลากรตัวจริง (${o.fullname} ${o.framework_position} เลขจริง ${o.new_position_no || '-'}) — พักเลขว่างเดิมไว้รอขอใช้ในอนาคต`
+                );
+                merged = true;
+                break;
+              }
+            }
+            if (!merged) break;
+          }
         }
 
         // 4B-3: เกลี่ยกลุ่มงานที่เกินโควตาไปยังกลุ่มงานที่ยังขาดโควตา (S: 2/2/2, M: 3/3/5, L: 3/4/6)
@@ -12333,7 +12551,7 @@ export async function onRequest(context) {
         // 4B-5: เติมช่องว่างมาตรฐานให้ครบโครงสร้าง S=7 (1+2+2+2), M=12 (1+3+3+5), L=14 (1+3+4+6) เฉพาะใน manpower_framework (ไม่สร้างแถวปลอมลง data70)
         for (const wg of ['ผอ.รพ.สต.', ...impSubGroups]) {
           while (countImpGroup(wg) < impQuotaSpec.groups[wg]) {
-            const defTpl = pickDefaultVacantTemplateForGroup(wg, processedSlots.filter((s) => s.work_group === wg));
+            const defTpl = pickDefaultVacantTemplateForGroup(wg, processedSlots.filter((s) => s.work_group === wg), processedSlots);
             totalVacant++;
             totalSlots++;
             processedSlots.push({

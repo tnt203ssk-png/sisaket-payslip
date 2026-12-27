@@ -17109,12 +17109,14 @@ async function extractLegacyDocContentWithMeta(arrayBuffer) {
   };
 }
 
-// ปรับช่องว่างแทรกกลางคำภาษาไทยที่พบบ่อยในไฟล์ .docx (เช่น "เลข ที่ตำแหน่ง" -> "เลขที่ตำแหน่ง")
+// ปรับช่องว่างแทรกกลางคำภาษาไทยที่พบบ่อยในไฟล์ .docx (เช่น "เลข ที่ตำแหน่ง" -> "เลขที่ตำแหน่ง" และ "เลขที่ตำแหน่ง เลขที่ตำแหน่ง" ซ้ำ)
 function normalize2570SpacedThaiLabels(str) {
   return String(str || '')
     .replace(/เลข\s*ที่\s*ตำแหน่ง/g, 'เลขที่ตำแหน่ง')
+    .replace(/(?:เลขที่ตำแหน่ง\s*){2,}/g, 'เลขที่ตำแหน่ง ')
     .replace(/เลข\s*ตำแหน่ง/g, 'เลขตำแหน่ง')
     .replace(/ปรับ\s*เปลี่ยน\s*จาก/g, 'ปรับเปลี่ยนจาก')
+    .replace(/(ขอ)?\s*(ปรับ)?\s*เปลี่ยน\s*เป็น/g, '$1$2เปลี่ยนเป็น')
     .replace(/รักษา\s*การ\s*ใน\s*ตำแหน่ง/g, 'รักษาการในตำแหน่ง')
     .replace(/รักษา\s*ราชการ\s*แทน/g, 'รักษาราชการแทน');
 }
@@ -17767,6 +17769,42 @@ function enrich2570EntryFromLine(entry, line, skipPosName, posNoRegex) {
     }
     entry.remark = entry.remark ? `${entry.remark} | ${txt}` : txt;
     return;
+  }
+
+  // 1B. ตรวจจับ "เปลี่ยนเป็น [ตำแหน่งใหม่] [ระดับ]" / "ขอเปลี่ยนเป็น ..." / "ปรับเปลี่ยนเป็น ..." (เช่น รพ.สต.บ้านโจดม่วง: เจ้าพนักงานสาธารณสุข -> เปลี่ยนเป็น นักสาธารณสุข ปก./ชก. #068)
+  const mChangeTo = txt.match(/(?:ขอ)?(?:ปรับ)?เปลี่ยนเป็น\s*(.+?)(?=\s*(?:เลขที่ตำแหน่ง|เลขตำแหน่ง|\(|$))/);
+  if (mChangeTo && mChangeTo[1]) {
+    const targetRaw = String(mChangeTo[1] || '').replace(/\s+/g, ' ').trim();
+    const targetPosTitles = [
+      'นักวิชาการสาธารณสุข', 'นักสาธารณสุข', 'พยาบาลวิชาชีพ', 'แพทย์แผนไทย',
+      'เจ้าพนักงานทันตสาธารณสุข', 'เจ้าพนักงานเภสัชกรรม', 'เจ้าพนักงานสาธารณสุข',
+      'เจ้าพนักงานการเงินและบัญชี', 'เจ้าพนักงานธุรการ', 'นักกายภาพบำบัด', 'เภสัชกร'
+    ];
+    const matchedTargetPos = targetPosTitles.find((t) => targetRaw.includes(t));
+    if (matchedTargetPos) {
+      const prevTitle = String(entry.framework_position || '').trim();
+      if (prevTitle && prevTitle !== matchedTargetPos && !entry.reclass_from_position) {
+        entry.reclass_from_position = prevTitle;
+      }
+      entry.framework_position = matchedTargetPos;
+      const mNewLvl = targetRaw.match(/(ปก\.\/ชก\.|ปง\.\/ชง\.|ชำนาญการพิเศษ|ชำนาญการ|ปฏิบัติการ|ปฎิบัติการ|ชำนาญงาน|ปฏิบัติงาน|ปฎิบัติงาน|อาวุโส|เชี่ยวชาญ|ทักษะพิเศษ)/);
+      if (mNewLvl) {
+        entry.framework_level = mNewLvl[1].replace('ปฎิบัติ', 'ปฏิบัติ');
+      } else {
+        entry.framework_level = matchedTargetPos.startsWith('เจ้าพนักงาน') ? 'ปง./ชง.' : 'ปก./ชก.';
+      }
+      entry.is_reclassified = true;
+      if (entry.new_position_no && !entry.reclass_old_position_no) {
+        entry.reclass_old_position_no = entry.new_position_no;
+      }
+      const chMatches = txt.match(posNoRegex);
+      if (chMatches && chMatches.length > 0 && !entry.new_position_no) {
+        entry.new_position_no = chMatches[chMatches.length - 1].trim();
+      }
+      const rcNote = prevTitle ? `เปลี่ยนจาก ${prevTitle} เป็น ${entry.framework_position} ${entry.framework_level}`.trim() : txt;
+      entry.remark = entry.remark ? `${entry.remark} | ${rcNote}` : rcNote;
+      return;
+    }
   }
 
   // 2. ตรวจจับเลขที่ตำแหน่ง (รองรับทั้ง ปรับจาก เลขเดิม -> เลขใหม่, เลขปกติ, เลขตกหลัก 3 หลักกลาง, จุดไข่ปลา …… และกรณี "ปรับเปลี่ยนจาก..." อยู่คนละบรรทัดกับ "เลขที่ตำแหน่ง 55-1-06-...")
