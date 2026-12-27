@@ -1335,3 +1335,23 @@
 - **ผลการตรวจสอบ (Verification):**
   - ผ่าน V8 Syntax & Global Load Check ครบ 5 ไฟล์ (`V8_ALL_5_OK=True`), ผ่าน Unit Test ครบทั้ง 3 ขนาด (Size S = 7, Size M = 12, Size L = 14: การเงินฯ → 3, ธุรการ → 4, พยาบาล 3 คน → 5/9/10, นักกายภาพฯ/แพทย์แผนไทย → 13, เภสัชกร/จพ.เภสัชฯ → 14, ปรับระดับอัตราว่าง `ปง./ชง.` / `ปก./ชก.`, พักเลขว่างส่วนเกิน) (`SIZE_SML_RULE31_072_UNIT_TESTS_PASSED=True`)
   - ตรวจสอบ Security: `Public IP hits = 0` และ Push ขึ้น GitHub (`origin/main`) เรียบร้อยแล้ว (ไม่รัน Browser Subagent ตามคำสั่ง)
+
+
+
+---
+
+## #073 — สร้างระบบตรวจสอบความถูกต้อง "ตำแหน่ง ผอ.รพ.สต. (4 สายงาน) + กลุ่มงานและลำดับโครงสร้างตามขนาด S/M/L" แบบ Real-Time และ Hard Save Block ทั้ง Frontend & Backend + กฎข้อที่ 32
+- **วันที่/เวลา:** 2026-12-28 05:22 (+07:00)
+- **สรุปคำสั่ง/วัตถุประสงค์:**
+  1. บังคับ Hard Block Validation สำหรับกลุ่มงาน `ผอ.รพ.สต.` อนุญาตเฉพาะ 4 สายงานมาตรฐาน (`นักวิชาการสาธารณสุข`, `พยาบาลวิชาชีพ`, `เจ้าพนักงานสาธารณสุข`, `นักสาธารณสุข`) หากเป็นตำแหน่งอื่น (เช่น `แพทย์แผนไทย`, `เจ้าพนักงานการเงินและบัญชี`, `เจ้าพนักงานธุรการ`, `เจ้าพนักงานทันตสาธารณสุข`, `เจ้าพนักงานเภสัชกรรม`, `นักกายภาพบำบัด` ฯลฯ) ห้ามบันทึกโดยเด็ดขาดพร้อมแจ้งเตือนสีแดงทั้ง Real-Time และ Popup Alert
+  2. บังคับตรวจสอบความสอดคล้องของ `ขนาด รพ.สต. (S/M/L) + กลุ่มงาน + ตำแหน่งปัจจุบัน` (และ `ลำดับช่อง` ในผังโครงสร้างองค์กร) ตามกฎข้อ 29–31 ทุกครั้งก่อนบันทึก พร้อมระบุกลุ่มงานและลำดับช่องที่ถูกต้องหากขัดแย้ง
+  3. เพิ่ม Real-Time Validation + แถบแจ้งเตือนสีแดงใต้ช่องกลุ่มงาน + ปิดการใช้งานปุ่มบันทึกทันทีที่เลือกค่าขัดแย้งในฟอร์ม `data70`, `Director Portal` และ `Manpower Framework`
+  4. เพิ่มกฎถาวร **ข้อที่ 32 (`Director & Workgroup Position Validation Rule (Hard Save Block)`)** ใน `.antigravityrules`, อัปเดต Cache Busting และบันทึกประวัติ
+- **ไฟล์ที่แก้ไข:**
+  - `functions/api/slip.js`: เพิ่ม `ALLOWED_DIRECTOR_POSITIONS_STANDARD`, `formatAllowedSlotsHintForPosition()`, `validatePersonWorkgroupAndPosition2570()`, `validateManpowerFrameworkSlotsStandard2570()` และติดตั้ง Hard Save Block (`HTTP 400`) ใน `save_data70`, `director_save_staff`, และ `save_manpower_framework`
+  - `index.html`: เพิ่มกล่องแจ้งเตือนสีแดง `#d70WorkgroupValidationError` ใต้ `#d70_work_group`, `#dirStWorkgroupValidationError` ใต้ `#dirStWorkGroup`, แถบแจ้งเตือน `#mfValidationErrorBanner` บนตารางผังโครงสร้าง, ผูก Event `onchange`/`oninput`, และปรับ Cache Busting เป็น `data70.js?v=20261228f`
+  - `data70.js`: เพิ่ม `validatePersonWorkgroupAndPositionClient()`, `validateManpowerFrameworkSlotsClient()`, `validateD70WorkgroupPositionRealtime()`, `validateDirStaffWorkgroupPositionRealtime()`, `validateManpowerEditorRealtime()` ผูกเข้ากับทุก Event (`onD70CurrentPositionChange`, `onD70HospitalChange`, `onD70PersonnelTypeChange`, `populateData70Form`, `renderManpowerEditor`, `updateMfSlotField`) และ Hard Block ใน `saveData70Form`, `saveDirectorStaff`, `saveManpowerFramework`
+  - `.antigravityrules`: เพิ่ม **กฎข้อที่ 32 (`Director & Workgroup Position Validation Rule (Hard Save Block) - #073`)**
+- **ผลการตรวจสอบ (Verification):**
+  - ผ่าน V8 Syntax & Global Load Check ครบ 5 ไฟล์ (`V8_ALL_5_OK=True`), ผ่าน Unit Test ครบทุกเงื่อนไขทั้ง Frontend และ Backend (บล็อก ผอ. นอก 4 สายงาน, อนุญาต ผอ. 4 สายงานและแบบมีวงเล็บ, บล็อกแพทย์แผนไทยในกลุ่มบริหารฯ/ส่งเสริมฯ พร้อมแจ้งลำดับที่ถูกต้อง, บล็อกลำดับช่องผิดใน Manpower Framework S/M/L, ตรวจสอบ Real-Time ปิดปุ่มบันทึก) (`RULE32_073_HARD_BLOCK_TESTS_PASSED=True`)
+  - ตรวจสอบ Security: `Public IP hits = 0` และ Push ขึ้น GitHub (`origin/main`) เรียบร้อยแล้ว (ไม่รัน Browser Subagent ตามคำสั่ง)

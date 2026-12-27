@@ -2726,6 +2726,146 @@ function isPositionAllowedInSizeLSlot(slotOrder, positionTitle) {
   return isPositionAllowedInStandardSlot(SIZE_L_STANDARD_SLOTS, slotOrder, positionTitle);
 }
 
+// ============================================================================
+// กฎตรวจสอบบังคับก่อนบันทึก: ตำแหน่ง ผอ.รพ.สต. (4 ตำแหน่งมาตรฐาน) + ตำแหน่งตามกลุ่มงานและลำดับ S/M/L (#073)
+// Hard Save Block ทั้งใน save_data70, director_save_staff และ save_manpower_framework
+// ============================================================================
+const ALLOWED_DIRECTOR_POSITIONS_STANDARD = [
+  'นักวิชาการสาธารณสุข',
+  'พยาบาลวิชาชีพ',
+  'เจ้าพนักงานสาธารณสุข',
+  'นักสาธารณสุข'
+];
+
+function formatAllowedSlotsHintForPosition(slotSpecs, basePos) {
+  if (!Array.isArray(slotSpecs) || !basePos) return '';
+  const matched = slotSpecs.filter((sp) => sp.slot_order >= 2 && sp.allowed_positions.includes(basePos));
+  if (matched.length === 0) return '';
+  const byWg = new Map();
+  for (const sp of matched) {
+    if (!byWg.has(sp.work_group)) byWg.set(sp.work_group, []);
+    byWg.get(sp.work_group).push(sp.slot_order);
+  }
+  return Array.from(byWg.entries())
+    .map(([wg, ords]) => `${wg} (ลำดับ ${ords.join(', ')})`)
+    .join(' หรือ ');
+}
+
+function validatePersonWorkgroupAndPosition2570(params) {
+  const p = params || {};
+  const rawPos = normalizeSpaces(p.position || '');
+  const rawWg = normalizeFrameworkWorkGroup(p.work_group || '');
+  const smlSize = String(p.sml_size || '').trim().toUpperCase();
+  const personnelType = normalizePersonnelType(p.personnel_type || '', rawPos);
+  const isVacant = Boolean(p.is_vacant);
+
+  if (!rawWg) return { ok: true };
+
+  // 1) กฎข้อ 1 (Hard Block กลุ่มงาน ผอ.รพ.สต. — บังคับทุกประเภทบุคลากรและทุกขนาด S/M/L):
+  if (rawWg === 'ผอ.รพ.สต.') {
+    if (!rawPos) {
+      if (isVacant) return { ok: true };
+      return {
+        ok: false,
+        code: 'INVALID_DIRECTOR_POSITION',
+        message: 'ไม่สามารถบันทึกได้: กรุณาระบุตำแหน่งปัจจุบันให้ถูกต้องสำหรับกลุ่มงาน ผอ.รพ.สต. (อนุญาตเฉพาะ นักวิชาการสาธารณสุข, พยาบาลวิชาชีพ, เจ้าพนักงานสาธารณสุข หรือ นักสาธารณสุข เท่านั้น)'
+      };
+    }
+    const dirBase = extractDirectorBasePosition2570(rawPos);
+    const isGenericVacantDir = isVacant && !dirBase && /ผู้อำนวยการ|ผอ\./.test(rawPos);
+    if (!isGenericVacantDir && !ALLOWED_DIRECTOR_POSITIONS_STANDARD.includes(dirBase)) {
+      return {
+        ok: false,
+        code: 'INVALID_DIRECTOR_POSITION',
+        message: `ไม่สามารถบันทึกได้: ตำแหน่ง ${rawPos} ไม่สามารถดำรงตำแหน่ง ผอ.รพ.สต. ได้ (อนุญาตเฉพาะ นักวิชาการสาธารณสุข, พยาบาลวิชาชีพ, เจ้าพนักงานสาธารณสุข หรือ นักสาธารณสุข เท่านั้น) กรุณาแก้ไขตำแหน่งหรือเปลี่ยนกลุ่มงานให้ถูกต้อง`
+      };
+    }
+    return { ok: true };
+  }
+
+  // 2) กฎข้อ 2 (ตรวจสอบความสอดคล้องของตำแหน่งกับกลุ่มงานตามขนาด S/M/L สำหรับข้าราชการและช่องในกรอบอัตรากำลัง):
+  if (personnelType === 'ลูกจ้างประจำ' || isTempMaintenanceType(personnelType)) {
+    return { ok: true };
+  }
+  const slotSpecs = getStandardSlotSpecsBySize(smlSize);
+  if (!slotSpecs || !rawPos) return { ok: true };
+
+  const basePos = cleanPositionBaseTitle2570(rawPos);
+  if (!basePos) return { ok: true };
+  const wgSpecs = slotSpecs.filter((sp) => sp.work_group === rawWg);
+  if (wgSpecs.length === 0) return { ok: true };
+
+  const allowedInWg = wgSpecs.some((sp) => sp.allowed_positions.includes(basePos));
+  if (!allowedInWg) {
+    const allowedHint = formatAllowedSlotsHintForPosition(slotSpecs, basePos);
+    const wgAllowedList = Array.from(new Set(wgSpecs.flatMap((sp) => sp.allowed_positions))).join(', ');
+    const targetHint = allowedHint
+      ? `ต้องอยู่กลุ่มงาน: ${allowedHint}`
+      : `ตำแหน่งที่อนุญาตในกลุ่มงาน "${rawWg}" ขนาด ${smlSize} ได้แก่: ${wgAllowedList}`;
+    return {
+      ok: false,
+      code: 'INVALID_WORKGROUP_POSITION',
+      message: `ไม่สามารถบันทึกได้: ตำแหน่ง ${rawPos} ไม่ตรงตามเกณฑ์มาตรฐานของกลุ่มงาน "${rawWg}" (รพ.สต. ขนาด ${smlSize}) — ${targetHint} กรุณาแก้ไขตำแหน่งหรือเปลี่ยนกลุ่มงานให้ถูกต้อง`
+    };
+  }
+  return { ok: true };
+}
+
+function validateManpowerFrameworkSlotsStandard2570(slots, smlSizeRaw) {
+  const list = Array.isArray(slots) ? slots : [];
+  const sz = String(smlSizeRaw || '').trim().toUpperCase() || (list.length > 12 ? 'L' : (list.length > 7 ? 'M' : 'S'));
+  const slotSpecs = getStandardSlotSpecsBySize(sz);
+  const errors = [];
+
+  for (let i = 0; i < list.length; i++) {
+    const s = list[i] || {};
+    const wg = normalizeFrameworkWorkGroup(s.work_group || '');
+    const slotOrder = Number(s.slot_order || (i + 1)) || (i + 1);
+    const fwPos = normalizeSpaces(s.framework_position || '');
+    const isVacant = !(s.assigned_cid && cleanCid13(s.assigned_cid).length === 13);
+
+    // 1. ตรวจ ผอ.รพ.สต. + กลุ่มงาน (Hard Block)
+    const wgCheck = validatePersonWorkgroupAndPosition2570({
+      position: fwPos,
+      work_group: wg,
+      sml_size: sz,
+      personnel_type: 'ข้าราชการ',
+      is_vacant: isVacant
+    });
+    if (!wgCheck.ok) {
+      errors.push(`ลำดับที่ ${slotOrder} (${wg || '-'}): ${wgCheck.message}`);
+      continue;
+    }
+
+    // 2. ตรวจลำดับช่องตรงตามเกณฑ์มาตรฐาน S / M / L (เช่น พยาบาลวิชาชีพต้องอยู่ช่อง 4,6 ใน S หรือ 5,8,9 ใน M หรือ 5,9,10 ใน L)
+    if (slotSpecs && slotOrder >= 1 && slotOrder <= slotSpecs.length && fwPos) {
+      const expectedSpec = slotSpecs[slotOrder - 1];
+      if (expectedSpec.work_group !== wg) {
+        errors.push(`ลำดับที่ ${slotOrder}: ต้องอยู่กลุ่มงาน "${expectedSpec.work_group}" ตามเกณฑ์มาตรฐาน รพ.สต. ขนาด ${sz} (ปัจจุบันอยู่ "${wg || '-'}")`);
+        continue;
+      }
+      if (!isPositionAllowedInStandardSlot(slotSpecs, slotOrder, fwPos)) {
+        const basePos = slotOrder === 1 ? extractDirectorBasePosition2570(fwPos) : cleanPositionBaseTitle2570(fwPos);
+        const hint = formatAllowedSlotsHintForPosition(slotSpecs, basePos);
+        const slotAllowed = expectedSpec.allowed_positions.join(', ');
+        errors.push(
+          `ลำดับที่ ${slotOrder} (${expectedSpec.work_group}): ตำแหน่ง "${fwPos}" ไม่ตรงลำดับช่องมาตรฐาน รพ.สต. ขนาด ${sz}` +
+          (hint ? ` (ควรจัดวางใน ${hint})` : ` (ช่องนี้อนุญาต: ${slotAllowed})`)
+        );
+      }
+    }
+  }
+
+  return {
+    ok: errors.length === 0,
+    sml_size: sz,
+    errors,
+    message: errors.length > 0
+      ? `ไม่สามารถบันทึกกรอบอัตรากำลังได้ เนื่องจากพบรายการที่ไม่ตรงตามเกณฑ์มาตรฐาน รพ.สต. ขนาด ${sz} จำนวน ${errors.length} รายการ:\n• ${errors.join('\n• ')}\n\n💡 แนะนำ: กดปุ่ม "🔍 ตรวจสอบและจัดเรียงตำแหน่งให้ตรงตามเกณฑ์มาตรฐาน (S / M / L)" เพื่อจัดเรียงอัตโนมัติ`
+      : ''
+  };
+}
+
 // ตรวจสอบและจัดเรียงตำแหน่ง รพ.สต. ให้ตรงตามเกณฑ์มาตรฐานครบทั้ง 3 ขนาด (Size S = 7, Size M = 12, Size L = 14 + เกณฑ์ระดับ ปง./ชง. vs ปก./ชก. #070-#072)
 function alignHospitalToStandardStructure(dRows, mRows, fallbackHname, seq) {
   const baseline = buildWebFirstSlotsForHospital(dRows, mRows, fallbackHname, seq, { enforceQuota: false });
@@ -7745,6 +7885,24 @@ export async function onRequest(context) {
       const preHname = normalizeSpaces(rec.hname || '');
       const preRule = getPositionPrefixRule(rec.current_position, prePersonnelType);
 
+      // กฎตรวจสอบบังคับก่อนบันทึก (#073): บล็อกตำแหน่งกลุ่มงาน ผอ.รพ.สต. ที่ไม่ใช่ 4 ตำแหน่งมาตรฐาน และบล็อกตำแหน่งที่ไม่ตรงตามกลุ่มงานขนาด S/M/L
+      const preSmlSize = String(rec.facility_size || rec.sml_size || (prevData70Row ? (prevData70Row.facility_size || prevData70Row.sml_size) : '') || '').trim().toUpperCase();
+      const posWgCheck = validatePersonWorkgroupAndPosition2570({
+        position: rec.current_position || '',
+        work_group: rec.work_group || '',
+        sml_size: preSmlSize,
+        personnel_type: prePersonnelType,
+        is_vacant: false
+      });
+      if (!posWgCheck.ok) {
+        db.close();
+        return new Response(JSON.stringify({
+          success: false,
+          code: posWgCheck.code || 'STANDARD_VALIDATION_FAILED',
+          message: posWgCheck.message
+        }), { status: 400, headers: corsHeaders });
+      }
+
       let assumedVacantRow = null;
       let lifecycleEventNote = '';
       let previousPositionNoOnChange = '';
@@ -11338,6 +11496,18 @@ export async function onRequest(context) {
           acting_note: actingNote,
           remark
         });
+      }
+
+      // กฎตรวจสอบบังคับก่อนบันทึกกรอบอัตรากำลัง (#073): ตรวจตำแหน่ง ผอ.รพ.สต. (4 ตำแหน่ง) และลำดับช่อง + กลุ่มงานให้ตรงเกณฑ์ S/M/L
+      const mfStdCheck = validateManpowerFrameworkSlotsStandard2570(normalizedSlots, smlSize);
+      if (!mfStdCheck.ok) {
+        db.close();
+        return new Response(JSON.stringify({
+          success: false,
+          code: 'STANDARD_VALIDATION_FAILED',
+          errors: mfStdCheck.errors,
+          message: mfStdCheck.message
+        }), { status: 400, headers: corsHeaders });
       }
 
       // ตรวจสอบว่ามีเลข 13 หลักใดถูกผูกอยู่ใน รพ.สต. อื่นแล้วหรือไม่
@@ -15763,6 +15933,24 @@ export async function onRequest(context) {
         if (!fullname) {
           db.close();
           return new Response(JSON.stringify({ success: false, message: 'กรุณาระบุคำนำหน้า ชื่อ-สกุล บุคลากร' }), { headers: corsHeaders });
+        }
+
+        // กฎตรวจสอบบังคับก่อนบันทึกใน Director Portal (#073): บล็อกตำแหน่ง ผอ.รพ.สต. นอกเกณฑ์ 4 สายงาน และบล็อกตำแหน่งผิดกลุ่มงานตามขนาด S/M/L
+        const dirSmlSize = String(body.sml_size || activeScope?.sml_size || '').trim().toUpperCase();
+        const dirPosWgCheck = validatePersonWorkgroupAndPosition2570({
+          position: currentPosition,
+          work_group: workGroup,
+          sml_size: dirSmlSize,
+          personnel_type: reqPersonnelType || 'ข้าราชการ',
+          is_vacant: false
+        });
+        if (!dirPosWgCheck.ok) {
+          db.close();
+          return new Response(JSON.stringify({
+            success: false,
+            code: dirPosWgCheck.code || 'STANDARD_VALIDATION_FAILED',
+            message: dirPosWgCheck.message
+          }), { status: 400, headers: corsHeaders });
         }
 
         let dirTypeChangeVacNote = '';

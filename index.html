@@ -1487,7 +1487,8 @@
             </div>
             <div>
               <label style="font-size:12.5px; font-weight:bold; color:#1e40af; display:block; margin-bottom:3px;">กลุ่มงาน:</label>
-              <select id="d70_work_group" style="width:100%; padding:7px; font-size:13.5px; border:1px solid #2563eb; background:#eff6ff; font-weight:bold; color:#1e3a8a; border-radius:4px; box-sizing:border-box;"></select>
+              <select id="d70_work_group" onchange="validateD70WorkgroupPositionRealtime()" style="width:100%; padding:7px; font-size:13.5px; border:1px solid #2563eb; background:#eff6ff; font-weight:bold; color:#1e3a8a; border-radius:4px; box-sizing:border-box;"></select>
+              <div id="d70WorkgroupValidationError" style="display:none; margin-top:5px; padding:7px 9px; border-radius:5px; background:#fef2f2; border:1.5px solid #dc2626; color:#991b1b; font-size:11.5px; font-weight:bold; line-height:1.45;"></div>
             </div>
             <div id="d70PositionNoWrap">
               <label id="d70PositionNoLabel" style="font-size:12.5px; font-weight:bold; display:block; margin-bottom:3px;">เลขตำแหน่งปัจจุบัน (ห้ามซ้ำคนอื่น):</label>
@@ -2395,6 +2396,7 @@
       </div>
 
       <!-- พื้นที่ตารางจัดคนลงตำแหน่ง แบ่งตาม 4 กลุ่มงาน -->
+      <div id="mfValidationErrorBanner" style="display:none; margin-bottom:10px; padding:9px 12px; border-radius:6px; background:#fef2f2; border:1.5px solid #dc2626; color:#991b1b; font-size:12px; line-height:1.55;"></div>
       <div id="mfTableContainer" style="display:block;"></div>
 
       <!-- พื้นที่ผังโครงสร้างองค์กร (Org Chart แบบเดียวกับแบบฟอร์ม อบจ.) -->
@@ -3599,7 +3601,7 @@
             </select>
 
             <label for="dirStPosition" style="font-weight:bold;">ตำแหน่ง (สายงาน):</label>
-            <input type="text" id="dirStPosition" onchange="onDirStaffPositionChange()" onblur="onDirStaffPositionChange()" placeholder="เช่น นักสาธารณสุข, พยาบาลวิชาชีพ" style="width:100%; box-sizing:border-box; padding:5px 8px; font-size:13px; border:1px solid #94a3b8; border-radius:4px; background:#fff;">
+            <input type="text" id="dirStPosition" oninput="validateDirStaffWorkgroupPositionRealtime()" onchange="onDirStaffPositionChange(); validateDirStaffWorkgroupPositionRealtime()" onblur="onDirStaffPositionChange(); validateDirStaffWorkgroupPositionRealtime()" placeholder="เช่น นักสาธารณสุข, พยาบาลวิชาชีพ" style="width:100%; box-sizing:border-box; padding:5px 8px; font-size:13px; border:1px solid #94a3b8; border-radius:4px; background:#fff;">
 
             <label for="dirStLevel" style="font-weight:bold;">ระดับตำแหน่ง:</label>
             <select id="dirStLevel" style="width:100%; box-sizing:border-box; padding:5px 8px; font-size:13px; border:1px solid #94a3b8; border-radius:4px; background:#fff;">
@@ -3619,13 +3621,16 @@
             </select>
 
             <label for="dirStWorkGroup" style="font-weight:bold;">กลุ่มงาน:</label>
-            <select id="dirStWorkGroup" style="width:100%; box-sizing:border-box; padding:5px 8px; font-size:13px; border:1px solid #94a3b8; border-radius:4px; background:#fff;">
-              <option value="">-- เลือกกลุ่มงาน --</option>
-              <option value="ผอ.รพ.สต.">ผอ.รพ.สต.</option>
-              <option value="กลุ่มบริหารสาธารณสุข">กลุ่มบริหารสาธารณสุข</option>
-              <option value="กลุ่มส่งเสริมป้องกันควบคุมโรค">กลุ่มส่งเสริมป้องกันควบคุมโรค</option>
-              <option value="กลุ่มเวชปฏิบัติครอบครัว">กลุ่มเวชปฏิบัติครอบครัว</option>
-            </select>
+            <div>
+              <select id="dirStWorkGroup" onchange="validateDirStaffWorkgroupPositionRealtime()" style="width:100%; box-sizing:border-box; padding:5px 8px; font-size:13px; border:1px solid #94a3b8; border-radius:4px; background:#fff;">
+                <option value="">-- เลือกกลุ่มงาน --</option>
+                <option value="ผอ.รพ.สต.">ผอ.รพ.สต.</option>
+                <option value="กลุ่มบริหารสาธารณสุข">กลุ่มบริหารสาธารณสุข</option>
+                <option value="กลุ่มส่งเสริมป้องกันควบคุมโรค">กลุ่มส่งเสริมป้องกันควบคุมโรค</option>
+                <option value="กลุ่มเวชปฏิบัติครอบครัว">กลุ่มเวชปฏิบัติครอบครัว</option>
+              </select>
+              <div id="dirStWorkgroupValidationError" style="display:none; margin-top:4px; padding:6px 8px; border-radius:4px; background:#fef2f2; border:1.5px solid #dc2626; color:#991b1b; font-size:11px; font-weight:bold; line-height:1.45;"></div>
+            </div>
 
             <label for="dirStPosNo" style="font-weight:bold;">เลขที่ตำแหน่ง:</label>
             <div>
@@ -4124,6 +4129,6 @@
   <script src="app.js?v=20261225b"></script>
   <script src="chospital_sisaket.js?v=20261225b"></script>
   <script src="manpower_plan2570.js?v=20261225b"></script>
-  <script src="data70.js?v=20261228e"></script>
+  <script src="data70.js?v=20261228f"></script>
 </BODY>
 </HTML>
