@@ -10651,24 +10651,45 @@ export async function onRequest(context) {
           };
         });
 
+        const extractThaiFirstName2570 = (fullName) => {
+          const clean = normalizeSpaces(fullName || '').replace(/^(?:ว่าที่\s*ร\.ต\.หญิง|ว่าที่\s*ร\.ต\.|นางสาว|น\.ส\.|นาง|นาย|ดร\.|พ\.ต\.ท\.|ร\.ต\.อ\.)\s*/, '').trim();
+          return (clean.split(/\s+/)[0] || '').trim();
+        };
+
+        // ตรวจหาเลขตำแหน่งที่ซ้ำกันเองในบุคลากรตัวจริงของ รพ.สต. นี้ (เช่น กรณีกรอกเลข ผอ. ซ้ำลงบนบุคลากรอื่น)
+        const posKeyHolderCountInHosp = new Map();
+        for (const bs of webBaseline.slots) {
+          if (bs.is_vacant) continue;
+          const pk = normalizePositionNoKey(bs.new_position_no || '');
+          if (pk) posKeyHolderCountInHosp.set(pk, (posKeyHolderCountInHosp.get(pk) || 0) + 1);
+        }
+
         const matchSupplementaryEntry = (baseSlot) => {
           const basePosKey = normalizePositionNoKey(baseSlot.new_position_no || '');
           const baseCid = cleanCid13(baseSlot.assigned_cid || '');
           const baseName = normalizeSpaces(baseSlot.person_fullname || '');
           const baseIsDirector = baseSlot.work_group === 'ผอ.รพ.สต.';
-          // 1. จับคู่ตามเลขตำแหน่ง (new_position_no / old_position_no) — แม่นยำสูงสุด
+          const isDupPosInHosp = Boolean(basePosKey && (posKeyHolderCountInHosp.get(basePosKey) || 0) > 1);
+          // 1. จับคู่ตามเลขตำแหน่ง (ห้ามแย่งช่องที่ระบุชื่อบุคคลอื่นชัดเจนเมื่อเลขตำแหน่งใน data70 ซ้ำกัน!)
           if (basePosKey) {
-            const byPos = parsedFileEntries.find((fe) =>
-              !fe._used && (
-                (fe.fileNewPosNo && normalizePositionNoKey(fe.fileNewPosNo) === basePosKey) ||
-                (fe.fileOldPosNo && normalizePositionNoKey(fe.fileOldPosNo) === basePosKey)
-              )
-            );
+            const byPos = parsedFileEntries.find((fe) => {
+              if (fe._used) return false;
+              const matchPos = (fe.fileNewPosNo && normalizePositionNoKey(fe.fileNewPosNo) === basePosKey) ||
+                (fe.fileOldPosNo && normalizePositionNoKey(fe.fileOldPosNo) === basePosKey);
+              if (!matchPos) return false;
+              // หากเลขตำแหน่งซ้ำกันใน รพ.สต. เดียวกัน และในไฟล์ระบุชื่อคนอื่นชัดเจน ห้ามให้คนผิดชื่อแย่งช่อง!
+              if (isDupPosInHosp && !fe.isVacantName && baseName && fe.rawFullname && normalizeSpaces(fe.rawFullname) !== baseName) {
+                return false;
+              }
+              return true;
+            });
             if (byPos) return byPos;
           }
-          // 2. หากบุคลากรในเว็บเป็น ผอ.รพ.สต. อยู่แล้ว ให้จับคู่กับช่อง ผอ.รพ.สต. ในไฟล์ก่อนเสมอ (ห้ามจับคู่ชื่อกับช่องล่างๆ ที่อาจหลุดมาจากลายเซ็น)
+          // 2. หากบุคลากรในเว็บเป็น ผอ.รพ.สต. อยู่แล้ว ให้จับคู่กับช่อง ผอ.รพ.สต. เฉพาะเมื่อชื่อไม่ขัดกับคนอื่นในไฟล์
           if (baseIsDirector) {
-            const byDir = parsedFileEntries.find((fe) => !fe._used && fe.isDirector);
+            const byDir = parsedFileEntries.find((fe) =>
+              !fe._used && fe.isDirector && (fe.isVacantName || !baseName || !fe.rawFullname || normalizeSpaces(fe.rawFullname) === baseName)
+            );
             if (byDir) return byDir;
             return null;
           }
@@ -10684,16 +10705,71 @@ export async function onRequest(context) {
           return null;
         };
 
-        // 3. ระบบจับคู่และเรียงลำดับตามแผนผัง Word 2570 + Dynamic Auto-Slot Matching + แยกพักเลขตำแหน่งเดิมที่ถูกปรับเปลี่ยน (#060)
+        // 3. ระบบจับคู่และเรียงลำดับตามแผนผัง Word 2570 + Tiered Name-First Matching + Surname-Change & Duplicate PosNo Auto-Repair + Dynamic Auto-Slot Matching (#060/#061)
         //    ใช้ตรรกะกลาง Dynamic เดียวกันทุก รพ.สต. ครบทุกขนาด (S=7, M=12, L=14) ห้าม Hardcode เฉพาะแห่ง
         const fileDirectorEntry = parsedFileEntries.find((fe) => fe.isDirector) || null;
         const fileDirectorPosKey = fileDirectorEntry ? normalizePositionNoKey(fileDirectorEntry.fileNewPosNo || fileDirectorEntry.fileOldPosNo || '') : '';
         const fileDirectorCid = fileDirectorEntry ? fileDirectorEntry.fileCid : '';
         const fileDirectorName = fileDirectorEntry ? normalizeSpaces(fileDirectorEntry.rawFullname || '') : '';
 
-        // Pass 3A: จับคู่แบบตรงตัว (Exact Match: เลขตำแหน่ง / CID / ชื่อ-สกุล / ผอ.รพ.สต.)
+        // Pass 3A-1 (Exact Person Match FIRST — CID หรือ ชื่อ-สกุล ตรงเป๊ะ):
+        // ป้องกันกรณี 2 คนใน data70 มีเลขตำแหน่งซ้ำกันแล้วคนอื่นมาแย่งช่อง ผอ.รพ.สต. ของตัวจริงที่มีชื่อตรงเป๊ะในไฟล์ Word! (#061)
         const exactMatchByBaseIdx = new Map();
+        const duplicatePosRepairedBaseIdxMap = new Map(); // baseIdx -> { oldPosNo, newPosNo }
         for (let idx = 0; idx < webBaseline.slots.length; idx++) {
+          const baseSl = webBaseline.slots[idx];
+          if (baseSl.is_vacant) continue;
+          const baseCid = cleanCid13(baseSl.assigned_cid || '');
+          const baseName = normalizeSpaces(baseSl.person_fullname || '');
+          let exactFe = null;
+          if (baseCid.length === 13) {
+            exactFe = parsedFileEntries.find((fe) => !fe._used && !fe.isVacantName && fe.fileCid === baseCid);
+          }
+          if (!exactFe && baseName) {
+            exactFe = parsedFileEntries.find((fe) => !fe._used && !fe.isVacantName && normalizeSpaces(fe.rawFullname) === baseName);
+          }
+          if (exactFe) {
+            exactFe._used = true;
+            exactFe._matchedBaseIdx = idx;
+            exactMatchByBaseIdx.set(idx, exactFe);
+            totalMatchedSupplementary++;
+          }
+        }
+
+        // Pass 3A-2 (First-Name + Job-Family Match สำหรับกรณีเปลี่ยนนามสกุล เช่น นางจริยา ชิณวงศ์ <-> นางจริยา ดวนใหญ่ #061):
+        // หากชื่อตัวตรงกันและสายงานตำแหน่งตรงกันกับช่องที่มีชื่อในไฟล์ Word ให้จับคู่พร้อมซ่อมเลขตำแหน่งที่ซ้ำซ้อนใน data70 อัตโนมัติ!
+        for (let idx = 0; idx < webBaseline.slots.length; idx++) {
+          if (exactMatchByBaseIdx.has(idx)) continue;
+          const baseSl = webBaseline.slots[idx];
+          if (baseSl.is_vacant) continue;
+          const firstNameWeb = extractThaiFirstName2570(baseSl.person_fullname || '');
+          const pPos = normalizeSpaces(baseSl.framework_position || '');
+          if (!firstNameWeb || firstNameWeb.length < 2) continue;
+          const surnameChangeFe = parsedFileEntries.find((fe) => {
+            if (fe._used || fe.isVacantName || !fe.rawFullname) return false;
+            const firstNameFile = extractThaiFirstName2570(fe.rawFullname);
+            return firstNameFile && firstNameFile === firstNameWeb && isSameJobFamilyPosition2570(pPos, fe.frameworkPos);
+          });
+          if (surnameChangeFe) {
+            surnameChangeFe._used = true;
+            surnameChangeFe._matchedBaseIdx = idx;
+            exactMatchByBaseIdx.set(idx, surnameChangeFe);
+            totalMatchedSupplementary++;
+            // หากเลขตำแหน่งใน data70 ซ้ำกับบุคคลอื่นใน รพ.สต. เดียวกัน (เช่น ไปซ้ำกับเลข ผอ.) และในไฟล์ช่องนี้มีเลขจริงที่ต่างออกไป -> ซ่อมเลขตำแหน่งให้อัตโนมัติ!
+            const basePosKey = normalizePositionNoKey(baseSl.new_position_no || '');
+            const isDupPos = Boolean(basePosKey && (posKeyHolderCountInHosp.get(basePosKey) || 0) > 1);
+            if (isDupPos && isValidOfficialPositionNo(surnameChangeFe.fileNewPosNo) && normalizePositionNoKey(surnameChangeFe.fileNewPosNo) !== basePosKey) {
+              duplicatePosRepairedBaseIdxMap.set(idx, {
+                oldPosNo: baseSl.new_position_no,
+                newPosNo: surnameChangeFe.fileNewPosNo
+              });
+            }
+          }
+        }
+
+        // Pass 3A-3 (Position-No Match สำหรับแถวที่เหลือ — ทั้งคนครองตำแหน่งและแถวอัตราว่างจริง):
+        for (let idx = 0; idx < webBaseline.slots.length; idx++) {
+          if (exactMatchByBaseIdx.has(idx)) continue;
           const baseSl = webBaseline.slots[idx];
           const supp = matchSupplementaryEntry(baseSl);
           if (supp) {
@@ -10849,11 +10925,12 @@ export async function onRequest(context) {
             )
           );
 
-          // หน้าที่ 1 (จัดกลุ่มงานจากไฟล์เสริม — จำกัด ผอ.รพ.สต. ไม่เกิน 1 อัตรา และปกป้อง ผอ. เดิมไม่ให้หลุดไปกลุ่มอื่น)
+          // หน้าที่ 1 (จัดกลุ่มงานจากไฟล์เสริม — จำกัด ผอ.รพ.สต. ไม่เกิน 1 อัตรา และปกป้อง ผอ. ตัวจริงไม่ให้ถูกแย่งตำแหน่งจากเลขตำแหน่งซ้ำ #061)
+          const dupRepair = duplicatePosRepairedBaseIdxMap.get(idx) || null;
           let workGroup = baseSl.work_group;
           const matchesFileDirector = Boolean(
             (supp && supp.isDirector) ||
-            (fileDirectorPosKey && webPosKey && fileDirectorPosKey === webPosKey) ||
+            (!dupRepair && !supp && fileDirectorPosKey && webPosKey && fileDirectorPosKey === webPosKey && (!fileDirectorName || !baseNameNorm || fileDirectorName === baseNameNorm)) ||
             (fileDirectorCid && assignedCid && fileDirectorCid === assignedCid) ||
             (fileDirectorName && baseNameNorm && fileDirectorName === baseNameNorm)
           );
@@ -10882,14 +10959,18 @@ export async function onRequest(context) {
             }
           }
           const isDirector = workGroup === 'ผอ.รพ.สต.';
-          if (webPosKey) usedRealPosKeysInPlan.add(webPosKey);
 
           let effectiveFrameworkPos = webPos;
           let effectiveFrameworkLvl = webLvl;
-          let finalNewPosNo = webPosNo;
-          let finalOldPosNo = baseSl.old_position_no || webPosNo;
-          let remark = baseSl.remark || '';
-          const actingNote = (supp && supp.actingNote) ? supp.actingNote : (baseSl.acting_note || '');
+          let finalNewPosNo = dupRepair ? dupRepair.newPosNo : webPosNo;
+          let finalOldPosNo = dupRepair ? dupRepair.oldPosNo : (baseSl.old_position_no || webPosNo);
+          const finalPosKeyUsed = normalizePositionNoKey(finalNewPosNo);
+          if (finalPosKeyUsed) usedRealPosKeysInPlan.add(finalPosKeyUsed);
+          let remark = dupRepair
+            ? `ซ่อมเลขตำแหน่งซ้ำใน รพ.สต. ตามกรอบ 2570 (${dupRepair.oldPosNo} → ${dupRepair.newPosNo})`.slice(0, 255)
+            : (baseSl.remark || '');
+          // เมื่อจับคู่กับช่องในไฟล์ Word 2570 แล้ว ให้ใช้ acting_note จากไฟล์ Word ใหม่โดยตรง (ล้าง acting_note เก่าที่ค้างผิดช่องออกเสมอ #061)
+          const actingNote = supp ? (supp.actingNote || '') : (isRealVacantInWeb ? '' : (baseSl.acting_note || ''));
           const wordOrderHint = isDirector ? 0 : (supp && Number.isFinite(Number(supp.staffOrder)) ? Number(supp.staffOrder) : (900 + idx));
 
           let preservedOccupiedFromWeb = false;
@@ -11054,6 +11135,8 @@ export async function onRequest(context) {
             is_director: isDirector,
             is_vacant_web: isRealVacantInWeb,
             is_auto_matched: isAutoMatched,
+            dup_pos_repaired: Boolean(dupRepair),
+            dup_pos_old_no: dupRepair ? dupRepair.oldPosNo : '',
             matched_supplementary: Boolean(supp),
             is_reclassified: isReclassifiedApplied,
             reclass_from_position: reclassFromPos,
@@ -11420,6 +11503,23 @@ export async function onRequest(context) {
                 `);
                 levelUpgradedCount++;
                 commitNotes.push(`ปรับระดับขึ้น ${sl.fullname} (${hp.hname}): ${sl.rank_web_prev_level || '-'} -> ${sl.framework_level}`);
+              } else if (sl.dup_pos_repaired && sl.new_position_no && isValidOfficialPositionNo(sl.new_position_no)) {
+                // ซ่อมเลขตำแหน่งที่ซ้ำกันเองใน รพ.สต. เดียวกัน (เช่น ไปซ้ำกับเลข ผอ.) ให้กลับเป็นเลขตำแหน่งจริงตามกรอบ 2570 (#061)
+                const dupRow = d70ByCid.get(sl.assigned_cid);
+                const dupHist = appendPositionHistoryText(
+                  dupRow?.position_history,
+                  `[${todayBe}] ซ่อมเลขตำแหน่งซ้ำใน รพ.สต. ตามกรอบ 2570 (${sl.dup_pos_old_no || '-'} → ${sl.new_position_no})`
+                );
+                await db.query(`
+                  UPDATE personnel_data70
+                  SET position_no = ${sqlEsc(sl.new_position_no)},
+                      work_group = ${sqlEsc(sl.work_group)},
+                      facility_size = ${sqlEsc(hp.sml_size)},
+                      sml_size = ${sqlEsc(hp.sml_size)},
+                      position_history = ${sqlEsc(dupHist)}
+                  WHERE TRIM(cid) COLLATE utf8_general_ci = ${sqlEsc(sl.assigned_cid)} COLLATE utf8_general_ci;
+                `);
+                commitNotes.push(`ซ่อมเลขซ้ำ ${sl.fullname} (${hp.hname}): ${sl.dup_pos_old_no} -> ${sl.new_position_no} (${sl.work_group})`);
               } else {
                 // หน้าที่ 1: อัปเดตเฉพาะกลุ่มงานจากไฟล์เสริมให้คนปัจจุบันใน data70
                 await db.query(`

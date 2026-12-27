@@ -16698,7 +16698,33 @@ function deinterleaveMultiColumn2570Lines(rawLines) {
       continue;
     }
 
-    // 4. กรณีเป็นเลขตำแหน่งเดี่ยวหรือบรรทัดต่อเนื่องเดี่ยว: ใส่เข้าคอลัมน์แรกที่ยังไม่มีข้อมูลประเภทนั้น
+    // 4. กรณีเป็นบรรทัดต่อเนื่องของวงเล็บที่ยังไม่ปิด หรือบรรทัด "รักษาการในตำแหน่ง / รักษาราชการแทน" -> ผูกเข้าคอลัมน์ที่เปิดวงเล็บค้างไว้ (เช่น ช่อง 7 คอลัมน์ขวาสุด) ห้ามเทลงคอลัมน์ 0!
+    const countUnclosedParens = (colLines) => {
+      const joined = (colLines || []).join(' ');
+      const opens = (joined.match(/\(/g) || []).length;
+      const closes = (joined.match(/\)/g) || []).length;
+      return opens - closes;
+    };
+    const unclosedColIdx = activeCols.findIndex((col) => countUnclosedParens(col) > 0);
+    if (unclosedColIdx >= 0 && (/(?:รักษาการในตำแหน่ง|รักษาราชการแทน)/.test(flat) || /\)\s*$/.test(flat) || posHits.length === 0)) {
+      activeCols[unclosedColIdx].push(flat);
+      continue;
+    }
+    if (/(?:รักษาการในตำแหน่ง|รักษาราชการแทน)/.test(flat)) {
+      // หาคอลัมน์สุดท้ายที่มีชื่อบุคคลจริง (ไม่ใช่ -ว่าง-)
+      let actingTargetIdx = -1;
+      for (let c = colCount - 1; c >= 0; c--) {
+        const colTxt = activeCols[c].join(' ');
+        if (/(?:ว่าที่|นางสาว|น\.ส\.|นาง|นาย|ดร\.)\s*[ก-๙]+/.test(colTxt)) {
+          actingTargetIdx = c;
+          break;
+        }
+      }
+      activeCols[actingTargetIdx >= 0 ? actingTargetIdx : (colCount - 1)].push(flat);
+      continue;
+    }
+
+    // 5. กรณีเป็นเลขตำแหน่งเดี่ยวหรือบรรทัดต่อเนื่องเดี่ยว: ใส่เข้าคอลัมน์แรกที่ยังไม่มีข้อมูลประเภทนั้น
     if (posHits.length === 1) {
       const targetIdx = activeCols.findIndex((col) => !col.some((x) => { posNoSingleRe.lastIndex = 0; return posNoSingleRe.test(x); }));
       activeCols[targetIdx >= 0 ? targetIdx : 0].push(flat);
