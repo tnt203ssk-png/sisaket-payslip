@@ -1116,3 +1116,23 @@
   - `.antigravityrules`: เพิ่มกฎถาวร **ข้อ 24 (`#059`)**
 - **ผลการตรวจสอบ (Verification):**
   - ผ่าน V8 Syntax Check ครบ 5 ไฟล์ (`V8_ALL_5_OK=True`), Unit Test ไฟล์จริง `16. รพ.สต.บ้านหนองคู` ครบ 12/12 อัตรา 100% (`EXACT_NONGKHU_12_SLOTS_100PCT_OK=True`), Security (`Public IP hits = 0`), Push ขึ้น GitHub และอัปเดตฐานข้อมูลจริงของ `16. รพ.สต.บ้านหนองคู` ให้ `นายธนโชติ ดวงตะวัน` กลับมาอยู่ `ผอ.รพ.สต.` พร้อมอัตราว่างเลขจริงครบตรงกัน 100% ทั้ง 2 เมนู
+
+
+---
+
+## #060 — ปรับปรุงระบบจัดเรียงผังโครงสร้างองค์กรตามลำดับไฟล์ Word 2570 (`1..6`/`1..11`/`1..13`), Dynamic Auto-Slot Matching ทุกขนาด S/M/L และกล่องพักเลขตำแหน่งเดิมที่ถูกปรับเปลี่ยน (`manpower_replaced_positions`)
+- **วันที่/เวลา:** 2026-12-27 13:10 (+07:00)
+- **สรุปคำสั่ง/วัตถุประสงค์:** ปรับปรุงผังโครงสร้างองค์กร (`Manpower Framework`) และการนำเข้ากรอบ 2570 ให้ใช้ตรรกะกลาง Dynamic เดียวกันทุก รพ.สต. ทั้ง 3 ขนาด (S=7, M=12, L=14 — ห้าม Hardcode เฉพาะแห่ง): (1) เรียงการ์ดตำแหน่งตามเลขลำดับข้อในไฟล์ Word 2570 เสมอไม่ให้คนครองแซงหน้าอัตราว่าง และคงชื่อตำแหน่งตามกรอบ 2570, (2) จับคู่ผู้ครองตำแหน่งจริงในสายงานเดียวกันจาก `personnel_data70` ลงช่องว่าง/ช่องปรับเปลี่ยนสายงานอัตโนมัติ (ใช้เลขจริงของบุคคลหรือสวมเลขว่าง), (3) แยกเก็บเลขตำแหน่งเดิมที่ถูกปรับเปลี่ยนไปไว้ในกล่องตารางพักข้อมูลด้านล่างสุดของหน้าผัง (ไม่นับรวมในกรอบหลัก S=7/M=12/L=14), และ (4) บันทึกกฎถาวรข้อ 25
+- **ไฟล์ที่แก้ไข:**
+  - `functions/api/slip.js`:
+    - เพิ่มตาราง `manpower_replaced_positions` (`ensureManpowerReplacedPositionsTable`) และส่งคืน `replaced_positions` ใน `get_manpower_framework`
+    - ปรับ `buildWebFirstSlotsForHospital()` ให้เรียงตาม `slot_order` ที่บันทึกจากไฟล์ Word เป็นหลักก่อนเสมอ
+    - อัปเกรด `import_manpower_2570` เป็นระบบ 4-Pass Dynamic Engine: (Pass 3A) Exact Match, (Pass 3B) Dynamic Auto-Slot Matching (`isSameJobFamilyPosition2570`) สำหรับทุกขนาด S/M/L พร้อมแยกเลขเดิมที่ถูกแทนที่เข้า `manpower_replaced_positions`, (Pass 3C/4B) แยกพักแถวอัตราว่างเดิมที่ถูกปรับเปลี่ยน/แทนที่เพื่อไม่ให้เกินกรอบ S=7/M=12/L=14, (Pass 5) เรียง `slot_order` ตามเลขข้อไฟล์ Word 2570 100%, และอัปเดต `current_position`/`current_level` ของแถวว่างจริงให้คงชื่อตามกรอบ 2570
+  - `data70.js`:
+    - เพิ่ม `buildReplacedPositionsArchiveHtml()` แสดงกล่อง **"📦 ทะเบียนเลขตำแหน่งเดิมที่ถูกปรับเปลี่ยน / พักไว้รอขอใช้ในอนาคต (ไม่นับรวมในกรอบปัจจุบัน)"** ด้านล่างสุดของ `renderManpowerOrgChart()` และ `renderManpowerEditor()`
+    - ปรับ `renderManpowerOrgChart()` ให้เรียงการ์ดตาม `slot_order ASC` และแสดงรายการที่จะย้ายเข้ากล่องพักใน `renderManpower2570DetailCards()`
+    - ปรับ `enrich2570EntryFromLine()` รองรับกรณี `"ปรับเปลี่ยนจาก [ตำแหน่งเดิม]"` กับ `"เลขที่ตำแหน่ง 55-1-06-..."` อยู่คนละบรรทัดให้เก็บเป็น `reclass_old_position_no` ถูกต้อง
+  - `index.html`: อัปเดต Cache Busting เป็น `data70.js?v=20261227a`
+  - `.antigravityrules`: เพิ่มกฎถาวร **ข้อ 25 (`Org Chart Word-Order & Replaced-Position Archive Rule - #060`)**
+- **ผลการตรวจสอบ (Verification):**
+  - ผ่าน V8 Syntax & Global Load Check ครบ 5 ไฟล์ (`V8_ALL_5_OK=True`), Unit Test แผนผัง 2570 + 2-line reclass + Archive Box (`RULE25_UNIT_TESTS_100PCT_OK=True`), Security (`Public IP hits = 0`) และ Push ขึ้น GitHub (`origin/main`) เรียบร้อยแล้ว (ไม่รัน Browser Subagent ตามคำสั่ง)

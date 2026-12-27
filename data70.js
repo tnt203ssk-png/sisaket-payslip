@@ -8591,6 +8591,7 @@ async function loadManpowerFramework(smlSeq, includePersonnel = false) {
       }
     }
     mfState.localStaff = res.local_staff || [];
+    mfState.replacedPositions = Array.isArray(res.replaced_positions) ? res.replaced_positions : [];
     mfState.allAssignedMap = new Map();
     for (const a of (res.all_assigned || [])) {
       if (a.cid) mfState.allAssignedMap.set(a.cid, a);
@@ -8811,7 +8812,60 @@ function renderManpowerEditor() {
     `;
   }).join('');
 
-  container.innerHTML = htmlBlocks;
+  container.innerHTML = htmlBlocks + buildReplacedPositionsArchiveHtml(mfState.replacedPositions || []);
+}
+
+// กล่องตารางพักข้อมูลด้านล่างสุดของหน้าผังโครงสร้างองค์กร (#060):
+// แยกเก็บ "เลขตำแหน่งเดิมที่ถูกขอปรับเปลี่ยน" ไว้รอขอใช้ในอนาคต โดยไม่นับรวมในยอดกรอบหลัก S=7, M=12, L=14
+function buildReplacedPositionsArchiveHtml(replacedList) {
+  const list = Array.isArray(replacedList) ? replacedList : [];
+  if (list.length === 0) {
+    return `
+      <div style="margin-top:16px; padding:10px 14px; background:#f8fafc; border:1px dashed #cbd5e1; border-radius:8px; font-size:12px; color:#64748b; display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:6px;">
+        <span><b>📦 ทะเบียนเลขตำแหน่งเดิมที่ถูกปรับเปลี่ยน / พักไว้รอขอใช้ในอนาคต (ไม่นับรวมในกรอบปัจจุบัน):</b> ยังไม่มีรายการพักเลขตำแหน่งใน รพ.สต. นี้</span>
+        <span style="font-size:11px; color:#475569;">(แสดงอัตโนมัติเมื่อมีการนำเข้ากรอบ 2570 ที่มีรายการขอปรับเปลี่ยนสายงาน)</span>
+      </div>
+    `;
+  }
+  const rowsHtml = list.map((rp, idx) => `
+    <tr style="border-bottom:1px solid #fed7aa; background:${idx % 2 === 0 ? '#ffffff' : '#fffbeb'};">
+      <td align="center" style="font-weight:bold; color:#9a3412;">${idx + 1}</td>
+      <td align="center" style="font-family:Consolas, monospace; font-weight:bold; color:#b45309; white-space:nowrap;">${escAdminHtml(rp.old_position_no || '-')}</td>
+      <td><b>${escAdminHtml(rp.old_position_name || '-')}</b>${rp.old_level ? ` <span style="color:#64748b;">(${escAdminHtml(rp.old_level)})</span>` : ''}</td>
+      <td>${escAdminHtml(rp.work_group || '-')}</td>
+      <td>
+        <b>${escAdminHtml(rp.replaced_by_position || '-')}</b>${rp.replaced_by_slot_order > 0 ? ` <span style="background:#fef3c7; color:#92400e; padding:1px 6px; border-radius:4px; font-size:10.5px; font-weight:bold;">ลำดับที่ ${rp.replaced_by_slot_order}</span>` : ''}
+        ${rp.replaced_by_fullname ? `<div style="font-size:11px; color:#166534;">ผู้ครองตำแหน่งปัจจุบัน: <b>${escAdminHtml(rp.replaced_by_fullname)}</b>${rp.replaced_by_position_no ? ` (${escAdminHtml(rp.replaced_by_position_no)})` : ''}</div>` : ''}
+      </td>
+      <td style="font-size:11.5px; color:#475569; line-height:1.45;">${escAdminHtml(rp.reason || '-')}</td>
+    </tr>
+  `).join('');
+
+  return `
+    <div style="margin-top:18px; border:2px solid #d97706; border-radius:8px; overflow:hidden; background:#fff;">
+      <div style="background:#fef3c7; padding:9px 14px; border-bottom:1px solid #f59e0b; display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:8px;">
+        <div style="font-weight:bold; color:#92400e; font-size:13.5px;">
+          📦 ทะเบียนเลขตำแหน่งเดิมที่ถูกปรับเปลี่ยน / พักไว้รอขอใช้ในอนาคต (ไม่นับรวมในกรอบปัจจุบัน)
+        </div>
+        <span style="background:#d97706; color:#fff; padding:2px 10px; border-radius:999px; font-size:11.5px; font-weight:bold;">พักไว้ทั้งหมด ${list.length} ตำแหน่ง</span>
+      </div>
+      <div style="overflow-x:auto;">
+        <table width="100%" border="1" cellpadding="6" cellspacing="0" style="border-collapse:collapse; font-size:12px;">
+          <thead style="background:#fffbeb; color:#78350f;">
+            <tr>
+              <th width="36">#</th>
+              <th width="165">เลขที่ตำแหน่งเดิม</th>
+              <th width="195">ตำแหน่ง / ระดับเดิม</th>
+              <th width="165">กลุ่มงานเดิม</th>
+              <th width="235">ถูกปรับเปลี่ยนเป็น / แทนที่ด้วย</th>
+              <th>ประวัติที่มา / หมายเหตุ</th>
+            </tr>
+          </thead>
+          <tbody>${rowsHtml}</tbody>
+        </table>
+      </div>
+    </div>
+  `;
 }
 
 function renderManpowerOrgChart() {
@@ -8831,7 +8885,11 @@ function renderManpowerOrgChart() {
   let runningNum = 0;
 
   const colsHtml = subGroups.map((grp) => {
-    const items = mfState.slots.filter((s) => s.work_group === grp.key);
+    // เรียงลำดับการ์ดตำแหน่งตามเลขลำดับข้อจากไฟล์ Word 2570 (slot_order ASC) เสมอ (#060)
+    const items = mfState.slots
+      .filter((s) => s.work_group === grp.key)
+      .slice()
+      .sort((a, b) => Number(a.slot_order || 0) - Number(b.slot_order || 0));
     const itemsHtml = items.map((s) => {
       runningNum++;
       const p = s.assigned_cid ? mfState.personnelMap.get(s.assigned_cid) : null;
@@ -8880,6 +8938,7 @@ function renderManpowerOrgChart() {
     <div style="display:grid; grid-template-columns:repeat(auto-fit, minmax(280px, 1fr)); gap:12px;">
       ${colsHtml}
     </div>
+    ${buildReplacedPositionsArchiveHtml(mfState.replacedPositions || [])}
   `;
 }
 
@@ -17003,13 +17062,17 @@ function enrich2570EntryFromLine(entry, line, skipPosName, posNoRegex) {
     return;
   }
 
-  // 2. ตรวจจับเลขที่ตำแหน่ง (รองรับทั้ง ปรับจาก เลขเดิม -> เลขใหม่, เลขปกติ, เลขตกหลัก 3 หลักกลาง, และจุดไข่ปลา …… / รอออกเลข)
+  // 2. ตรวจจับเลขที่ตำแหน่ง (รองรับทั้ง ปรับจาก เลขเดิม -> เลขใหม่, เลขปกติ, เลขตกหลัก 3 หลักกลาง, จุดไข่ปลา …… และกรณี "ปรับเปลี่ยนจาก..." อยู่คนละบรรทัดกับ "เลขที่ตำแหน่ง 55-1-06-...")
   const foundPosNos = txt.match(posNoRegex) || [];
   if (foundPosNos.length >= 2 && /เดิม|ปรับ|->|→/.test(txt)) {
     entry.old_position_no = foundPosNos[0].trim();
     entry.new_position_no = foundPosNos[1].trim();
   } else if (foundPosNos.length === 1) {
-    if (/เดิม/.test(txt) && !entry.old_position_no) {
+    if (entry.is_reclassified && !entry.reclass_old_position_no) {
+      // เลขที่ตำแหน่งที่มาหลังบรรทัด "ปรับเปลี่ยนจาก [ตำแหน่งเดิม]" คือเลขตำแหน่งเดิมที่จะถูกพักไว้ในกล่องพักข้อมูล (#060)
+      entry.reclass_old_position_no = foundPosNos[0].trim();
+      entry.old_position_no = foundPosNos[0].trim();
+    } else if (/เดิม/.test(txt) && !entry.old_position_no) {
       entry.old_position_no = foundPosNos[0].trim();
     } else if (!entry.new_position_no) {
       entry.new_position_no = foundPosNos[0].trim();
@@ -17967,6 +18030,8 @@ function createEmptyManpower2570PreviewResult() {
     hoscode_auto_resolved: 0,
     ignored_file_vacant_count: 0,
     matched_supplementary_count: 0,
+    auto_slot_matched_count: 0,
+    archived_replaced_count: 0,
     skipped_invalid_hospitals: [],
     hospitals: []
   };
@@ -17990,6 +18055,8 @@ function mergeManpower2570PreviewResults(results) {
     merged.hoscode_auto_resolved += Number(r.hoscode_auto_resolved || 0);
     merged.ignored_file_vacant_count += Number(r.ignored_file_vacant_count || 0);
     merged.matched_supplementary_count += Number(r.matched_supplementary_count || 0);
+    merged.auto_slot_matched_count += Number(r.auto_slot_matched_count || 0);
+    merged.archived_replaced_count += Number(r.archived_replaced_count || 0);
     if (Array.isArray(r.hospitals)) merged.hospitals.push(...r.hospitals);
     if (Array.isArray(r.skipped_invalid_hospitals)) merged.skipped_invalid_hospitals.push(...r.skipped_invalid_hospitals);
   }
@@ -19072,6 +19139,14 @@ function renderManpower2570DetailCards(res) {
       `;
     }).join('');
 
+    const archivedList = Array.isArray(h.archived_replaced_positions) ? h.archived_replaced_positions : [];
+    const archivedPreviewHtml = archivedList.length > 0 ? `
+      <div style="background:#fffbeb; border-top:2px solid #f59e0b; padding:8px 10px; font-size:11.5px; color:#78350f;">
+        <div style="font-weight:bold; color:#92400e; margin-bottom:4px;">📦 เลขตำแหน่งเดิมที่ถูกปรับเปลี่ยน / แยกเก็บเข้ากล่องพักด้านล่างสุด (${archivedList.length} รายการ — ไม่นับรวมในยอดกรอบหลัก ${escapeHtml(h.sml_size)}=${h.expected_quota}):</div>
+        ${archivedList.map((rp) => `<div>• <code>${escapeHtml(rp.old_position_no)}</code> (${escapeHtml(rp.old_position_name)} / ${escapeHtml(rp.work_group)}) → ${escapeHtml(rp.reason)}</div>`).join('')}
+      </div>
+    ` : '';
+
     return `
       <div style="background:#fff; border:1px solid #94a3b8; border-radius:6px; margin-bottom:10px; overflow:hidden;">
         <div style="background:#1e3a8a; color:#fff; padding:7px 10px; display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:6px; font-size:12.5px;">
@@ -19095,6 +19170,7 @@ function renderManpower2570DetailCards(res) {
           </thead>
           <tbody>${groupedRowsHtml}</tbody>
         </table>
+        ${archivedPreviewHtml}
       </div>
     `;
   }).join('');
