@@ -454,12 +454,12 @@ const DATA70_COOPS = [
   "ไม่ได้เป็นสมาชิกสหกรณ์"
 ];
 
-// 5.1 Master Data: รายการกลุ่มงาน (4 กลุ่มงานตามโครงสร้างไฟล์ข้อมูลเงินเดือน70 ล่าสุด)
+// 5.1 Master Data: รายการกลุ่มงาน (4 กลุ่มงานมาตรฐานตามโครงสร้าง รพ.สต. ถ่ายโอน)
 const DATA70_WORK_GROUPS = [
   "ผอ.รพ.สต.",
   "กลุ่มบริหารสาธารณสุข",
   "กลุ่มส่งเสริมป้องกันควบคุมโรค",
-  "กลุ่มเวชปฏิบัติ"
+  "กลุ่มเวชปฏิบัติครอบครัว"
 ];
 
 // 5.2 Master Data: เกณฑ์คำนวณค่าเล่าเรียนบุตร คนที่ 1-3 (3 ประเภทสถานศึกษา x 7 ระดับชั้น = 21 เงื่อนไข)
@@ -1963,7 +1963,7 @@ async function checkAndAutoAssumeVacantOnTempToCivil() {
       if (assumeEl) assumeEl.value = bestVac.cid || '';
       const wgEl = document.getElementById('d70_work_group');
       if (wgEl && !wgEl.value && bestVac.work_group) {
-        setSelectOrAddOption('d70_work_group', bestVac.work_group);
+        setSelectOrAddOption('d70_work_group', normalizeMfWorkGroupClient(bestVac.work_group));
       }
       if (hintEl) {
         hintEl.style.display = 'block';
@@ -2675,7 +2675,7 @@ function assumeVacantPositionIntoForm(vacCid, posNo, workGroup, currentLevel) {
   if (posEl) posEl.value = posNo || '';
   if (assumeEl) assumeEl.value = vacCid || '';
   if (workGroup && document.getElementById('d70_work_group')) {
-    setSelectOrAddOption('d70_work_group', workGroup);
+    setSelectOrAddOption('d70_work_group', normalizeMfWorkGroupClient(workGroup));
   }
   if (currentLevel && document.getElementById('d70_current_level') && !document.getElementById('d70_current_level').value) {
     setSelectOrAddOption('d70_current_level', currentLevel);
@@ -2800,7 +2800,7 @@ async function openAssumeVacantForNewPerson(vacCid, posNo, hname, smlSeq, smlSiz
     setSelectOrAddOption('d70_current_level', currentLvl);
   }
   if (workGroup && document.getElementById('d70_work_group')) {
-    setSelectOrAddOption('d70_work_group', workGroup);
+    setSelectOrAddOption('d70_work_group', normalizeMfWorkGroupClient(workGroup));
   }
   assumeVacantPositionIntoForm(vacCid, posNo, workGroup, currentLvl);
 }
@@ -5019,7 +5019,8 @@ function populateData70Form(r) {
   if (resolvedPType === 'ลูกจ้างชั่วคราวเงินบำรุง(รายวัน/รายคาบ/รายเดือน)') {
     onD70WagePayTypeChange();
   }
-  setSelectOrAddOption('d70_work_group', r.work_group || '');
+  const normFormWg = String(r.work_group || '').trim() ? normalizeMfWorkGroupClient(r.work_group) : '';
+  setSelectOrAddOption('d70_work_group', normFormWg);
   if (typeof validateD70WorkgroupPositionRealtime === 'function') {
     validateD70WorkgroupPositionRealtime();
   }
@@ -5198,7 +5199,10 @@ function collectData70FormRecord() {
     current_level: (selectedPType === 'ลูกจ้างประจำ' || document.getElementById('d70_current_position').value.trim() === 'ลูกจ้างประจำ')
       ? 'ลูกจ้างประจำ'
       : document.getElementById('d70_current_level').value.trim(),
-    work_group: document.getElementById('d70_work_group') ? document.getElementById('d70_work_group').value.trim() : '',
+    work_group: (() => {
+      const rawWg = document.getElementById('d70_work_group') ? document.getElementById('d70_work_group').value.trim() : '';
+      return rawWg ? normalizeMfWorkGroupClient(rawWg) : '';
+    })(),
     position_no: isTempPType ? (isAdminUser ? (normPosNo || null) : null) : normPosNo,
     edu_degree: document.getElementById('d70_edu_degree').value.trim(),
     edu_major: document.getElementById('d70_edu_major').value.trim(),
@@ -5613,7 +5617,7 @@ async function loadAdminData70List() {
           <td align="center">${cidCellHtml}</td>
           <td align="left">${nameCellHtml}</td>
           <td align="left">${escapeHtml(r.current_position || '-')}${r.current_level && r.current_level !== 'ไม่มี' ? ' ' + escapeHtml(r.current_level) : ''}</td>
-          <td align="center"><span style="background:#eff6ff; color:#1e40af; padding:2px 6px; border-radius:4px; font-weight:bold; font-size:11.5px;">${escapeHtml(r.work_group || '-')}</span></td>
+          <td align="center"><span style="background:#eff6ff; color:#1e40af; padding:2px 6px; border-radius:4px; font-weight:bold; font-size:11.5px;">${escapeHtml(String(r.work_group || '').trim() ? normalizeMfWorkGroupClient(r.work_group) : '-')}</span></td>
           <td align="center" style="font-size:12px;">${posNoCellHtml}</td>
           <td align="right">${salNum}</td>
           <td align="right" style="color:#15803d; font-weight:bold;">${incomeNum}</td>
@@ -16478,7 +16482,7 @@ function selectDirectorStaff(cid) {
   setV('dirStFullname', s.fullname || '');
   setV('dirStPosition', s.current_position || s.nposit || '');
   setV('dirStLevel', s.current_level || '');
-  setV('dirStWorkGroup', s.work_group || '');
+  setV('dirStWorkGroup', String(s.work_group || '').trim() ? normalizeMfWorkGroupClient(s.work_group) : '');
 
   const resolvedDirPType = DATA70_PERSONNEL_TYPES.includes(String(s.personnel_type || '').trim())
     ? String(s.personnel_type).trim()
@@ -16741,7 +16745,10 @@ async function saveDirectorStaff() {
       personnel_type: (document.getElementById('dirStPersonnelType')?.value || '').trim(),
       current_position: (document.getElementById('dirStPosition')?.value || '').trim(),
       current_level: (document.getElementById('dirStLevel')?.value || '').trim(),
-      work_group: (document.getElementById('dirStWorkGroup')?.value || '').trim(),
+      work_group: (() => {
+        const rawWg = (document.getElementById('dirStWorkGroup')?.value || '').trim();
+        return rawWg ? normalizeMfWorkGroupClient(rawWg) : '';
+      })(),
       position_no: (document.getElementById('dirStPosNo')?.value || '').trim(),
       assume_vacant_cid: dirState.assumeVacantCid || '',
       confirm_auto_temp_pos: Boolean(document.getElementById('dirStConfirmAutoTempPosChk')?.checked),

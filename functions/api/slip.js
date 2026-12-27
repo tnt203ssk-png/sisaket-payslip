@@ -1667,6 +1667,12 @@ function normalizeFrameworkWorkGroup(rawGroup) {
   return s;
 }
 
+function normalizeWorkGroupNullable(rawGroup) {
+  const s = normalizeSpaces(rawGroup || '');
+  if (!s) return '';
+  return normalizeFrameworkWorkGroup(s);
+}
+
 function normalizeGpfMemberValue(rawVal) {
   const s = String(rawVal ?? '').trim();
   if (s === 'เป็น' || s === 'มี') return 'เป็น';
@@ -6124,6 +6130,7 @@ export async function onRequest(context) {
       let d70Record = null;
       if (qD70.rows.length > 0) {
         d70Record = standardizeData70RecordDates(qD70.rows[0]);
+        d70Record.work_group = normalizeWorkGroupNullable(d70Record.work_group);
         d70Record.position_no = formatPositionNumber(d70Record.position_no);
         const mainPhoneRow = qMain.rows.length > 0 ? qMain.rows[0] : null;
         const resolvedD70Phone = resolveContactPhone(d70Record.phone, mainPhoneRow?.mbphone, mainPhoneRow?.person_mbphone);
@@ -7490,7 +7497,7 @@ export async function onRequest(context) {
         const reqSmlSeq = actorStatus.isAdmin ? (Number(body.sml_seq || 0) || 0) : Number(dirScope.smlSeq || 0);
         const reqHname = actorStatus.isAdmin ? normalizeSpaces(body.hname || '') : normalizeSpaces(dirScope.hname || body.hname || '');
         const reqSize = String(body.facility_size || 'M').trim().toUpperCase();
-        const workGroup = normalizeSpaces(body.work_group || '');
+        const workGroup = normalizeWorkGroupNullable(body.work_group);
         const targetCid = String(body.target_cid || '').trim();
         const posNo = formatPositionNumber(body.position_no || '');
         const curPos = normalizeSpaces(body.current_position || '');
@@ -8172,6 +8179,7 @@ export async function onRequest(context) {
       const sanitizedCurPos = sanitizeData70CurrentPosition(rec.current_position, rec.current_level, personnelType, wagePayType);
       rec.current_position = sanitizedCurPos.pos;
       rec.current_level = sanitizedCurPos.level;
+      rec.work_group = normalizeWorkGroupNullable(rec.work_group);
       rec.personnel_type = personnelType;
       rec.contract_type = contractType;
       rec.wage_pay_type = wagePayType;
@@ -8244,7 +8252,7 @@ export async function onRequest(context) {
             '',
             ${sqlEsc(String(rec.current_position || prevData70Row?.current_position || '').trim())},
             ${sqlEsc(String(rec.current_level || prevData70Row?.current_level || '').trim())},
-            ${sqlEsc(String(rec.work_group || prevData70Row?.work_group || '').trim())},
+            ${sqlEsc(normalizeWorkGroupNullable(rec.work_group || prevData70Row?.work_group || ''))},
             ${sqlEsc(keepPositionNo)},
             ${sqlEsc(vacHistText)},
             '',
@@ -8773,7 +8781,12 @@ export async function onRequest(context) {
         conds.push(`TRIM(REPLACE(REPLACE(d.hname, '   ', ' '), '  ', ' ')) = ${sqlEsc(normalizeSpaces(hname))}`);
       }
       if (workGroup) {
-        conds.push(`d.work_group = ${sqlEsc(workGroup)}`);
+        const normFilterWg = normalizeWorkGroupNullable(workGroup);
+        if (normFilterWg === 'กลุ่มเวชปฏิบัติครอบครัว') {
+          conds.push(`TRIM(COALESCE(d.work_group, '')) IN ('กลุ่มเวชปฏิบัติครอบครัว', 'กลุ่มเวชปฏิบัติ')`);
+        } else {
+          conds.push(`d.work_group = ${sqlEsc(normFilterWg || workGroup)}`);
+        }
       }
       if (personnelTypeFilter === 'TEMP_ALL') {
         conds.push(`TRIM(COALESCE(d.personnel_type, '')) IN ('พนักงานกระทรวงสาธารณสุข(พ.ก.ส)', 'ลูกจ้างชั่วคราวเงินบำรุง(รายวัน/รายคาบ/รายเดือน)')`);
@@ -8847,6 +8860,7 @@ export async function onRequest(context) {
       const formattedRows = sortPersonnelForReport(rawRows.map((r) => {
         const cleanRow = standardizeData70RecordDates(r);
         cleanRow.hname = normalizeSpaces(cleanRow.hname || '');
+        cleanRow.work_group = normalizeWorkGroupNullable(cleanRow.work_group);
         cleanRow.position_no = formatPositionNumber(cleanRow.position_no);
         const resolvedPhone = resolveContactPhone(cleanRow.phone, '', '');
         cleanRow.phone = resolvedPhone.formatted;
@@ -9546,6 +9560,7 @@ export async function onRequest(context) {
         const sanitizedCurPos = sanitizeData70CurrentPosition(rec.current_position, rec.current_level, impPType, impWageType);
         rec.current_position = sanitizedCurPos.pos;
         rec.current_level = sanitizedCurPos.level;
+        rec.work_group = normalizeWorkGroupNullable(rec.work_group);
         rec.first_position = sanitizeData70FirstPosition(rec.first_position);
         rec.first_level = impIsTempRestricted ? null : sanitizeData70FirstLevel(rec.first_level);
         rec.edu_major = sanitizeData70EduMajor(rec.edu_major);
@@ -15810,7 +15825,7 @@ export async function onRequest(context) {
             if (r.personnel_type) s.personnel_type = normalizeSpaces(r.personnel_type);
             if (r.current_position) s.current_position = normalizeSpaces(r.current_position);
             if (r.current_level) s.current_level = normalizeSpaces(r.current_level);
-            if (r.work_group) s.work_group = normalizeSpaces(r.work_group);
+            if (r.work_group) s.work_group = normalizeWorkGroupNullable(r.work_group);
             if (r.position_no) s.position_no = normalizeSpaces(r.position_no);
             if (r.position_history) s.position_history = String(r.position_history);
             if (r.bank_account) s.nobank = String(r.bank_account).trim();
@@ -15922,7 +15937,7 @@ export async function onRequest(context) {
         const currentPosition = normalizeSpaces(body.current_position || '');
         const currentLevel = normalizeSpaces(body.current_level || '');
         const nposit = normalizeSpaces(body.nposit || '') || normalizeSpaces(`${currentPosition}${currentLevel}`);
-        const workGroup = normalizeSpaces(body.work_group || '');
+        const workGroup = normalizeWorkGroupNullable(body.work_group);
         const rawDirPosNo = normalizeSpaces(body.position_no || '');
         const positionNo = formatPositionNumber(rawDirPosNo);
         const nobank = String(body.nobank || '').replace(/[^0-9A-Za-z-]/g, '').trim();

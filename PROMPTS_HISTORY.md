@@ -1355,3 +1355,21 @@
 - **ผลการตรวจสอบ (Verification):**
   - ผ่าน V8 Syntax & Global Load Check ครบ 5 ไฟล์ (`V8_ALL_5_OK=True`), ผ่าน Unit Test ครบทุกเงื่อนไขทั้ง Frontend และ Backend (บล็อก ผอ. นอก 4 สายงาน, อนุญาต ผอ. 4 สายงานและแบบมีวงเล็บ, บล็อกแพทย์แผนไทยในกลุ่มบริหารฯ/ส่งเสริมฯ พร้อมแจ้งลำดับที่ถูกต้อง, บล็อกลำดับช่องผิดใน Manpower Framework S/M/L, ตรวจสอบ Real-Time ปิดปุ่มบันทึก) (`RULE32_073_HARD_BLOCK_TESTS_PASSED=True`)
   - ตรวจสอบ Security: `Public IP hits = 0` และ Push ขึ้น GitHub (`origin/main`) เรียบร้อยแล้ว (ไม่รัน Browser Subagent ตามคำสั่ง)
+
+
+
+---
+
+## #074 — ปรับชื่อกลุ่มงานมาตรฐาน `กลุ่มเวชปฏิบัติ` → `กลุ่มเวชปฏิบัติครอบครัว` ทั้งระบบ (Dropdown ฟอร์ม, ตัวกรอง, Backend Normalization, และไฟล์ต้นแบบ Excel/CSV)
+- **วันที่/เวลา:** 2026-12-28 05:26 (+07:00)
+- **สรุปคำสั่ง/วัตถุประสงค์:** แก้ปัญหา Dropdown ช่อง `กลุ่มงาน` (`#d70_work_group`) ในหน้าต่างบันทึก/แก้ไขข้อมูลส่วนบุคคล (`data70`) และตัวกรอง `#admD70FilterWorkGroup` ที่ยังแสดงทั้ง `กลุ่มเวชปฏิบัติ` และ `กลุ่มเวชปฏิบัติครอบครัว` ซ้อนกัน ให้ใช้ชื่อมาตรฐานเดียวคือ **`กลุ่มเวชปฏิบัติครอบครัว`** ทั้งระบบ พร้อมแปลงค่าเก่าอัตโนมัติทั้งฝั่งหน้าเว็บและเซิร์ฟเวอร์เพื่อไม่ให้สร้างตัวเลือกซ้ำซ้อนอีก
+- **ไฟล์ที่แก้ไข:**
+  - `data70.js`:
+    - อัปเดต `DATA70_WORK_GROUPS` จาก `"กลุ่มเวชปฏิบัติ"` → `"กลุ่มเวชปฏิบัติครอบครัว"`
+    - ปรับ `populateData70Form()`, `assumeVacantPositionIntoForm()`, `openAssumeVacantForNewPerson()`, `checkAndAutoAssumeVacantOnTempToCivil()`, `saveData70()`, `loadAdminData70List()`, `selectDirectorStaff()`, และ `saveDirectorStaff()` ให้ผ่าน `normalizeMfWorkGroupClient()` เมื่อมีค่า เพื่อแปลงข้อมูลเก่า `"กลุ่มเวชปฏิบัติ"` เป็น `"กลุ่มเวชปฏิบัติครอบครัว"` อัตโนมัติไม่ให้แทรก `<option>` ซ้ำ
+  - `index.html`: ลบตัวเลือกซ้ำ `<option value="กลุ่มเวชปฏิบัติ">` ออกจาก `#admD70FilterWorkGroup` และอัปเดต Cache Busting เป็น `data70.js?v=20261228g`
+  - `functions/api/slip.js`: เพิ่ม `normalizeWorkGroupNullable()` และนำไปแปลงค่า `work_group` ใน `get_data70`, `list_data70` (พร้อมให้ตัวกรอง `กลุ่มเวชปฏิบัติครอบครัว` ดึงแถวเดิมที่ยังเป็น `กลุ่มเวชปฏิบัติ` มาด้วยใน SQL), `save_data70`, `import_data70_batch`, `submit_v42_proposal`, `director_portal_load`, และ `director_save_staff`
+  - `templates/Template_Import_Data70.xlsx`, `templates/Template_Import_Data70.csv`, `templates/Template_Import_TempStaff.xlsx`, `templates/Template_Import_TempStaff.csv`: ปรับค่าอ้างอิง Dropdown และตัวอย่างจาก `กลุ่มเวชปฏิบัติ` → `กลุ่มเวชปฏิบัติครอบครัว`
+- **ผลการตรวจสอบ (Verification):**
+  - ผ่าน V8 Syntax & Global Load Check ครบทั้ง 5 ไฟล์ (`V8_ALL_5_OK=True`), ผ่าน Unit Test ยืนยัน `DATA70_WORK_GROUPS`, `normalizeMfWorkGroupClient()`, `normalizeWorkGroupNullable()`, `#admD70FilterWorkGroup`, และไฟล์ต้นแบบครบถ้วน
+  - ตรวจสอบ Security: `Public IP hits = 0` และ Push ขึ้น GitHub (`origin/main`) เรียบร้อยแล้ว
