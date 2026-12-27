@@ -2442,26 +2442,42 @@
           <div id="mfStdAlignProgressBar" style="width:0%; height:100%; background:linear-gradient(90deg, #d97706, #f59e0b); transition:width 0.15s ease;"></div>
         </div>
       </div>
-      <div id="mfStdAlignKpiGrid" style="display:grid; grid-template-columns:repeat(auto-fit, minmax(145px, 1fr)); gap:8px; margin-bottom:12px;">
-        <div style="background:#eff6ff; border:1px solid #bfdbfe; border-radius:6px; padding:8px 10px; text-align:center;">
+      <div id="mfStdAlignKpiGrid" style="display:grid; grid-template-columns:repeat(auto-fit, minmax(145px, 1fr)); gap:8px; margin-bottom:10px;">
+        <button type="button" id="mfStdKpiBtn_all" onclick="setMfStdAlignFilter('all')" title="คลิกเพื่อแสดงรายการ รพ.สต. ที่ตรวจสอบทั้งหมด" style="background:#eff6ff; border:2px solid #2563eb; border-radius:6px; padding:8px 10px; text-align:center; cursor:pointer; font-family:inherit; transition:all 0.15s ease; box-shadow:0 0 0 2px rgba(37,99,235,0.18);">
           <div style="font-size:11px; color:#1e40af; font-weight:bold;">🏛️ รพ.สต. ที่ตรวจสอบ</div>
           <div id="mfStdKpiHosp" style="font-size:20px; font-weight:bold; color:#1e3a8a;">0</div>
-        </div>
-        <div style="background:#f0fdf4; border:1px solid #86efac; border-radius:6px; padding:8px 10px; text-align:center;">
+          <div style="font-size:10px; color:#3b82f6; margin-top:2px;">คลิกดูทั้งหมด</div>
+        </button>
+        <button type="button" id="mfStdKpiBtn_reordered" onclick="setMfStdAlignFilter('reordered')" title="คลิกเพื่อแสดงรายละเอียดเฉพาะช่อง/กลุ่มงานที่ถูกจัดเรียงใหม่" style="background:#f0fdf4; border:1.5px solid #86efac; border-radius:6px; padding:8px 10px; text-align:center; cursor:pointer; font-family:inherit; transition:all 0.15s ease;">
           <div style="font-size:11px; color:#166534; font-weight:bold;">🔀 จัดเรียงช่อง/กลุ่มใหม่</div>
           <div id="mfStdKpiReord" style="font-size:20px; font-weight:bold; color:#15803d;">0</div>
-        </div>
-        <div style="background:#ecfeff; border:1px solid #a5f3fc; border-radius:6px; padding:8px 10px; text-align:center;">
+          <div style="font-size:10px; color:#16a34a; margin-top:2px;">คลิกดูรายละเอียด</div>
+        </button>
+        <button type="button" id="mfStdKpiBtn_vacant_level" onclick="setMfStdAlignFilter('vacant_level')" title="คลิกเพื่อแสดงรายละเอียดเฉพาะอัตราว่างที่ปรับระดับ (ปง./ชง., ปก./ชก.)" style="background:#ecfeff; border:1.5px solid #a5f3fc; border-radius:6px; padding:8px 10px; text-align:center; cursor:pointer; font-family:inherit; transition:all 0.15s ease;">
           <div style="font-size:11px; color:#155e75; font-weight:bold;">🏷️ ปรับระดับอัตราว่าง</div>
           <div id="mfStdKpiLvl" style="font-size:20px; font-weight:bold; color:#0e7490;">0</div>
-        </div>
-        <div style="background:#faf5ff; border:1px solid #d8b4fe; border-radius:6px; padding:8px 10px; text-align:center;">
+          <div style="font-size:10px; color:#0891b2; margin-top:2px;">คลิกดูรายละเอียด</div>
+        </button>
+        <button type="button" id="mfStdKpiBtn_archived" onclick="setMfStdAlignFilter('archived')" title="คลิกเพื่อแสดงรายละเอียดเฉพาะเลขตำแหน่งว่างส่วนเกินที่จะพักเข้ากล่องพัก" style="background:#faf5ff; border:1.5px solid #d8b4fe; border-radius:6px; padding:8px 10px; text-align:center; cursor:pointer; font-family:inherit; transition:all 0.15s ease;">
           <div style="font-size:11px; color:#6b21a8; font-weight:bold;">📦 พักเลขว่างส่วนเกิน</div>
           <div id="mfStdKpiArch" style="font-size:20px; font-weight:bold; color:#7e22ce;">0</div>
-        </div>
-        <div style="background:#fef2f2; border:1px solid #fecaca; border-radius:6px; padding:8px 10px; text-align:center;">
+          <div style="font-size:10px; color:#9333ea; margin-top:2px;">คลิกดูรายละเอียด</div>
+        </button>
+        <button type="button" id="mfStdKpiBtn_warnings" onclick="setMfStdAlignFilter('warnings')" title="คลิกเพื่อแสดงรายละเอียดเฉพาะตำแหน่งนอกเกณฑ์/คำเตือนทั้งหมด" style="background:#fef2f2; border:1.5px solid #fecaca; border-radius:6px; padding:8px 10px; text-align:center; cursor:pointer; font-family:inherit; transition:all 0.15s ease;">
           <div style="font-size:11px; color:#991b1b; font-weight:bold;">⚠️ ตำแหน่งนอกเกณฑ์/คำเตือน</div>
           <div id="mfStdKpiWarn" style="font-size:20px; font-weight:bold; color:#dc2626;">0</div>
+          <div style="font-size:10px; color:#ef4444; margin-top:2px;">คลิกดูรายละเอียด</div>
+        </button>
+      </div>
+      <div id="mfStdAlignFilterBar" style="display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:8px; background:#f1f5f9; border:1px solid #cbd5e1; border-radius:6px; padding:7px 10px; margin-bottom:10px;">
+        <div id="mfStdAlignFilterTitle" style="font-size:12px; font-weight:bold; color:#0f172a;">
+          🏛️ แสดงทั้งหมด: กดที่การ์ดตัวเลขด้านบนเพื่อเจาะดูรายละเอียดแต่ละหมวดได้ทันที
+        </div>
+        <div style="display:flex; align-items:center; gap:6px; flex-wrap:wrap;">
+          <input type="text" id="mfStdAlignSearchInput" oninput="onMfStdAlignSearchInput(this.value)" placeholder="🔍 ค้นหา รพ.สต. / ตำแหน่ง / ชื่อ / เลขตำแหน่ง..." style="padding:4px 8px; font-size:12px; border:1px solid #94a3b8; border-radius:4px; width:250px; max-width:65vw; background:#fff;">
+          <button type="button" id="btnMfStdAlignResetFilter" onclick="resetMfStdAlignFilter()" style="display:none; background:#fff; color:#1e40af; border:1px solid #93c5fd; padding:4px 9px; border-radius:4px; font-size:11.5px; font-weight:bold; cursor:pointer;">
+            ↩ แสดงทั้งหมด
+          </button>
         </div>
       </div>
       <div id="mfStdAlignPreviewBody" style="max-height:46vh; overflow-y:auto; border:1px solid #cbd5e1; border-radius:6px; padding:10px; background:#f8fafc; margin-bottom:12px;"></div>
@@ -4128,6 +4144,6 @@
   <script src="app.js?v=20261225b"></script>
   <script src="chospital_sisaket.js?v=20261225b"></script>
   <script src="manpower_plan2570.js?v=20261225b"></script>
-  <script src="data70.js?v=20261228g"></script>
+  <script src="data70.js?v=20261228h"></script>
 </BODY>
 </HTML>

@@ -9716,8 +9716,70 @@ const mfStdAlignState = {
   hname: '',
   hospitals: [],
   summary: null,
+  activeFilter: 'all',
+  searchQuery: '',
   busy: false
 };
+
+function setMfStdAlignFilter(filterKey) {
+  const next = String(filterKey || 'all');
+  if (next !== 'all' && mfStdAlignState.activeFilter === next) {
+    mfStdAlignState.activeFilter = 'all';
+  } else {
+    mfStdAlignState.activeFilter = next;
+  }
+  renderManpowerStandardAlignPreview();
+  const bodyEl = document.getElementById('mfStdAlignPreviewBody');
+  if (bodyEl) bodyEl.scrollTop = 0;
+}
+
+function onMfStdAlignSearchInput(val) {
+  mfStdAlignState.searchQuery = String(val || '').trim();
+  renderManpowerStandardAlignPreview();
+}
+
+function resetMfStdAlignFilter() {
+  mfStdAlignState.activeFilter = 'all';
+  mfStdAlignState.searchQuery = '';
+  const inp = document.getElementById('mfStdAlignSearchInput');
+  if (inp) inp.value = '';
+  renderManpowerStandardAlignPreview();
+}
+
+async function openHospitalFromStdAlign(smlSeq) {
+  const seq = Number(smlSeq || 0);
+  if (!seq) return;
+  closeManpowerStandardAlignModal();
+  const sel = document.getElementById('mfHospitalSelect');
+  if (sel) sel.value = String(seq);
+  await loadManpowerFramework(seq, false);
+}
+
+function openPersonData70FromStdAlign(cid) {
+  const cleanCid = String(cid || '').replace(/[^0-9]/g, '').trim();
+  if (cleanCid.length !== 13) return;
+  openData70Modal(cleanCid, false, true);
+}
+
+function updateMfStdAlignKpiActiveUI() {
+  const styles = {
+    all: { border: '#bfdbfe', activeBorder: '#2563eb', ring: 'rgba(37,99,235,0.22)' },
+    reordered: { border: '#86efac', activeBorder: '#15803d', ring: 'rgba(21,128,61,0.22)' },
+    vacant_level: { border: '#a5f3fc', activeBorder: '#0e7490', ring: 'rgba(14,116,144,0.22)' },
+    archived: { border: '#d8b4fe', activeBorder: '#7e22ce', ring: 'rgba(126,34,206,0.22)' },
+    warnings: { border: '#fecaca', activeBorder: '#dc2626', ring: 'rgba(220,38,38,0.22)' }
+  };
+  const active = mfStdAlignState.activeFilter || 'all';
+  Object.keys(styles).forEach((k) => {
+    const btn = document.getElementById(`mfStdKpiBtn_${k}`);
+    if (!btn) return;
+    const st = styles[k];
+    const isAct = active === k;
+    btn.style.border = isAct ? `2px solid ${st.activeBorder}` : `1.5px solid ${st.border}`;
+    btn.style.boxShadow = isAct ? `0 0 0 3px ${st.ring}` : 'none';
+    btn.style.transform = isAct ? 'translateY(-1px)' : 'none';
+  });
+}
 
 function setMfStdAlignProgress(show, pct, text) {
   const panel = document.getElementById('mfStdAlignProgressPanel');
@@ -9746,16 +9808,257 @@ function renderManpowerStandardAlignPreview() {
   setTxt('mfStdKpiLvl', sum.vacant_level_fixed_total || 0);
   setTxt('mfStdKpiArch', sum.archived_total || 0);
   setTxt('mfStdKpiWarn', sum.warning_total || 0);
+  updateMfStdAlignKpiActiveUI();
 
   const bodyEl = document.getElementById('mfStdAlignPreviewBody');
+  const titleEl = document.getElementById('mfStdAlignFilterTitle');
+  const resetBtn = document.getElementById('btnMfStdAlignResetFilter');
   if (!bodyEl) return;
+
   const list = Array.isArray(mfStdAlignState.hospitals) ? mfStdAlignState.hospitals : [];
+  const activeFilter = mfStdAlignState.activeFilter || 'all';
+  const q = String(mfStdAlignState.searchQuery || '').trim().toLowerCase();
+  const matchQ = (...parts) => !q || parts.some((p) => String(p || '').toLowerCase().includes(q));
+
+  if (resetBtn) {
+    resetBtn.style.display = (activeFilter !== 'all' || q !== '') ? 'inline-block' : 'none';
+  }
+
   if (list.length === 0) {
+    if (titleEl) titleEl.textContent = '🏛️ ไม่พบข้อมูล รพ.สต. ที่เข้าเกณฑ์ตรวจสอบ';
     bodyEl.innerHTML = '<div style="text-align:center; padding:18px; color:#64748b;">ไม่พบ รพ.สต. ที่เข้าเกณฑ์ตรวจสอบครับ</div>';
     return;
   }
 
-  const cardsHtml = list.map((h) => {
+  const jumpBtnHtml = (smlSeq) => `<button type="button" onclick="event.stopPropagation(); openHospitalFromStdAlign(${Number(smlSeq)})" style="background:#eff6ff; color:#1d4ed8; border:1px solid #93c5fd; padding:2px 7px; border-radius:4px; font-size:11px; font-weight:bold; cursor:pointer; white-space:nowrap;">🔍 เปิดผัง</button>`;
+  const editPersonBtnHtml = (cid, isVac) => {
+    const clean = String(cid || '').replace(/[^0-9]/g, '').trim();
+    if (isVac || clean.length !== 13) return '';
+    return ` <button type="button" onclick="event.stopPropagation(); openPersonData70FromStdAlign('${clean}')" style="background:#fef3c7; color:#92400e; border:1px solid #fcd34d; padding:2px 7px; border-radius:4px; font-size:11px; font-weight:bold; cursor:pointer; white-space:nowrap;">✏️ แก้ไข</button>`;
+  };
+
+  // โหมดเจาะรายละเอียด: 🔀 จัดเรียงช่อง/กลุ่มใหม่
+  if (activeFilter === 'reordered') {
+    const items = [];
+    list.forEach((h) => {
+      (h.slots || []).forEach((s) => {
+        if (!s.group_changed && !s.order_changed) return;
+        if (!matchQ(h.sml_seq, h.hname, h.sml_size, s.prev_work_group, s.work_group, s.framework_position, s.framework_level, s.person_fullname, s.new_position_no)) return;
+        items.push({ h, s });
+      });
+    });
+    const hospSet = new Set(items.map((x) => x.h.sml_seq));
+    if (titleEl) {
+      titleEl.innerHTML = `🔀 รายละเอียด <span style="color:#15803d;">จัดเรียงช่อง/กลุ่มงานใหม่</span>: แสดง <b>${items.length}</b> รายการ (ใน <b>${hospSet.size}</b> รพ.สต.)`;
+    }
+    if (items.length === 0) {
+      bodyEl.innerHTML = '<div style="text-align:center; padding:20px; color:#15803d; font-weight:bold;">✅ ไม่พบรายการที่ต้องจัดเรียงช่อง/กลุ่มงานใหม่ตามเงื่อนไขที่เลือก</div>';
+      return;
+    }
+    bodyEl.innerHTML = `
+      <table width="100%" border="1" cellpadding="5" cellspacing="0" style="border-collapse:collapse; font-size:11.5px; background:#fff;">
+        <thead style="background:#dcfce7; color:#14532d; position:sticky; top:0; z-index:2;">
+          <tr>
+            <th width="36">#</th>
+            <th width="215">รพ.สต. (ขนาด)</th>
+            <th>การย้ายช่อง / กลุ่มงาน (เดิม → ใหม่)</th>
+            <th>ตำแหน่ง / ระดับ</th>
+            <th width="165">ผู้ครอง / สถานะ</th>
+            <th width="135">เลขที่ตำแหน่ง</th>
+            <th width="115">จัดการ</th>
+          </tr>
+        </thead>
+        <tbody>
+          ${items.map(({ h, s }, i) => {
+            const moveDetail = s.group_changed
+              ? `<span style="background:#fef3c7; color:#92400e; padding:1px 6px; border-radius:3px; font-weight:bold;">ย้ายกลุ่ม: ${escAdminHtml(s.prev_work_group || '-')} (ช่อง ${s.prev_order || '-'}) → ${escAdminHtml(s.work_group)} (ช่อง ${s.slot_order})</span>`
+              : `<span style="background:#e0f2fe; color:#0369a1; padding:1px 6px; border-radius:3px; font-weight:bold;">${escAdminHtml(s.work_group)}: ลำดับ ${s.prev_order || '-'} → ${s.slot_order}</span>`;
+            const statusTag = s.is_vacant
+              ? `<span style="color:#dc2626; font-weight:bold;">[อัตราว่าง]</span>`
+              : `<span style="color:#166534; font-weight:bold;">${escAdminHtml(s.person_fullname || s.assigned_cid)}</span>`;
+            return `<tr style="background:${i % 2 === 0 ? '#ffffff' : '#f8fafc'};">
+              <td align="center">${i + 1}</td>
+              <td><b>${h.sml_seq}. ${escAdminHtml(h.hname)}</b> <span style="color:#475569;">[${escAdminHtml(h.sml_size)}]</span></td>
+              <td>${moveDetail}</td>
+              <td><b>${escAdminHtml(s.framework_position)}</b> <span style="color:#0369a1;">${escAdminHtml(s.framework_level)}</span></td>
+              <td>${statusTag}</td>
+              <td style="font-family:Consolas,monospace;">${escAdminHtml(s.new_position_no || '-')}</td>
+              <td align="center" style="white-space:nowrap;">${jumpBtnHtml(h.sml_seq)}${editPersonBtnHtml(s.assigned_cid, s.is_vacant)}</td>
+            </tr>`;
+          }).join('')}
+        </tbody>
+      </table>`;
+    return;
+  }
+
+  // โหมดเจาะรายละเอียด: 🏷️ ปรับระดับอัตราว่าง
+  if (activeFilter === 'vacant_level') {
+    const items = [];
+    list.forEach((h) => {
+      (h.slots || []).forEach((s) => {
+        if (!s.level_changed) return;
+        if (!matchQ(h.sml_seq, h.hname, h.sml_size, s.work_group, s.framework_position, s.prev_level, s.framework_level, s.new_position_no)) return;
+        items.push({ h, s });
+      });
+    });
+    const hospSet = new Set(items.map((x) => x.h.sml_seq));
+    if (titleEl) {
+      titleEl.innerHTML = `🏷️ รายละเอียด <span style="color:#0e7490;">ปรับระดับอัตราว่างตามสายงาน (ปง./ชง., ปก./ชก.)</span>: แสดง <b>${items.length}</b> รายการ (ใน <b>${hospSet.size}</b> รพ.สต.)`;
+    }
+    if (items.length === 0) {
+      bodyEl.innerHTML = '<div style="text-align:center; padding:20px; color:#0e7490; font-weight:bold;">✅ ไม่พบอัตราว่างที่ต้องปรับระดับตามเงื่อนไขที่เลือก</div>';
+      return;
+    }
+    bodyEl.innerHTML = `
+      <table width="100%" border="1" cellpadding="5" cellspacing="0" style="border-collapse:collapse; font-size:11.5px; background:#fff;">
+        <thead style="background:#cffafe; color:#155e75; position:sticky; top:0; z-index:2;">
+          <tr>
+            <th width="36">#</th>
+            <th width="220">รพ.สต. (ขนาด)</th>
+            <th width="165">ช่อง / กลุ่มงาน</th>
+            <th>ตำแหน่ง</th>
+            <th width="140">เลขที่ตำแหน่ง</th>
+            <th width="190">ปรับระดับ (เดิม → มาตรฐาน)</th>
+            <th width="80">จัดการ</th>
+          </tr>
+        </thead>
+        <tbody>
+          ${items.map(({ h, s }, i) => `<tr style="background:${i % 2 === 0 ? '#ffffff' : '#f8fafc'};">
+            <td align="center">${i + 1}</td>
+            <td><b>${h.sml_seq}. ${escAdminHtml(h.hname)}</b> <span style="color:#475569;">[${escAdminHtml(h.sml_size)}]</span></td>
+            <td>ช่อง <b>${s.slot_order}</b> — ${escAdminHtml(s.work_group)}</td>
+            <td><b>${escAdminHtml(s.framework_position)}</b></td>
+            <td style="font-family:Consolas,monospace;">${escAdminHtml(s.new_position_no || '-')}</td>
+            <td><span style="color:#64748b; text-decoration:line-through;">${escAdminHtml(s.prev_level || '(ว่าง)')}</span> → <span style="background:#cffafe; color:#155e75; padding:1px 6px; border-radius:3px; font-weight:bold;">${escAdminHtml(s.framework_level)}</span></td>
+            <td align="center">${jumpBtnHtml(h.sml_seq)}</td>
+          </tr>`).join('')}
+        </tbody>
+      </table>`;
+    return;
+  }
+
+  // โหมดเจาะรายละเอียด: 📦 พักเลขว่างส่วนเกิน
+  if (activeFilter === 'archived') {
+    const items = [];
+    list.forEach((h) => {
+      (h.archived_vacants || []).forEach((rp) => {
+        if (!matchQ(h.sml_seq, h.hname, h.sml_size, rp.work_group, rp.old_position_name, rp.old_level, rp.old_position_no, rp.reason)) return;
+        items.push({ h, rp });
+      });
+    });
+    const hospSet = new Set(items.map((x) => x.h.sml_seq));
+    if (titleEl) {
+      titleEl.innerHTML = `📦 รายละเอียด <span style="color:#7e22ce;">พักเลขว่างส่วนเกินเข้ากล่องพัก (manpower_replaced_positions)</span>: แสดง <b>${items.length}</b> รายการ (ใน <b>${hospSet.size}</b> รพ.สต.)`;
+    }
+    if (items.length === 0) {
+      bodyEl.innerHTML = '<div style="text-align:center; padding:20px; color:#7e22ce; font-weight:bold;">✅ ไม่พบเลขตำแหน่งว่างส่วนเกินที่ต้องพักตามเงื่อนไขที่เลือก</div>';
+      return;
+    }
+    bodyEl.innerHTML = `
+      <table width="100%" border="1" cellpadding="5" cellspacing="0" style="border-collapse:collapse; font-size:11.5px; background:#fff;">
+        <thead style="background:#f3e8ff; color:#581c87; position:sticky; top:0; z-index:2;">
+          <tr>
+            <th width="36">#</th>
+            <th width="215">รพ.สต. (ขนาด)</th>
+            <th width="150">กลุ่มงานเดิม</th>
+            <th>ตำแหน่ง / ระดับเดิม</th>
+            <th width="140">เลขตำแหน่งที่พัก</th>
+            <th>เหตุผล</th>
+            <th width="80">จัดการ</th>
+          </tr>
+        </thead>
+        <tbody>
+          ${items.map(({ h, rp }, i) => `<tr style="background:${i % 2 === 0 ? '#ffffff' : '#faf5ff'};">
+            <td align="center">${i + 1}</td>
+            <td><b>${h.sml_seq}. ${escAdminHtml(h.hname)}</b> <span style="color:#475569;">[${escAdminHtml(h.sml_size)}]</span></td>
+            <td>${escAdminHtml(rp.work_group || '-')}</td>
+            <td><b>${escAdminHtml(rp.old_position_name || '-')}</b> <span style="color:#6b21a8;">${escAdminHtml(rp.old_level || '')}</span></td>
+            <td style="font-family:Consolas,monospace; font-weight:bold; color:#7e22ce;">${escAdminHtml(rp.old_position_no || '-')}</td>
+            <td style="color:#475569;">${escAdminHtml(rp.reason || 'อัตราว่างส่วนเกินโควตาตามเกณฑ์มาตรฐาน')}</td>
+            <td align="center">${jumpBtnHtml(h.sml_seq)}</td>
+          </tr>`).join('')}
+        </tbody>
+      </table>`;
+    return;
+  }
+
+  // โหมดเจาะรายละเอียด: ⚠️ ตำแหน่งนอกเกณฑ์/คำเตือน
+  if (activeFilter === 'warnings') {
+    const items = [];
+    list.forEach((h) => {
+      const outSpecSlots = (h.slots || []).filter((s) => !s.in_spec);
+      const warns = Array.isArray(h.warnings) ? h.warnings : [];
+      warns.forEach((wText) => {
+        // พยายามจับคู่กับช่อง out_of_spec ที่เกี่ยวข้องเพื่อแสดงปุ่มแก้ไข data70 ได้ทันที
+        const matchedSlot = outSpecSlots.find((s) =>
+          (s.new_position_no && wText.includes(s.new_position_no)) ||
+          (s.person_fullname && wText.includes(s.person_fullname)) ||
+          (s.framework_position && wText.includes(s.framework_position))
+        ) || null;
+        if (!matchQ(h.sml_seq, h.hname, h.sml_size, wText, matchedSlot?.work_group, matchedSlot?.framework_position, matchedSlot?.person_fullname, matchedSlot?.new_position_no)) return;
+        items.push({ h, wText, slot: matchedSlot });
+      });
+    });
+    const hospSet = new Set(items.map((x) => x.h.sml_seq));
+    if (titleEl) {
+      titleEl.innerHTML = `⚠️ รายละเอียด <span style="color:#dc2626;">ตำแหน่งนอกเกณฑ์/คำเตือนทั้งหมด</span>: แสดง <b>${items.length}</b> รายการ (ใน <b>${hospSet.size}</b> รพ.สต.)`;
+    }
+    if (items.length === 0) {
+      bodyEl.innerHTML = '<div style="text-align:center; padding:20px; color:#15803d; font-weight:bold;">✅ ไม่พบตำแหน่งนอกเกณฑ์หรือคำเตือนตามเงื่อนไขที่เลือก</div>';
+      return;
+    }
+    bodyEl.innerHTML = `
+      <table width="100%" border="1" cellpadding="5" cellspacing="0" style="border-collapse:collapse; font-size:11.5px; background:#fff;">
+        <thead style="background:#fee2e2; color:#991b1b; position:sticky; top:0; z-index:2;">
+          <tr>
+            <th width="36">#</th>
+            <th width="215">รพ.สต. (ขนาด)</th>
+            <th width="160">ตำแหน่ง / ผู้ครอง (ถ้ามี)</th>
+            <th>รายละเอียดคำเตือน / สาเหตุ</th>
+            <th width="120">จัดการ</th>
+          </tr>
+        </thead>
+        <tbody>
+          ${items.map(({ h, wText, slot }, i) => {
+            const slotMeta = slot
+              ? `<div><b>${escAdminHtml(slot.framework_position)}</b> <span style="color:#0369a1;">${escAdminHtml(slot.framework_level || '')}</span></div>` +
+                `<div style="font-size:10.5px; color:${slot.is_vacant ? '#dc2626' : '#166534'};">${slot.is_vacant ? '[อัตราว่าง]' : escAdminHtml(slot.person_fullname || slot.assigned_cid)}</div>` +
+                `<div style="font-family:Consolas,monospace; font-size:10.5px; color:#475569;">${escAdminHtml(slot.new_position_no || '-')}</div>`
+              : `<span style="color:#64748b;">ภาพรวม รพ.สต.</span>`;
+            return `<tr style="background:${i % 2 === 0 ? '#ffffff' : '#fef2f2'};">
+              <td align="center">${i + 1}</td>
+              <td><b>${h.sml_seq}. ${escAdminHtml(h.hname)}</b> <span style="color:#475569;">[${escAdminHtml(h.sml_size)}]</span></td>
+              <td>${slotMeta}</td>
+              <td style="color:#991b1b; line-height:1.45;">⚠️ ${escAdminHtml(wText)}</td>
+              <td align="center" style="white-space:nowrap;">${jumpBtnHtml(h.sml_seq)}${slot ? editPersonBtnHtml(slot.assigned_cid, slot.is_vacant) : ''}</td>
+            </tr>`;
+          }).join('')}
+        </tbody>
+      </table>`;
+    return;
+  }
+
+  // โหมดปกติ ('all'): แสดงรายการ รพ.สต. ที่ตรวจสอบทั้งหมด (รองรับช่องค้นหา)
+  const filteredHospitals = list.filter((h) => {
+    if (!q) return true;
+    if (matchQ(h.sml_seq, h.hname, h.sml_size)) return true;
+    if ((h.warnings || []).some((w) => matchQ(w))) return true;
+    if ((h.archived_vacants || []).some((rp) => matchQ(rp.old_position_name, rp.old_position_no, rp.reason))) return true;
+    return (h.slots || []).some((s) => matchQ(s.work_group, s.framework_position, s.framework_level, s.person_fullname, s.new_position_no));
+  });
+
+  if (titleEl) {
+    titleEl.innerHTML = q
+      ? `🏛️ ผลการค้นหา รพ.สต.: พบ <b>${filteredHospitals.length}</b> จาก <b>${list.length}</b> แห่ง (คลิกการ์ดตัวเลขด้านบนเพื่อเจาะดูรายละเอียดแต่ละหมวด)`
+      : `🏛️ แสดงทั้งหมด <b>${list.length}</b> รพ.สต. — <span style="color:#1e40af; font-weight:normal;">คลิกที่การ์ดตัวเลขทั้ง 5 ช่องด้านบนเพื่อเจาะดูรายละเอียดเฉพาะหมวดได้ทันที</span>`;
+  }
+
+  if (filteredHospitals.length === 0) {
+    bodyEl.innerHTML = '<div style="text-align:center; padding:18px; color:#64748b;">ไม่พบ รพ.สต. ที่ตรงกับคำค้นหาครับ</div>';
+    return;
+  }
+
+  const cardsHtml = filteredHospitals.map((h) => {
     const st = h.stats || {};
     const hasChanges = (st.reordered_count || 0) > 0 || (st.vacant_level_fixed_count || 0) > 0 || (st.archived_count || 0) > 0 || (st.warning_count || 0) > 0;
     const badgeColor = (st.warning_count || 0) > 0 ? '#dc2626' : (hasChanges ? '#d97706' : '#15803d');
@@ -9768,6 +10071,13 @@ function renderManpowerStandardAlignPreview() {
     const warnHtml = (h.warnings && h.warnings.length > 0)
       ? `<div style="background:#fef2f2; border:1px solid #fecaca; color:#991b1b; border-radius:4px; padding:6px 9px; margin:6px 0; font-size:11.5px; line-height:1.5;">
           ${h.warnings.map((w) => `• ${escAdminHtml(w)}`).join('<br>')}
+        </div>`
+      : '';
+
+    const archHtml = (h.archived_vacants && h.archived_vacants.length > 0)
+      ? `<div style="background:#faf5ff; border:1px solid #d8b4fe; color:#6b21a8; border-radius:4px; padding:6px 9px; margin:6px 0; font-size:11.5px; line-height:1.5;">
+          <b>📦 เลขตำแหน่งว่างส่วนเกินที่จะพักเข้ากล่องพัก (${h.archived_vacants.length} รายการ):</b><br>
+          ${h.archived_vacants.map((rp) => `• ${escAdminHtml(rp.old_position_name || '-')} ${escAdminHtml(rp.old_level || '')} [<code>${escAdminHtml(rp.old_position_no || '-')}</code>] (${escAdminHtml(rp.work_group || '-')})`).join('<br>')}
         </div>`
       : '';
 
@@ -9791,14 +10101,18 @@ function renderManpowerStandardAlignPreview() {
       </tr>`;
     }).join('');
 
-    const showDetailsOpen = list.length <= 3 || hasChanges;
+    const showDetailsOpen = filteredHospitals.length <= 3 || hasChanges;
     return `
       <details ${showDetailsOpen ? 'open' : ''} style="background:#fff; border:1px solid #cbd5e1; border-radius:6px; margin-bottom:8px; padding:8px 10px;">
         <summary style="cursor:pointer; font-size:12.5px; font-weight:bold; color:#0f172a; display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:6px;">
           <span>${h.sml_seq}. ${escAdminHtml(h.hname)} (ขนาด ${escAdminHtml(h.sml_size)} — ${st.total_slots || 0}/${h.expected_quota || 7} อัตรา)</span>
-          <span style="font-size:11.5px; color:${badgeColor};">${badgeLabel}</span>
+          <span style="display:inline-flex; align-items:center; gap:8px;">
+            <span style="font-size:11.5px; color:${badgeColor};">${badgeLabel}</span>
+            ${jumpBtnHtml(h.sml_seq)}
+          </span>
         </summary>
         ${warnHtml}
+        ${archHtml}
         <table width="100%" border="1" cellpadding="4" cellspacing="0" style="border-collapse:collapse; font-size:11.5px; margin-top:6px;">
           <thead style="background:#f1f5f9; color:#334155;">
             <tr>
@@ -9834,6 +10148,10 @@ async function openManpowerStandardAlignCheck(overrideScope) {
   mfStdAlignState.hname = hosp ? hosp.hname : '';
   mfStdAlignState.hospitals = [];
   mfStdAlignState.summary = { hospitals_count: 0, reordered_total: 0, group_changed_total: 0, vacant_level_fixed_total: 0, archived_total: 0, warning_total: 0 };
+  mfStdAlignState.activeFilter = 'all';
+  mfStdAlignState.searchQuery = '';
+  const searchInp = document.getElementById('mfStdAlignSearchInput');
+  if (searchInp) searchInp.value = '';
   mfStdAlignState.busy = true;
 
   const modal = document.getElementById('mfStdAlignModal');

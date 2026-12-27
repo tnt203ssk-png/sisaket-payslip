@@ -1373,3 +1373,16 @@
 - **ผลการตรวจสอบ (Verification):**
   - ผ่าน V8 Syntax & Global Load Check ครบทั้ง 5 ไฟล์ (`V8_ALL_5_OK=True`), ผ่าน Unit Test ยืนยัน `DATA70_WORK_GROUPS`, `normalizeMfWorkGroupClient()`, `normalizeWorkGroupNullable()`, `#admD70FilterWorkGroup`, และไฟล์ต้นแบบครบถ้วน
   - ตรวจสอบ Security: `Public IP hits = 0` และ Push ขึ้น GitHub (`origin/main`) เรียบร้อยแล้ว
+
+
+
+---
+
+## #075 — ทำให้การ์ดตัวเลขสรุปทั้ง 5 ปุ่มในหน้าต่าง "ตรวจสอบและจัดเรียงตำแหน่งตามเกณฑ์มาตรฐาน (S / M / L)" กดคลิกเจาะดูรายละเอียดได้ทันที
+- **วันที่/เวลา:** 2026-12-28 05:31 (+07:00)
+- **สรุปคำสั่ง/วัตถุประสงค์:** ปรับการ์ดตัวเลขทั้ง 5 ช่องในหน้าต่าง `#mfStdAlignModal` (`🏛️ รพ.สต. ที่ตรวจสอบ`, `🔀 จัดเรียงช่อง/กลุ่มใหม่`, `🏷️ ปรับระดับอัตราว่าง`, `📦 พักเลขว่างส่วนเกิน`, `⚠️ ตำแหน่งนอกเกณฑ์/คำเตือน`) ให้สามารถกดคลิกเพื่อกรองและแสดงตารางรายละเอียดของแต่ละหมวดได้ทันที พร้อมช่องค้นหาและปุ่มลัดเปิดผัง รพ.สต. / แก้ไขข้อมูลบุคลากร
+- **ไฟล์ที่แก้ไข:**
+  - `index.html`: เปลี่ยนการ์ด KPI ทั้ง 5 ช่องใน `#mfStdAlignKpiGrid` เป็นปุ่มกดได้ (`mfStdKpiBtn_all`, `mfStdKpiBtn_reordered`, `mfStdKpiBtn_vacant_level`, `mfStdKpiBtn_archived`, `mfStdKpiBtn_warnings`) พร้อมเพิ่มแถบสถานะตัวกรองและช่องค้นหา `#mfStdAlignFilterBar` / `#mfStdAlignSearchInput` / `#btnMfStdAlignResetFilter` และอัปเดต Cache Busting เป็น `data70.js?v=20261228h`
+  - `data70.js`: เพิ่ม `setMfStdAlignFilter()`, `onMfStdAlignSearchInput()`, `resetMfStdAlignFilter()`, `openHospitalFromStdAlign()`, `openPersonData70FromStdAlign()`, `updateMfStdAlignKpiActiveUI()` และอัปเกรด `renderManpowerStandardAlignPreview()` ให้รองรับการแสดงตารางรายละเอียดเฉพาะแต่ละหมวดครบทั้ง 5 ปุ่ม (รวมถึงปุ่มลัด `🔍 เปิดผัง` และ `✏️ แก้ไข` สำหรับบุคลากรตัวจริง)
+- **ผลการตรวจสอบ (Verification):**
+  - ผ่าน V8 Syntax & Global Load Check ครบทั้ง 5 ไฟล์ (`V8_ALL_5_OK=True`), ผ่าน Unit Test ครบทั้ง 5 โหมดการคลิก KPI + การสลับกลับ + ช่องค้นหา + Public IP Scan = `0` และ Push ขึ้น GitHub (`origin/main`) เรียบร้อยแล้ว
