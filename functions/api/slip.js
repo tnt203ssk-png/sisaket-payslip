@@ -11,7 +11,14 @@ const _ensuredTablesCache = {
   hospitalProfile: false,
   auditLog: false,
   manpower: false,
+  manpowerReplaced: false,
   v42Proposals: false
+};
+
+// In-Isolate Counts Cache (5 นาที) สำหรับสถิติรวมหน้า list_data70 ลด Query ซ้ำซ้อน (#065)
+const _data70CountsCache = {
+  tbmainCount: null,
+  tbmainTs: 0
 };
 
 // ============================================================================
@@ -891,13 +898,25 @@ async function getAdminStatus(db, rawCid) {
   if (cid === SUPER_ADMIN_CID) {
     return { isAdmin: true, isSuperAdmin: true, role: 'super_admin', cid };
   }
-  await ensureAdminUsersTable(db);
-  const q = await db.query(`
-    SELECT cid, fullname, role
-    FROM admin_users
-    WHERE TRIM(cid) COLLATE utf8_general_ci = ${sqlEsc(cid)} COLLATE utf8_general_ci
-    LIMIT 1;
-  `);
+  // Fast Read-Only Path (#065): อ่านจาก admin_users ตรงๆ ก่อน ห้ามรัน DDL/Write ทุกครั้งตอนเปิดหน้าเว็บ
+  let q;
+  try {
+    q = await db.query(`
+      SELECT cid, fullname, role
+      FROM admin_users
+      WHERE cid = ${sqlEsc(cid)}
+      LIMIT 1;
+    `);
+    _ensuredTablesCache.adminUsers = true;
+  } catch (err) {
+    await ensureAdminUsersTable(db);
+    q = await db.query(`
+      SELECT cid, fullname, role
+      FROM admin_users
+      WHERE TRIM(cid) COLLATE utf8_general_ci = ${sqlEsc(cid)} COLLATE utf8_general_ci
+      LIMIT 1;
+    `);
+  }
   if (q.rows && q.rows.length > 0) {
     const r = q.rows[0];
     // นิยามระดับสิทธิ์: เฉพาะ SUPER_ADMIN_CID (3330100466968) เท่านั้นที่เป็น super_admin
@@ -7374,14 +7393,16 @@ export async function onRequest(context) {
       }), { headers: corsHeaders });
     }
 
+    // Fast Read-Only GET / List Endpoint สำหรับหน้าจัดการฐานข้อมูลบุคลากร data70 (#065):
+    // - Pure Read-Only Single-Table SELECT เท่านั้น (ห้ามรัน CREATE/ALTER/UPDATE/INSERT/DELETE, Auto-Heal หรือ Sync ทั้งจังหวัดตอนเปิดดูหน้าเว็บ)
+    // - ตัด Double Unindexed LEFT JOIN (tbmain/person) ออกทั้งหมดเพื่อป้องกัน HTTP 503 Timeout บน Cloudflare Worker
     if (action === 'list_data70') {
-      await ensureAdminUsersTable(db);
       const auth = await requireAdminAuth(db, body, url, corsHeaders);
       if (!auth.ok) {
         db.close();
         return auth.response;
       }
-      await ensureData70Table(db);
+
       const hname = String(body.hname || url.searchParams.get('hname') || '').trim();
       const filterSmlSeq = Number(body.sml_seq || url.searchParams.get('sml_seq') || 0) || 0;
       const workGroup = String(body.work_group || url.searchParams.get('work_group') || '').trim();
@@ -7414,36 +7435,73 @@ export async function onRequest(context) {
       }
       const whereSql = conds.length > 0 ? `WHERE ${conds.join(' AND ')}` : '';
 
-      const qRows = await db.query(`
-        SELECT d.*,
-               m.mbphone AS _tbmain_phone,
-               p.mbphone AS _person_phone
-        FROM personnel_data70 d
-        LEFT JOIN tbmain m ON REPLACE(TRIM(d.cid), '-', '') COLLATE utf8_general_ci = REPLACE(TRIM(m.idno), '-', '') COLLATE utf8_general_ci
-        LEFT JOIN person p ON REPLACE(TRIM(d.cid), '-', '') COLLATE utf8_general_ci = REPLACE(TRIM(p.idno), '-', '') COLLATE utf8_general_ci
-        ${whereSql}
-        ORDER BY CASE WHEN d.seq_no > 0 THEN d.seq_no ELSE 999999 END ASC, d.sml_seq ASC, d.cid ASC;
-      `);
+      // Single-Table Pure SELECT (Zero JOIN, Zero N+1 Query, Zero DDL/Write)
+      let qRows;
+      try {
+        qRows = await db.query(`
+          SELECT d.*
+          FROM personnel_data70 d
+          ${whereSql}
+          ORDER BY CASE WHEN d.seq_no > 0 THEN d.seq_no ELSE 999999 END ASC, d.sml_seq ASC, d.cid ASC;
+        `);
+        _ensuredTablesCache.data70 = true;
+      } catch (readErr) {
+        // กรณีฐานข้อมูลใหม่ยังไม่มีตาราง personnel_data70 เท่านั้นจึงสร้างตาราง 1 ครั้งแล้วลองอ่านใหม่
+        if (/doesn't exist|no such table/i.test(String(readErr && readErr.message || ''))) {
+          await ensureData70Table(db);
+          qRows = await db.query(`
+            SELECT d.*
+            FROM personnel_data70 d
+            ${whereSql}
+            ORDER BY CASE WHEN d.seq_no > 0 THEN d.seq_no ELSE 999999 END ASC, d.sml_seq ASC, d.cid ASC;
+          `);
+        } else {
+          throw readErr;
+        }
+      }
 
-      const qCountAll = await db.query("SELECT COUNT(*) AS cnt FROM personnel_data70;");
-      const qCountMain = await db.query("SELECT COUNT(*) AS cnt FROM tbmain;");
+      const rawRows = qRows.rows || [];
+      let totalData70 = rawRows.length;
+      const nowMs = Date.now();
+      const tbmainCacheFresh = _data70CountsCache.tbmainCount !== null && (nowMs - _data70CountsCache.tbmainTs) < 300000;
+      let totalTbmain = tbmainCacheFresh ? _data70CountsCache.tbmainCount : 0;
 
-      const formattedRows = sortPersonnelForReport((qRows.rows || []).map((r) => {
+      // เมื่อไม่ได้กรอง (เปิดหน้า data70 ปกติ) ใช้ rawRows.length แทน COUNT(*) และใช้ Cache 5 นาทีสำหรับ tbmain เพื่อลดรอบ Query
+      if (whereSql !== '' || !tbmainCacheFresh) {
+        try {
+          if (whereSql !== '' && !tbmainCacheFresh) {
+            const qCnt = await db.query(`SELECT (SELECT COUNT(*) FROM personnel_data70) AS cnt_d70, (SELECT COUNT(*) FROM tbmain) AS cnt_main;`);
+            totalData70 = Number(qCnt.rows?.[0]?.cnt_d70 || rawRows.length);
+            totalTbmain = Number(qCnt.rows?.[0]?.cnt_main || 0);
+            _data70CountsCache.tbmainCount = totalTbmain;
+            _data70CountsCache.tbmainTs = nowMs;
+          } else if (whereSql !== '') {
+            const qCntD70 = await db.query("SELECT COUNT(*) AS cnt FROM personnel_data70;");
+            totalData70 = Number(qCntD70.rows?.[0]?.cnt || rawRows.length);
+          } else {
+            const qCntMain = await db.query("SELECT COUNT(*) AS cnt FROM tbmain;");
+            totalTbmain = Number(qCntMain.rows?.[0]?.cnt || 0);
+            _data70CountsCache.tbmainCount = totalTbmain;
+            _data70CountsCache.tbmainTs = nowMs;
+          }
+        } catch (_) {}
+      }
+
+      const formattedRows = sortPersonnelForReport(rawRows.map((r) => {
         const cleanRow = standardizeData70RecordDates(r);
         cleanRow.hname = normalizeSpaces(cleanRow.hname || '');
         cleanRow.position_no = formatPositionNumber(cleanRow.position_no);
-        const resolvedPhone = resolveContactPhone(cleanRow.phone, r._tbmain_phone, r._person_phone);
+        const resolvedPhone = resolveContactPhone(cleanRow.phone, '', '');
         cleanRow.phone = resolvedPhone.formatted;
-        delete cleanRow._tbmain_phone;
-        delete cleanRow._person_phone;
         return cleanRow;
       })).filter((r) => personnelTypeFilter !== 'AUTO_TEMP_PENDING' || parseAutoTempPosStatus(r.position_history).isPendingAdminReview);
 
       db.close();
       return new Response(JSON.stringify({
         success: true,
-        total_data70: Number(qCountAll.rows[0]?.cnt || 0),
-        total_tbmain: Number(qCountMain.rows[0]?.cnt || 0),
+        fast_read_only: true,
+        total_data70: totalData70,
+        total_tbmain: totalTbmain,
         rows: formattedRows
       }), { headers: corsHeaders });
     }

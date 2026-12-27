@@ -1198,3 +1198,20 @@
   - `.antigravityrules`: เพิ่มข้อย่อยที่ 4 ใน **กฎข้อที่ 25 (`#064`)**
 - **ผลการตรวจสอบ (Verification):**
   - ผ่าน V8 Syntax & Global Load Check ครบ 5 ไฟล์ (`V8_ALL_5_OK=True`), Unit Test ครบทั้ง 4 เคส (`บ้านกุง 8→7`, `บ้านปลาซิว 9→7`, `บ้านแต้ 6→7`, `บ้านชำเม็ง 1+2+3+1→1+2+2+2`), Security (`Public IP hits = 0`), Push ขึ้น GitHub และรันซิงค์ฐานข้อมูลจริงครบทั้ง 145 รพ.สต. ยืนยันยอดรวมและโครงสร้างกลุ่มงานตรงเกณฑ์ S=7/M=12/L=14 ครบ 145/145 แห่ง
+
+
+---
+
+## #065 — แก้ไขข้อผิดพลาด HTTP 503 ในหน้าจัดการฐานข้อมูลบุคลากร (`data70`) ด้วย Pure Read-Only Single-Table `SELECT` + Frontend Auto-Retry 3 ครั้ง และต่อยอดกฎข้อที่ 16
+- **วันที่/เวลา:** 2026-12-27 15:23 (+07:00)
+- **สรุปคำสั่ง/วัตถุประสงค์:** แก้ไขปัญหาหน้า "จัดการฐานข้อมูลบุคลากร (`data70` - 83 คอลัมน์)" แสดงข้อผิดพลาด `HTTP 503` โดยแยกขั้นตอนอ่านข้อมูล (`list_data70`) ออกจากขั้นตอน Write/DDL/Sync ทั้งหมด เปลี่ยนเป็น Pure Read-Only Single-Table `SELECT` (ตัด Double Unindexed `LEFT JOIN tbmain`/`person` และ Cold-Start DDL/Write ใน `getAdminStatus`/`list_data70` ออก), เพิ่มระบบ Auto-Retry 3 ครั้ง (เว้น 1 วินาที) พร้อมข้อความแจ้งสถานะใน `data70.js`, อัปเดต Cache Busting และต่อยอดกฎข้อที่ 16
+- **ไฟล์ที่แก้ไข:**
+  - `functions/api/slip.js`:
+    - เพิ่ม `manpowerReplaced: false` ใน `_ensuredTablesCache` และเพิ่ม `_data70CountsCache` (TTL 5 นาที)
+    - ปรับ `getAdminStatus()` ให้วิ่ง Pure Read-Only `SELECT` ตรงๆ ก่อน (ข้าม DDL/Write `ensureAdminUsersTable` ใน Fast Path)
+    - ปรับ `action === 'list_data70'` เป็น **Pure Read-Only Single-Table `SELECT d.* FROM personnel_data70 d`** (ตัด `ensureAdminUsersTable`, `ensureData70Table`, และ Double Unindexed `LEFT JOIN tbmain/person` ออกจาก Fast Path ทั้งหมด, ไม่มี N+1 Query, ใช้ `rawRows.length` แทน `COUNT(*)` เมื่อไม่ได้กรอง)
+  - `data70.js`: เพิ่มระบบ Auto-Retry สูงสุด 3 ครั้ง (เว้นระยะ 1 วินาที) สำหรับ HTTP `503`/`502`/`504` ใน `loadAdminData70List()` พร้อมแสดงข้อความ `"⏳ กำลังเชื่อมต่อฐานข้อมูลอีกครั้ง (ครั้งที่ 1/3)..."` และปุ่ม `"🔄 ลองโหลดใหม่อีกครั้ง"`
+  - `index.html`: อัปเดต Cache Busting เป็น `data70.js?v=20261227f`
+  - `.antigravityrules`: เพิ่มเงื่อนไข Pure Read-Only Fast GET Rule (`#065`) ต่อยอดใน **กฎข้อที่ 16**
+- **ผลการตรวจสอบ (Verification):**
+  - ผ่าน V8 Syntax & Global Load Check ครบทั้ง 5 ไฟล์ (`V8_ALL_5_OK=True`), ตรวจสอบ `list_data70` ไม่มี `LEFT JOIN` / `UPDATE` / `INSERT` / `DELETE` / `ensureData70Table` ใน Fast Path, `Public IP hits = 0` และ Push ขึ้น GitHub (`origin/main`) เรียบร้อยแล้ว

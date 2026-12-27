@@ -5483,7 +5483,7 @@ async function loadAdminData70List() {
 
   try {
     const actorCid = getActiveActorCid();
-    const res = await apiPost({
+    const listPayload = {
       action: 'list_data70',
       requester_cid: actorCid,
       admin_cid: actorCid,
@@ -5492,7 +5492,34 @@ async function loadAdminData70List() {
       work_group,
       personnel_type,
       search
-    });
+    };
+    const MAX_LIST_RETRIES = 3;
+    let res = null;
+    let lastErr = null;
+    for (let attempt = 0; attempt <= MAX_LIST_RETRIES; attempt++) {
+      try {
+        res = await apiPost(listPayload, 1);
+        lastErr = null;
+        break;
+      } catch (reqErr) {
+        lastErr = reqErr;
+        const msgStr = String((reqErr && reqErr.message) || reqErr || '');
+        const httpSt = Number((reqErr && (reqErr.httpStatus || reqErr.status)) || 0);
+        const isTransient = (
+          httpSt === 503 || httpSt === 502 || httpSt === 504 ||
+          /\b(503|502|504)\b|Failed to fetch|NetworkError|Load failed|timeout|ชั่วคราวไม่พร้อมให้บริการ/i.test(msgStr)
+        );
+        if (!isTransient || attempt >= MAX_LIST_RETRIES) {
+          throw reqErr;
+        }
+        const retryNo = attempt + 1;
+        if (tbody) {
+          tbody.innerHTML = `<tr><td colspan="11" align="center" style="padding:16px; color:#b45309; background:#fffbeb; font-weight:bold;">⏳ กำลังเชื่อมต่อฐานข้อมูลอีกครั้ง (ครั้งที่ ${retryNo}/${MAX_LIST_RETRIES})...</td></tr>`;
+        }
+        await new Promise((resolve) => setTimeout(resolve, 1000));
+      }
+    }
+    if (lastErr) throw lastErr;
     if (!res || !res.success) {
       if (res && res.code === 'FORBIDDEN') {
         alert(res.message || '⛔ ไม่มีสิทธิ์เข้าถึงเมนูนี้ เฉพาะผู้ดูแลระบบเท่านั้น');
@@ -5574,7 +5601,9 @@ async function loadAdminData70List() {
       `;
     }).join('');
   } catch (err) {
-    if (tbody) tbody.innerHTML = `<tr><td colspan="11" align="center" style="color:#dc2626; padding:14px;">เกิดข้อผิดพลาด: ${err.message}</td></tr>`;
+    if (tbody) {
+      tbody.innerHTML = `<tr><td colspan="11" align="center" style="color:#dc2626; padding:16px;"><div>เกิดข้อผิดพลาด: ${escapeHtml(err && err.message ? err.message : String(err))}</div><div style="margin-top:8px;"><button type="button" onclick="loadAdminData70List()" style="background:#2563eb; color:#fff; border:none; padding:5px 14px; border-radius:5px; font-size:12px; font-weight:bold; cursor:pointer;">🔄 ลองโหลดใหม่อีกครั้ง</button></div></td></tr>`;
+    }
   }
 }
 
