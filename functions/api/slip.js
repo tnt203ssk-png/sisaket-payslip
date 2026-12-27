@@ -2792,6 +2792,362 @@ function formatChaoPhanagNganAllowedSlotsHint(smlSize) {
   return 'ลำดับที่ 2, 3, 4 (กลุ่มบริหารสาธารณสุข), ลำดับที่ 6, 7 (กลุ่มส่งเสริมป้องกันควบคุมโรค), และลำดับที่ 10, 11, 12 (กลุ่มเวชปฏิบัติครอบครัว)';
 }
 
+// ============================================================================
+// ระบบพักและดึงคืนเลขตำแหน่งข้าราชการเดิมเมื่อลูกจ้างประจำ (ประเภท 2) เข้าลงแทน/พ้นสภาพ (#077)
+// - ขาเข้า: ย้ายเลขตำแหน่งข้าราชการ (55-1-06-...) ของช่องว่างไปพักใน manpower_replaced_positions (ไม่นับเกิน 12/14 อัตรา)
+// - ขาออก: เมื่อลูกจ้างประจำพ้นสภาพ/เกษียณ/ย้ายออก/ถูกลบ ดึงเลขข้าราชการเดิมคืนเป็น [อัตราว่าง] ในกลุ่มงานและลำดับเดิมอัตโนมัติ
+// ============================================================================
+const PERMANENT_PARK_SOURCE_PREFIX = 'permanent_emp_slot_replacement';
+
+function isCivilServicePositionNo2570(rawPosNo) {
+  const std = formatPositionNumber(rawPosNo || '');
+  if (!std || isEmptyPositionNoValue(std) || isDummyOrPendingPositionNo(std)) return false;
+  return /^55-\d-\d{2}-\d{4}-\d{3}/.test(std);
+}
+
+function buildPermanentParkedReasonText(permFullname, workGroup, slotOrder) {
+  const wgClean = normalizeFrameworkWorkGroup(workGroup || '');
+  const wgPhrase = wgClean.startsWith('กลุ่ม') ? wgClean : `กลุ่ม${wgClean}`;
+  const ordNum = Number(slotOrder || 0);
+  const ordPart = ordNum > 0 ? ` ลำดับที่ ${ordNum}` : '';
+  return `พักเลขตำแหน่งข้าราชการชั่วคราว (มีลูกจ้างประจำ ${normalizeSpaces(permFullname || '-')} ครองอัตราแทนใน${wgPhrase}${ordPart})`.slice(0, 500);
+}
+
+async function parkCivilPositionForPermanentEmployee(db, opts) {
+  const o = opts || {};
+  const smlSeq = Number(o.smlSeq || 0) || 0;
+  const hname = normalizeHospitalShortPrefix(o.hname || '');
+  const smlSize = String(o.smlSize || '').trim().toUpperCase();
+  const workGroup = normalizeFrameworkWorkGroup(o.workGroup || '');
+  const slotOrder = Number(o.slotOrder || 0) || 0;
+  const oldPosNo = formatPositionNumber(o.oldPosNo || '');
+  const oldPosName = normalizeSpaces(o.oldPosName || '') || inferOriginalPositionFromPosNo(oldPosNo) || 'เจ้าพนักงานสาธารณสุข';
+  const oldLevel = normalizePositionLevelByTrackAndStatus(oldPosName, o.oldLevel || '', true);
+  const permCid = cleanCid13(o.permCid || '');
+  const permFullname = normalizeSpaces(o.permFullname || '') || permCid || '-';
+  const permPosition = normalizeSpaces(o.permPosition || '') || 'ลูกจ้างประจำ';
+  const permPosNo = formatPositionNumber(o.permPosNo || '') || permCid;
+  if (!smlSeq || !isCivilServicePositionNo2570(oldPosNo)) return { parked: false };
+
+  await ensureManpowerReplacedPositionsTable(db);
+  const sourceTag = permCid ? `${PERMANENT_PARK_SOURCE_PREFIX}:${permCid}` : PERMANENT_PARK_SOURCE_PREFIX;
+  const reasonText = buildPermanentParkedReasonText(permFullname, workGroup, slotOrder);
+  const oldPosKey = normalizePositionNoKey(oldPosNo);
+
+  const qEx = await db.query(`
+    SELECT id, old_position_no FROM manpower_replaced_positions
+    WHERE sml_seq = ${smlSeq};
+  `);
+  const existingRow = (qEx.rows || []).find((r) => normalizePositionNoKey(r.old_position_no || '') === oldPosKey);
+  if (existingRow) {
+    await db.query(`
+      UPDATE manpower_replaced_positions
+      SET hname = ${sqlEsc(hname)},
+          sml_size = ${sqlEsc(smlSize)},
+          work_group = ${sqlEsc(workGroup)},
+          old_position_no = ${sqlEsc(oldPosNo)},
+          old_position_name = ${sqlEsc(oldPosName)},
+          old_level = ${sqlEsc(oldLevel)},
+          replaced_by_position = ${sqlEsc(permPosition)},
+          replaced_by_slot_order = ${slotOrder},
+          replaced_by_position_no = ${sqlEsc(permPosNo)},
+          replaced_by_fullname = ${sqlEsc(permFullname)},
+          reason = ${sqlEsc(reasonText)},
+          source_file = ${sqlEsc(sourceTag)}
+      WHERE id = ${Number(existingRow.id)};
+    `);
+  } else {
+    await db.query(`
+      INSERT INTO manpower_replaced_positions (
+        sml_seq, hname, sml_size, work_group,
+        old_position_no, old_position_name, old_level,
+        replaced_by_position, replaced_by_slot_order, replaced_by_position_no,
+        replaced_by_fullname, reason, source_file
+      ) VALUES (
+        ${smlSeq}, ${sqlEsc(hname)}, ${sqlEsc(smlSize)}, ${sqlEsc(workGroup)},
+        ${sqlEsc(oldPosNo)}, ${sqlEsc(oldPosName)}, ${sqlEsc(oldLevel)},
+        ${sqlEsc(permPosition)}, ${slotOrder}, ${sqlEsc(permPosNo)},
+        ${sqlEsc(permFullname)}, ${sqlEsc(reasonText)}, ${sqlEsc(sourceTag)}
+      );
+    `);
+  }
+
+  // ลบแถว VAC* ใน personnel_data70 ที่ถือเลขข้าราชการที่เพิ่งย้ายเข้ากล่องพัก (ป้องกันนับซ้อนเกินกรอบ 12/14 อัตรา)
+  try {
+    const qVac = await db.query(`
+      SELECT cid, position_no FROM personnel_data70
+      WHERE sml_seq = ${smlSeq}
+        AND (UPPER(TRIM(cid)) LIKE 'VAC%' OR TRIM(COALESCE(fullname,'')) IN ('', 'ว่าง', 'อัตราว่าง', 'ตำแหน่งว่าง'));
+    `);
+    for (const vr of (qVac.rows || [])) {
+      if (normalizePositionNoKey(vr.position_no || '') === oldPosKey) {
+        await db.query(`DELETE FROM personnel_data70 WHERE cid = ${sqlEsc(vr.cid)};`);
+      }
+    }
+  } catch (_) {}
+
+  return { parked: true, oldPosNo, oldPosName, oldLevel, workGroup, slotOrder, reasonText };
+}
+
+async function syncPermanentEmployeeInboundSlotReplacement(db, opts) {
+  const o = opts || {};
+  const smlSeq = Number(o.smlSeq || 0) || 0;
+  const smlSize = String(o.smlSize || '').trim().toUpperCase();
+  const permCid = cleanCid13(o.permCid || '');
+  if (!smlSeq || (smlSize !== 'M' && smlSize !== 'L') || permCid.length !== 13) return { synced: false };
+
+  const hname = normalizeHospitalShortPrefix(o.hname || '');
+  const permFullname = normalizeSpaces(o.permFullname || '') || permCid;
+  const permPosition = normalizeSpaces(o.permPosition || '') || 'ลูกจ้างประจำ';
+  const permLevel = normalizeSpaces(o.permLevel || '') || 'ลูกจ้างประจำ';
+  const permPosNo = formatPositionNumber(o.permPosNo || '');
+  const preferredWg = normalizeWorkGroupNullable(o.workGroup || '');
+  const allowedCpn = CHAO_PHANAG_NGAN_ALLOWED_SLOTS[smlSize] || [];
+  if (allowedCpn.length === 0) return { synced: false };
+
+  await ensureManpowerFrameworkTable(db);
+  await ensureManpowerReplacedPositionsTable(db);
+
+  const qMf = await db.query(`
+    SELECT id, sml_seq, hname, work_group, slot_order,
+           old_position_no, new_position_no, framework_position, framework_level,
+           assigned_cid, remark
+    FROM manpower_framework
+    WHERE sml_seq = ${smlSeq}
+    ORDER BY slot_order ASC, id ASC;
+  `);
+  const mfRows = qMf.rows || [];
+  if (mfRows.length === 0) return { synced: false };
+
+  // 1) หากลูกจ้างประจำคนนี้ครองช่องอยู่ใน manpower_framework แล้ว ให้อัปเดตชื่อ/ตำแหน่งให้เป็นปัจจุบัน
+  const existingAssigned = mfRows.find((r) => cleanCid13(r.assigned_cid || '') === permCid);
+  if (existingAssigned) {
+    const slotOrd = Number(existingAssigned.slot_order || 0);
+    const slotWg = normalizeFrameworkWorkGroup(existingAssigned.work_group || preferredWg || '');
+    await db.query(`
+      UPDATE manpower_framework
+      SET framework_position = ${sqlEsc(permPosition)},
+          framework_level = ${sqlEsc(permLevel)},
+          new_position_no = ${sqlEsc(permPosNo || existingAssigned.new_position_no || '')}
+      WHERE id = ${Number(existingAssigned.id)};
+    `);
+    const sourceTag = `${PERMANENT_PARK_SOURCE_PREFIX}:${permCid}`;
+    try {
+      await db.query(`
+        UPDATE manpower_replaced_positions
+        SET replaced_by_position = ${sqlEsc(permPosition)},
+            replaced_by_position_no = ${sqlEsc(permPosNo || permCid)},
+            replaced_by_fullname = ${sqlEsc(permFullname)},
+            reason = ${sqlEsc(buildPermanentParkedReasonText(permFullname, slotWg, slotOrd))}
+        WHERE sml_seq = ${smlSeq} AND source_file = ${sqlEsc(sourceTag)};
+      `);
+    } catch (_) {}
+    return { synced: true, slotOrder: slotOrd, workGroup: slotWg, parked: null };
+  }
+
+  // 2) ค้นหาช่องว่างในกลุ่ม "เจ้าพนักงาน" (เลือกกลุ่มงานที่ตรงก่อน หากไม่มีให้เลือกช่องว่างกลุ่มเจ้าพนักงานแรกที่ว่าง)
+  const vacantCpnRows = mfRows.filter((r) => {
+    const ord = Number(r.slot_order || 0);
+    return allowedCpn.includes(ord) && cleanCid13(r.assigned_cid || '').length !== 13;
+  });
+  if (vacantCpnRows.length === 0) return { synced: false };
+
+  const targetSlot = (preferredWg && vacantCpnRows.find((r) => normalizeFrameworkWorkGroup(r.work_group || '') === preferredWg))
+    || vacantCpnRows[0];
+  const slotOrd = Number(targetSlot.slot_order || 0);
+  const slotWg = normalizeFrameworkWorkGroup(targetSlot.work_group || preferredWg || '');
+  const displacedCivilPos = formatPositionNumber(targetSlot.new_position_no || targetSlot.old_position_no || '');
+  let parkedInfo = null;
+
+  if (isCivilServicePositionNo2570(displacedCivilPos)) {
+    parkedInfo = await parkCivilPositionForPermanentEmployee(db, {
+      smlSeq,
+      hname: hname || targetSlot.hname || '',
+      smlSize,
+      workGroup: slotWg,
+      slotOrder: slotOrd,
+      oldPosNo: displacedCivilPos,
+      oldPosName: targetSlot.framework_position || '',
+      oldLevel: targetSlot.framework_level || '',
+      permCid,
+      permFullname,
+      permPosition,
+      permPosNo
+    });
+  }
+
+  const slotRemark = parkedInfo && parkedInfo.parked
+    ? `ลูกจ้างประจำ ${permFullname} ครองอัตราแทน (พักเลขข้าราชการเดิม ${displacedCivilPos} ไว้กล่องพักด้านล่าง)`.slice(0, 255)
+    : `ลูกจ้างประจำ ${permFullname} ครองอัตราแทนช่องว่างกลุ่มเจ้าพนักงาน`.slice(0, 255);
+
+  await db.query(`
+    UPDATE manpower_framework
+    SET assigned_cid = ${sqlEsc(permCid)},
+        framework_position = ${sqlEsc(permPosition)},
+        framework_level = ${sqlEsc(permLevel)},
+        old_position_no = ${sqlEsc(isCivilServicePositionNo2570(displacedCivilPos) ? displacedCivilPos : (targetSlot.old_position_no || ''))},
+        new_position_no = ${sqlEsc(permPosNo || '')},
+        remark = ${sqlEsc(slotRemark)}
+    WHERE id = ${Number(targetSlot.id)};
+  `);
+
+  return { synced: true, slotOrder: slotOrd, workGroup: slotWg, parked: parkedInfo };
+}
+
+async function restoreParkedCivilPositionForPermanentEmployee(db, opts) {
+  const o = opts || {};
+  const permCid = cleanCid13(o.permCid || '');
+  const prevSmlSeq = Number(o.prevSmlSeq || 0) || 0;
+  const fallbackSlotOrder = Number(o.slotOrder || 0) || 0;
+  const permFullname = normalizeSpaces(o.permFullname || '') || permCid || '-';
+  const departureReason = normalizeSpaces(o.departureReason || 'พ้นสภาพ/ย้ายออก');
+  const defaultBeToday = o.defaultBeToday || getTodayBeIsoStr();
+
+  await ensureManpowerReplacedPositionsTable(db);
+  await ensureManpowerFrameworkTable(db);
+  await ensureData70Table(db);
+
+  const condParts = [];
+  if (permCid) {
+    condParts.push(`source_file = ${sqlEsc(`${PERMANENT_PARK_SOURCE_PREFIX}:${permCid}`)}`);
+  }
+  if (prevSmlSeq > 0 && fallbackSlotOrder > 0) {
+    condParts.push(`(sml_seq = ${prevSmlSeq} AND replaced_by_slot_order = ${fallbackSlotOrder} AND source_file LIKE ${sqlEsc(`${PERMANENT_PARK_SOURCE_PREFIX}%`)})`);
+  }
+  if (condParts.length === 0) return { restored: [], summaryText: '' };
+
+  const seqGuard = prevSmlSeq > 0 ? `AND sml_seq = ${prevSmlSeq}` : '';
+  const qParked = await db.query(`
+    SELECT * FROM manpower_replaced_positions
+    WHERE (${condParts.join(' OR ')}) ${seqGuard}
+    ORDER BY id ASC;
+  `);
+  const parkedRows = qParked.rows || [];
+  const restored = [];
+
+  for (const rp of parkedRows) {
+    const seq = Number(rp.sml_seq || prevSmlSeq || 0);
+    const slotOrd = Number(rp.replaced_by_slot_order || fallbackSlotOrder || 0);
+    const oldPosNo = formatPositionNumber(rp.old_position_no || '');
+    const oldPosName = normalizeSpaces(rp.old_position_name || '') || inferOriginalPositionFromPosNo(oldPosNo) || 'เจ้าพนักงานสาธารณสุข';
+    const restoredLvl = normalizePositionLevelByTrackAndStatus(oldPosName, rp.old_level || '', true);
+    const wg = normalizeFrameworkWorkGroup(rp.work_group || '');
+    const hospName = normalizeHospitalShortPrefix(rp.hname || o.prevHname || '');
+    const sz = String(rp.sml_size || o.prevSmlSize || '').trim().toUpperCase();
+    const restoreRemark = `คืนสภาพอัตราว่างข้าราชการเดิมอัตโนมัติ (หลังจากลูกจ้างประจำ ${permFullname} ${departureReason} วันที่ ${defaultBeToday})`.slice(0, 255);
+
+    // 1) คืนเลขตำแหน่งข้าราชการเดิมกลับเข้าช่องเดิมใน manpower_framework เป็น [ อัตราว่าง ]
+    if (seq > 0) {
+      let updatedMf = false;
+      if (slotOrd > 0) {
+        const qSlot = await db.query(`
+          SELECT id FROM manpower_framework
+          WHERE sml_seq = ${seq} AND slot_order = ${slotOrd}
+          LIMIT 1;
+        `);
+        if (qSlot.rows && qSlot.rows.length > 0) {
+          await db.query(`
+            UPDATE manpower_framework
+            SET assigned_cid = '',
+                work_group = ${sqlEsc(wg)},
+                framework_position = ${sqlEsc(oldPosName)},
+                framework_level = ${sqlEsc(restoredLvl)},
+                old_position_no = ${sqlEsc(oldPosNo)},
+                new_position_no = ${sqlEsc(oldPosNo)},
+                acting_note = '',
+                remark = ${sqlEsc(restoreRemark)}
+            WHERE id = ${Number(qSlot.rows[0].id)};
+          `);
+          updatedMf = true;
+        }
+      }
+      if (!updatedMf && permCid) {
+        await db.query(`
+          UPDATE manpower_framework
+          SET assigned_cid = '',
+              work_group = ${sqlEsc(wg)},
+              framework_position = ${sqlEsc(oldPosName)},
+              framework_level = ${sqlEsc(restoredLvl)},
+              old_position_no = ${sqlEsc(oldPosNo)},
+              new_position_no = ${sqlEsc(oldPosNo)},
+              acting_note = '',
+              remark = ${sqlEsc(restoreRemark)}
+          WHERE sml_seq = ${seq} AND TRIM(assigned_cid) COLLATE utf8_general_ci = ${sqlEsc(permCid)} COLLATE utf8_general_ci;
+        `);
+      }
+    }
+
+    // 2) คืนแถว "อัตราว่าง" ข้าราชการลงใน personnel_data70 (กันซ้ำด้วยเลขตำแหน่ง)
+    let restoredVacCid = '';
+    if (oldPosNo) {
+      const oldPosKey = normalizePositionNoKey(oldPosNo);
+      const qCheckPos = await db.query(`
+        SELECT cid, position_no FROM personnel_data70
+        WHERE sml_seq = ${seq} AND TRIM(COALESCE(position_no,'')) <> '';
+      `);
+      const existsInD70 = (qCheckPos.rows || []).some((r) => normalizePositionNoKey(r.position_no || '') === oldPosKey);
+      if (!existsInD70) {
+        restoredVacCid = await generateUniqueVacantCid(db);
+        const qMaxSeq = await db.query('SELECT COALESCE(MAX(seq_no), 0) + 1 AS next_seq FROM personnel_data70;');
+        const nextSeqNo = Number(qMaxSeq.rows?.[0]?.next_seq || 1);
+        const histEntry = `[${defaultBeToday}] ดึงเลขตำแหน่งข้าราชการเดิม (${oldPosNo}) กลับคืนเป็นอัตราว่างอัตโนมัติ (หลังจากลูกจ้างประจำ ${permFullname} ${departureReason})`;
+        await db.query(`
+          INSERT INTO personnel_data70 (
+            seq_no, sml_seq, hname, sml_size, facility_size, cid, bank_account, fullname, birth_date, transfer_date,
+            current_position, current_level, work_group, position_no, position_history, edu_degree, edu_major,
+            salary, allowance, position_allowance, pts_allowance, psr_allowance, house_rent, child_tuition,
+            gpf_member, gpf_amount, ch11_allowance, total_income, coop_member,
+            first_appoint_date, first_position, first_level,
+            phone, email,
+            employment_status, employment_status_date, employment_status_note,
+            personnel_type, contract_type, wage_pay_type, contract_start_date, contract_end_date
+          ) VALUES (
+            ${nextSeqNo}, ${seq}, ${sqlEsc(hospName)}, ${sqlEsc(sz)}, ${sqlEsc(sz)}, ${sqlEsc(restoredVacCid)},
+            '', 'อัตราว่าง', '', '',
+            ${sqlEsc(oldPosName)}, ${sqlEsc(restoredLvl)}, ${sqlEsc(wg)}, ${sqlEsc(oldPosNo)}, ${sqlEsc(histEntry)},
+            '', '',
+            0, 0, 0, 0, 0, 0, 0,
+            'ไม่เป็น', 0, 0, 0, 'ไม่ได้เป็นสมาชิกสหกรณ์',
+            '', '', '',
+            '', '',
+            '', '', ${sqlEsc(restoreRemark)},
+            'ข้าราชการ', '', '', '', ''
+          );
+        `);
+      }
+    }
+
+    // 3) ลบรายการออกจากกล่องพักเมื่อดึงคืนสำเร็จแล้ว
+    await db.query(`DELETE FROM manpower_replaced_positions WHERE id = ${Number(rp.id)};`);
+    restored.push({
+      smlSeq: seq,
+      slotOrder: slotOrd,
+      workGroup: wg,
+      oldPosNo,
+      oldPosName,
+      restoredLvl,
+      vacantCid: restoredVacCid
+    });
+  }
+
+  // เคลียร์ช่อง assigned_cid ใน manpower_framework หากยังค้างชี้ถึง permCid (กรณีพ้นสภาพโดยไม่มีเลขข้าราชการพักไว้)
+  if (permCid && prevSmlSeq > 0 && restored.length === 0 && o.clearFrameworkIfUnparked) {
+    try {
+      await db.query(`
+        UPDATE manpower_framework
+        SET assigned_cid = '',
+            remark = ${sqlEsc(`ว่างจากการ${departureReason}ของ ${permFullname}`.slice(0, 255))}
+        WHERE sml_seq = ${prevSmlSeq} AND TRIM(assigned_cid) COLLATE utf8_general_ci = ${sqlEsc(permCid)} COLLATE utf8_general_ci;
+      `);
+    } catch (_) {}
+  }
+
+  const summaryText = restored.length > 0
+    ? restored.map((r) => `ดึงเลขตำแหน่งข้าราชการเดิม ${r.oldPosNo} (${r.oldPosName} ${r.restoredLvl}) กลับคืนเป็น [อัตราว่าง] ใน${r.workGroup} ลำดับที่ ${r.slotOrder} อัตโนมัติ`).join(' | ')
+    : '';
+  return { restored, summaryText };
+}
+
 async function checkOutOfFrameworkQuotaInDb(db, params) {
   const p = params || {};
   const smlSeq = Number(p.smlSeq || 0) || 0;
@@ -3270,6 +3626,20 @@ function alignHospitalToStandardStructure(dRows, mRows, fallbackHname, seq) {
     const isAutoGen = /ออกเลขตำแหน่งอัตโนมัติ/.test(v.remark || '');
     if (isValidOfficialPositionNo(oldNo) && pk && !seenArchPk.has(pk) && !isAutoGen) {
       seenArchPk.add(pk);
+      // ตรวจสอบว่ามีลูกจ้างประจำ (ประเภท 2) ครองอัตราแทนอยู่ในกลุ่มงานเดียวกัน/ขนาด M-L หรือไม่ เพื่อติดป้ายพักเลขตำแหน่งข้าราชการชั่วคราว (#077)
+      const permHolder = (smlSize === 'M' || smlSize === 'L') && isCivilServicePositionNo2570(oldNo)
+        ? (Object.values(slotsByOrder).find((s) =>
+            s && !s.is_vacant &&
+            isOutOfFrameworkOrPermanentPosition2570(s.framework_position, s.d70_row?.personnel_type || s.personnel_type || '', s.new_position_no || '') &&
+            normalizeFrameworkWorkGroup(s.work_group || '') === normalizeFrameworkWorkGroup(v.work_group || '')
+          ) || Object.values(slotsByOrder).find((s) =>
+            s && !s.is_vacant &&
+            isOutOfFrameworkOrPermanentPosition2570(s.framework_position, s.d70_row?.personnel_type || s.personnel_type || '', s.new_position_no || '')
+          ))
+        : null;
+      const permCid = permHolder ? cleanCid13(permHolder.assigned_cid || '') : '';
+      const permOrd = permHolder ? (Number(Object.keys(slotsByOrder).find((k) => slotsByOrder[k] === permHolder) || 0)) : 0;
+      const permWg = permHolder ? normalizeFrameworkWorkGroup(permHolder.work_group || '') : '';
       archivedVacants.push({
         sml_seq: seq,
         hname,
@@ -3278,14 +3648,20 @@ function alignHospitalToStandardStructure(dRows, mRows, fallbackHname, seq) {
         old_position_no: oldNo,
         old_position_name: normalizeSpaces(v.framework_position || 'ตำแหน่งเดิม'),
         old_level: normalizePositionLevelByTrackAndStatus(v.framework_position, v.framework_level, true),
-        replaced_by_position: `(จัดเรียงมาตรฐาน Size ${smlSize} — ${totalQuota} อัตรา)`,
-        replaced_by_slot_order: 0,
-        replaced_by_position_no: '',
-        replaced_by_fullname: '',
-        reason: `ย้ายอัตราว่างเกินเกณฑ์/นอกช่องมาตรฐาน Size ${smlSize} (${v.framework_position} ${oldNo}) ไปเก็บในกล่องพักทะเบียนเลขตำแหน่งเดิม (#070/#071)`.slice(0, 500),
-        source_file: `standard_align_size_${smlSize.toLowerCase()}`
+        replaced_by_position: permHolder ? normalizeSpaces(permHolder.framework_position || 'ลูกจ้างประจำ') : `(จัดเรียงมาตรฐาน Size ${smlSize} — ${totalQuota} อัตรา)`,
+        replaced_by_slot_order: permOrd,
+        replaced_by_position_no: permHolder ? (formatPositionNumber(permHolder.new_position_no || '') || permCid) : '',
+        replaced_by_fullname: permHolder ? normalizeSpaces(permHolder.person_fullname || '') : '',
+        reason: permHolder
+          ? buildPermanentParkedReasonText(permHolder.person_fullname || permCid, permWg, permOrd)
+          : `ย้ายอัตราว่างเกินเกณฑ์/นอกช่องมาตรฐาน Size ${smlSize} (${v.framework_position} ${oldNo}) ไปเก็บในกล่องพักทะเบียนเลขตำแหน่งเดิม (#070/#071)`.slice(0, 500),
+        source_file: permHolder && permCid ? `${PERMANENT_PARK_SOURCE_PREFIX}:${permCid}` : `standard_align_size_${smlSize.toLowerCase()}`
       });
-      warnings.push(`ย้ายอัตราว่างส่วนเกิน/นอกเกณฑ์ "${v.framework_position}" (${oldNo}) เข้ากล่องพักทะเบียนเลขตำแหน่งเดิมด้านล่างสุด`);
+      warnings.push(
+        permHolder
+          ? `${buildPermanentParkedReasonText(permHolder.person_fullname || permCid, permWg, permOrd)} — เลขข้าราชการเดิม ${oldNo}`
+          : `ย้ายอัตราว่างส่วนเกิน/นอกเกณฑ์ "${v.framework_position}" (${oldNo}) เข้ากล่องพักทะเบียนเลขตำแหน่งเดิมด้านล่างสุด`
+      );
     }
   }
 
@@ -8469,7 +8845,37 @@ export async function onRequest(context) {
       };
       let convertedToVacantCid = '';
       let savedPosHistoryForResp = String(prevData70Row?.position_history || '').trim();
-      if (empStatus && !isEmptyPositionNoValue(keepPositionNo) && !isTempMaintenanceType(personnelType)) {
+      const isPermOrOutOfFwNow = isOutOfFrameworkOrPermanentPosition2570(
+        rec.current_position || prevData70Row?.current_position || '',
+        personnelType,
+        keepPositionNo
+      );
+      const prevWasPermOrOutOfFw = Boolean(prevData70Row && isOutOfFrameworkOrPermanentPosition2570(
+        prevData70Row.current_position || '',
+        prevData70Row.personnel_type || '',
+        prevData70Row.position_no || ''
+      ));
+      let permRestoredOnDepart = null;
+      if (empStatus && (isPermOrOutOfFwNow || prevWasPermOrOutOfFw)) {
+        // ขาออก (#077): เมื่อลูกจ้างประจำพ้นสภาพ/เกษียณ/ย้ายออก -> ดึงเลขข้าราชการเดิมที่พักไว้กลับคืนเป็น [อัตราว่าง] ในช่องเดิมอัตโนมัติ
+        permRestoredOnDepart = await restoreParkedCivilPositionForPermanentEmployee(db, {
+          permCid: cid,
+          prevSmlSeq: Number(prevData70Row?.sml_seq || smlSeq || 0),
+          prevHname: prevData70Row?.hname || rec.hname || '',
+          prevSmlSize: effectiveFacilitySize,
+          permFullname: normFullname || prevData70Row?.fullname || cid,
+          departureReason: empStatus,
+          defaultBeToday: empStatusDate || defaultBeToday,
+          clearFrameworkIfUnparked: true
+        });
+      }
+      if (empStatus && permRestoredOnDepart && permRestoredOnDepart.restored.length > 0) {
+        if (prevData70Row) {
+          await db.query(`DELETE FROM personnel_data70 WHERE cid = ${sqlEsc(cid)};`);
+        }
+        convertedToVacantCid = permRestoredOnDepart.restored[0].vacantCid || 'RESTORED_CIVIL_VACANT';
+        lifecycleEventNote = `♻️ ${permRestoredOnDepart.summaryText}`;
+      } else if (empStatus && !isEmptyPositionNoValue(keepPositionNo) && !isTempMaintenanceType(personnelType)) {
         const vacCid = await generateUniqueVacantCid(db);
         const vacNoteText = `อัตราว่าง (เดิม: ${normFullname || cid} | ${empStatus} วันที่ ${empStatusDate}${empStatusNote ? ' | ' + empStatusNote : ''})`.slice(0, 255);
         const vacHistText = appendHist(prevData70Row?.position_history, `[${empStatusDate || defaultBeToday}] ว่างจากการ${empStatus}ของ ${normFullname || cid}`);
@@ -8671,6 +9077,48 @@ export async function onRequest(context) {
           contract_start_date = VALUES(contract_start_date),
           contract_end_date = VALUES(contract_end_date);
       `);
+      }
+
+      // วงจรขาออก/ขาเข้าสำหรับลูกจ้างประจำ (ประเภท 2) และตำแหน่งนอกกรอบ (#077):
+      // - หากย้ายออกจาก รพ.สต. เดิม หรือเปลี่ยนประเภทออกจากลูกจ้างประจำ -> ดึงเลขข้าราชการเดิมของ รพ.สต. เดิมคืนเป็น [อัตราว่าง]
+      if (!empStatus && prevWasPermOrOutOfFw) {
+        const prevSeqNum = Number(prevData70Row?.sml_seq || 0);
+        const movedHospital = prevSeqNum > 0 && smlSeq > 0 && prevSeqNum !== smlSeq;
+        const leftPermType = !isPermOrOutOfFwNow;
+        if (movedHospital || leftPermType) {
+          const outRes = await restoreParkedCivilPositionForPermanentEmployee(db, {
+            permCid: cid,
+            prevSmlSeq: prevSeqNum,
+            prevHname: prevData70Row?.hname || '',
+            prevSmlSize: String(prevData70Row?.facility_size || prevData70Row?.sml_size || '').trim().toUpperCase(),
+            permFullname: normFullname || prevData70Row?.fullname || cid,
+            departureReason: movedHospital ? 'ย้ายไป รพ.สต. อื่น' : 'เปลี่ยนประเภทบุคลากร',
+            defaultBeToday,
+            clearFrameworkIfUnparked: true
+          });
+          if (outRes.summaryText) {
+            lifecycleEventNote = lifecycleEventNote ? `${lifecycleEventNote} | ♻️ ${outRes.summaryText}` : `♻️ ${outRes.summaryText}`;
+          }
+        }
+      }
+      // - ขาเข้า: หากเป็นลูกจ้างประจำ/นอกกรอบที่ปฏิบัติงานปกติใน Size M หรือ L -> ลงแทนช่องว่างกลุ่มเจ้าพนักงานและพักเลขข้าราชการเดิมลงกล่องพักอัตโนมัติ
+      if (!empStatus && isPermOrOutOfFwNow && (effectiveFacilitySize === 'M' || effectiveFacilitySize === 'L') && smlSeq > 0) {
+        const inRes = await syncPermanentEmployeeInboundSlotReplacement(db, {
+          smlSeq,
+          hname: normalizeHospitalShortPrefix(rec.hname || ''),
+          smlSize: effectiveFacilitySize,
+          permCid: cid,
+          permFullname: normFullname,
+          permPosition: String(rec.current_position || 'ลูกจ้างประจำ').trim(),
+          permLevel: String(rec.current_level || 'ลูกจ้างประจำ').trim(),
+          permPosNo: normPositionNo || '',
+          workGroup: rec.work_group || '',
+          defaultBeToday
+        });
+        if (inRes.parked && inRes.parked.parked) {
+          const parkMsg = `📦 ${inRes.parked.reasonText} (เลขข้าราชการเดิม ${inRes.parked.oldPosNo} ถูกย้ายลงกล่องพักด้านล่างของผังแล้ว)`;
+          lifecycleEventNote = lifecycleEventNote ? `${lifecycleEventNote} | ${parkMsg}` : parkMsg;
+        }
       }
 
       // ขั้นตอนที่ 1 (คงเลขตำแหน่งเก่าไว้เป็น "อัตราว่าง" เมื่อแอดมินเปลี่ยนตำแหน่งให้บุคลากรที่มีเลขตำแหน่งเดิมอยู่แล้ว)
@@ -9581,9 +10029,9 @@ export async function onRequest(context) {
         db.close();
         return new Response(JSON.stringify({ success: false, message: 'เลข 13 หลักหรือรหัสอัตราว่างไม่ถูกต้อง' }), { headers: corsHeaders });
       }
-      // ดึงข้อมูลเดิมก่อนลบ เพื่อเก็บชื่อ-สกุลและสังกัดเดิมไว้เป็นหลักฐานใน admin_audit_log
+      // ดึงข้อมูลเดิมก่อนลบ เพื่อเก็บชื่อ-สกุลและสังกัดเดิมไว้เป็นหลักฐานใน admin_audit_log และคืนเลขข้าราชการที่พักไว้หากเป็นลูกจ้างประจำ (#077)
       const qBeforeDel = await db.query(`
-        SELECT fullname, hname, current_position, current_level, work_group, position_no, salary, total_income
+        SELECT sml_seq, sml_size, facility_size, fullname, hname, current_position, current_level, work_group, position_no, personnel_type, salary, total_income
         FROM personnel_data70
         WHERE cid = ${sqlEsc(cid)}
         LIMIT 1;
@@ -9598,6 +10046,23 @@ export async function onRequest(context) {
       await db.query(`DELETE FROM personnel_data70 WHERE cid = ${sqlEsc(cid)};`);
       try { await db.query(`DELETE FROM temp_maintenance_personnel WHERE TRIM(cid) = ${sqlEsc(cid)};`); } catch (_) {}
 
+      let delRestoredNote = '';
+      if (cid.length === 13) {
+        const delRestore = await restoreParkedCivilPositionForPermanentEmployee(db, {
+          permCid: cid,
+          prevSmlSeq: Number(delRow?.sml_seq || 0),
+          prevHname: delRow?.hname || '',
+          prevSmlSize: String(delRow?.facility_size || delRow?.sml_size || '').trim().toUpperCase(),
+          permFullname: delFullname,
+          departureReason: 'ถูกลบออกจากหน่วยบริการ',
+          defaultBeToday: getTodayBeIsoStr(),
+          clearFrameworkIfUnparked: true
+        });
+        if (delRestore.summaryText) {
+          delRestoredNote = ` | ♻️ ${delRestore.summaryText}`;
+        }
+      }
+
       await writeAuditLog(db, {
         actorCid: auth.adminCid,
         actorName: auth.status?.fullname || '',
@@ -9606,15 +10071,15 @@ export async function onRequest(context) {
         targetCid: cid,
         targetName: delFullname,
         changedFields: delRow
-          ? `ลบข้อมูลบุคลากร | ชื่อ-สกุลเดิม: ${delFullname} | สังกัดเดิม: ${delHname} | ตำแหน่งเดิม: ${delPos} | กลุ่มงาน: ${delWorkGroup} | เลขตำแหน่ง: ${delPosNo} | เงินเดือนเดิม: ${formatAuditNum(delRow.salary)} | รวมรายรับเดิม: ${formatAuditNum(delRow.total_income)}`
-          : `สั่งลบข้อมูลบุคลากรเลข 13 หลัก ${cid} (ไม่พบข้อมูลเดิมในตาราง personnel_data70)`,
+          ? `ลบข้อมูลบุคลากร | ชื่อ-สกุลเดิม: ${delFullname} | สังกัดเดิม: ${delHname} | ตำแหน่งเดิม: ${delPos} | กลุ่มงาน: ${delWorkGroup} | เลขตำแหน่ง: ${delPosNo} | เงินเดือนเดิม: ${formatAuditNum(delRow.salary)} | รวมรายรับเดิม: ${formatAuditNum(delRow.total_income)}${delRestoredNote}`
+          : `สั่งลบข้อมูลบุคลากรเลข 13 หลัก ${cid} (ไม่พบข้อมูลเดิมในตาราง personnel_data70)${delRestoredNote}`,
         ipAddress: clientIp
       });
 
       db.close();
       return new Response(JSON.stringify({
         success: true,
-        message: `ลบข้อมูลบุคลากรเลข 13 หลัก ${cid} ออกจากตาราง personnel_data70 เรียบร้อยแล้ว`
+        message: `ลบข้อมูลบุคลากรเลข 13 หลัก ${cid} ออกจากตาราง personnel_data70 เรียบร้อยแล้ว${delRestoredNote}`
       }), { headers: corsHeaders });
     }
 
@@ -11367,15 +11832,38 @@ export async function onRequest(context) {
       }
 
       const sortedSeqs = Array.from(seqSet).sort((a, b) => a - b);
+      // ดึงเลขตำแหน่งที่ถูกพักไว้ในกล่องพักด้านล่าง เพื่อยืนยันว่าจะไม่นำไปแสดงซ้อนในผังหลักของไฟล์ Word (.docx) (#077)
+      await ensureManpowerReplacedPositionsTable(db);
+      const qParkedRange = await db.query(`
+        SELECT sml_seq, old_position_no
+        FROM manpower_replaced_positions
+        WHERE sml_seq BETWEEN ${seqFrom} AND ${seqTo};
+      `);
+      const parkedKeysBySeq = new Map();
+      for (const pr of (qParkedRange.rows || [])) {
+        const s = Number(pr.sml_seq || 0);
+        const pk = normalizePositionNoKey(pr.old_position_no || '');
+        if (!s || !pk) continue;
+        if (!parkedKeysBySeq.has(s)) parkedKeysBySeq.set(s, new Set());
+        parkedKeysBySeq.get(s).add(pk);
+      }
+
       const hospitalsOut = [];
       for (const seq of sortedSeqs) {
         const wf = buildWebFirstSlotsForHospital(d70BySeq.get(seq) || [], mfBySeq.get(seq) || [], '', seq);
+        const parkedSet = parkedKeysBySeq.get(seq) || new Set();
+        const filteredSlots = (wf.slots || []).filter((sl) => {
+          const isVac = !(sl.assigned_cid && cleanCid13(sl.assigned_cid).length === 13);
+          if (!isVac) return true;
+          const pk = normalizePositionNoKey(sl.new_position_no || sl.old_position_no || '');
+          return !(pk && parkedSet.has(pk));
+        });
         hospitalsOut.push({
           sml_seq: seq,
           hname: wf.hname,
           sml_size: wf.smlSize,
-          total_slots: wf.slots.length,
-          slots: wf.slots.map((sl) => ({
+          total_slots: filteredSlots.length,
+          slots: filteredSlots.map((sl) => ({
             slot_order: sl.slot_order,
             work_group: sl.work_group,
             framework_position: sl.framework_position,
@@ -11757,7 +12245,8 @@ export async function onRequest(context) {
           framework_level: fwLvl,
           assigned_cid: cid.length === 13 ? cid : '',
           acting_note: actingNote,
-          remark
+          remark,
+          _displaced_civil_slot: s._displaced_civil_slot || s.displaced_civil_slot || null
         });
       }
 
@@ -11815,8 +12304,94 @@ export async function onRequest(context) {
         }
       }
 
+      // Snapshot ช่องเดิมก่อนลบเพื่อตรวจจับการลงแทนของลูกจ้างประจำ (ขาเข้า -> พักเลขข้าราชการ) และการปลดออก (ขาออก -> คืนเลขข้าราชการ) (#077)
+      const qPrevMfForPark = await db.query(`
+        SELECT slot_order, work_group, old_position_no, new_position_no, framework_position, framework_level, assigned_cid
+        FROM manpower_framework
+        WHERE sml_seq = ${smlSeq};
+      `);
+      const prevMfByOrder = new Map();
+      const prevAssignedCids = new Map();
+      for (const pm of (qPrevMfForPark.rows || [])) {
+        const ord = Number(pm.slot_order || 0);
+        if (ord > 0) prevMfByOrder.set(ord, pm);
+        const pc = cleanCid13(pm.assigned_cid || '');
+        if (pc.length === 13) prevAssignedCids.set(pc, pm);
+      }
+
       // บันทึกกรอบอัตรากำลังของ รพ.สต. นี้ลงตาราง manpower_framework
       await db.query(`DELETE FROM manpower_framework WHERE sml_seq = ${smlSeq};`);
+
+      // ขาเข้า (#077): เมื่อลูกจ้างประจำ/ตำแหน่งนอกกรอบลงแทนช่องว่างข้าราชการ -> ย้ายเลขข้าราชการเดิมไปพักใน manpower_replaced_positions
+      const parkedNotesInSave = [];
+      const newAssignedCidSet = new Set(normalizedSlots.map((s) => cleanCid13(s.assigned_cid || '')).filter((c) => c.length === 13));
+      if (smlSize === 'M' || smlSize === 'L') {
+        for (let idx = 0; idx < normalizedSlots.length; idx++) {
+          const sl = normalizedSlots[idx];
+          if (!sl.assigned_cid || sl.assigned_cid.length !== 13) continue;
+          const pInfo = mfPersonInfoMap.get(sl.assigned_cid) || null;
+          const slotPType = normalizePersonnelType(pInfo?.personnel_type || '', sl.framework_position || pInfo?.current_position || '');
+          if (!isOutOfFrameworkOrPermanentPosition2570(sl.framework_position || pInfo?.current_position || '', slotPType, sl.new_position_no || '')) continue;
+
+          const displacedReq = sl._displaced_civil_slot || null;
+          const prevSlot = prevMfByOrder.get(sl.slot_order) || null;
+          const candidateOldPos = formatPositionNumber(
+            (displacedReq && displacedReq.old_position_no) ||
+            (prevSlot && cleanCid13(prevSlot.assigned_cid || '') !== sl.assigned_cid ? (prevSlot.new_position_no || prevSlot.old_position_no) : '') ||
+            (sl.old_position_no && normalizePositionNoKey(sl.old_position_no) !== normalizePositionNoKey(sl.new_position_no) ? sl.old_position_no : '')
+          );
+          if (isCivilServicePositionNo2570(candidateOldPos)) {
+            const pName = await resolvePersonNameByCid(db, sl.assigned_cid, sl.assigned_cid);
+            const pkRes = await parkCivilPositionForPermanentEmployee(db, {
+              smlSeq,
+              hname,
+              smlSize,
+              workGroup: sl.work_group,
+              slotOrder: sl.slot_order,
+              oldPosNo: candidateOldPos,
+              oldPosName: (displacedReq && displacedReq.old_position_name) || (prevSlot && prevSlot.framework_position) || '',
+              oldLevel: (displacedReq && displacedReq.old_level) || (prevSlot && prevSlot.framework_level) || '',
+              permCid: sl.assigned_cid,
+              permFullname: pName,
+              permPosition: sl.framework_position || pInfo?.current_position || 'ลูกจ้างประจำ',
+              permPosNo: sl.new_position_no || ''
+            });
+            if (pkRes.parked) {
+              parkedNotesInSave.push(`📦 ${pkRes.reasonText} (เลขเดิม ${pkRes.oldPosNo})`);
+            }
+          }
+        }
+      }
+
+      // ขาออก (#077): หากลูกจ้างประจำที่เคยครองช่องถูกปลดออกเป็นอัตราว่างในรอบบันทึกนี้ -> คืนเลขตำแหน่งข้าราชการเดิมจากกล่องพักกลับเข้าช่องทันที
+      const restoredNotesInSave = [];
+      for (const [prevCid, prevRow] of prevAssignedCids.entries()) {
+        if (newAssignedCidSet.has(prevCid)) continue;
+        const prevOrd = Number(prevRow.slot_order || 0);
+        const matchingNewSlot = normalizedSlots.find((s) => s.slot_order === prevOrd && !s.assigned_cid);
+        if (!matchingNewSlot) continue;
+        const restRes = await restoreParkedCivilPositionForPermanentEmployee(db, {
+          permCid: prevCid,
+          prevSmlSeq: smlSeq,
+          slotOrder: prevOrd,
+          prevHname: hname,
+          prevSmlSize: smlSize,
+          permFullname: await resolvePersonNameByCid(db, prevCid, prevCid),
+          departureReason: 'ปลดออกจากช่องกรอบอัตรากำลัง',
+          defaultBeToday: defaultBeDate
+        });
+        if (restRes.restored.length > 0) {
+          const r0 = restRes.restored[0];
+          matchingNewSlot.work_group = r0.workGroup;
+          matchingNewSlot.framework_position = r0.oldPosName;
+          matchingNewSlot.framework_level = r0.restoredLvl;
+          matchingNewSlot.old_position_no = r0.oldPosNo;
+          matchingNewSlot.new_position_no = r0.oldPosNo;
+          matchingNewSlot.remark = `คืนสภาพอัตราว่างข้าราชการเดิมอัตโนมัติ (${r0.oldPosNo})`;
+          restoredNotesInSave.push(`♻️ ${restRes.summaryText}`);
+        }
+      }
+
       for (const sl of normalizedSlots) {
         await db.query(`
           INSERT INTO manpower_framework (
@@ -11843,7 +12418,93 @@ export async function onRequest(context) {
       let syncedCount = 0;
       const syncedDetails = [];
       if (syncToData70) {
-        for (const sl of normalizedSlots) {
+        // Snapshot ช่องเดิมก่อนลบเพื่อตรวจจับการลงแทนของลูกจ้างประจำ (ขาเข้า -> พักเลขข้าราชการ) และการปลดออก (ขาออก -> คืนเลขข้าราชการ) (#077)
+      const qPrevMfForPark = await db.query(`
+        SELECT slot_order, work_group, old_position_no, new_position_no, framework_position, framework_level, assigned_cid
+        FROM manpower_framework
+        WHERE sml_seq = ${smlSeq};
+      `);
+      const prevMfByOrder = new Map();
+      const prevAssignedCids = new Map();
+      for (const pm of (qPrevMfForPark.rows || [])) {
+        const ord = Number(pm.slot_order || 0);
+        if (ord > 0) prevMfByOrder.set(ord, pm);
+        const pc = cleanCid13(pm.assigned_cid || '');
+        if (pc.length === 13) prevAssignedCids.set(pc, pm);
+      }
+
+      // ขาเข้า (#077): เมื่อลูกจ้างประจำ/ตำแหน่งนอกกรอบลงแทนช่องว่างข้าราชการ -> ย้ายเลขข้าราชการเดิมไปพักใน manpower_replaced_positions
+      const parkedNotesInSave = [];
+      const newAssignedCidSet = new Set(normalizedSlots.map((s) => cleanCid13(s.assigned_cid || '')).filter((c) => c.length === 13));
+      if (smlSize === 'M' || smlSize === 'L') {
+        for (let idx = 0; idx < normalizedSlots.length; idx++) {
+          const sl = normalizedSlots[idx];
+          const rawSlot = rawSlots[idx] || {};
+          if (!sl.assigned_cid || sl.assigned_cid.length !== 13) continue;
+          const pInfo = mfPersonInfoMap.get(sl.assigned_cid) || null;
+          const slotPType = normalizePersonnelType(pInfo?.personnel_type || '', sl.framework_position || pInfo?.current_position || '');
+          if (!isOutOfFrameworkOrPermanentPosition2570(sl.framework_position || pInfo?.current_position || '', slotPType, sl.new_position_no || '')) continue;
+
+          const displacedReq = rawSlot._displaced_civil_slot || rawSlot.displaced_civil_slot || null;
+          const prevSlot = prevMfByOrder.get(sl.slot_order) || null;
+          const candidateOldPos = formatPositionNumber(
+            (displacedReq && displacedReq.old_position_no) ||
+            (prevSlot && cleanCid13(prevSlot.assigned_cid || '') !== sl.assigned_cid ? (prevSlot.new_position_no || prevSlot.old_position_no) : '') ||
+            (sl.old_position_no && normalizePositionNoKey(sl.old_position_no) !== normalizePositionNoKey(sl.new_position_no) ? sl.old_position_no : '')
+          );
+          if (isCivilServicePositionNo2570(candidateOldPos)) {
+            const pName = await resolvePersonNameByCid(db, sl.assigned_cid, sl.assigned_cid);
+            const pkRes = await parkCivilPositionForPermanentEmployee(db, {
+              smlSeq,
+              hname,
+              smlSize,
+              workGroup: sl.work_group,
+              slotOrder: sl.slot_order,
+              oldPosNo: candidateOldPos,
+              oldPosName: (displacedReq && displacedReq.old_position_name) || (prevSlot && prevSlot.framework_position) || '',
+              oldLevel: (displacedReq && displacedReq.old_level) || (prevSlot && prevSlot.framework_level) || '',
+              permCid: sl.assigned_cid,
+              permFullname: pName,
+              permPosition: sl.framework_position || pInfo?.current_position || 'ลูกจ้างประจำ',
+              permPosNo: sl.new_position_no || ''
+            });
+            if (pkRes.parked) {
+              parkedNotesInSave.push(`📦 ${pkRes.reasonText} (เลขเดิม ${pkRes.oldPosNo})`);
+            }
+          }
+        }
+      }
+
+      // ขาออก (#077): หากลูกจ้างประจำที่เคยครองช่องถูกปลดออกเป็นอัตราว่างในรอบบันทึกนี้ -> คืนเลขตำแหน่งข้าราชการเดิมจากกล่องพักกลับเข้าช่องทันที
+      const restoredNotesInSave = [];
+      for (const [prevCid, prevRow] of prevAssignedCids.entries()) {
+        if (newAssignedCidSet.has(prevCid)) continue;
+        const prevOrd = Number(prevRow.slot_order || 0);
+        const matchingNewSlot = normalizedSlots.find((s) => s.slot_order === prevOrd && !s.assigned_cid);
+        if (!matchingNewSlot) continue;
+        const restRes = await restoreParkedCivilPositionForPermanentEmployee(db, {
+          permCid: prevCid,
+          prevSmlSeq: smlSeq,
+          slotOrder: prevOrd,
+          prevHname: hname,
+          prevSmlSize: smlSize,
+          permFullname: await resolvePersonNameByCid(db, prevCid, prevCid),
+          departureReason: 'ปลดออกจากช่องกรอบอัตรากำลัง',
+          defaultBeToday: defaultBeDate
+        });
+        if (restRes.restored.length > 0) {
+          const r0 = restRes.restored[0];
+          matchingNewSlot.work_group = r0.workGroup;
+          matchingNewSlot.framework_position = r0.oldPosName;
+          matchingNewSlot.framework_level = r0.restoredLvl;
+          matchingNewSlot.old_position_no = r0.oldPosNo;
+          matchingNewSlot.new_position_no = r0.oldPosNo;
+          matchingNewSlot.remark = `คืนสภาพอัตราว่างข้าราชการเดิมอัตโนมัติ (${r0.oldPosNo})`;
+          restoredNotesInSave.push(`♻️ ${restRes.summaryText}`);
+        }
+      }
+
+      for (const sl of normalizedSlots) {
           if (!sl.assigned_cid || sl.assigned_cid.length !== 13) continue;
           const qP = await db.query(`SELECT * FROM personnel_data70 WHERE TRIM(cid) COLLATE utf8_general_ci = ${sqlEsc(sl.assigned_cid)} COLLATE utf8_general_ci LIMIT 1;`);
           if (!qP.rows || qP.rows.length === 0) continue;
@@ -11935,6 +12596,9 @@ export async function onRequest(context) {
       const actingCount = normalizedSlots.filter((s) => s.acting_note).length;
       const actorDisplayName = auth.status?.fullname || await resolvePersonNameByCid(db, auth.adminCid, auth.adminCid);
 
+      const extraParkRestoreNotes = [...parkedNotesInSave, ...restoredNotesInSave];
+      const extraNoteSuffix = extraParkRestoreNotes.length > 0 ? `\n${extraParkRestoreNotes.join('\n')}` : '';
+
       await writeAuditLog(db, {
         actorCid: auth.adminCid,
         actorName: actorDisplayName,
@@ -11945,7 +12609,8 @@ export async function onRequest(context) {
         changedFields: (syncToData70
           ? `บันทึกกรอบและซิงก์ลง data70 & tbmain (${syncedCount} คน) | กรอบทั้งหมด: ${normalizedSlots.length} อัตรา (ครอง ${occupiedCount} / ว่าง ${vacantCount} / รักษาการ ${actingCount})`
           : `บันทึกแผนกรอบอัตรากำลัง (Draft) | กรอบทั้งหมด: ${normalizedSlots.length} อัตรา (ครอง ${occupiedCount} / ว่าง ${vacantCount} / รักษาการ ${actingCount})`) +
-          (syncedDetails.length > 0 ? ` | รายละเอียด: ${syncedDetails.join(' ; ')}` : ''),
+          (syncedDetails.length > 0 ? ` | รายละเอียด: ${syncedDetails.join(' ; ')}` : '') +
+          (extraParkRestoreNotes.length > 0 ? ` | พัก/คืนเลขข้าราชการ: ${extraParkRestoreNotes.join(' ; ')}` : ''),
         ipAddress: clientIp
       });
 
@@ -11958,9 +12623,11 @@ export async function onRequest(context) {
         vacant_count: vacantCount,
         acting_count: actingCount,
         synced_count: syncedCount,
-        message: syncToData70
+        parked_civil_notes: parkedNotesInSave,
+        restored_civil_notes: restoredNotesInSave,
+        message: (syncToData70
           ? `บันทึกกรอบอัตรากำลัง รพ.สต.ลำดับ ${smlSeq} (${normalizedSlots.length} อัตรา) และอัปเดตข้อมูลบุคลากรลง personnel_data70 + tbmain เรียบร้อยแล้ว จำนวน ${syncedCount} คน!`
-          : `บันทึกแผนกรอบอัตรากำลัง รพ.สต.ลำดับ ${smlSeq} (${normalizedSlots.length} อัตรา) เรียบร้อยแล้ว!`
+          : `บันทึกแผนกรอบอัตรากำลัง รพ.สต.ลำดับ ${smlSeq} (${normalizedSlots.length} อัตรา) เรียบร้อยแล้ว!`) + extraNoteSuffix
       }), { headers: corsHeaders });
     }
 
@@ -12414,6 +13081,20 @@ export async function onRequest(context) {
             WHERE TRIM(cid) COLLATE utf8_general_ci = ${sqlEsc(cid)} COLLATE utf8_general_ci;
           `);
 
+          // ขาออก (#077): หากลูกจ้างประจำย้ายไป รพ.สต. อื่น ให้ดึงเลขตำแหน่งข้าราชการเดิมของ รพ.สต. ต้นทางคืนเป็น [อัตราว่าง] อัตโนมัติ
+          if (reasonCode === 'move_other_hosp' && isOutOfFrameworkOrPermanentPosition2570(pRow.current_position || '', pRow.personnel_type || '', pRow.position_no || '')) {
+            await restoreParkedCivilPositionForPermanentEmployee(db, {
+              permCid: cid,
+              prevSmlSeq: sourceSmlSeq,
+              slotOrder: srcSlotMeta.slot_order || 0,
+              prevHname: sourceHname,
+              prevSmlSize: sourceSmlSize,
+              permFullname: pRow.fullname || cid,
+              departureReason: `ย้ายไป ${destName}`,
+              defaultBeToday: effectiveDate
+            });
+          }
+
           await syncData70ToLegacyTables(db, {
             cid,
             fullname: pRow.fullname || '',
@@ -12437,6 +13118,20 @@ export async function onRequest(context) {
             SET ${setParts.join(', ')}
             WHERE TRIM(cid) COLLATE utf8_general_ci = ${sqlEsc(cid)} COLLATE utf8_general_ci;
           `);
+
+          // ขาออก (#077): หากผู้ที่พ้นสภาพเป็นลูกจ้างประจำ/ตำแหน่งนอกกรอบ ให้ดึงเลขตำแหน่งข้าราชการเดิมจากกล่องพักคืนเป็น [อัตราว่าง] ในช่องเดิมทันที
+          if (isOutOfFrameworkOrPermanentPosition2570(pRow.current_position || '', pRow.personnel_type || '', pRow.position_no || '')) {
+            await restoreParkedCivilPositionForPermanentEmployee(db, {
+              permCid: cid,
+              prevSmlSeq: sourceSmlSeq,
+              slotOrder: srcSlotMeta.slot_order || 0,
+              prevHname: sourceHname,
+              prevSmlSize: sourceSmlSize,
+              permFullname: pRow.fullname || cid,
+              departureReason: reasonLabel,
+              defaultBeToday: effectiveDate
+            });
+          }
 
           // ซิงก์สถานะพ้นจากตำแหน่งไปยัง tbmain โดยไม่ทำลายเลขบัตรหรือชื่อ-สกุลเดิม
           const cleanBasePos = String(pRow.current_position || '').replace(/\s*\[(เสียชีวิต|ย้ายไปต่างจังหวัด|ย้ายไปหน่วยงานอื่น|เกษียณอายุ)\]\s*/g, '').trim();
@@ -16500,6 +17195,40 @@ export async function onRequest(context) {
                   `);
                 } catch (_) {}
               }
+            // ขาออก/ขาเข้า ลูกจ้างประจำใน Director Portal (#077)
+            const dirIsPermOrOutNow = !targetIsTemp && isOutOfFrameworkOrPermanentPosition2570(currentPosition || dRow.current_position || '', nextDirPtype, positionNo || '');
+            const dirPrevWasPermOrOut = isOutOfFrameworkOrPermanentPosition2570(dRow.current_position || '', dRow.personnel_type || '', dRow.position_no || '');
+            if ((dirIsSeparated || (!dirIsPermOrOutNow && dirPrevWasPermOrOut)) && dirPrevWasPermOrOut) {
+              const dirRest = await restoreParkedCivilPositionForPermanentEmployee(db, {
+                permCid: targetCid,
+                prevSmlSeq: Number(dRow.sml_seq || activeScope?.sml_seq || 0),
+                prevHname: dRow.hname || activeScope?.hname || '',
+                prevSmlSize: dirSmlSize,
+                permFullname: fullname || dRow.fullname || targetCid,
+                departureReason: dirIsSeparated ? employmentStatus : 'เปลี่ยนประเภทบุคลากร',
+                defaultBeToday: getTodayBeIsoStr(),
+                clearFrameworkIfUnparked: true
+              });
+              if (dirRest.summaryText) {
+                dirTypeChangeVacNote = `${dirTypeChangeVacNote} (♻️ ${dirRest.summaryText})`;
+              }
+            } else if (!dirIsSeparated && dirIsPermOrOutNow && (dirSmlSize === 'M' || dirSmlSize === 'L') && Number(dRow.sml_seq || activeScope?.sml_seq || 0) > 0) {
+              const dirInRes = await syncPermanentEmployeeInboundSlotReplacement(db, {
+                smlSeq: Number(dRow.sml_seq || activeScope?.sml_seq || 0),
+                hname: dRow.hname || activeScope?.hname || '',
+                smlSize: dirSmlSize,
+                permCid: targetCid,
+                permFullname: fullname,
+                permPosition: currentPosition || dRow.current_position || 'ลูกจ้างประจำ',
+                permLevel: currentLevel || dRow.current_level || 'ลูกจ้างประจำ',
+                permPosNo: positionNo || dRow.position_no || '',
+                workGroup: workGroup || dRow.work_group || '',
+                defaultBeToday: getTodayBeIsoStr()
+              });
+              if (dirInRes.parked && dirInRes.parked.parked) {
+                dirTypeChangeVacNote = `${dirTypeChangeVacNote} (📦 ${dirInRes.parked.reasonText})`;
+              }
+            }
             if (targetIsTemp) {
               dirTempSyncPayload = {
                 cid: targetCid,

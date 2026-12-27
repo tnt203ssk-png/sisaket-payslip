@@ -1408,3 +1408,22 @@
 - **ผลการตรวจสอบ (Verification):**
   - ผ่าน V8 Syntax & Global Load Check ครบทั้ง 5 ไฟล์ (`V8_ALL_5_OK=True`), ผ่าน Unit Test ครบทั้ง Frontend & Backend (Size S Hard Block, Director Hard Block, Size M/L Quota 12/14 Hard Block, ลำดับช่องเจ้าพนักงาน M: 2,3,4,6,7,10,11,12 และ L: 2,3,4,6,7,8,11,12,13,14 vs ห้ามลง 1,5,8,9 / 1,5,9,10, ไม่กระทบ พ.ก.ส. ประเภท 3) (`RULE33_076_ALL_TESTS_PASSED=True`)
   - ตรวจสอบ Security: `Public IP hits = 0` และ Push ขึ้น GitHub (`origin/main`) เรียบร้อยแล้ว
+
+
+
+---
+
+## #077 — ระบบพักและดึงคืนเลขตำแหน่งข้าราชการเดิมครบวงจรเมื่อลูกจ้างประจำ (ประเภท 2) เข้าลงแทน/พ้นสภาพ (ขาเข้า + ขาออก + กล่องพัก + Word `.docx`) + ต่อยอดกฎข้อที่ 33
+- **วันที่/เวลา:** 2026-12-28 06:08 (+07:00)
+- **สรุปคำสั่ง/วัตถุประสงค์:**
+  1. **ขาเข้า:** เมื่อเพิ่มหรือจัดวาง `ลูกจ้างประจำ (ประเภท 2)` ลงแทนช่องว่างในกลุ่มเจ้าพนักงานของ Size M / Size L ให้สวมแทนการ์ด `[ อัตราว่าง ]` เดิม (ไม่บวกเพิ่มเกิน 12/14 อัตรา) และย้ายเลขตำแหน่งข้าราชการเดิม (`55-1-06-xxxx-xxx(ถ)`) พร้อมชื่อตำแหน่งลงไปพักเก็บในกล่อง `📦 ทะเบียนเลขตำแหน่งเดิมที่ถูกปรับเปลี่ยน / พักไว้รอขอใช้ในอนาคต` (`manpower_replaced_positions`) พร้อมป้ายกำกับ `"พักเลขตำแหน่งข้าราชการชั่วคราว (มีลูกจ้างประจำ [ชื่อ-สกุล] ครองอัตราแทนในกลุ่ม[ชื่อกลุ่มงาน] ลำดับที่ [X])"`
+  2. **ขาออก:** เมื่อลูกจ้างประจำคนดังกล่าวพ้นสภาพ / เกษียณอายุ / เสียชีวิต / ย้ายออก / ถูกลบ หรือถูกปลดออกจากช่องกรอบ ให้ระบบตรวจสอบกล่องพักของ รพ.สต. นั้นและดึงเลขตำแหน่งข้าราชการเดิมกลับคืนเป็น `[ อัตราว่าง ]` ในกลุ่มงานและลำดับช่องเดิมโดยอัตโนมัติ (ทั้งใน `manpower_framework` และ `personnel_data70`)
+  3. **ไฟล์ส่งออก Word (`.docx`):** ทั้งปุ่มโหลดรายแห่งและปุ่มโหลดภาพรวมทั้งหมดแสดงลูกจ้างประจำในลำดับช่องที่ครองอัตราแทนตามจริง และไม่นำเลขตำแหน่งข้าราชการที่ถูกพักในกล่องด้านล่างมาแสดงซ้อนในผังหลัก (คงยอดรวมตรงกรอบ 12 / 14 อัตรา)
+  4. ต่อยอดเงื่อนไขในกฎข้อที่ 33 ของ `.antigravityrules`, อัปเดต Cache Busting และบันทึกประวัติ
+- **ไฟล์ที่แก้ไข:**
+  - `functions/api/slip.js`: เพิ่ม `isCivilServicePositionNo2570()`, `buildPermanentParkedReasonText()`, `parkCivilPositionForPermanentEmployee()`, `syncPermanentEmployeeInboundSlotReplacement()`, `restoreParkedCivilPositionForPermanentEmployee()` และเชื่อมต่อครบทั้ง 5 จุด (`save_data70`, `delete_data70`, `director_save_staff`, `save_manpower_framework`, `process_manpower_unassign`), อัปเกรด `alignHospitalToStandardStructure()` และเพิ่มการกรองตัดเลขที่พักไว้ไม่ให้แสดงซ้อนใน `get_all_manpower_org_charts`
+  - `data70.js`: อัปเกรด `selectMfPersonForSlot()` (ขาเข้าแทนที่ช่องว่าง + พรีวิวกล่องพักทันที), `buildReplacedPositionsArchiveHtml()` (แสดงป้ายกำกับสถานะพักเลขข้าราชการชั่วคราวสีม่วงพร้อมข้อความดึงคืนอัตโนมัติ), และ `exportCurrentHospitalOrgChartDocx()` (ตัดเลขที่พักออกจากผังหลักใน Word `.docx`)
+  - `index.html`: อัปเดต Cache Busting เป็น `data70.js?v=20261228j`
+  - `.antigravityrules`: เพิ่มข้อย่อยที่ 4 ใน **กฎข้อที่ 33 (`Permanent Employee & Out-of-Framework Position Rule`)**
+- **ผลการตรวจสอบ (Verification):**
+  - ผ่าน V8 Syntax & Global Load Check ครบทั้ง 5 ไฟล์ (`V8_ALL_5_OK=True`), ผ่าน Unit Test (`RULE33_077_PARK_RESTORE_ALL_PASSED=True`) + Public IP Scan = `0` และ Push ขึ้น GitHub (`origin/main`) เรียบร้อยแล้ว

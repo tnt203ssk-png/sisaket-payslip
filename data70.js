@@ -8883,31 +8883,45 @@ function renderManpowerEditor() {
   }
 }
 
-// กล่องตารางพักข้อมูลด้านล่างสุดของหน้าผังโครงสร้างองค์กร (#060):
-// แยกเก็บ "เลขตำแหน่งเดิมที่ถูกขอปรับเปลี่ยน" ไว้รอขอใช้ในอนาคต โดยไม่นับรวมในยอดกรอบหลัก S=7, M=12, L=14
+// กล่องตารางพักข้อมูลด้านล่างสุดของหน้าผังโครงสร้างองค์กร (#060 / #077):
+// แยกเก็บ "เลขตำแหน่งเดิมที่ถูกขอปรับเปลี่ยน" และ "เลขตำแหน่งข้าราชการที่พักไว้ชั่วคราวเมื่อลูกจ้างประจำลงแทน" โดยไม่นับรวมในยอดกรอบหลัก S=7, M=12, L=14
 function buildReplacedPositionsArchiveHtml(replacedList) {
   const list = Array.isArray(replacedList) ? replacedList : [];
   if (list.length === 0) {
     return `
       <div style="margin-top:16px; padding:10px 14px; background:#f8fafc; border:1px dashed #cbd5e1; border-radius:8px; font-size:12px; color:#64748b; display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:6px;">
         <span><b>📦 ทะเบียนเลขตำแหน่งเดิมที่ถูกปรับเปลี่ยน / พักไว้รอขอใช้ในอนาคต (ไม่นับรวมในกรอบปัจจุบัน):</b> ยังไม่มีรายการพักเลขตำแหน่งใน รพ.สต. นี้</span>
-        <span style="font-size:11px; color:#475569;">(แสดงอัตโนมัติเมื่อมีการนำเข้ากรอบ 2570 ที่มีรายการขอปรับเปลี่ยนสายงาน)</span>
+        <span style="font-size:11px; color:#475569;">(แสดงอัตโนมัติเมื่อมีการนำเข้ากรอบ 2570 หรือมีลูกจ้างประจำลงครองอัตราแทนช่องว่างในกลุ่มเจ้าพนักงาน)</span>
       </div>
     `;
   }
-  const rowsHtml = list.map((rp, idx) => `
-    <tr style="border-bottom:1px solid #fed7aa; background:${idx % 2 === 0 ? '#ffffff' : '#fffbeb'};">
-      <td align="center" style="font-weight:bold; color:#9a3412;">${idx + 1}</td>
+  const rowsHtml = list.map((rp, idx) => {
+    const isPermTempPark = String(rp.source_file || '').startsWith('permanent_emp_slot_replacement') || String(rp.reason || '').includes('พักเลขตำแหน่งข้าราชการชั่วคราว');
+    const wgClean = String(rp.work_group || '-').trim();
+    const wgPhrase = wgClean.startsWith('กลุ่ม') ? wgClean : `กลุ่ม${wgClean}`;
+    const permBadgeText = isPermTempPark
+      ? (String(rp.reason || '').includes('พักเลขตำแหน่งข้าราชการชั่วคราว')
+        ? String(rp.reason)
+        : `พักเลขตำแหน่งข้าราชการชั่วคราว (มีลูกจ้างประจำ ${rp.replaced_by_fullname || '-'} ครองอัตราแทนใน${wgPhrase}${rp.replaced_by_slot_order > 0 ? ' ลำดับที่ ' + rp.replaced_by_slot_order : ''})`)
+      : '';
+    const reasonCellHtml = isPermTempPark
+      ? `<div style="display:inline-block; background:#f3e8ff; border:1px solid #c084fc; color:#6b21a8; padding:3px 8px; border-radius:5px; font-weight:bold; font-size:11.5px; line-height:1.45;">🏷️ ${escAdminHtml(permBadgeText)}</div>
+         <div style="font-size:10.5px; color:#15803d; margin-top:3px;">♻️ ระบบจะดึงเลขตำแหน่งข้าราชการเดิมนี้กลับคืนเป็น [อัตราว่าง] ในกลุ่มงานและลำดับช่องเดิมโดยอัตโนมัติเมื่อลูกจ้างประจำพ้นสภาพ/เกษียณ/ย้ายออก</div>`
+      : escAdminHtml(rp.reason || '-');
+    return `
+    <tr style="border-bottom:1px solid #fed7aa; background:${isPermTempPark ? '#faf5ff' : (idx % 2 === 0 ? '#ffffff' : '#fffbeb')};">
+      <td align="center" style="font-weight:bold; color:${isPermTempPark ? '#6b21a8' : '#9a3412'};">${idx + 1}</td>
       <td align="center" style="font-family:Consolas, monospace; font-weight:bold; color:#b45309; white-space:nowrap;">${escAdminHtml(rp.old_position_no || '-')}</td>
       <td><b>${escAdminHtml(rp.old_position_name || '-')}</b>${rp.old_level ? ` <span style="color:#64748b;">(${escAdminHtml(rp.old_level)})</span>` : ''}</td>
       <td>${escAdminHtml(rp.work_group || '-')}</td>
       <td>
-        <b>${escAdminHtml(rp.replaced_by_position || '-')}</b>${rp.replaced_by_slot_order > 0 ? ` <span style="background:#fef3c7; color:#92400e; padding:1px 6px; border-radius:4px; font-size:10.5px; font-weight:bold;">ลำดับที่ ${rp.replaced_by_slot_order}</span>` : ''}
-        ${rp.replaced_by_fullname ? `<div style="font-size:11px; color:#166534;">ผู้ครองตำแหน่งปัจจุบัน: <b>${escAdminHtml(rp.replaced_by_fullname)}</b>${rp.replaced_by_position_no ? ` (${escAdminHtml(rp.replaced_by_position_no)})` : ''}</div>` : ''}
+        <b>${escAdminHtml(rp.replaced_by_position || '-')}</b>${rp.replaced_by_slot_order > 0 ? ` <span style="background:${isPermTempPark ? '#ede9fe' : '#fef3c7'}; color:${isPermTempPark ? '#6b21a8' : '#92400e'}; padding:1px 6px; border-radius:4px; font-size:10.5px; font-weight:bold;">ลำดับที่ ${rp.replaced_by_slot_order}</span>` : ''}
+        ${rp.replaced_by_fullname ? `<div style="font-size:11px; color:#166534;">${isPermTempPark ? 'ลูกจ้างประจำครองอัตราแทน' : 'ผู้ครองตำแหน่งปัจจุบัน'}: <b>${escAdminHtml(rp.replaced_by_fullname)}</b>${rp.replaced_by_position_no ? ` (${escAdminHtml(rp.replaced_by_position_no)})` : ''}</div>` : ''}
       </td>
-      <td style="font-size:11.5px; color:#475569; line-height:1.45;">${escAdminHtml(rp.reason || '-')}</td>
+      <td style="font-size:11.5px; color:#475569; line-height:1.45;">${reasonCellHtml}</td>
     </tr>
-  `).join('');
+  `;
+  }).join('');
 
   return `
     <div style="margin-top:18px; border:2px solid #d97706; border-radius:8px; overflow:hidden; background:#fff;">
@@ -9549,13 +9563,26 @@ async function exportCurrentHospitalOrgChartDocx() {
     return;
   }
   const hosp = getMfHospitalBySmlSeq(mfState.currentSmlSeq);
-  const currentSlots = (mfState.slots || []).map((s) => {
-    const p = s.assigned_cid ? mfState.personnelMap.get(s.assigned_cid) : null;
-    return {
-      ...s,
-      person_fullname: s.assigned_cid ? (p ? p.fullname : (s.person_fullname || s.assigned_cid)) : ''
-    };
-  });
+  // กันไม่ให้เลขตำแหน่งข้าราชการที่พักอยู่ในกล่องพักด้านล่างถูกนำมาแสดงซ้อนในผังหลักของไฟล์ Word (.docx) (#077)
+  const parkedPosKeys = new Set(
+    (mfState.replacedPositions || [])
+      .map((rp) => String(rp.old_position_no || '').replace(/[\s-]+/g, '').toLowerCase())
+      .filter(Boolean)
+  );
+  const currentSlots = (mfState.slots || [])
+    .filter((s) => {
+      const isVac = !(s.assigned_cid && String(s.assigned_cid).replace(/[^0-9]/g, '').length === 13);
+      if (!isVac) return true;
+      const pk = String(s.new_position_no || s.old_position_no || '').replace(/[\s-]+/g, '').toLowerCase();
+      return !(pk && parkedPosKeys.has(pk));
+    })
+    .map((s) => {
+      const p = s.assigned_cid ? mfState.personnelMap.get(s.assigned_cid) : null;
+      return {
+        ...s,
+        person_fullname: s.assigned_cid ? (p ? p.fullname : (s.person_fullname || s.assigned_cid)) : ''
+      };
+    });
   if (currentSlots.length === 0) {
     alert('ยังไม่มีข้อมูลตำแหน่งในผังโครงสร้างของ รพ.สต. นี้สำหรับส่งออกครับ');
     return;
@@ -10922,6 +10949,50 @@ function selectMfPersonForSlot(slotIdx, cid) {
       if ((curSz === 'M' || curSz === 'L') && mfState.slots.length > expectedQuota) {
         alert(`⛔ ไม่สามารถบันทึกได้: อัตรากำลังรวมของ รพ.สต. เต็มกรอบมาตรฐาน (12 อัตรา สำหรับ M / 14 อัตรา สำหรับ L) หรือไม่มีช่องว่างกลุ่มเจ้าพนักงานให้ลงแทน`);
         return;
+      }
+      // ขาเข้า (#077): เมื่อนำลูกจ้างประจำลงแทนช่องว่างที่มีเลขตำแหน่งข้าราชการเดิม (55-1-06-...) ให้เก็บข้อมูลเลขข้าราชการเดิมเพื่อย้ายลงกล่องพักด้านล่างสุดทันที
+      const prevCivilPosNo = formatPositionNumber(slot.new_position_no || slot.old_position_no || '');
+      const isCivilPos = /^55-\d-\d{2}-\d{4}-\d{3}/.test(prevCivilPosNo);
+      if (isCivilPos && !(slot.assigned_cid && String(slot.assigned_cid).replace(/[^0-9]/g, '').length === 13)) {
+        const wgLabel = normalizeMfWorkGroupClient(slot.work_group || '');
+        const wgPhrase = wgLabel.startsWith('กลุ่ม') ? wgLabel : `กลุ่ม${wgLabel}`;
+        const parkReason = `พักเลขตำแหน่งข้าราชการชั่วคราว (มีลูกจ้างประจำ ${person.fullname || cleanCid} ครองอัตราแทนใน${wgPhrase} ลำดับที่ ${targetOrder})`;
+        slot._displaced_civil_slot = {
+          old_position_no: prevCivilPosNo,
+          old_position_name: slot.framework_position || '',
+          old_level: slot.framework_level || '',
+          work_group: wgLabel,
+          slot_order: targetOrder
+        };
+        slot.old_position_no = prevCivilPosNo;
+        slot.framework_position = person.current_position || 'ลูกจ้างประจำ';
+        slot.framework_level = person.current_level || 'ลูกจ้างประจำ';
+        slot.new_position_no = person.position_no || '';
+        slot.remark = `ลูกจ้างประจำครองอัตราแทน (พักเลขข้าราชการเดิม ${prevCivilPosNo} ไว้กล่องพักด้านล่าง)`;
+        // แสดงตัวอย่างในกล่องพักด้านล่างทันที (จะบันทึกลงฐานข้อมูลจริงเมื่อกดบันทึกกรอบ)
+        if (!Array.isArray(mfState.replacedPositions)) mfState.replacedPositions = [];
+        const pkNew = prevCivilPosNo.replace(/[\s-]+/g, '').toLowerCase();
+        mfState.replacedPositions = mfState.replacedPositions.filter((rp) => String(rp.old_position_no || '').replace(/[\s-]+/g, '').toLowerCase() !== pkNew);
+        mfState.replacedPositions.push({
+          id: 0,
+          sml_seq: curHosp.sml_seq,
+          hname: curHosp.hname,
+          sml_size: curSz,
+          work_group: wgLabel,
+          old_position_no: prevCivilPosNo,
+          old_position_name: slot._displaced_civil_slot.old_position_name || '-',
+          old_level: slot._displaced_civil_slot.old_level || '',
+          replaced_by_position: slot.framework_position,
+          replaced_by_slot_order: targetOrder,
+          replaced_by_position_no: person.position_no || cleanCid,
+          replaced_by_fullname: person.fullname || cleanCid,
+          reason: parkReason,
+          source_file: `permanent_emp_slot_replacement:${cleanCid}`
+        });
+      } else {
+        slot.framework_position = person.current_position || 'ลูกจ้างประจำ';
+        slot.framework_level = person.current_level || 'ลูกจ้างประจำ';
+        if (person.position_no) slot.new_position_no = person.position_no;
       }
     }
   }
