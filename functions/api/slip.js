@@ -2417,7 +2417,8 @@ function getStandardGroupQuotaBySize(size) {
 }
 
 // ============================================================================
-// กฎมาตรฐานโครงสร้าง รพ.สต. ขนาดเล็ก (Size S — 7 อัตรา = ผอ. 1 + 2/2/2) และเกณฑ์ระดับตำแหน่ง (#070)
+// กฎมาตรฐานโครงสร้าง รพ.สต. ขนาดเล็ก (Size S — 7 อัตรา = ผอ. 1 + 2/2/2)
+// และขนาดกลาง (Size M — 12 อัตรา = ผอ. 1 + 3/3/5) พร้อมเกณฑ์ระดับตำแหน่ง (#070 / #071)
 // ============================================================================
 const SIZE_S_STANDARD_SLOTS = [
   {
@@ -2438,6 +2439,7 @@ const SIZE_S_STANDARD_SLOTS = [
     slot_order: 3,
     work_group: 'กลุ่มบริหารสาธารณสุข',
     allowed_positions: ['เจ้าพนักงานการเงินและบัญชี', 'เจ้าพนักงานธุรการ'],
+    preferred_position: 'เจ้าพนักงานการเงินและบัญชี',
     default_vacant_position: 'เจ้าพนักงานการเงินและบัญชี',
     default_vacant_level: 'ปง./ชง.'
   },
@@ -2471,6 +2473,102 @@ const SIZE_S_STANDARD_SLOTS = [
   }
 ];
 
+const SIZE_M_STANDARD_SLOTS = [
+  {
+    slot_order: 1,
+    work_group: 'ผอ.รพ.สต.',
+    allowed_positions: ['นักวิชาการสาธารณสุข', 'พยาบาลวิชาชีพ', 'เจ้าพนักงานสาธารณสุข', 'นักสาธารณสุข'],
+    default_vacant_position: 'ผู้อำนวยการโรงพยาบาลส่งเสริมสุขภาพตำบล',
+    default_vacant_level: 'ปก./ชก.'
+  },
+  {
+    slot_order: 2,
+    work_group: 'กลุ่มบริหารสาธารณสุข',
+    allowed_positions: ['นักวิชาการสาธารณสุข', 'นักสาธารณสุข', 'เจ้าพนักงานสาธารณสุข'],
+    default_vacant_position: 'นักวิชาการสาธารณสุข',
+    default_vacant_level: 'ปก./ชก.'
+  },
+  {
+    slot_order: 3,
+    work_group: 'กลุ่มบริหารสาธารณสุข',
+    allowed_positions: ['เจ้าพนักงานการเงินและบัญชี', 'เจ้าพนักงานธุรการ'],
+    preferred_position: 'เจ้าพนักงานการเงินและบัญชี',
+    default_vacant_position: 'เจ้าพนักงานการเงินและบัญชี',
+    default_vacant_level: 'ปง./ชง.'
+  },
+  {
+    slot_order: 4,
+    work_group: 'กลุ่มบริหารสาธารณสุข',
+    allowed_positions: ['เจ้าพนักงานการเงินและบัญชี', 'เจ้าพนักงานธุรการ'],
+    preferred_position: 'เจ้าพนักงานธุรการ',
+    default_vacant_position: 'เจ้าพนักงานธุรการ',
+    default_vacant_level: 'ปง./ชง.'
+  },
+  {
+    slot_order: 5,
+    work_group: 'กลุ่มส่งเสริมป้องกันควบคุมโรค',
+    allowed_positions: ['พยาบาลวิชาชีพ'],
+    default_vacant_position: 'พยาบาลวิชาชีพ',
+    default_vacant_level: 'ปก./ชก.'
+  },
+  {
+    slot_order: 6,
+    work_group: 'กลุ่มส่งเสริมป้องกันควบคุมโรค',
+    allowed_positions: ['นักวิชาการสาธารณสุข', 'นักสาธารณสุข', 'เจ้าพนักงานสาธารณสุข'],
+    default_vacant_position: 'นักวิชาการสาธารณสุข',
+    default_vacant_level: 'ปก./ชก.'
+  },
+  {
+    slot_order: 7,
+    work_group: 'กลุ่มส่งเสริมป้องกันควบคุมโรค',
+    allowed_positions: ['นักวิชาการสาธารณสุข', 'นักสาธารณสุข', 'เจ้าพนักงานทันตสาธารณสุข'],
+    default_vacant_position: 'เจ้าพนักงานทันตสาธารณสุข',
+    default_vacant_level: 'ปง./ชง.'
+  },
+  {
+    slot_order: 8,
+    work_group: 'กลุ่มเวชปฏิบัติครอบครัว',
+    allowed_positions: ['พยาบาลวิชาชีพ'],
+    default_vacant_position: 'พยาบาลวิชาชีพ',
+    default_vacant_level: 'ปก./ชก.'
+  },
+  {
+    slot_order: 9,
+    work_group: 'กลุ่มเวชปฏิบัติครอบครัว',
+    allowed_positions: ['พยาบาลวิชาชีพ'],
+    default_vacant_position: 'พยาบาลวิชาชีพ',
+    default_vacant_level: 'ปก./ชก.'
+  },
+  {
+    slot_order: 10,
+    work_group: 'กลุ่มเวชปฏิบัติครอบครัว',
+    allowed_positions: ['นักวิชาการสาธารณสุข', 'นักสาธารณสุข', 'เจ้าพนักงานสาธารณสุข', 'เจ้าพนักงานทันตสาธารณสุข'],
+    default_vacant_position: 'นักวิชาการสาธารณสุข',
+    default_vacant_level: 'ปก./ชก.'
+  },
+  {
+    slot_order: 11,
+    work_group: 'กลุ่มเวชปฏิบัติครอบครัว',
+    allowed_positions: ['นักกายภาพบำบัด', 'แพทย์แผนไทย', 'เจ้าพนักงานสาธารณสุข'],
+    default_vacant_position: 'แพทย์แผนไทย',
+    default_vacant_level: 'ปก./ชก.'
+  },
+  {
+    slot_order: 12,
+    work_group: 'กลุ่มเวชปฏิบัติครอบครัว',
+    allowed_positions: ['นักวิชาการสาธารณสุข', 'นักสาธารณสุข', 'เภสัชกร', 'เจ้าพนักงานเภสัชกรรม'],
+    default_vacant_position: 'เจ้าพนักงานเภสัชกรรม',
+    default_vacant_level: 'ปง./ชง.'
+  }
+];
+
+function getStandardSlotSpecsBySize(size) {
+  const sz = String(size || '').trim().toUpperCase();
+  if (sz === 'S') return SIZE_S_STANDARD_SLOTS;
+  if (sz === 'M') return SIZE_M_STANDARD_SLOTS;
+  return null;
+}
+
 function extractDirectorBasePosition2570(rawPos) {
   let s = cleanPositionBaseTitle2570(rawPos || '');
   s = s.replace(/^ผู้อำนวยการโรงพยาบาลส่งเสริมสุขภาพตำบล\s*/, '')
@@ -2499,8 +2597,8 @@ function normalizePositionLevelByTrackAndStatus(positionTitle, rawLevel, isVacan
   return cleanLvl || (track === 'general' ? 'ปฏิบัติงาน' : 'ปฏิบัติการ');
 }
 
-function isPositionAllowedInSizeSSlot(slotOrder, positionTitle) {
-  const spec = SIZE_S_STANDARD_SLOTS.find((x) => x.slot_order === Number(slotOrder));
+function isPositionAllowedInStandardSlot(slotSpecs, slotOrder, positionTitle) {
+  const spec = Array.isArray(slotSpecs) ? slotSpecs.find((x) => x.slot_order === Number(slotOrder)) : null;
   if (!spec) return false;
   const base = Number(slotOrder) === 1
     ? extractDirectorBasePosition2570(positionTitle)
@@ -2509,15 +2607,24 @@ function isPositionAllowedInSizeSSlot(slotOrder, positionTitle) {
   return spec.allowed_positions.some((allowed) => base === allowed);
 }
 
-// ตรวจสอบและจัดเรียงตำแหน่ง รพ.สต. ให้ตรงตามเกณฑ์มาตรฐาน (Size S = 7 ช่องมาตรฐาน + เกณฑ์ระดับ ปง./ชง. vs ปก./ชก. สำหรับทุกขนาด #070)
+function isPositionAllowedInSizeSSlot(slotOrder, positionTitle) {
+  return isPositionAllowedInStandardSlot(SIZE_S_STANDARD_SLOTS, slotOrder, positionTitle);
+}
+
+function isPositionAllowedInSizeMSlot(slotOrder, positionTitle) {
+  return isPositionAllowedInStandardSlot(SIZE_M_STANDARD_SLOTS, slotOrder, positionTitle);
+}
+
+// ตรวจสอบและจัดเรียงตำแหน่ง รพ.สต. ให้ตรงตามเกณฑ์มาตรฐาน (Size S = 7 ช่อง, Size M = 12 ช่อง + เกณฑ์ระดับ ปง./ชง. vs ปก./ชก. สำหรับทุกขนาด #070/#071)
 function alignHospitalToStandardStructure(dRows, mRows, fallbackHname, seq) {
   const baseline = buildWebFirstSlotsForHospital(dRows, mRows, fallbackHname, seq, { enforceQuota: false });
   const smlSize = baseline.smlSize;
   const hname = baseline.hname;
   const warnings = [];
+  const slotSpecs = getStandardSlotSpecsBySize(smlSize);
 
-  // กรณีขนาด M หรือ L: ใช้เกณฑ์โควตามาตรฐาน + ปรับระดับอัตราว่างเป็น ปง./ชง. หรือ ปก./ชก. ตามสายงาน (คงระดับจริงคนครอง)
-  if (smlSize !== 'S') {
+  // กรณีขนาด L (ยังไม่มีตารางเฉพาะรายช่อง): ใช้เกณฑ์โควตามาตรฐาน 14 อัตรา + ปรับระดับอัตราว่างเป็น ปง./ชง. หรือ ปก./ชก. ตามสายงาน (คงระดับจริงคนครอง)
+  if (!slotSpecs) {
     const wf = buildWebFirstSlotsForHospital(dRows, mRows, fallbackHname, seq, { enforceQuota: true });
     let levelFixedCount = 0;
     let groupChangedCount = 0;
@@ -2541,6 +2648,7 @@ function alignHospitalToStandardStructure(dRows, mRows, fallbackHname, seq) {
       hname,
       sml_size: smlSize,
       is_size_s: false,
+      is_size_m: false,
       expected_quota: wf.expectedQuota,
       slots: finalSlots,
       archived_vacants: wf.archivedVacantSlots || [],
@@ -2562,8 +2670,11 @@ function alignHospitalToStandardStructure(dRows, mRows, fallbackHname, seq) {
     };
   }
 
-  // ===== Size S (7 อัตรา: ลำดับ 1..7 ตามตาราง SIZE_S_STANDARD_SLOTS) =====
-  const slotsByOrder = { 1: null, 2: null, 3: null, 4: null, 5: null, 6: null, 7: null };
+  // ===== Size S (7 อัตรา) หรือ Size M (12 อัตรา) ตามตาราง slotSpecs =====
+  const totalQuota = slotSpecs.length;
+  const subOrders = slotSpecs.filter((x) => x.slot_order >= 2).map((x) => x.slot_order);
+  const slotsByOrder = {};
+  for (const sp of slotSpecs) slotsByOrder[sp.slot_order] = null;
   const occupiedPool = baseline.slots.filter((s) => !s.is_vacant);
   const vacantPool = baseline.slots.filter((s) => s.is_vacant);
   const usedOccupied = new Set();
@@ -2574,9 +2685,9 @@ function alignHospitalToStandardStructure(dRows, mRows, fallbackHname, seq) {
   if (dirIdx !== -1) {
     const dirItem = occupiedPool[dirIdx];
     usedOccupied.add(dirIdx);
-    slotsByOrder[1] = { ...dirItem, work_group: 'ผอ.รพ.สต.', _in_spec: isPositionAllowedInSizeSSlot(1, dirItem.framework_position) };
+    slotsByOrder[1] = { ...dirItem, work_group: 'ผอ.รพ.สต.', _in_spec: isPositionAllowedInStandardSlot(slotSpecs, 1, dirItem.framework_position) };
     if (!slotsByOrder[1]._in_spec) {
-      warnings.push(`ลำดับ 1 (ผอ.รพ.สต.): ตำแหน่ง "${dirItem.framework_position}" (${dirItem.person_fullname}) อยู่นอกเกณฑ์มาตรฐาน Size S (อนุญาต: นักวิชาการสาธารณสุข, พยาบาลวิชาชีพ, เจ้าพนักงานสาธารณสุข, นักสาธารณสุข) — คงบุคลากรไว้ในช่องเดิม`);
+      warnings.push(`ลำดับ 1 (ผอ.รพ.สต.): ตำแหน่ง "${dirItem.framework_position}" (${dirItem.person_fullname}) อยู่นอกเกณฑ์มาตรฐาน Size ${smlSize} (อนุญาต: นักวิชาการสาธารณสุข, พยาบาลวิชาชีพ, เจ้าพนักงานสาธารณสุข, นักสาธารณสุข) — คงบุคลากรไว้ในช่องเดิม`);
     }
   } else {
     const dirVacIdx = vacantPool.findIndex((s) => s.work_group === 'ผอ.รพ.สต.' || /ผู้อำนวยการ|ผอ\./.test(s.framework_position || ''));
@@ -2586,16 +2697,16 @@ function alignHospitalToStandardStructure(dRows, mRows, fallbackHname, seq) {
     }
   }
 
-  // 2) ลำดับ 2..7: จัดลงช่องด้วย Most-Constrained-First (คนครองตัวจริงก่อน แล้วจึงตามด้วยแถวอัตราว่างที่มีเลขตำแหน่งจริง)
+  // 2) ลำดับ 2..N: จัดลงช่องด้วย Most-Constrained-First (คนครองตัวจริงก่อน แล้วจึงตามด้วยแถวอัตราว่างที่มีเลขตำแหน่งจริง)
   const assignPoolToOrders = (pool, usedSet, isVacPool) => {
     const candidates = [];
     for (let i = 0; i < pool.length; i++) {
       if (usedSet.has(i)) continue;
       const item = pool[i];
-      const allowedOrders = [2, 3, 4, 5, 6, 7].filter((ord) => isPositionAllowedInSizeSSlot(ord, item.framework_position));
-      candidates.push({ idx: i, item, allowedOrders });
+      const allowedOrders = subOrders.filter((ord) => isPositionAllowedInStandardSlot(slotSpecs, ord, item.framework_position));
+      candidates.push({ idx: i, item, basePos: cleanPositionBaseTitle2570(item.framework_position), allowedOrders });
     }
-    // เรียงตัวเลือกที่จำกัดช่องมากที่สุดก่อน (len=1 -> len=2 -> len=3) เพื่อให้ พยาบาล(4,6), การเงิน/ธุรการ(3), แพทย์แผนไทย/กายภาพ/เภสัช(7) ได้ช่องถูกต้อง 100%
+    // เรียงตัวเลือกที่จำกัดช่องมากที่สุดก่อน (เช่น แพทย์แผนไทย/นักกายภาพ/เภสัชฯ/จพ.การเงิน-ธุรการ -> พยาบาล -> ทันตฯ -> นักวิชาการ/นักสาธารณสุข)
     candidates.sort((a, b) => {
       const la = a.allowedOrders.length > 0 ? a.allowedOrders.length : 99;
       const lb = b.allowedOrders.length > 0 ? b.allowedOrders.length : 99;
@@ -2606,11 +2717,14 @@ function alignHospitalToStandardStructure(dRows, mRows, fallbackHname, seq) {
     for (const c of candidates) {
       const openAllowed = c.allowedOrders.filter((ord) => !slotsByOrder[ord]);
       if (openAllowed.length === 0) continue;
-      // คงกลุ่มงานเดิมก่อนหากช่องในกลุ่มงานเดิมยังว่างอยู่ (เช่น พยาบาลกลุ่มส่งเสริมฯ -> ลำดับ 4, พยาบาลกลุ่มเวชปฏิบัติฯ -> ลำดับ 6)
-      let chosenOrd = openAllowed.find((ord) => SIZE_S_STANDARD_SLOTS[ord - 1].work_group === c.item.work_group);
-      if (!chosenOrd) chosenOrd = openAllowed[0];
+      // ลำดับความสำคัญการเลือกช่อง: (1) กลุ่มงานเดิม + preferred_position ตรง (เช่น จพ.การเงินฯ -> ช่อง 3, จพ.ธุรการ -> ช่อง 4)
+      // (2) preferred_position ตรง -> (3) กลุ่มงานเดิมตรง (เช่น พยาบาลกลุ่มส่งเสริมฯ -> ช่อง 5, เวชปฏิบัติฯ -> ช่อง 8/9) -> (4) ช่องแรกที่ว่าง
+      let chosenOrd = openAllowed.find((ord) => slotSpecs[ord - 1].work_group === c.item.work_group && slotSpecs[ord - 1].preferred_position === c.basePos)
+        || openAllowed.find((ord) => slotSpecs[ord - 1].preferred_position === c.basePos)
+        || openAllowed.find((ord) => slotSpecs[ord - 1].work_group === c.item.work_group)
+        || openAllowed[0];
       usedSet.add(c.idx);
-      const spec = SIZE_S_STANDARD_SLOTS[chosenOrd - 1];
+      const spec = slotSpecs[chosenOrd - 1];
       slotsByOrder[chosenOrd] = {
         ...c.item,
         work_group: spec.work_group,
@@ -2619,27 +2733,27 @@ function alignHospitalToStandardStructure(dRows, mRows, fallbackHname, seq) {
       };
     }
 
-    // กรณีเป็นคนครองตำแหน่งตัวจริงที่ยังจัดลงช่องอนุญาตไม่ได้ (เช่น พยาบาลคนที่ 3 หรือตำแหน่งนอกเกณฑ์ Size S) -> ห้ามลบทิ้ง ให้วางในช่องว่างที่เหลือและแจ้งเตือน!
+    // กรณีเป็นคนครองตำแหน่งตัวจริงที่ยังจัดลงช่องอนุญาตไม่ได้ (เช่น พยาบาลเกินจำนวนช่องเฉพาะ หรือตำแหน่งนอกเกณฑ์) -> ห้ามลบทิ้ง ให้วางในช่องว่างที่เหลือและแจ้งเตือน!
     const overflowOccupied = [];
     if (!isVacPool) {
       for (let i = 0; i < pool.length; i++) {
         if (usedSet.has(i)) continue;
         const item = pool[i];
         usedSet.add(i);
-        const openAny = [2, 3, 4, 5, 6, 7].filter((ord) => !slotsByOrder[ord]);
-        let chosenOrd = openAny.find((ord) => SIZE_S_STANDARD_SLOTS[ord - 1].work_group === item.work_group) || openAny[0];
+        const openAny = subOrders.filter((ord) => !slotsByOrder[ord]);
+        let chosenOrd = openAny.find((ord) => slotSpecs[ord - 1].work_group === item.work_group) || openAny[0];
         if (chosenOrd) {
-          const spec = SIZE_S_STANDARD_SLOTS[chosenOrd - 1];
+          const spec = slotSpecs[chosenOrd - 1];
           slotsByOrder[chosenOrd] = {
             ...item,
             work_group: spec.work_group,
             person_work_group: spec.work_group,
             _in_spec: false
           };
-          warnings.push(`ลำดับ ${chosenOrd} (${spec.work_group}): ตำแหน่ง "${item.framework_position}" (${item.person_fullname}) ไม่ตรงเกณฑ์ตำแหน่งของช่องนี้ (อนุญาต: ${spec.allowed_positions.join(', ')}) — คงบุคลากรตัวจริงไว้ให้แอดมินพิจารณา`);
+          warnings.push(`ลำดับ ${chosenOrd} (${spec.work_group}): ตำแหน่ง "${item.framework_position}" (${item.person_fullname}) ไม่ตรงเกณฑ์ตำแหน่งของช่องนี้ใน Size ${smlSize} (อนุญาต: ${spec.allowed_positions.join(', ')}) — คงบุคลากรตัวจริงไว้ให้แอดมินพิจารณา`);
         } else {
           overflowOccupied.push({ ...item, _in_spec: false });
-          warnings.push(`บุคลากรเกินกรอบ Size S (7 อัตรา): ${item.person_fullname} (${item.framework_position} ${item.new_position_no || '-'}) — คงบุคลากรไว้ห้ามลบ`);
+          warnings.push(`บุคลากรเกินกรอบ Size ${smlSize} (${totalQuota} อัตรา): ${item.person_fullname} (${item.framework_position} ${item.new_position_no || '-'}) — คงบุคลากรไว้ห้ามลบ`);
         }
       }
     }
@@ -2671,31 +2785,44 @@ function alignHospitalToStandardStructure(dRows, mRows, fallbackHname, seq) {
       archivedVacants.push({
         sml_seq: seq,
         hname,
-        sml_size: 'S',
+        sml_size: smlSize,
         work_group: v.work_group || inferDefaultWorkGroupFromPosition(v.framework_position || ''),
         old_position_no: oldNo,
         old_position_name: normalizeSpaces(v.framework_position || 'ตำแหน่งเดิม'),
         old_level: normalizePositionLevelByTrackAndStatus(v.framework_position, v.framework_level, true),
-        replaced_by_position: '(จัดเรียงมาตรฐาน Size S — 7 อัตรา)',
+        replaced_by_position: `(จัดเรียงมาตรฐาน Size ${smlSize} — ${totalQuota} อัตรา)`,
         replaced_by_slot_order: 0,
         replaced_by_position_no: '',
         replaced_by_fullname: '',
-        reason: `ย้ายอัตราว่างเกินเกณฑ์/นอกช่องมาตรฐาน Size S (${v.framework_position} ${oldNo}) ไปเก็บในกล่องพักทะเบียนเลขตำแหน่งเดิม (#070)`.slice(0, 500),
-        source_file: 'standard_align_size_s'
+        reason: `ย้ายอัตราว่างเกินเกณฑ์/นอกช่องมาตรฐาน Size ${smlSize} (${v.framework_position} ${oldNo}) ไปเก็บในกล่องพักทะเบียนเลขตำแหน่งเดิม (#070/#071)`.slice(0, 500),
+        source_file: `standard_align_size_${smlSize.toLowerCase()}`
       });
       warnings.push(`ย้ายอัตราว่างส่วนเกิน/นอกเกณฑ์ "${v.framework_position}" (${oldNo}) เข้ากล่องพักทะเบียนเลขตำแหน่งเดิมด้านล่างสุด`);
     }
   }
 
-  // 4) เติมช่องว่างมาตรฐานสำหรับลำดับ 1..7 ที่ยังว่างอยู่ (ไม่สร้างเลขหลอกใน personnel_data70)
+  // 4) เติมช่องว่างมาตรฐานสำหรับลำดับ 1..N ที่ยังว่างอยู่ (ไม่สร้างเลขหลอกใน personnel_data70 และไม่เติมสายเฉพาะทาง/ธุรการ-การเงินซ้ำในกลุ่มเดียวกัน)
   const finalSlots = [];
   let reorderedCount = 0;
   let groupChangedCount = 0;
   let vacantLevelFixedCount = 0;
 
-  for (const spec of SIZE_S_STANDARD_SLOTS) {
+  for (const spec of slotSpecs) {
     let sl = slotsByOrder[spec.slot_order];
     if (!sl) {
+      let defPos = spec.default_vacant_position;
+      // กรณีช่องว่างมี allowed_positions หลายตัว (เช่น ช่อง 3-4 การเงิน/ธุรการ หรือช่อง 7/11/12) ถ้าตำแหน่ง default มีอยู่แล้วใน รพ.สต. ให้เลือกตัวถัดไปใน allowed_positions ที่ยังไม่ซ้ำ
+      const existingAllNow = Object.values(slotsByOrder).filter(Boolean).concat(finalSlots);
+      const alreadyHasDefInSameWg = existingAllNow.some((x) => x.work_group === spec.work_group && isExactSamePositionBase2570(x.framework_position, defPos));
+      const alreadyHasSpecInHosp = isClinicalSpecialistPosition2570(defPos) && existingAllNow.some((x) => isExactSamePositionBase2570(x.framework_position, defPos));
+      if (alreadyHasDefInSameWg || alreadyHasSpecInHosp) {
+        const alt = spec.allowed_positions.find((cand) =>
+          !existingAllNow.some((x) => x.work_group === spec.work_group && isExactSamePositionBase2570(x.framework_position, cand)) &&
+          !(isClinicalSpecialistPosition2570(cand) && existingAllNow.some((x) => isExactSamePositionBase2570(x.framework_position, cand)))
+        );
+        if (alt) defPos = alt;
+      }
+      const defLvl = normalizePositionLevelByTrackAndStatus(defPos, spec.default_vacant_level, true);
       sl = {
         id: 0,
         sml_seq: seq,
@@ -2703,11 +2830,11 @@ function alignHospitalToStandardStructure(dRows, mRows, fallbackHname, seq) {
         work_group: spec.work_group,
         old_position_no: '',
         new_position_no: '',
-        framework_position: spec.default_vacant_position,
-        framework_level: spec.default_vacant_level,
+        framework_position: defPos,
+        framework_level: defLvl,
         assigned_cid: '',
         acting_note: '',
-        remark: `อัตราว่างตามเกณฑ์มาตรฐาน รพ.สต. ขนาด S (ลำดับ ${spec.slot_order})`,
+        remark: `อัตราว่างตามเกณฑ์มาตรฐาน รพ.สต. ขนาด ${smlSize} (ลำดับ ${spec.slot_order})`,
         updated_at: '',
         is_vacant: true,
         is_quota_placeholder: true,
@@ -2750,7 +2877,7 @@ function alignHospitalToStandardStructure(dRows, mRows, fallbackHname, seq) {
     });
   }
 
-  // ต่อท้ายเฉพาะกรณีมีคนครองตัวจริงเกิน 7 คนใน Size S (ห้ามลบคนจริง)
+  // ต่อท้ายเฉพาะกรณีมีคนครองตัวจริงเกินกรอบมาตรฐาน (ห้ามลบคนจริง)
   for (const ov of overflowOccupied) {
     const normLvl = normalizePositionLevelByTrackAndStatus(ov.framework_position, ov.framework_level, false);
     finalSlots.push({
@@ -2767,9 +2894,10 @@ function alignHospitalToStandardStructure(dRows, mRows, fallbackHname, seq) {
   return {
     sml_seq: seq,
     hname,
-    sml_size: 'S',
-    is_size_s: true,
-    expected_quota: 7,
+    sml_size: smlSize,
+    is_size_s: smlSize === 'S',
+    is_size_m: smlSize === 'M',
+    expected_quota: totalQuota,
     slots: finalSlots,
     archived_vacants: archivedVacants,
     vac_cids_to_delete: Array.from(new Set(vacCidsToDelete)),
@@ -10358,17 +10486,21 @@ export async function onRequest(context) {
         return auth.response;
       }
 
-      const scope = String(body.scope || 'current').trim().toLowerCase(); // 'current' | 'all_size_s'
+      const scope = String(body.scope || 'current').trim().toLowerCase(); // 'current' | 'all_size_s' | 'all_size_m' | 'all_size_sm'
       const singleSeq = Number(body.sml_seq || 0) || 0;
       const seqFrom = Number(body.seq_from || 1) || 1;
       const seqTo = Number(body.seq_to || 999) || 999;
 
       let targetSeqs = [];
-      if (scope === 'all_size_s') {
+      const targetSizeFilter = scope === 'all_size_s'
+        ? ['S']
+        : (scope === 'all_size_m' ? ['M'] : (scope === 'all_size_sm' ? ['S', 'M'] : []));
+      if (targetSizeFilter.length > 0) {
+        const sizeInSql = targetSizeFilter.map((sz) => sqlEsc(sz)).join(',');
         const qSeqs = await db.query(`
           SELECT DISTINCT sml_seq FROM personnel_data70
           WHERE sml_seq BETWEEN ${seqFrom} AND ${seqTo}
-            AND UPPER(TRIM(COALESCE(NULLIF(TRIM(facility_size), ''), sml_size, ''))) = 'S'
+            AND UPPER(TRIM(COALESCE(NULLIF(TRIM(facility_size), ''), sml_size, ''))) IN (${sizeInSql})
           ORDER BY sml_seq ASC;
         `);
         targetSeqs = (qSeqs.rows || []).map((r) => Number(r.sml_seq || 0)).filter((n) => n >= 1 && n <= 999);
@@ -10446,7 +10578,7 @@ export async function onRequest(context) {
           seq === singleSeq ? String(body.hname || '') : '',
           seq
         );
-        if (scope === 'all_size_s' && plan.sml_size !== 'S') continue;
+        if (targetSizeFilter.length > 0 && !targetSizeFilter.includes(plan.sml_size)) continue;
         plans.push(plan);
         summary.hospitals_count++;
         summary.reordered_total += plan.stats.reordered_count;
@@ -10578,8 +10710,8 @@ export async function onRequest(context) {
           actorCid: auth.adminCid,
           actorName,
           actorRole: auth.status?.role || 'admin',
-          actionType: 'ALIGN_MANPOWER_STANDARD_SIZE_S',
-          targetCid: scope === 'all_size_s' ? `SIZE_S_BATCH_${seqFrom}_${seqTo}` : `SEQ_${singleSeq}`,
+          actionType: scope === 'all_size_m' ? 'ALIGN_MANPOWER_STANDARD_SIZE_M' : (scope === 'all_size_sm' ? 'ALIGN_MANPOWER_STANDARD_SIZE_SM' : 'ALIGN_MANPOWER_STANDARD_SIZE_S'),
+          targetCid: targetSizeFilter.length > 0 ? `${scope.toUpperCase()}_${seqFrom}_${seqTo}` : `SEQ_${singleSeq}`,
           targetName: `ตรวจสอบและจัดเรียงตำแหน่งตามเกณฑ์มาตรฐาน (${plans.length} รพ.สต.)`,
           changedFields: `scope=${scope} | จัดเรียง/เปลี่ยนกลุ่ม=${summary.reordered_total} | ปรับระดับอัตราว่าง(ปง./ชง.,ปก./ชก.)=${summary.vacant_level_fixed_total} | พักเลขว่างส่วนเกิน=${summary.archived_total} | คำเตือนนอกเกณฑ์=${summary.warning_total} | รพ.สต.=${plans.map((p) => p.sml_seq).join(',')}`.slice(0, 1000),
           ipAddress: clientIp

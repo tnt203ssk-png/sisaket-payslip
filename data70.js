@@ -9627,7 +9627,7 @@ async function exportAllHospitalsOrgChartDocx() {
 }
 
 // ============================================================================
-// ระบบตรวจสอบและจัดเรียงตำแหน่งตามเกณฑ์มาตรฐาน (Size S 7 ช่อง + เกณฑ์ระดับ ปง./ชง. vs ปก./ชก. #070)
+// ระบบตรวจสอบและจัดเรียงตำแหน่งตามเกณฑ์มาตรฐาน (Size S 7 ช่อง / Size M 12 ช่อง + เกณฑ์ระดับ ปง./ชง. vs ปก./ชก. #070/#071)
 // ============================================================================
 const SIZE_S_STANDARD_SLOTS_CLIENT = [
   { slot_order: 1, work_group: 'ผอ.รพ.สต.', allowed_positions: ['นักวิชาการสาธารณสุข', 'พยาบาลวิชาชีพ', 'เจ้าพนักงานสาธารณสุข', 'นักสาธารณสุข'] },
@@ -9637,6 +9637,21 @@ const SIZE_S_STANDARD_SLOTS_CLIENT = [
   { slot_order: 5, work_group: 'กลุ่มส่งเสริมป้องกันควบคุมโรค', allowed_positions: ['นักวิชาการสาธารณสุข', 'นักสาธารณสุข', 'เจ้าพนักงานสาธารณสุข', 'เจ้าพนักงานทันตสาธารณสุข'] },
   { slot_order: 6, work_group: 'กลุ่มเวชปฏิบัติครอบครัว', allowed_positions: ['พยาบาลวิชาชีพ'] },
   { slot_order: 7, work_group: 'กลุ่มเวชปฏิบัติครอบครัว', allowed_positions: ['นักวิชาการสาธารณสุข', 'นักสาธารณสุข', 'นักกายภาพบำบัด', 'แพทย์แผนไทย', 'เจ้าพนักงานสาธารณสุข', 'เจ้าพนักงานทันตสาธารณสุข', 'เจ้าพนักงานเภสัชกรรม'] }
+];
+
+const SIZE_M_STANDARD_SLOTS_CLIENT = [
+  { slot_order: 1, work_group: 'ผอ.รพ.สต.', allowed_positions: ['นักวิชาการสาธารณสุข', 'พยาบาลวิชาชีพ', 'เจ้าพนักงานสาธารณสุข', 'นักสาธารณสุข'] },
+  { slot_order: 2, work_group: 'กลุ่มบริหารสาธารณสุข', allowed_positions: ['นักวิชาการสาธารณสุข', 'นักสาธารณสุข', 'เจ้าพนักงานสาธารณสุข'] },
+  { slot_order: 3, work_group: 'กลุ่มบริหารสาธารณสุข', allowed_positions: ['เจ้าพนักงานการเงินและบัญชี', 'เจ้าพนักงานธุรการ'] },
+  { slot_order: 4, work_group: 'กลุ่มบริหารสาธารณสุข', allowed_positions: ['เจ้าพนักงานการเงินและบัญชี', 'เจ้าพนักงานธุรการ'] },
+  { slot_order: 5, work_group: 'กลุ่มส่งเสริมป้องกันควบคุมโรค', allowed_positions: ['พยาบาลวิชาชีพ'] },
+  { slot_order: 6, work_group: 'กลุ่มส่งเสริมป้องกันควบคุมโรค', allowed_positions: ['นักวิชาการสาธารณสุข', 'นักสาธารณสุข', 'เจ้าพนักงานสาธารณสุข'] },
+  { slot_order: 7, work_group: 'กลุ่มส่งเสริมป้องกันควบคุมโรค', allowed_positions: ['นักวิชาการสาธารณสุข', 'นักสาธารณสุข', 'เจ้าพนักงานทันตสาธารณสุข'] },
+  { slot_order: 8, work_group: 'กลุ่มเวชปฏิบัติครอบครัว', allowed_positions: ['พยาบาลวิชาชีพ'] },
+  { slot_order: 9, work_group: 'กลุ่มเวชปฏิบัติครอบครัว', allowed_positions: ['พยาบาลวิชาชีพ'] },
+  { slot_order: 10, work_group: 'กลุ่มเวชปฏิบัติครอบครัว', allowed_positions: ['นักวิชาการสาธารณสุข', 'นักสาธารณสุข', 'เจ้าพนักงานสาธารณสุข', 'เจ้าพนักงานทันตสาธารณสุข'] },
+  { slot_order: 11, work_group: 'กลุ่มเวชปฏิบัติครอบครัว', allowed_positions: ['นักกายภาพบำบัด', 'แพทย์แผนไทย', 'เจ้าพนักงานสาธารณสุข'] },
+  { slot_order: 12, work_group: 'กลุ่มเวชปฏิบัติครอบครัว', allowed_positions: ['นักวิชาการสาธารณสุข', 'นักสาธารณสุข', 'เภสัชกร', 'เจ้าพนักงานเภสัชกรรม'] }
 ];
 
 const mfStdAlignState = {
@@ -9709,7 +9724,7 @@ function renderManpowerStandardAlignPreview() {
       if (s.group_changed) changeBadges.push(`<span style="background:#fef3c7; color:#92400e; padding:1px 5px; border-radius:3px; font-size:10.5px;">ย้ายกลุ่ม: ${escAdminHtml(s.prev_work_group || '-')} → ${escAdminHtml(s.work_group)}</span>`);
       else if (s.order_changed) changeBadges.push(`<span style="background:#e0f2fe; color:#0369a1; padding:1px 5px; border-radius:3px; font-size:10.5px;">ลำดับ ${s.prev_order} → ${s.slot_order}</span>`);
       if (s.level_changed) changeBadges.push(`<span style="background:#cffafe; color:#155e75; padding:1px 5px; border-radius:3px; font-size:10.5px;">ระดับ: ${escAdminHtml(s.prev_level || '-')} → ${escAdminHtml(s.framework_level)}</span>`);
-      if (!s.in_spec) changeBadges.push(`<span style="background:#fee2e2; color:#991b1b; padding:1px 5px; border-radius:3px; font-size:10.5px;">⚠️ นอกเกณฑ์ Size S</span>`);
+      if (!s.in_spec) changeBadges.push(`<span style="background:#fee2e2; color:#991b1b; padding:1px 5px; border-radius:3px; font-size:10.5px;">⚠️ นอกเกณฑ์ Size ${escAdminHtml(h.sml_size || 'S')}</span>`);
       return `<tr style="background:${rowBg};">
         <td align="center" style="font-weight:bold;">${s.slot_order}</td>
         <td>${escAdminHtml(s.work_group)}</td>
@@ -9774,19 +9789,21 @@ async function openManpowerStandardAlignCheck(overrideScope) {
 
   try {
     const actorCid = getActiveActorCid();
-    if (scope === 'all_size_s') {
+    const isBatchScope = scope === 'all_size_s' || scope === 'all_size_m' || scope === 'all_size_sm';
+    const scopeLabel = scope === 'all_size_m' ? 'ขนาด M (12 อัตรา)' : (scope === 'all_size_sm' ? 'ขนาด S + M' : 'ขนาด S (7 อัตรา)');
+    if (isBatchScope) {
       const maxSeq = Math.max(145, DATA70_HOSPITALS.reduce((m, h) => Math.max(m, Number(h.sml_seq) || 0), 0));
       const chunkSize = 25;
       const ranges = [];
       for (let s = 1; s <= maxSeq; s += chunkSize) ranges.push([s, Math.min(maxSeq, s + chunkSize - 1)]);
       for (let i = 0; i < ranges.length; i++) {
         const [sFrom, sTo] = ranges[i];
-        setMfStdAlignProgress(true, Math.round(((i + 1) / ranges.length) * 100), `🔍 กำลังตรวจสอบ รพ.สต. ขนาด S ลำดับที่ ${sFrom}–${sTo} จาก ${maxSeq}...`);
+        setMfStdAlignProgress(true, Math.round(((i + 1) / ranges.length) * 100), `🔍 กำลังตรวจสอบ รพ.สต. ${scopeLabel} ลำดับที่ ${sFrom}–${sTo} จาก ${maxSeq}...`);
         const res = await apiPost2570WithRetry({
           action: 'align_manpower_standard',
           requester_cid: actorCid,
           admin_cid: actorCid,
-          scope: 'all_size_s',
+          scope,
           seq_from: sFrom,
           seq_to: sTo,
           dry_run: true
@@ -9851,19 +9868,21 @@ async function commitManpowerStandardAlign() {
   try {
     const actorCid = getActiveActorCid();
     let totalSaved = 0;
-    if (mfStdAlignState.scope === 'all_size_s') {
+    const isBatchCommit = mfStdAlignState.scope === 'all_size_s' || mfStdAlignState.scope === 'all_size_m' || mfStdAlignState.scope === 'all_size_sm';
+    const commitScopeLabel = mfStdAlignState.scope === 'all_size_m' ? 'ขนาด M (12 อัตรา)' : (mfStdAlignState.scope === 'all_size_sm' ? 'ขนาด S + M' : 'ขนาด S (7 อัตรา)');
+    if (isBatchCommit) {
       const maxSeq = Math.max(145, DATA70_HOSPITALS.reduce((m, h) => Math.max(m, Number(h.sml_seq) || 0), 0));
       const chunkSize = 25;
       const ranges = [];
       for (let s = 1; s <= maxSeq; s += chunkSize) ranges.push([s, Math.min(maxSeq, s + chunkSize - 1)]);
       for (let i = 0; i < ranges.length; i++) {
         const [sFrom, sTo] = ranges[i];
-        setMfStdAlignProgress(true, Math.round(((i + 1) / ranges.length) * 100), `💾 กำลังบันทึก รพ.สต. ขนาด S ช่วงลำดับ ${sFrom}–${sTo} จาก ${maxSeq}...`);
+        setMfStdAlignProgress(true, Math.round(((i + 1) / ranges.length) * 100), `💾 กำลังบันทึก รพ.สต. ${commitScopeLabel} ช่วงลำดับ ${sFrom}–${sTo} จาก ${maxSeq}...`);
         const res = await apiPost2570WithRetry({
           action: 'align_manpower_standard',
           requester_cid: actorCid,
           admin_cid: actorCid,
-          scope: 'all_size_s',
+          scope: mfStdAlignState.scope,
           seq_from: sFrom,
           seq_to: sTo,
           dry_run: false
