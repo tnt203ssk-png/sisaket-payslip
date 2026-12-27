@@ -12043,6 +12043,7 @@ export async function onRequest(context) {
             fileDirectorEntry &&
             !fileDirectorEntry.isVacantName &&
             (
+              isRealVacantInWeb ||
               (fileDirectorCid && assignedCid && fileDirectorCid !== assignedCid) ||
               (!fileDirectorCid && fileDirectorName && baseNameNorm && fileDirectorName !== baseNameNorm)
             )
