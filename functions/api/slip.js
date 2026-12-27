@@ -2351,12 +2351,76 @@ function inferDefaultWorkGroupFromPosition(posName) {
   return 'กลุ่มเวชปฏิบัติครอบครัว';
 }
 
-// แหล่งข้อมูลจริงหนึ่งเดียวแบบ Web-First (#057):
-// สร้างรายการช่องกรอบของ รพ.สต. จากตาราง personnel_data70 เป็นหลัก 100% เท่านั้น
-// (เฉพาะประเภท 1 ข้าราชการ + ประเภท 2 ลูกจ้างประจำที่มีตัวตนจริง + แถว "อัตราว่าง" ที่มีเลขตำแหน่งจริงอยู่ใน data70)
-// ห้ามสร้างแถวอัตราว่างจำลอง (55-1-06-xxxx-xxx / รอออกเลขตำแหน่งใหม่) ที่ไม่มีใน personnel_data70 เด็ดขาด
-function buildWebFirstSlotsForHospital(dRows, mRows, fallbackHname, seq) {
+function isSameJobFamilyPosition2570(posA, posB) {
+  const cleanTitle = (raw) => normalizeSpaces(String(raw || ''))
+    .replace(/\s*(ปก\.\/ชก\.|ปง\.\/ชง\.|ชำนาญการพิเศษ|ชำนาญการ|ปฏิบัติการ|ปฎิบัติการ|ชำนาญงาน|ปฏิบัติงาน|ปฎิบัติงาน|อาวุโส|เชี่ยวชาญ|ทักษะพิเศษ).*$/i, '')
+    .trim();
+  const a = cleanTitle(posA);
+  const b = cleanTitle(posB);
+  if (!a || !b) return false;
+  if (a === b) return true;
+  const ra = getPositionPrefixRule(a, 'ข้าราชการ');
+  const rb = getPositionPrefixRule(b, 'ข้าราชการ');
+  if (ra && rb && ra.digits9 && rb.digits9 && ra.digits9 === rb.digits9) return true;
+  return false;
+}
+
+function getStandardGroupQuotaBySize(size) {
+  const sz = String(size || 'S').trim().toUpperCase();
+  if (sz === 'L') {
+    return { size: 'L', total: 14, groups: { 'ผอ.รพ.สต.': 1, 'กลุ่มบริหารสาธารณสุข': 3, 'กลุ่มส่งเสริมป้องกันควบคุมโรค': 4, 'กลุ่มเวชปฏิบัติครอบครัว': 6 } };
+  }
+  if (sz === 'M') {
+    return { size: 'M', total: 12, groups: { 'ผอ.รพ.สต.': 1, 'กลุ่มบริหารสาธารณสุข': 3, 'กลุ่มส่งเสริมป้องกันควบคุมโรค': 3, 'กลุ่มเวชปฏิบัติครอบครัว': 5 } };
+  }
+  return { size: 'S', total: 7, groups: { 'ผอ.รพ.สต.': 1, 'กลุ่มบริหารสาธารณสุข': 2, 'กลุ่มส่งเสริมป้องกันควบคุมโรค': 2, 'กลุ่มเวชปฏิบัติครอบครัว': 2 } };
+}
+
+const STANDARD_VACANT_DEFAULTS_BY_GROUP = {
+  'ผอ.รพ.สต.': [
+    { pos: 'ผู้อำนวยการโรงพยาบาลส่งเสริมสุขภาพตำบล', lvl: 'ชำนาญการ' }
+  ],
+  'กลุ่มบริหารสาธารณสุข': [
+    { pos: 'เจ้าพนักงานการเงินและบัญชี', lvl: 'ปง./ชง.' },
+    { pos: 'เจ้าพนักงานธุรการ', lvl: 'ปง./ชง.' },
+    { pos: 'นักวิชาการสาธารณสุข', lvl: 'ปก./ชก.' }
+  ],
+  'กลุ่มส่งเสริมป้องกันควบคุมโรค': [
+    { pos: 'นักวิชาการสาธารณสุข', lvl: 'ปก./ชก.' },
+    { pos: 'พยาบาลวิชาชีพ', lvl: 'ปก./ชก.' },
+    { pos: 'เจ้าพนักงานสาธารณสุข', lvl: 'ปง./ชง.' },
+    { pos: 'เจ้าพนักงานทันตสาธารณสุข', lvl: 'ปง./ชง.' }
+  ],
+  'กลุ่มเวชปฏิบัติครอบครัว': [
+    { pos: 'พยาบาลวิชาชีพ', lvl: 'ปก./ชก.' },
+    { pos: 'นักวิชาการสาธารณสุข', lvl: 'ปก./ชก.' },
+    { pos: 'แพทย์แผนไทย', lvl: 'ปก./ชก.' },
+    { pos: 'เจ้าพนักงานเภสัชกรรม', lvl: 'ปง./ชง.' },
+    { pos: 'พยาบาลวิชาชีพ', lvl: 'ปก./ชก.' },
+    { pos: 'เจ้าพนักงานสาธารณสุข', lvl: 'ปง./ชง.' }
+  ]
+};
+
+function pickDefaultVacantTemplateForGroup(wg, existingInGroup) {
+  const pool = STANDARD_VACANT_DEFAULTS_BY_GROUP[wg] || [{ pos: 'นักวิชาการสาธารณสุข', lvl: 'ปก./ชก.' }];
+  const list = Array.isArray(existingInGroup) ? existingInGroup : [];
+  for (const cand of pool) {
+    const alreadyExists = list.some((sl) => isSameJobFamilyPosition2570(sl.framework_position, cand.pos));
+    if (!alreadyExists) return cand;
+  }
+  return pool[list.length % pool.length];
+}
+
+// แหล่งข้อมูลจริงหนึ่งเดียวแบบ Web-First + Standard Quota & Deduplication Engine (#057 / #064):
+// สร้างรายการช่องกรอบของ รพ.สต. จากตาราง personnel_data70 เป็นหลัก 100% พร้อม:
+// 1. ยุบรวมการ์ด "[อัตราว่าง]" ที่ซ้อนทับกับคนครองตำแหน่งตัวจริงในสายงานเดียวกัน (ห้ามแสดงซ้อนเกินกรอบ)
+// 2. เกลี่ยและบังคับจำนวนช่องในผังหลักให้ตรงตามขนาดมาตรฐาน รพ.สต. เสมอ (S=7 [1+2+2+2], M=12 [1+3+3+5], L=14 [1+3+4+6])
+// 3. แยกเลขตำแหน่งว่างส่วนเกิน/ถูกปรับเปลี่ยนเข้า archivedVacantSlots เพื่อเก็บในกล่องพักด้านล่างสุด (manpower_replaced_positions)
+// 4. เติมช่องว่างมาตรฐาน (เลขตำแหน่งว่าง ไม่สร้างเลขหลอก 55-1-06-xxxx-xxx) เฉพาะใน manpower_framework เมื่อกลุ่มงานยังไม่ครบเกณฑ์ S/M/L
+function buildWebFirstSlotsForHospital(dRows, mRows, fallbackHname, seq, opts) {
+  const enforceQuota = !(opts && opts.enforceQuota === false);
   const groupOrder = ['ผอ.รพ.สต.', 'กลุ่มบริหารสาธารณสุข', 'กลุ่มส่งเสริมป้องกันควบคุมโรค', 'กลุ่มเวชปฏิบัติครอบครัว'];
+  const subGroupOrder = ['กลุ่มบริหารสาธารณสุข', 'กลุ่มส่งเสริมป้องกันควบคุมโรค', 'กลุ่มเวชปฏิบัติครอบครัว'];
   const dList = Array.isArray(dRows) ? dRows : [];
   const mList = Array.isArray(mRows) ? mRows : [];
 
@@ -2569,6 +2633,223 @@ function buildWebFirstSlotsForHospital(dRows, mRows, fallbackHname, seq) {
     });
   }
 
+  const quotaSpec = getStandardGroupQuotaBySize(detectedSize);
+  const archivedVacantSlots = [];
+  const archivedPosKeysSeen = new Set();
+  const excessVacCidsToDelete = [];
+  let dedupedVacantCount = 0;
+  let filledQuotaSlotsCount = 0;
+
+  const archiveExcessVacantSlot = (vacSlot, replacedBySlot, reasonText) => {
+    const oldNo = formatPositionNumber(vacSlot.new_position_no || vacSlot.old_position_no || '');
+    if (isValidOfficialPositionNo(oldNo)) {
+      const pk = normalizePositionNoKey(oldNo);
+      if (pk && !archivedPosKeysSeen.has(pk) && !activePosKeys.has(pk)) {
+        archivedPosKeysSeen.add(pk);
+        archivedVacantSlots.push({
+          sml_seq: seq,
+          hname,
+          sml_size: quotaSpec.size,
+          work_group: vacSlot.work_group || inferDefaultWorkGroupFromPosition(vacSlot.framework_position || ''),
+          old_position_no: oldNo,
+          old_position_name: normalizeSpaces(vacSlot.framework_position || 'ตำแหน่งเดิม'),
+          old_level: normalizeSpaces(vacSlot.framework_level || 'ปก./ชก.'),
+          replaced_by_position: replacedBySlot ? normalizeSpaces(replacedBySlot.framework_position || '') : '(เกินกรอบมาตรฐาน S/M/L)',
+          replaced_by_slot_order: replacedBySlot ? Number(replacedBySlot._sort_hint < 999 ? replacedBySlot._sort_hint : 0) : 0,
+          replaced_by_position_no: replacedBySlot ? formatPositionNumber(replacedBySlot.new_position_no || '') : '',
+          replaced_by_fullname: replacedBySlot ? normalizeSpaces(replacedBySlot.person_fullname || '') : '',
+          reason: normalizeSpaces(reasonText || `อัตราว่างเดิม (${vacSlot.framework_position || '-'} ${oldNo}) ถูกยุบรวม/เกินกรอบขนาด ${quotaSpec.size} (${quotaSpec.total} อัตรา) — พักไว้รอขอใช้ในอนาคต`).slice(0, 500),
+          source_file: 'sync_quota_dedupe'
+        });
+      }
+    }
+    const vCid = String(vacSlot.d70_cid || '').trim();
+    if (vCid && (vCid.toUpperCase().startsWith('VAC') || cleanCid13(vCid).length !== 13)) {
+      if (!excessVacCidsToDelete.includes(vCid)) excessVacCidsToDelete.push(vCid);
+    }
+  };
+
+  if (enforceQuota) {
+    const getTotalCount = () => groupOrder.reduce((sum, wg) => sum + slotsByGroup[wg].length, 0);
+
+    // Pass A (#064): ยุบรวมการ์ด "[อัตราว่าง]" ที่ซ้อนทับกับคนครองตำแหน่งตัวจริงในกลุ่มงานเดียวกันและสายงานเดียวกัน
+    // (ทำงานเมื่อกลุ่มงานเกินโควตา หรือยอดรวมเกินเกณฑ์ S=7/M=12/L=14)
+    for (const wg of subGroupOrder) {
+      let guard = 0;
+      while ((slotsByGroup[wg].length > quotaSpec.groups[wg] || getTotalCount() > quotaSpec.total) && guard++ < 30) {
+        const list = slotsByGroup[wg];
+        let foundVacIdx = -1;
+        let foundOcc = null;
+        for (let vi = 0; vi < list.length; vi++) {
+          const v = list[vi];
+          if (!v.is_vacant) continue;
+          const matchOcc = list.find((o) => !o.is_vacant && isSameJobFamilyPosition2570(v.framework_position, o.framework_position));
+          if (matchOcc) {
+            foundVacIdx = vi;
+            foundOcc = matchOcc;
+            break;
+          }
+        }
+        if (foundVacIdx === -1 || !foundOcc) break;
+        const removedVac = list.splice(foundVacIdx, 1)[0];
+        // คงลำดับที่ถูกต้องตามไฟล์ Word โดยให้คนครองตำแหน่งจริงสวมลำดับที่เร็วกว่าของช่องนั้นทันที
+        foundOcc._sort_hint = Math.min(Number(foundOcc._sort_hint || 999), Number(removedVac._sort_hint || 999));
+        dedupedVacantCount++;
+        archiveExcessVacantSlot(
+          removedVac,
+          foundOcc,
+          `ยุบรวมอัตราว่างซ้อนกับบุคลากรตัวจริงในสายงานเดียวกัน (${foundOcc.person_fullname} ${foundOcc.framework_position} เลขจริง ${foundOcc.new_position_no || '-'}) — พักเลขว่างเดิม (${removedVac.new_position_no || '-'}) ไว้รอขอใช้ในอนาคต`
+        );
+      }
+    }
+
+    // Pass B (#064): ยุบรวมการ์ด "[อัตราว่าง]" ที่ซ้อนทับกับคนครองตำแหน่งตัวจริงข้ามกลุ่มงาน (กรณีกลุ่มยังเกินโควตาหรือยอดรวมเกินเกณฑ์)
+    let guardB = 0;
+    while ((getTotalCount() > quotaSpec.total || subGroupOrder.some((wg) => slotsByGroup[wg].length > quotaSpec.groups[wg])) && guardB++ < 30) {
+      let merged = false;
+      const allOcc = groupOrder.flatMap((wg) => slotsByGroup[wg].filter((s) => !s.is_vacant));
+      const candidateGroups = subGroupOrder
+        .filter((wg) => slotsByGroup[wg].length > quotaSpec.groups[wg])
+        .concat(getTotalCount() > quotaSpec.total ? subGroupOrder.filter((wg) => slotsByGroup[wg].length <= quotaSpec.groups[wg]) : []);
+      for (const wg of candidateGroups) {
+        const list = slotsByGroup[wg];
+        for (let vi = 0; vi < list.length; vi++) {
+          const v = list[vi];
+          if (!v.is_vacant) continue;
+          const matchOcc = allOcc.find((o) => isSameJobFamilyPosition2570(v.framework_position, o.framework_position));
+          if (matchOcc) {
+            list.splice(vi, 1);
+            dedupedVacantCount++;
+            archiveExcessVacantSlot(
+              v,
+              matchOcc,
+              `ยุบรวมอัตราว่างซ้อนข้ามกลุ่มงานกับบุคลากรตัวจริง (${matchOcc.person_fullname} ${matchOcc.framework_position} เลขจริง ${matchOcc.new_position_no || '-'}) — พักเลขว่างเดิมไว้รอขอใช้ในอนาคต`
+            );
+            merged = true;
+            break;
+          }
+        }
+        if (merged) break;
+      }
+      if (!merged) break;
+    }
+
+    // Pass C (#064): เกลี่ยกลุ่มงานที่เกินโควตาไปยังกลุ่มงานที่ยังขาดโควตา (เช่น แพทย์แผนไทยจากกลุ่มส่งเสริมฯ 3 → กลุ่มเวชปฏิบัติฯ 1 ในขนาด S)
+    let guardC = 0;
+    while (guardC++ < 30) {
+      const overWg = subGroupOrder.find((wg) => slotsByGroup[wg].length > quotaSpec.groups[wg]);
+      const underWg = subGroupOrder.find((wg) => slotsByGroup[wg].length < quotaSpec.groups[wg]);
+      if (!overWg || !underWg) break;
+      const overList = slotsByGroup[overWg];
+      // 1) เลือกตำแหน่งที่สายงานโดยธรรมชาติตรงกับกลุ่มงานที่ขาดก่อน (เช่น แพทย์แผนไทย / เภสัช / พยาบาล -> เวชปฏิบัติครอบครัว)
+      let moveIdx = overList.findIndex((sl) => inferDefaultWorkGroupFromPosition(sl.framework_position) === underWg);
+      // 2) หากไม่มี ให้เลือกช่องว่างในกลุ่มเกินโควตา (ลำดับท้ายสุด)
+      if (moveIdx === -1) {
+        for (let i = overList.length - 1; i >= 0; i--) {
+          if (overList[i].is_vacant) { moveIdx = i; break; }
+        }
+      }
+      // 3) หากมีแต่คนครอง ให้เลือกลำดับท้ายสุดในกลุ่มเกินโควตา
+      if (moveIdx === -1) moveIdx = overList.length - 1;
+      const moved = overList.splice(moveIdx, 1)[0];
+      moved.work_group = underWg;
+      moved.person_work_group = underWg;
+      slotsByGroup[underWg].push(moved);
+    }
+
+    // Pass D (#064): หากยังมีกลุ่มงานใดเกินโควตาหรือยอดรวมเกินเกณฑ์ S/M/L ให้ย้ายเฉพาะช่องว่างส่วนเกินลงกล่องพักด้านล่างสุด (ห้ามลบคนครองตัวจริง!)
+    let guardD = 0;
+    while ((getTotalCount() > quotaSpec.total || subGroupOrder.some((wg) => slotsByGroup[wg].length > quotaSpec.groups[wg])) && guardD++ < 30) {
+      const targetWg = subGroupOrder.find((wg) => slotsByGroup[wg].length > quotaSpec.groups[wg] && slotsByGroup[wg].some((s) => s.is_vacant))
+        || (getTotalCount() > quotaSpec.total ? subGroupOrder.find((wg) => slotsByGroup[wg].some((s) => s.is_vacant)) : null);
+      if (!targetWg) break;
+      const list = slotsByGroup[targetWg];
+      // ให้ความสำคัญกับการย้ายแถวว่างที่มีหมายเหตุ "ปรับเปลี่ยนจาก" หรือแถวว่างลำดับท้ายสุดออกก่อน
+      let trimIdx = -1;
+      for (let i = list.length - 1; i >= 0; i--) {
+        if (list[i].is_vacant && /ปรับเปลี่ยนจาก/.test(list[i].remark || '')) { trimIdx = i; break; }
+      }
+      if (trimIdx === -1) {
+        for (let i = list.length - 1; i >= 0; i--) {
+          if (list[i].is_vacant) { trimIdx = i; break; }
+        }
+      }
+      if (trimIdx === -1) break;
+      const trimmedVac = list.splice(trimIdx, 1)[0];
+      dedupedVacantCount++;
+      archiveExcessVacantSlot(
+        trimmedVac,
+        null,
+        `อัตราว่างเกินกรอบมาตรฐานขนาด ${quotaSpec.size} (${quotaSpec.total} อัตรา) หรือถูกปรับเปลี่ยนตำแหน่ง (${trimmedVac.framework_position} ${trimmedVac.new_position_no || '-'}) — พักไว้ในกล่องทะเบียนเลขตำแหน่งเดิม`
+      );
+    }
+
+    // Pass E (#064): เติมช่องว่างมาตรฐานให้ครบโครงสร้าง S=7 (1+2+2+2), M=12 (1+3+3+5), L=14 (1+3+4+6)
+    // (แสดงในผัง manpower_framework เท่านั้น โดยไม่สร้างเลขหลอก 55-1-06-xxxx-xxx และไม่เพิ่มแถวปลอมลง personnel_data70)
+    const savedPlaceholderByWg = {
+      'ผอ.รพ.สต.': [],
+      'กลุ่มบริหารสาธารณสุข': [],
+      'กลุ่มส่งเสริมป้องกันควบคุมโรค': [],
+      'กลุ่มเวชปฏิบัติครอบครัว': []
+    };
+    for (const mr of mList) {
+      const mc = cleanCid13(mr.assigned_cid || '');
+      const mPos = String(mr.new_position_no || mr.old_position_no || '').trim();
+      if (mc.length === 13 || isValidOfficialPositionNo(mPos)) continue;
+      if (/xx/i.test(mPos)) continue; // ข้ามเลขหลอกเก่า 55-1-06-xxxx-xxx
+      const mWg = normalizeFrameworkWorkGroup(mr.work_group || '');
+      if (savedPlaceholderByWg[mWg]) savedPlaceholderByWg[mWg].push(mr);
+    }
+
+    for (const wg of groupOrder) {
+      while (slotsByGroup[wg].length < quotaSpec.groups[wg]) {
+        const savedTpl = (savedPlaceholderByWg[wg] && savedPlaceholderByWg[wg].length > 0)
+          ? savedPlaceholderByWg[wg].shift()
+          : null;
+        const defTpl = pickDefaultVacantTemplateForGroup(wg, slotsByGroup[wg]);
+        const posTitle = normalizeSpaces((savedTpl && savedTpl.framework_position) || defTpl.pos);
+        const posLvl = normalizeSpaces((savedTpl && savedTpl.framework_level) || defTpl.lvl);
+        slotsByGroup[wg].push({
+          id: savedTpl ? Number(savedTpl.id || 0) : 0,
+          sml_seq: seq,
+          hname,
+          work_group: wg,
+          _sort_hint: savedTpl ? Number(savedTpl.slot_order || 999) : 999,
+          old_position_no: '',
+          new_position_no: '',
+          framework_position: posTitle,
+          framework_level: posLvl,
+          assigned_cid: '',
+          acting_note: normalizeSpaces(savedTpl ? savedTpl.acting_note : ''),
+          remark: normalizeSpaces((savedTpl && savedTpl.remark) || `อัตราว่างตามกรอบมาตรฐานขนาด ${quotaSpec.size} (${quotaSpec.total} อัตรา)`),
+          updated_at: savedTpl ? (savedTpl.updated_at || '') : '',
+          is_vacant: true,
+          is_quota_placeholder: true,
+          d70_cid: '',
+          d70_row: null,
+          person_fullname: '',
+          person_position: '',
+          person_level: '',
+          person_edu_degree: '',
+          person_salary: 0,
+          person_position_allowance: 0,
+          person_allowance: 0,
+          person_pts_allowance: 0,
+          person_psr_allowance: 0,
+          person_ch11_allowance: 0,
+          person_total_income: 0,
+          person_hname: '',
+          person_work_group: wg,
+          person_position_no: '',
+          person_employment_status: '',
+          person_employment_status_date: '',
+          person_employment_status_note: ''
+        });
+        filledQuotaSlotsCount++;
+      }
+    }
+  }
+
   const finalSlots = [];
   let ord = 1;
   for (const wg of groupOrder) {
@@ -2593,11 +2874,16 @@ function buildWebFirstSlotsForHospital(dRows, mRows, fallbackHname, seq) {
 
   return {
     hname,
-    smlSize: detectedSize,
+    smlSize: quotaSpec.size,
+    expectedQuota: quotaSpec.total,
     slots: finalSlots,
     activePeople,
     realVacantRows,
-    dummyVacantRows
+    dummyVacantRows,
+    archivedVacantSlots,
+    excessVacCidsToDelete,
+    dedupedVacantCount,
+    filledQuotaSlotsCount
   };
 }
 
@@ -8961,20 +9247,24 @@ export async function onRequest(context) {
       });
 
       const d70ActiveCount = webFirst.activePeople.length;
-      const d70VacantCount = webFirst.realVacantRows.length;
+      const d70VacantCount = Math.max(0, webFirst.realVacantRows.length - (webFirst.excessVacCidsToDelete || []).length);
       const mfOccupiedCount = slots.filter((s) => s.assigned_cid && s.assigned_cid.length === 13).length;
       const mfVacantCount = slots.length - mfOccupiedCount;
-      const dbMfHasDummy = rawMfRows.some((r) => !cleanCid13(r.assigned_cid || '') && isDummyOrPendingPositionNo(r.new_position_no || r.old_position_no || ''));
+      const dbMfHasDummy = rawMfRows.some((r) => {
+        if (cleanCid13(r.assigned_cid || '')) return false;
+        const pno = String(r.new_position_no || r.old_position_no || '').trim();
+        return pno !== '' && isDummyOrPendingPositionNo(pno);
+      });
       const isSyncedWithData70 = (
         webFirst.dummyVacantRows.length === 0 &&
+        (webFirst.excessVacCidsToDelete || []).length === 0 &&
         !dbMfHasDummy &&
         rawMfRows.length === slots.length &&
-        slots.length === (d70ActiveCount + d70VacantCount) &&
-        mfOccupiedCount === d70ActiveCount &&
-        mfVacantCount === d70VacantCount
+        slots.length === webFirst.expectedQuota &&
+        mfOccupiedCount === d70ActiveCount
       );
 
-      // ดึงทะเบียนเลขตำแหน่งเดิมที่ถูกปรับเปลี่ยน / พักไว้รอขอใช้ในอนาคต (กล่องพักข้อมูลด้านล่างสุดของผัง — #060)
+      // ดึงทะเบียนเลขตำแหน่งเดิมที่ถูกปรับเปลี่ยน / พักไว้รอขอใช้ในอนาคต (กล่องพักข้อมูลด้านล่างสุดของผัง — #060/#064)
       const qReplaced = await db.query(`
         SELECT id, sml_seq, hname, sml_size, work_group,
                old_position_no, old_position_name, old_level,
@@ -8985,6 +9275,20 @@ export async function onRequest(context) {
         WHERE sml_seq = ${smlSeq}
         ORDER BY replaced_by_slot_order ASC, id ASC;
       `);
+      const replacedList = (qReplaced.rows || []).map((rp) => ({
+        ...rp,
+        id: Number(rp.id || 0),
+        sml_seq: Number(rp.sml_seq || smlSeq),
+        replaced_by_slot_order: Number(rp.replaced_by_slot_order || 0)
+      }));
+      const seenReplacedPosKeys = new Set(replacedList.map((rp) => normalizePositionNoKey(rp.old_position_no || '')));
+      for (const av of (webFirst.archivedVacantSlots || [])) {
+        const pk = normalizePositionNoKey(av.old_position_no || '');
+        if (pk && !seenReplacedPosKeys.has(pk)) {
+          seenReplacedPosKeys.add(pk);
+          replacedList.push({ id: 0, ...av, updated_at: '' });
+        }
+      }
 
       db.close();
       return new Response(JSON.stringify({
@@ -8993,21 +9297,19 @@ export async function onRequest(context) {
         web_first: true,
         is_saved: slots.length > 0,
         slots,
-        replaced_positions: (qReplaced.rows || []).map((rp) => ({
-          ...rp,
-          id: Number(rp.id || 0),
-          sml_seq: Number(rp.sml_seq || smlSeq),
-          replaced_by_slot_order: Number(rp.replaced_by_slot_order || 0)
-        })),
+        replaced_positions: replacedList,
         sync_status: {
           d70_active_count: d70ActiveCount,
           d70_vacant_count: d70VacantCount,
           d70_total_count: d70ActiveCount + d70VacantCount,
           mf_total_count: slots.length,
+          mf_expected_quota: webFirst.expectedQuota,
           mf_occupied_count: mfOccupiedCount,
           mf_vacant_count: mfVacantCount,
           mf_raw_db_count: rawMfRows.length,
-          dummy_vacant_count_in_db: webFirst.dummyVacantRows.length + (dbMfHasDummy ? 1 : 0),
+          dummy_vacant_count_in_db: webFirst.dummyVacantRows.length + (webFirst.excessVacCidsToDelete || []).length + (dbMfHasDummy ? 1 : 0),
+          deduped_vacant_count: webFirst.dedupedVacantCount || 0,
+          filled_quota_slots_count: webFirst.filledQuotaSlotsCount || 0,
           is_synced: isSyncedWithData70
         },
         local_staff: localStaffAll.map((p) => ({
@@ -9115,6 +9417,7 @@ export async function onRequest(context) {
       await ensureAdminUsersTable(db);
       await ensureData70Table(db);
       await ensureManpowerFrameworkTable(db);
+      await ensureManpowerReplacedPositionsTable(db);
       await ensureAdminAuditLogTable(db);
       const auth = await requireAdminAuth(db, body, url, corsHeaders);
       if (!auth.ok) {
@@ -9189,20 +9492,23 @@ export async function onRequest(context) {
       const syncSummaries = [];
       let totalRemovedDummyD70 = 0;
       let totalRemovedDummyMf = 0;
+      let totalDedupedVacant = 0;
+      let totalArchivedReplacedSync = 0;
+      let totalFilledQuotaSlots = 0;
       let totalSlotsAll = 0;
       let totalOccupiedAll = 0;
       let totalVacantAll = 0;
 
       await db.query('START TRANSACTION;');
       try {
-        // กรณีสั่ง cleanup_dummy_vacant_all โดยไม่จำกัดช่วง ให้ล้างแถวจำลองที่อาจหลุด sml_seq = 0 ออกด้วย
+        // กรณีสั่ง cleanup_dummy_vacant_all โดยไม่จำกัดช่วง ให้ล้างแถวจำลองเลขหลอกที่อาจหลุด sml_seq = 0 ออกด้วย
         if (isGlobalCleanup && !(seqFrom >= 1 && seqTo >= seqFrom)) {
           await db.query(`
             DELETE FROM manpower_framework
             WHERE TRIM(IFNULL(assigned_cid, '')) = ''
               AND (
-                TRIM(IFNULL(new_position_no, '')) = ''
-                OR TRIM(IFNULL(new_position_no, '')) IN ('-', 'ว่าง', 'ไม่มี', 'รอออกเลขตำแหน่งใหม่', 'รอเลขตำแหน่ง')
+                sml_seq <= 0
+                OR TRIM(IFNULL(new_position_no, '')) IN ('รอออกเลขตำแหน่งใหม่', 'รอเลขตำแหน่ง')
                 OR LOWER(IFNULL(new_position_no, '')) LIKE '%xx%'
                 OR LOWER(IFNULL(old_position_no, '')) LIKE '%xx%'
               );
@@ -9211,6 +9517,7 @@ export async function onRequest(context) {
 
         const deleteDummyD70Cids = [];
         const insertMfValues = [];
+        const allArchivedToSave = [];
 
         for (const seq of targetSeqs) {
           const dRows = d70BySeq.get(seq) || [];
@@ -9218,22 +9525,42 @@ export async function onRequest(context) {
           const fallbackHname = hnameBySeqParam[String(seq)] || (targetSeqs.length === 1 ? (body.hname || '') : '');
           const webFirst = buildWebFirstSlotsForHospital(dRows, mRows, fallbackHname, seq);
 
-          // นับแถวจำลองใน manpower_framework เดิมก่อนลบ
-          const dummyMfInSeq = mRows.filter((mr) => !cleanCid13(mr.assigned_cid || '') && isDummyOrPendingPositionNo(mr.new_position_no || mr.old_position_no || '')).length;
+          // นับแถวจำลองเลขหลอกใน manpower_framework เดิมก่อนลบ
+          const dummyMfInSeq = mRows.filter((mr) => {
+            if (cleanCid13(mr.assigned_cid || '')) return false;
+            const pno = String(mr.new_position_no || mr.old_position_no || '').trim();
+            return pno !== '' && isDummyOrPendingPositionNo(pno);
+          }).length;
           totalRemovedDummyMf += dummyMfInSeq;
 
-          // 1. รวบรวมแถวอัตราว่างจำลอง/เลขหลอก/ซ้ำใน personnel_data70 เพื่อลบทิ้ง (ห้ามแตะคนมีตัวตนจริงและห้ามลบอัตราว่างที่มีเลขจริง)
+          // 1. รวบรวมแถวอัตราว่างจำลอง/เลขหลอก/อัตราว่างที่ซ้อนกับคนครองตำแหน่งจริงใน personnel_data70 เพื่อลบทิ้ง (ห้ามแตะคนมีตัวตนจริง!)
           let removedDummyD70InSeq = 0;
+          const seenDelCidInSeq = new Set();
           for (const dvr of webFirst.dummyVacantRows) {
             const oCid = String(dvr.cid || '').trim();
-            if (oCid && (oCid.toUpperCase().startsWith('VAC') || cleanCid13(oCid).length !== 13)) {
+            if (oCid && !seenDelCidInSeq.has(oCid) && (oCid.toUpperCase().startsWith('VAC') || cleanCid13(oCid).length !== 13)) {
+              seenDelCidInSeq.add(oCid);
+              deleteDummyD70Cids.push(oCid);
+              removedDummyD70InSeq++;
+            }
+          }
+          for (const exCid of (webFirst.excessVacCidsToDelete || [])) {
+            const oCid = String(exCid || '').trim();
+            if (oCid && !seenDelCidInSeq.has(oCid) && (oCid.toUpperCase().startsWith('VAC') || cleanCid13(oCid).length !== 13)) {
+              seenDelCidInSeq.add(oCid);
               deleteDummyD70Cids.push(oCid);
               removedDummyD70InSeq++;
             }
           }
           totalRemovedDummyD70 += removedDummyD70InSeq;
+          totalDedupedVacant += Number(webFirst.dedupedVacantCount || 0);
+          totalFilledQuotaSlots += Number(webFirst.filledQuotaSlotsCount || 0);
 
-          // 2. อัปเดตเฉพาะ work_group ที่ว่าง/สั้นบน personnel_data70 ให้ตรงมาตรฐาน (ไม่เพิ่มหรือลดจำนวนรายการจริง)
+          for (const av of (webFirst.archivedVacantSlots || [])) {
+            allArchivedToSave.push(av);
+          }
+
+          // 2. อัปเดตเฉพาะ work_group ที่เปลี่ยนจากการเกลี่ยกลุ่มงานบน personnel_data70 (ไม่เพิ่มแถวปลอมลง personnel_data70)
           for (const sl of webFirst.slots) {
             const origRow = sl.d70_row;
             if (origRow && normalizeSpaces(origRow.work_group || '') !== sl.work_group) {
@@ -9252,7 +9579,7 @@ export async function onRequest(context) {
           }
 
           const occCnt = webFirst.activePeople.length;
-          const vacCnt = webFirst.realVacantRows.length;
+          const vacCnt = webFirst.slots.length - occCnt;
           totalSlotsAll += webFirst.slots.length;
           totalOccupiedAll += occCnt;
           totalVacantAll += vacCnt;
@@ -9260,12 +9587,51 @@ export async function onRequest(context) {
             sml_seq: seq,
             hname: webFirst.hname,
             sml_size: webFirst.smlSize,
+            expected_quota: webFirst.expectedQuota,
             total_slots: webFirst.slots.length,
             occupied_count: occCnt,
             vacant_count: vacCnt,
+            deduped_vacant: Number(webFirst.dedupedVacantCount || 0),
+            archived_replaced: (webFirst.archivedVacantSlots || []).length,
+            filled_quota_slots: Number(webFirst.filledQuotaSlotsCount || 0),
             removed_dummy_d70: removedDummyD70InSeq,
             removed_dummy_mf: dummyMfInSeq
           });
+        }
+
+        // บันทึกเลขตำแหน่งว่างส่วนเกิน/ซ้อนทับลงกล่องพัก manpower_replaced_positions (ป้องกันซ้ำตาม sml_seq + old_position_no)
+        if (allArchivedToSave.length > 0) {
+          const qExArch = await db.query(`
+            SELECT sml_seq, old_position_no FROM manpower_replaced_positions
+            WHERE sml_seq IN (${targetSeqs.join(',')});
+          `);
+          const existingArchKeys = new Set(
+            (qExArch.rows || []).map((r) => `${Number(r.sml_seq || 0)}::${normalizePositionNoKey(r.old_position_no || '')}`)
+          );
+          const archInsertVals = [];
+          for (const rp of allArchivedToSave) {
+            const k = `${rp.sml_seq}::${normalizePositionNoKey(rp.old_position_no || '')}`;
+            if (existingArchKeys.has(k)) continue;
+            existingArchKeys.add(k);
+            totalArchivedReplacedSync++;
+            archInsertVals.push(`(
+              ${rp.sml_seq}, ${sqlEsc(rp.hname)}, ${sqlEsc(rp.sml_size)}, ${sqlEsc(rp.work_group)},
+              ${sqlEsc(rp.old_position_no)}, ${sqlEsc(rp.old_position_name)}, ${sqlEsc(rp.old_level)},
+              ${sqlEsc(rp.replaced_by_position)}, ${Number(rp.replaced_by_slot_order || 0)},
+              ${sqlEsc(rp.replaced_by_position_no)}, ${sqlEsc(rp.replaced_by_fullname)},
+              ${sqlEsc(rp.reason)}, ${sqlEsc(rp.source_file || 'sync_quota_dedupe')}
+            )`);
+          }
+          for (let i = 0; i < archInsertVals.length; i += 100) {
+            await db.query(`
+              INSERT INTO manpower_replaced_positions (
+                sml_seq, hname, sml_size, work_group,
+                old_position_no, old_position_name, old_level,
+                replaced_by_position, replaced_by_slot_order, replaced_by_position_no,
+                replaced_by_fullname, reason, source_file
+              ) VALUES ${archInsertVals.slice(i, i + 100).join(',')};
+            `);
+          }
         }
 
         // ลบแถวอัตราว่างจำลอง/เลขหลอกใน personnel_data70 แบบ Batch
@@ -9319,12 +9685,15 @@ export async function onRequest(context) {
         total_slots: totalSlotsAll,
         occupied_count: totalOccupiedAll,
         vacant_count: totalVacantAll,
+        deduped_vacant_total: totalDedupedVacant,
+        archived_replaced_total: totalArchivedReplacedSync,
+        filled_quota_slots_total: totalFilledQuotaSlots,
         removed_dummy_d70_total: totalRemovedDummyD70,
         removed_dummy_mf_total: totalRemovedDummyMf,
         summaries: syncSummaries,
         message: syncSummaries.length === 1
-          ? `ซิงค์ข้อมูลแบบ Web-First ของ ${syncSummaries[0].hname} สำเร็จ: รวม ${syncSummaries[0].total_slots} อัตรา (ครอง ${syncSummaries[0].occupied_count} | อัตราว่างจริง ${syncSummaries[0].vacant_count}${totalRemovedDummyD70 + totalRemovedDummyMf > 0 ? ` | ล้างแถวจำลอง ${totalRemovedDummyD70 + totalRemovedDummyMf} แถว` : ''}) ตรงกับ data70 100%`
-          : `ซิงค์ Web-First และล้างแถวอัตราว่างจำลองครบ ${syncSummaries.length} รพ.สต. สำเร็จ (รวม ${totalSlotsAll} อัตรา | ครอง ${totalOccupiedAll} | อัตราว่างจริง ${totalVacantAll} | ล้างจำลองใน data70=${totalRemovedDummyD70}, mf=${totalRemovedDummyMf})`
+          ? `ซิงค์ข้อมูลและปรับกรอบมาตรฐานของ ${syncSummaries[0].hname} สำเร็จ: รวม ${syncSummaries[0].total_slots}/${syncSummaries[0].expected_quota} อัตรา (ครอง ${syncSummaries[0].occupied_count} | อัตราว่าง ${syncSummaries[0].vacant_count}${totalDedupedVacant > 0 ? ` | ยุบรวมซ้อน ${totalDedupedVacant} ช่อง` : ''}${totalFilledQuotaSlots > 0 ? ` | เติมช่องกรอบมาตรฐาน ${totalFilledQuotaSlots} ช่อง` : ''})`
+          : `ซิงค์และปรับกรอบมาตรฐาน S/M/L ครบ ${syncSummaries.length} รพ.สต. สำเร็จ (รวม ${totalSlotsAll} อัตรา | ครอง ${totalOccupiedAll} | อัตราว่าง ${totalVacantAll} | ยุบรวมซ้อน ${totalDedupedVacant} | พักเลขเดิม ${totalArchivedReplacedSync} | เติมช่องขาด ${totalFilledQuotaSlots})`
       }), { headers: corsHeaders });
     }
 
@@ -10624,25 +10993,13 @@ export async function onRequest(context) {
       let totalAutoSlotMatched = 0;
       let totalArchivedReplaced = 0;
 
-      const isSameJobFamilyPosition2570 = (posA, posB) => {
-        const a = normalizeSpaces(posA || '');
-        const b = normalizeSpaces(posB || '');
-        if (!a || !b) return false;
-        if (a === b) return true;
-        const ra = getPositionPrefixRule(a, 'ข้าราชการ');
-        const rb = getPositionPrefixRule(b, 'ข้าราชการ');
-        if (ra && rb && ra.digits9 && rb.digits9 && ra.digits9 === rb.digits9) return true;
-        return false;
-      };
-
       for (const prep of preparedHospitals) {
         const { smlSeq, hname, sourceFile, hoscode, rawSlots, smlSize, expectedQuota } = prep;
         const existingMfRows = existingMfBySeq.get(smlSeq) || [];
         const localD70Rows = d70AllRowsBySeq.get(smlSeq) || [];
 
-        // 1. สร้างฐานข้อมูลตั้งต้นแบบ Web-First 100% จาก personnel_data70 ของ รพ.สต. นี้ก่อนเสมอ
-        //    (เฉพาะข้าราชการ/ลูกจ้างประจำที่มีตัวตนจริง + แถวอัตราว่างที่มีเลขตำแหน่งจริงอยู่ใน data70)
-        const webBaseline = buildWebFirstSlotsForHospital(localD70Rows, existingMfRows, hname, smlSeq);
+        // 1. สร้างฐานข้อมูลตั้งต้นแบบ Web-First 100% จาก personnel_data70 ของ รพ.สต. นี้ก่อนเสมอ (ยังไม่เติม placeholder เพื่อให้จับคู่ไฟล์ Word ตรงๆ)
+        const webBaseline = buildWebFirstSlotsForHospital(localD70Rows, existingMfRows, hname, smlSeq, { enforceQuota: false });
 
         // 2. แปลงและจัดดัชนีข้อมูลเสริมจากไฟล์นำเข้า 2570 (Supplementary Data — ห้ามสร้างแถวใหม่หรือเพิ่มอัตราว่างสมมติ)
         const dedupedFileSlots = [];
@@ -11320,28 +11677,170 @@ export async function onRequest(context) {
           });
         }
 
-        // 4B. ตรวจสอบไม่ให้มีแถวอัตราว่างเก่าที่ไม่อยู่ในแผนผัง Word 2570 มาทำให้ยอดรวมในผังเกินกรอบมาตรฐาน (S=7, M=12, L=14)
-        //     หากพบแถวว่างเก่าที่ไม่ได้จับคู่ในไฟล์และทำให้ยอดเกิน expectedQuota ให้ย้ายเข้ากล่องพักข้อมูลด้านล่างสุดแทน
-        if (parsedFileEntries.length > 0 && processedSlots.length > expectedQuota) {
-          for (let k = processedSlots.length - 1; k >= 0 && processedSlots.length > expectedQuota; k--) {
-            const candSl = processedSlots[k];
-            if (candSl.is_vacant_web && !candSl.matched_supplementary && candSl.d70_cid && String(candSl.d70_cid).toUpperCase().startsWith('VAC')) {
-              pushArchivedReplaced({
-                work_group: candSl.work_group,
-                old_position_no: candSl.new_position_no,
-                old_position_name: candSl.framework_position,
-                old_level: candSl.framework_level,
-                replaced_by_position: '(ถูกแทนที่ตามกรอบใหม่ 2570)',
-                replaced_by_slot_order: 0,
-                replaced_by_position_no: '',
-                replaced_by_fullname: '',
-                reason: `อัตราว่างเดิม (${candSl.framework_position} ${candSl.new_position_no}) ไม่ปรากฏในกรอบโครงสร้างใหม่ 2570 (${smlSize}=${expectedQuota} อัตรา) — ย้ายเข้ากล่องพักเพื่อรอขอใช้ในอนาคต`
-              });
-              vacCidsToArchiveDelete.push(String(candSl.d70_cid).trim());
-              processedSlots.splice(k, 1);
-              totalVacant = Math.max(0, totalVacant - 1);
-              totalSlots = Math.max(0, totalSlots - 1);
+        // 4B. ยุบรวมการ์ด "[อัตราว่าง]" ที่ซ้อนกับคนครองตำแหน่งตัวจริง + เกลี่ยกลุ่มงาน + บังคับยอดรวมตรงเกณฑ์ S=7/M=12/L=14 (#060/#064)
+        const impQuotaSpec = getStandardGroupQuotaBySize(webBaseline.smlSize || smlSize);
+        const impSubGroups = ['กลุ่มบริหารสาธารณสุข', 'กลุ่มส่งเสริมป้องกันควบคุมโรค', 'กลุ่มเวชปฏิบัติครอบครัว'];
+        const countImpGroup = (wg) => processedSlots.filter((s) => s.work_group === wg).length;
+        const removeVacantFromProcessed = (vIdx, occSlot, reasonMsg) => {
+          const rm = processedSlots.splice(vIdx, 1)[0];
+          totalVacant = Math.max(0, totalVacant - 1);
+          totalSlots = Math.max(0, totalSlots - 1);
+          if (rm.d70_cid && String(rm.d70_cid).toUpperCase().startsWith('VAC')) {
+            vacCidsToArchiveDelete.push(String(rm.d70_cid).trim());
+          }
+          if (isValidOfficialPositionNo(rm.new_position_no)) {
+            pushArchivedReplaced({
+              work_group: rm.work_group,
+              old_position_no: rm.new_position_no,
+              old_position_name: rm.framework_position,
+              old_level: rm.framework_level,
+              replaced_by_position: occSlot ? occSlot.framework_position : '(เกินกรอบมาตรฐาน S/M/L)',
+              replaced_by_slot_order: occSlot && Number.isFinite(Number(occSlot._word_order)) && Number(occSlot._word_order) < 900 ? Number(occSlot._word_order) : 0,
+              replaced_by_position_no: occSlot ? occSlot.new_position_no : '',
+              replaced_by_fullname: occSlot ? occSlot.fullname : '',
+              reason: reasonMsg
+            });
+          }
+          return rm;
+        };
+
+        // 4B-1: ยุบรวมช่อง "[อัตราว่าง]" ที่ซ้อนทับกับคนครองตัวจริงในกลุ่มงานเดียวกันและสายงานเดียวกัน (คงลำดับไฟล์ Word ของช่องที่เร็วกว่า)
+        for (const wg of impSubGroups) {
+          let gLoop = 0;
+          while ((countImpGroup(wg) > impQuotaSpec.groups[wg] || processedSlots.length > impQuotaSpec.total) && gLoop++ < 30) {
+            let vIdx = -1;
+            let occMatch = null;
+            for (let i = 0; i < processedSlots.length; i++) {
+              const s = processedSlots[i];
+              if (s.work_group !== wg || !s.is_vacant_web) continue;
+              const o = processedSlots.find((cand) => cand.work_group === wg && !cand.is_vacant_web && isSameJobFamilyPosition2570(s.framework_position, cand.framework_position));
+              if (o) { vIdx = i; occMatch = o; break; }
             }
+            if (vIdx === -1 || !occMatch) break;
+            const rm = removeVacantFromProcessed(
+              vIdx,
+              occMatch,
+              `ยุบรวมอัตราว่างซ้อนกับบุคลากรตัวจริงในสายงานเดียวกัน (${occMatch.fullname} ${occMatch.framework_position} เลขจริง ${occMatch.new_position_no || '-'}) — พักเลขว่างเดิม (${processedSlots[vIdx]?.new_position_no || ''}) ไว้รอขอใช้ในอนาคต`
+            );
+            if (Number.isFinite(Number(rm._word_order)) && Number(rm._word_order) < Number(occMatch._word_order || 999)) {
+              occMatch._word_order = Number(rm._word_order);
+            }
+          }
+        }
+
+        // 4B-2: ยุบรวมช่อง "[อัตราว่าง]" ที่ซ้อนทับกับคนครองตัวจริงข้ามกลุ่มงานหากยอดรวมหรือกลุ่มงานยังเกินเกณฑ์
+        let gLoop2 = 0;
+        while ((processedSlots.length > impQuotaSpec.total || impSubGroups.some((wg) => countImpGroup(wg) > impQuotaSpec.groups[wg])) && gLoop2++ < 30) {
+          let merged = false;
+          for (let i = processedSlots.length - 1; i >= 0; i--) {
+            const s = processedSlots[i];
+            if (!s.is_vacant_web || s.work_group === 'ผอ.รพ.สต.') continue;
+            if (processedSlots.length <= impQuotaSpec.total && countImpGroup(s.work_group) <= impQuotaSpec.groups[s.work_group]) continue;
+            const o = processedSlots.find((cand) => !cand.is_vacant_web && isSameJobFamilyPosition2570(s.framework_position, cand.framework_position));
+            if (o) {
+              removeVacantFromProcessed(
+                i,
+                o,
+                `ยุบรวมอัตราว่างซ้อนข้ามกลุ่มงานกับบุคลากรตัวจริง (${o.fullname} ${o.framework_position} เลขจริง ${o.new_position_no || '-'}) — พักเลขว่างเดิมไว้รอขอใช้ในอนาคต`
+              );
+              merged = true;
+              break;
+            }
+          }
+          if (!merged) break;
+        }
+
+        // 4B-3: เกลี่ยกลุ่มงานที่เกินโควตาไปยังกลุ่มงานที่ยังขาดโควตา (S: 2/2/2, M: 3/3/5, L: 3/4/6)
+        let gLoop3 = 0;
+        while (gLoop3++ < 30) {
+          const overWg = impSubGroups.find((wg) => countImpGroup(wg) > impQuotaSpec.groups[wg]);
+          const underWg = impSubGroups.find((wg) => countImpGroup(wg) < impQuotaSpec.groups[wg]);
+          if (!overWg || !underWg) break;
+          let moveTarget = processedSlots.find((s) => s.work_group === overWg && inferDefaultWorkGroupFromPosition(s.framework_position) === underWg);
+          if (!moveTarget) {
+            const overVacs = processedSlots.filter((s) => s.work_group === overWg && s.is_vacant_web);
+            moveTarget = overVacs.length > 0 ? overVacs[overVacs.length - 1] : processedSlots.filter((s) => s.work_group === overWg).slice(-1)[0];
+          }
+          if (!moveTarget) break;
+          moveTarget.work_group = underWg;
+        }
+
+        // 4B-4: หากยังเกินกรอบมาตรฐาน ให้ย้ายเฉพาะช่องว่างส่วนเกินลงกล่องพักด้านล่างสุด (ห้ามลบคนครองตัวจริง!)
+        let gLoop4 = 0;
+        while ((processedSlots.length > impQuotaSpec.total || impSubGroups.some((wg) => countImpGroup(wg) > impQuotaSpec.groups[wg])) && gLoop4++ < 30) {
+          let trimIdx = -1;
+          for (let i = processedSlots.length - 1; i >= 0; i--) {
+            const s = processedSlots[i];
+            if (!s.is_vacant_web || s.work_group === 'ผอ.รพ.สต.') continue;
+            if (countImpGroup(s.work_group) > impQuotaSpec.groups[s.work_group] && (s.is_reclassified || /ปรับเปลี่ยนจาก/.test(s.remark || ''))) {
+              trimIdx = i; break;
+            }
+          }
+          if (trimIdx === -1) {
+            for (let i = processedSlots.length - 1; i >= 0; i--) {
+              const s = processedSlots[i];
+              if (!s.is_vacant_web || s.work_group === 'ผอ.รพ.สต.') continue;
+              if (countImpGroup(s.work_group) > impQuotaSpec.groups[s.work_group] || processedSlots.length > impQuotaSpec.total) {
+                trimIdx = i; break;
+              }
+            }
+          }
+          if (trimIdx === -1) break;
+          const tSlot = processedSlots[trimIdx];
+          removeVacantFromProcessed(
+            trimIdx,
+            null,
+            `อัตราว่างเกินกรอบมาตรฐานขนาด ${impQuotaSpec.size} (${impQuotaSpec.total} อัตรา) หรือถูกปรับเปลี่ยนตำแหน่ง (${tSlot.framework_position} ${tSlot.new_position_no || '-'}) — พักไว้รอขอใช้ในอนาคต`
+          );
+        }
+
+        // 4B-5: เติมช่องว่างมาตรฐานให้ครบโครงสร้าง S=7 (1+2+2+2), M=12 (1+3+3+5), L=14 (1+3+4+6) เฉพาะใน manpower_framework (ไม่สร้างแถวปลอมลง data70)
+        for (const wg of ['ผอ.รพ.สต.', ...impSubGroups]) {
+          while (countImpGroup(wg) < impQuotaSpec.groups[wg]) {
+            const defTpl = pickDefaultVacantTemplateForGroup(wg, processedSlots.filter((s) => s.work_group === wg));
+            totalVacant++;
+            totalSlots++;
+            processedSlots.push({
+              slot_order: processedSlots.length + 1,
+              staff_order: wg === 'ผอ.รพ.สต.' ? 0 : 950,
+              _word_order: wg === 'ผอ.รพ.สต.' ? 0 : 950,
+              work_group: wg,
+              framework_position: defTpl.pos,
+              framework_level: defTpl.lvl,
+              old_position_no: '',
+              new_position_no: '',
+              assigned_cid: '',
+              d70_cid: '',
+              fullname: 'อัตราว่าง',
+              acting_note: '',
+              remark: `อัตราว่างตามกรอบมาตรฐานขนาด ${impQuotaSpec.size} (${impQuotaSpec.total} อัตรา)`,
+              is_director: wg === 'ผอ.รพ.สต.',
+              is_vacant_web: true,
+              is_quota_placeholder: true,
+              matched_supplementary: false,
+              is_reclassified: false,
+              reclass_from_position: '',
+              reclass_old_position_no: '',
+              preserved_occupied_from_web: false,
+              preserved_web_incumbent_name: '',
+              preserved_web_incumbent_pos_lvl: '',
+              reclass_occupied_conflict: false,
+              reclass_occupied_warning: '',
+              director_aligned: false,
+              director_old_db_pos_no: '',
+              rank_decision: 'NORMAL',
+              preserved_web_higher: false,
+              upgraded_from_file: false,
+              web_current_pos_level: '',
+              file_input_pos_level: '',
+              rank_target_cid: '',
+              rank_web_prev_level: '',
+              status_tag: 'VACANT',
+              has_warning: false,
+              warning_text: '',
+              suggested_fix: '',
+              old_framework_summary: `(เติมช่องว่างมาตรฐานขนาด ${impQuotaSpec.size} — ไม่สร้างเลขหลอกใน data70)`
+            });
           }
         }
 
