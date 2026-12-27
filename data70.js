@@ -8980,10 +8980,12 @@ function renderManpowerOrgChart() {
 }
 
 // ============================================================================
-// ระบบส่งออกผังโครงสร้างองค์กรเป็นไฟล์ Microsoft Word (.docx) ตามมาตรฐานราชการ (#062)
-// ฟอนต์ TH Sarabun New ขนาด 14–16 pt | กระดาษ A4 แนวตั้ง | พอดี 1 หน้าต่อ 1 รพ.สต.
+// ระบบส่งออกผังโครงสร้างองค์กรเป็นไฟล์ Microsoft Word (.docx) ตามมาตรฐานราชการ (#062, #063, #067)
+// ฟอนต์ TH SarabunIT๙ ขนาด 14–19 pt | กระดาษ A4 แนวนอน (Landscape 16838x11906 dxa) | พอดี 1 หน้าต่อ 1 รพ.สต.
+// ต้นแบบการจัดหน้าตามเอกสารราชการ 16. รพ.สต.บ้านหนองคู (ส่วนลงนาม ผอ.รพ.สต. อยู่ใต้กลุ่มบริหารสาธารณสุขด้านล่างซ้าย)
 // รองรับทั้งปุ่มโหลดเฉพาะ รพ.สต. นี้ และปุ่มโหลดภาพรวมทั้งหมด 1–145+ รพ.สต. (Page Break ทุกแห่ง)
 // ============================================================================
+const ORG_CHART_DOCX_FONT_FAMILY = 'TH SarabunIT๙';
 function escapeXmlForDocx(str) {
   return String(str === null || str === undefined ? '' : str)
     .replace(/&/g, '&amp;')
@@ -9016,7 +9018,7 @@ function formatShortHospitalNameForDocxSign(rawHname) {
 
 function resolveDirectorSignatureForDocx(hospData, dir, slots) {
   const shortHosp = formatShortHospitalNameForDocxSign(hospData && hospData.hname ? hospData.hname : '');
-  const blankDots = '......................................................';
+  const blankDots = '....................................';
   const dirHasIncumbent = Boolean(dir && dir.assigned_cid && String(dir.assigned_cid).length === 13 && String(dir.person_fullname || '').trim());
   const dirActing = dir ? String(dir.acting_note || '').trim() : '';
 
@@ -9095,12 +9097,13 @@ function setMfDocxExportProgress(show, pct, text, subText) {
 
 function buildDocxRunXml(text, opts) {
   const o = opts || {};
-  const sz = Number(o.sz || 28); // 28 half-pts = 14 pt
+  const sz = Number(o.sz || 30); // 30 half-pts = 15 pt (TH SarabunIT๙ มาตรฐานเอกสารต้นแบบ)
   const boldXml = o.bold ? '<w:b/><w:bCs/>' : '';
   const italicXml = o.italic ? '<w:i/><w:iCs/>' : '';
   const uXml = o.underline ? '<w:u w:val="single"/>' : '';
   const colorXml = o.color ? `<w:color w:val="${o.color}"/>` : '<w:color w:val="000000"/>';
-  return `<w:r><w:rPr><w:rFonts w:ascii="TH Sarabun New" w:hAnsi="TH Sarabun New" w:cs="TH Sarabun New" w:eastAsia="TH Sarabun New"/>${boldXml}${italicXml}${uXml}${colorXml}<w:sz w:val="${sz}"/><w:szCs w:val="${sz}"/></w:rPr><w:t xml:space="preserve">${escapeXmlForDocx(text)}</w:t></w:r>`;
+  const fontName = escapeXmlForDocx(o.font || ORG_CHART_DOCX_FONT_FAMILY);
+  return `<w:r><w:rPr><w:rFonts w:ascii="${fontName}" w:hAnsi="${fontName}" w:cs="${fontName}" w:eastAsia="${fontName}"/>${boldXml}${italicXml}${uXml}${colorXml}<w:sz w:val="${sz}"/><w:szCs w:val="${sz}"/></w:rPr><w:t xml:space="preserve">${escapeXmlForDocx(text)}</w:t></w:r>`;
 }
 
 function buildDocxParagraphXml(runsXml, opts) {
@@ -9115,7 +9118,7 @@ function buildDocxParagraphXml(runsXml, opts) {
   return `<w:p><w:pPr>${keepNextXml}${keepLinesXml}<w:spacing w:before="${before}" w:after="${after}" w:line="${line}" w:lineRule="auto"/>${indXml}${jcXml}</w:pPr>${runsXml}</w:p>`;
 }
 
-// สร้าง OOXML เนื้อหาของ 1 รพ.สต. (พอดี 1 หน้า A4 แนวตั้ง ฟอนต์ TH Sarabun New ตามแบบฟอร์มกรอบโครงสร้างอัตรากำลังใหม่ 2570)
+// สร้าง OOXML เนื้อหาของ 1 รพ.สต. (พอดี 1 หน้า A4 แนวนอน Landscape ฟอนต์ TH SarabunIT๙ ตามต้นแบบ 16. รพ.สต.บ้านหนองคู)
 function buildSingleHospitalOrgChartDocxBodyXml(hospData) {
   const seq = Number(hospData.sml_seq || 0);
   const fullHospName = formatOfficialHospitalFullNameForDocx(hospData.hname || '');
@@ -9152,25 +9155,25 @@ function buildSingleHospitalOrgChartDocxBodyXml(hospData) {
   const isDense = totalSlots >= 13 || maxColItems >= 6; // ขนาด L (14 อัตรา) หรือคอลัมน์ >= 6 ตำแหน่ง
   const isMedium = !isDense && (totalSlots >= 10 || maxColItems >= 5); // ขนาด M (12 อัตรา)
 
-  const szTitle = 32; // 16 pt
-  const szSubTitle = 30; // 15 pt
-  const szBoxHdr = isDense ? 28 : 30; // 14-15 pt
-  const szSlot = isDense ? 26 : 28; // 13-14 pt (กระชับสำหรับขนาด L เพื่อไม่ให้ล้นหน้า A4 พร้อมช่องลงนาม)
-  const szAct = isDense ? 24 : 26; // 12-13 pt
-  const szSign = 28; // 14 pt มาตรฐานราชการสำหรับส่วนลงนามด้านล่างซ้าย
-  const lineSp = isDense ? 195 : (isMedium ? 210 : 225);
-  const slotGapAfter = isDense ? 40 : (isMedium ? 65 : 90);
-  const signTopGap = isDense ? 200 : (isMedium ? 280 : 380); // เว้นระยะเหนือ "ลงชื่อ" 1-2 บรรทัดให้พอดี 1 หน้า A4
+  const szTitle = isDense ? 36 : 38; // 18-19 pt (หัวข้อ กรอบโครงสร้างอัตรากำลังใหม่ 2570)
+  const szSubTitle = isDense ? 34 : 36; // 17-18 pt (ชื่อเต็ม รพ.สต.)
+  const szBoxHdr = isDense ? 28 : 30; // 14-15 pt (กล่อง ผอ. และหัว 3 กลุ่มงาน ตามต้นแบบบ้านหนองคู)
+  const szSlot = isDense ? 28 : 30; // 14-15 pt (ข้อความในคอลัมน์ 3 กลุ่มงาน อ่านชัดและพอดี 1 หน้าแนวนอน)
+  const szAct = isDense ? 24 : 26; // 12-13 pt (หมายเหตุรักษาการ)
+  const szSign = isDense ? 28 : 30; // 14-15 pt (ส่วนลงนาม ผอ.รพ.สต. ใต้กลุ่มบริหารสาธารณสุข)
+  const lineSp = isDense ? 210 : (isMedium ? 220 : 230);
+  const slotGapAfter = isDense ? 50 : (isMedium ? 75 : 100);
+  const signTopGap = isDense ? 480 : (isMedium ? 580 : 620); // เว้นระยะเหนือ "ลงชื่อ" ใต้ช่องสุดท้ายของกลุ่มบริหารสาธารณสุข
 
-  // ส่วนหัวกระดาษ
+  // ส่วนหัวกระดาษ (กึ่งกลาง ขีดเส้นใต้บรรทัดแรก ตามแบบฟอร์มบ้านหนองคู)
   const headerXml = [
     buildDocxParagraphXml(buildDocxRunXml('กรอบโครงสร้างอัตรากำลังใหม่ 2570', { sz: szTitle, bold: true, underline: true }), { align: 'center', before: 0, after: 20, line: 230 }),
-    buildDocxParagraphXml(buildDocxRunXml(`${seq}. ${fullHospName}`, { sz: szSubTitle, bold: true }), { align: 'center', before: 0, after: isDense ? 70 : 100, line: 230 })
+    buildDocxParagraphXml(buildDocxRunXml(`${seq}.  ${fullHospName}`, { sz: szSubTitle, bold: true }), { align: 'center', before: 0, after: isDense ? 70 : 100, line: 230 })
   ].join('');
 
-  // กล่องส่วนหัว (ผอ.รพ.สต. + ช่องกรอบรวมด้านขวา)
+  // กล่องส่วนหัว (ผอ.รพ.สต. + ช่องกรอบรวมด้านขวา ความกว้าง 7800 dxa กึ่งกลางกระดาษแนวนอน)
   const dirCellParas = [
-    buildDocxParagraphXml(buildDocxRunXml('ผู้อำนวยการโรงพยาบาลส่งเสริมสุขภาพตำบล', { sz: szBoxHdr, bold: true }), { align: 'center', before: 20, after: 10, line: lineSp })
+    buildDocxParagraphXml(buildDocxRunXml('ผู้อำนวยการโรงพยาบาลส่งเสริมสุขภาพตำบล', { sz: szBoxHdr, bold: true }), { align: 'center', before: 25, after: 10, line: lineSp })
   ];
   if (dirSubPos) {
     dirCellParas.push(buildDocxParagraphXml(buildDocxRunXml(`(${dirSubPos})`, { sz: szSlot }), { align: 'center', before: 0, after: 10, line: lineSp }));
@@ -9182,74 +9185,86 @@ function buildSingleHospitalOrgChartDocxBodyXml(hospData) {
     dirCellParas.push(buildDocxParagraphXml(buildDocxRunXml(`(${dirActing})`, { sz: szAct, italic: true }), { align: 'center', before: 0, after: 10, line: lineSp }));
   }
   dirCellParas.push(
-    buildDocxParagraphXml(buildDocxRunXml(`เลขที่ตำแหน่ง ${dirPosNo}`, { sz: szSlot }), { align: 'center', before: 0, after: 20, line: lineSp })
+    buildDocxParagraphXml(buildDocxRunXml(`เลขที่ตำแหน่ง  ${dirPosNo}`, { sz: szSlot }), { align: 'center', before: 0, after: 25, line: lineSp })
   );
 
   const solidBorder = '<w:top w:val="single" w:sz="6" w:space="0" w:color="000000"/><w:left w:val="single" w:sz="6" w:space="0" w:color="000000"/><w:bottom w:val="single" w:sz="6" w:space="0" w:color="000000"/><w:right w:val="single" w:sz="6" w:space="0" w:color="000000"/>';
   const noBorder = '<w:top w:val="none" w:sz="0" w:space="0" w:color="auto"/><w:left w:val="none" w:sz="0" w:space="0" w:color="auto"/><w:bottom w:val="none" w:sz="0" w:space="0" w:color="auto"/><w:right w:val="none" w:sz="0" w:space="0" w:color="auto"/>';
-  const cellMarStd = '<w:tcMar><w:top w:w="60" w:type="dxa"/><w:left w:w="90" w:type="dxa"/><w:bottom w:w="60" w:type="dxa"/><w:right w:w="90" w:type="dxa"/></w:tcMar>';
+  const cellMarStd = '<w:tcMar><w:top w:w="65" w:type="dxa"/><w:left w:w="110" w:type="dxa"/><w:bottom w:w="65" w:type="dxa"/><w:right w:w="110" w:type="dxa"/></w:tcMar>';
 
   const directorTableXml = `
     <w:tbl>
       <w:tblPr>
-        <w:tblW w:w="6900" w:type="dxa"/>
+        <w:tblW w:w="7800" w:type="dxa"/>
         <w:jc w:val="center"/>
         <w:tblBorders>${solidBorder}<w:insideH w:val="single" w:sz="6" w:space="0" w:color="000000"/><w:insideV w:val="single" w:sz="6" w:space="0" w:color="000000"/></w:tblBorders>
         <w:tblLayout w:type="fixed"/>
       </w:tblPr>
-      <w:tblGrid><w:gridCol w:w="5950"/><w:gridCol w:w="950"/></w:tblGrid>
+      <w:tblGrid><w:gridCol w:w="6800"/><w:gridCol w:w="1000"/></w:tblGrid>
       <w:tr>
         <w:trPr><w:cantSplit/></w:trPr>
         <w:tc>
-          <w:tcPr><w:tcW w:w="5950" w:type="dxa"/>${cellMarStd}<w:vAlign w:val="center"/></w:tcPr>
+          <w:tcPr><w:tcW w:w="6800" w:type="dxa"/>${cellMarStd}<w:vAlign w:val="center"/></w:tcPr>
           ${dirCellParas.join('')}
         </w:tc>
         <w:tc>
-          <w:tcPr><w:tcW w:w="950" w:type="dxa"/>${cellMarStd}<w:vAlign w:val="center"/></w:tcPr>
-          ${buildDocxParagraphXml(buildDocxRunXml(String(totalSlots), { sz: szTitle, bold: true }), { align: 'center', before: 0, after: 0, line: 240 })}
+          <w:tcPr><w:tcW w:w="1000" w:type="dxa"/>${cellMarStd}<w:vAlign w:val="center"/></w:tcPr>
+          ${buildDocxParagraphXml(buildDocxRunXml(String(totalSlots), { sz: szBoxHdr, bold: true }), { align: 'center', before: 0, after: 0, line: 240 })}
         </w:tc>
       </w:tr>
     </w:tbl>
   `;
 
   // ช่องว่างเชื่อมระหว่างกล่อง ผอ. กับตาราง 3 กลุ่มงาน
-  const spacerXml = buildDocxParagraphXml('', { before: 0, after: isDense ? 60 : 120, line: 120 });
+  const spacerXml = buildDocxParagraphXml('', { before: 0, after: isDense ? 80 : 140, line: 120 });
 
-  // ตาราง 3 กลุ่มงาน (ใช้โครงสร้าง 8 คอลัมน์: [กล่อง1 ชื่อ, กล่อง1 จำนวน, ช่องไฟ, กล่อง2 ชื่อ, กล่อง2 จำนวน, ช่องไฟ, กล่อง3 ชื่อ, กล่อง3 จำนวน] รวม 10772 dxa)
-  // แถวที่ 1: กล่องหัวกลุ่มงานทั้ง 3 กลุ่มพร้อมกรอบเส้นดำ | แถวที่ 2: รายการตำแหน่งเรียงตามเลขข้อ 1..6 / 1..11 / 1..13
+  // ส่วนลงนาม ผอ.รพ.สต. (วางไว้ด้านล่างซ้ายภายในคอลัมน์ที่ 1 ใต้กลุ่มบริหารสาธารณสุข เหมือนต้นแบบ รพ.สต.บ้านหนองคู
+  // ทำให้ไม่กินความสูงเพิ่มจากคอลัมน์ 3 และพอดี 1 หน้า A4 แนวนอนทุกขนาด S / M / L)
+  const sigInfo = resolveDirectorSignatureForDocx(hospData, dir, slots);
+  const signatureInCol1Xml = [
+    buildDocxParagraphXml(buildDocxRunXml('ลงชื่อ ...............................................', { sz: szSign }), { align: 'left', before: signTopGap, after: 25, line: 220, keepNext: true }),
+    buildDocxParagraphXml(buildDocxRunXml(sigInfo.signerNameLine, { sz: szSign }), { align: 'left', leftIndent: 420, before: 0, after: 15, line: 220, keepNext: true }),
+    buildDocxParagraphXml(buildDocxRunXml(sigInfo.signerTitleLine, { sz: szSign }), { align: 'left', leftIndent: 420, before: 0, after: 0, line: 220 })
+  ].join('');
+
+  // ตาราง 3 กลุ่มงานแบบเต็มหน้า A4 แนวนอน (8 คอลัมน์ รวม 15704 dxa = 27.7 ซม. — กว้างคอลัมน์ละ 4900 dxa = 8.64 ซม. ไม่ตัดบรรทัด)
   let runningNo = 0;
-  const slotColsXml = groupedSlots.map((grp) => {
+  const slotColsXml = groupedSlots.map((grp, grpIdx) => {
     const pList = [];
     if (grp.items.length === 0) {
       pList.push(buildDocxParagraphXml(buildDocxRunXml('- ไม่มีตำแหน่ง -', { sz: szSlot, color: '666666' }), { align: 'center', before: 80, after: 0, line: lineSp }));
     } else {
       for (const s of grp.items) {
         runningNo++;
-        const posLabel = `${runningNo}. ${String(s.framework_position || '-').trim()}${s.framework_level ? ' ' + String(s.framework_level).trim() : ''}`;
+        const posLabel = `${runningNo}.  ${String(s.framework_position || '-').trim()}${s.framework_level ? ' ' + String(s.framework_level).trim() : ''}`;
         const holderName = (s.assigned_cid && String(s.assigned_cid).length === 13 && String(s.person_fullname || '').trim())
           ? String(s.person_fullname).trim()
           : '-ว่าง-';
         const actNote = String(s.acting_note || '').trim();
         const posNo = String(s.new_position_no || s.old_position_no || '').trim() || '-';
 
-        pList.push(buildDocxParagraphXml(buildDocxRunXml(posLabel, { sz: szSlot, bold: true }), { before: 20, after: 0, line: lineSp, keepNext: true }));
-        pList.push(buildDocxParagraphXml(buildDocxRunXml(holderName, { sz: szSlot, bold: false }), { leftIndent: 220, before: 0, after: 0, line: lineSp, keepNext: true }));
+        pList.push(buildDocxParagraphXml(buildDocxRunXml(posLabel, { sz: szSlot, bold: true }), { before: 15, after: 0, line: lineSp, keepNext: true }));
+        pList.push(buildDocxParagraphXml(buildDocxRunXml(holderName, { sz: szSlot, bold: false }), { leftIndent: 260, before: 0, after: 0, line: lineSp, keepNext: true }));
         if (actNote) {
-          pList.push(buildDocxParagraphXml(buildDocxRunXml(`(${actNote})`, { sz: szAct, italic: true }), { leftIndent: 220, before: 0, after: 0, line: lineSp, keepNext: true }));
+          pList.push(buildDocxParagraphXml(buildDocxRunXml(`(${actNote})`, { sz: szAct, italic: true }), { leftIndent: 260, before: 0, after: 0, line: lineSp, keepNext: true }));
         }
-        pList.push(buildDocxParagraphXml(buildDocxRunXml(`เลขที่ตำแหน่ง ${posNo}`, { sz: szSlot }), { leftIndent: 220, before: 0, after: slotGapAfter, line: lineSp }));
+        pList.push(buildDocxParagraphXml(buildDocxRunXml(`เลขที่ตำแหน่ง  ${posNo}`, { sz: szSlot }), { leftIndent: 260, before: 0, after: slotGapAfter, line: lineSp }));
       }
+    }
+    // วางส่วนลงนาม ผอ.รพ.สต. ไว้ด้านล่างซ้ายของคอลัมน์ที่ 1 (กลุ่มบริหารสาธารณสุข) ตามแบบบ้านหนองคู
+    if (grpIdx === 0) {
+      pList.push(signatureInCol1Xml);
     }
     return pList.join('');
   });
 
-  const colTitleW = 2940;
-  const colNumW = 500;
-  const colGapW = 226; // 3*(2940+500) + 2*226 = 10320 + 452 = 10772 dxa (A4 width minus 1cm margins)
+  const colTitleW = 4250;
+  const colNumW = 650;
+  const colGapW = 502; // 3*(4250+650) + 2*502 = 14700 + 1004 = 15704 dxa (A4 Landscape width 16838 - 2*567 margins)
   const colSpanW = colTitleW + colNumW;
-  const hdrShade = '<w:shd w:val="clear" w:color="auto" w:fill="F8FAFC"/>';
-  const hdrMar = '<w:tcMar><w:top w:w="70" w:type="dxa"/><w:left w:w="70" w:type="dxa"/><w:bottom w:w="70" w:type="dxa"/><w:right w:w="70" w:type="dxa"/></w:tcMar>';
-  const bodyMar = '<w:tcMar><w:top w:w="90" w:type="dxa"/><w:left w:w="40" w:type="dxa"/><w:bottom w:w="40" w:type="dxa"/><w:right w:w="40" w:type="dxa"/></w:tcMar>';
+  const hdrPadY = isDense ? 95 : 130;
+  const hdrMar = `<w:tcMar><w:top w:w="${hdrPadY}" w:type="dxa"/><w:left w:w="90" w:type="dxa"/><w:bottom w:w="${hdrPadY}" w:type="dxa"/><w:right w:w="90" w:type="dxa"/></w:tcMar>`;
+  const bodyMar = '<w:tcMar><w:top w:w="130" w:type="dxa"/><w:left w:w="40" w:type="dxa"/><w:bottom w:w="20" w:type="dxa"/><w:right w:w="40" w:type="dxa"/></w:tcMar>';
 
   const wgHeaderCellsXml = groupedSlots.map((grp, gIdx) => {
     const gapCell = gIdx > 0
@@ -9257,11 +9272,11 @@ function buildSingleHospitalOrgChartDocxBodyXml(hospData) {
       : '';
     return `${gapCell}
       <w:tc>
-        <w:tcPr><w:tcW w:w="${colTitleW}" w:type="dxa"/><w:tcBorders>${solidBorder}</w:tcBorders>${hdrShade}${hdrMar}<w:vAlign w:val="center"/></w:tcPr>
+        <w:tcPr><w:tcW w:w="${colTitleW}" w:type="dxa"/><w:tcBorders>${solidBorder}</w:tcBorders>${hdrMar}<w:vAlign w:val="center"/></w:tcPr>
         ${buildDocxParagraphXml(buildDocxRunXml(grp.title, { sz: szBoxHdr, bold: true }), { align: 'center', before: 0, after: 0, line: 230 })}
       </w:tc>
       <w:tc>
-        <w:tcPr><w:tcW w:w="${colNumW}" w:type="dxa"/><w:tcBorders>${solidBorder}</w:tcBorders>${hdrShade}${hdrMar}<w:vAlign w:val="center"/></w:tcPr>
+        <w:tcPr><w:tcW w:w="${colNumW}" w:type="dxa"/><w:tcBorders>${solidBorder}</w:tcBorders>${hdrMar}<w:vAlign w:val="center"/></w:tcPr>
         ${buildDocxParagraphXml(buildDocxRunXml(String(grp.items.length), { sz: szBoxHdr, bold: true }), { align: 'center', before: 0, after: 0, line: 230 })}
       </w:tc>`;
   }).join('');
@@ -9280,7 +9295,7 @@ function buildSingleHospitalOrgChartDocxBodyXml(hospData) {
   const groupsTableXml = `
     <w:tbl>
       <w:tblPr>
-        <w:tblW w:w="10772" w:type="dxa"/>
+        <w:tblW w:w="15704" w:type="dxa"/>
         <w:jc w:val="center"/>
         <w:tblBorders>${noBorder}<w:insideH w:val="none" w:sz="0" w:space="0" w:color="auto"/><w:insideV w:val="none" w:sz="0" w:space="0" w:color="auto"/></w:tblBorders>
         <w:tblLayout w:type="fixed"/>
@@ -9295,31 +9310,7 @@ function buildSingleHospitalOrgChartDocxBodyXml(hospData) {
     </w:tbl>
   `;
 
-  // ส่วนลงนาม ผอ.รพ.สต. ด้านล่างซ้าย (ฟอนต์ TH Sarabun New ขนาด 14 pt พอดีภายใน 1 หน้า A4)
-  const sigInfo = resolveDirectorSignatureForDocx(hospData, dir, slots);
-  const signCellMar = '<w:tcMar><w:top w:w="0" w:type="dxa"/><w:left w:w="40" w:type="dxa"/><w:bottom w:w="0" w:type="dxa"/><w:right w:w="40" w:type="dxa"/></w:tcMar>';
-  const signatureTableXml = `
-    <w:tbl>
-      <w:tblPr>
-        <w:tblW w:w="5400" w:type="dxa"/>
-        <w:jc w:val="left"/>
-        <w:tblBorders>${noBorder}<w:insideH w:val="none" w:sz="0" w:space="0" w:color="auto"/><w:insideV w:val="none" w:sz="0" w:space="0" w:color="auto"/></w:tblBorders>
-        <w:tblLayout w:type="fixed"/>
-      </w:tblPr>
-      <w:tblGrid><w:gridCol w:w="5400"/></w:tblGrid>
-      <w:tr>
-        <w:trPr><w:cantSplit/></w:trPr>
-        <w:tc>
-          <w:tcPr><w:tcW w:w="5400" w:type="dxa"/><w:tcBorders>${noBorder}</w:tcBorders>${signCellMar}<w:vAlign w:val="top"/></w:tcPr>
-          ${buildDocxParagraphXml(buildDocxRunXml('ลงชื่อ ......................................................', { sz: szSign }), { align: 'left', before: signTopGap, after: 25, line: 220, keepNext: true })}
-          ${buildDocxParagraphXml(buildDocxRunXml(sigInfo.signerNameLine, { sz: szSign }), { align: 'center', leftIndent: 450, before: 0, after: 15, line: 220, keepNext: true })}
-          ${buildDocxParagraphXml(buildDocxRunXml(sigInfo.signerTitleLine, { sz: szSign }), { align: 'center', leftIndent: 450, before: 0, after: 0, line: 220 })}
-        </w:tc>
-      </w:tr>
-    </w:tbl>
-  `;
-
-  return `${headerXml}${directorTableXml}${spacerXml}${groupsTableXml}${signatureTableXml}`;
+  return `${headerXml}${directorTableXml}${spacerXml}${groupsTableXml}`;
 }
 
 function buildOrgChartDocxXmlFiles(hospitalsList) {
@@ -9330,13 +9321,15 @@ function buildOrgChartDocxXmlFiles(hospitalsList) {
     return (idx < list.length - 1) ? `${sectionXml}${pageBreakXml}` : sectionXml;
   }).join('');
 
+  const defaultFontEsc = escapeXmlForDocx(ORG_CHART_DOCX_FONT_FAMILY);
+
   const documentXml = `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
 <w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships">
   <w:body>
     ${bodySections}
     <w:sectPr>
-      <w:pgSz w:w="11906" w:h="16838" w:orient="portrait"/>
-      <w:pgMar w:top="454" w:right="567" w:bottom="425" w:left="567" w:header="227" w:footer="227" w:gutter="0"/>
+      <w:pgSz w:w="16838" w:h="11906" w:orient="landscape"/>
+      <w:pgMar w:top="567" w:right="567" w:bottom="454" w:left="567" w:header="227" w:footer="227" w:gutter="0"/>
     </w:sectPr>
   </w:body>
 </w:document>`;
@@ -9346,9 +9339,9 @@ function buildOrgChartDocxXmlFiles(hospitalsList) {
   <w:docDefaults>
     <w:rPrDefault>
       <w:rPr>
-        <w:rFonts w:ascii="TH Sarabun New" w:hAnsi="TH Sarabun New" w:cs="TH Sarabun New" w:eastAsia="TH Sarabun New"/>
-        <w:sz w:val="28"/>
-        <w:szCs w:val="28"/>
+        <w:rFonts w:ascii="${defaultFontEsc}" w:hAnsi="${defaultFontEsc}" w:cs="${defaultFontEsc}" w:eastAsia="${defaultFontEsc}"/>
+        <w:sz w:val="30"/>
+        <w:szCs w:val="30"/>
         <w:lang w:val="th-TH" w:bidi="th-TH"/>
       </w:rPr>
     </w:rPrDefault>
@@ -9359,9 +9352,9 @@ function buildOrgChartDocxXmlFiles(hospitalsList) {
   <w:style w:type="paragraph" w:default="1" w:styleId="Normal">
     <w:name w:val="Normal"/>
     <w:rPr>
-      <w:rFonts w:ascii="TH Sarabun New" w:hAnsi="TH Sarabun New" w:cs="TH Sarabun New" w:eastAsia="TH Sarabun New"/>
-      <w:sz w:val="28"/>
-      <w:szCs w:val="28"/>
+      <w:rFonts w:ascii="${defaultFontEsc}" w:hAnsi="${defaultFontEsc}" w:cs="${defaultFontEsc}" w:eastAsia="${defaultFontEsc}"/>
+      <w:sz w:val="30"/>
+      <w:szCs w:val="30"/>
     </w:rPr>
   </w:style>
 </w:styles>`;
@@ -9603,7 +9596,7 @@ async function exportAllHospitalsOrgChartDocx() {
       true,
       78,
       `📝 กำลังประกอบเอกสาร Microsoft Word (.docx) ครบทั้ง ${allHospitals.length} รพ.สต. (1 หน้าต่อ 1 แห่ง)...`,
-      'จัดฟอนต์ TH Sarabun New กระดาษ A4 แนวตั้ง เรียงตามลำดับ รพ.สต. 1, 2, 3, ...'
+      'จัดฟอนต์ TH SarabunIT๙ กระดาษ A4 แนวนอน (Landscape) พอดี 1 หน้าต่อ 1 รพ.สต. เรียงตามลำดับ 1, 2, 3, ...'
     );
     await new Promise((r) => setTimeout(r, 20));
 
