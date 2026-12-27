@@ -11825,6 +11825,21 @@ export async function onRequest(context) {
             exactFe._matchedBaseIdx = idx;
             exactMatchByBaseIdx.set(idx, exactFe);
             totalMatchedSupplementary++;
+            // หากเลขตำแหน่งใน data70 ซ้ำกับบุคคลอื่นใน รพ.สต. เดียวกัน (เช่น เคยถูก directorAligned เขียนทับเลข ผอ. #069)
+            // และไฟล์ Word ของช่องที่ชื่อตรงเป๊ะระบุเลขตำแหน่งจริงที่ไม่ซ้ำกับคนอื่น -> ซ่อมเลขตำแหน่งคืนให้อัตโนมัติ!
+            const basePosKey = normalizePositionNoKey(baseSl.new_position_no || '');
+            const isDupPos = Boolean(basePosKey && (posKeyHolderCountInHosp.get(basePosKey) || 0) > 1);
+            const filePosKey = normalizePositionNoKey(exactFe.fileNewPosNo || '');
+            if (isDupPos && isValidOfficialPositionNo(exactFe.fileNewPosNo) && filePosKey && filePosKey !== basePosKey) {
+              const filePosOwner = d70ByPosKey.get(filePosKey);
+              const filePosOwnedByOtherReal = Boolean(filePosOwner && !isVacantPersonnelRow(filePosOwner) && cleanCid13(filePosOwner.cid || '') !== baseCid);
+              if (!filePosOwnedByOtherReal) {
+                duplicatePosRepairedBaseIdxMap.set(idx, {
+                  oldPosNo: baseSl.new_position_no,
+                  newPosNo: exactFe.fileNewPosNo
+                });
+              }
+            }
           }
         }
 
@@ -12170,23 +12185,39 @@ export async function onRequest(context) {
                 }
               }
 
-              // ปรับเลข ผอ.รพ.สต. เฉพาะเมื่อไฟล์มีเลขตำแหน่งจริงที่ถูกต้องและต่างจากในเว็บ (ไม่ใช้เลขหลอก)
+              // ปรับเลข ผอ.รพ.สต. เฉพาะเมื่อไฟล์มีเลขตำแหน่งจริงที่ถูกต้อง ต่างจากในเว็บ และไม่ชนกับบุคลากรตัวจริงคนอื่น (#069)
               if (isDirector && supp.fileNewPosNo && !isDummyOrPendingPositionNo(supp.fileNewPosNo) && webPosNo && normalizePositionNoKey(webPosNo) !== normalizePositionNoKey(supp.fileNewPosNo)) {
                 const oldDirKey = normalizePositionNoKey(webPosNo);
                 const newDirKey = normalizePositionNoKey(supp.fileNewPosNo);
-                directorAligned = true;
-                directorOldDbPosNo = webPosNo;
-                finalOldPosNo = webPosNo;
-                finalNewPosNo = supp.fileNewPosNo;
-                if (oldDirKey) {
-                  usedRealPosKeysInPlan.delete(oldDirKey);
-                  releasedPosKeysFromDirectorAlign.add(oldDirKey);
+                const existingRealOwner = newDirKey ? d70ByPosKey.get(newDirKey) : null;
+                const newDirOwnedByOtherReal = Boolean(
+                  existingRealOwner &&
+                  !isVacantPersonnelRow(existingRealOwner) &&
+                  !isSeparatedStatusValue(existingRealOwner.employment_status) &&
+                  cleanCid13(existingRealOwner.cid || '') !== assignedCid
+                );
+                const nameMatchesDirSlot = Boolean(
+                  supp.isVacantName ||
+                  !fileDirectorName ||
+                  !baseNameNorm ||
+                  fileDirectorName === baseNameNorm ||
+                  (fileDirectorCid && assignedCid && fileDirectorCid === assignedCid)
+                );
+                if (!newDirOwnedByOtherReal && nameMatchesDirSlot) {
+                  directorAligned = true;
+                  directorOldDbPosNo = webPosNo;
+                  finalOldPosNo = webPosNo;
+                  finalNewPosNo = supp.fileNewPosNo;
+                  if (oldDirKey) {
+                    usedRealPosKeysInPlan.delete(oldDirKey);
+                    releasedPosKeysFromDirectorAlign.add(oldDirKey);
+                  }
+                  if (newDirKey) {
+                    usedRealPosKeysInPlan.add(newDirKey);
+                    alignedDirectorNewPosKeys.add(newDirKey);
+                  }
+                  totalDirectorAligned++;
                 }
-                if (newDirKey) {
-                  usedRealPosKeysInPlan.add(newDirKey);
-                  alignedDirectorNewPosKeys.add(newDirKey);
-                }
-                totalDirectorAligned++;
               }
             } else if (isRealVacantInWeb) {
               // คงชื่อตำแหน่งตามแผนผังกรอบ 2570 ทุกช่อง (เช่น เจ้าพนักงานสาธารณสุข ปง./ชง. ไม่เปลี่ยนกลับเป็นชื่อเก่า)
@@ -12450,6 +12481,22 @@ export async function onRequest(context) {
                 occ,
                 `ยุบรวมอัตราว่างสายเฉพาะทางซ้อนกับบุคลากรตัวจริง (${occ.fullname} ${occ.framework_position} เลขจริง ${occ.new_position_no || '-'}) — พักเลขว่างเดิม (${vTarget.new_position_no || '-'}) ไว้รอขอใช้ในอนาคต`
               );
+            }
+          }
+        }
+
+        // 4B-0b (#069): หากมีแถวอัตราว่างชั่วคราวที่ระบบเคยออกเลขอัตโนมัติ (ไม่ได้จับคู่กับไฟล์ Word 2570 ใหม่) และยอดรวม/กลุ่มเกินโควตา
+        // ให้ลบแถวชั่วคราวเหล่านั้นทิ้งก่อน (โดยไม่พักลงกล่องทะเบียนเลขเดิม) เพื่อเปิดทางให้เลขตำแหน่งว่างจริงจากไฟล์ Word 2570 เข้าแทนที่ 100%
+        for (let i = processedSlots.length - 1; i >= 0; i--) {
+          const s = processedSlots[i];
+          if (!s.is_vacant_web || s.work_group === 'ผอ.รพ.สต.' || s.matched_supplementary) continue;
+          if (!/ออกเลขตำแหน่งอัตโนมัติ/.test(s.remark || '')) continue;
+          if (processedSlots.length > impQuotaSpec.total || countImpGroup(s.work_group) > impQuotaSpec.groups[s.work_group]) {
+            const rmTmp = processedSlots.splice(i, 1)[0];
+            totalVacant = Math.max(0, totalVacant - 1);
+            totalSlots = Math.max(0, totalSlots - 1);
+            if (rmTmp.d70_cid && String(rmTmp.d70_cid).toUpperCase().startsWith('VAC')) {
+              vacCidsToArchiveDelete.push(String(rmTmp.d70_cid).trim());
             }
           }
         }
