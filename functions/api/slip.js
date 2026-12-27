@@ -5643,7 +5643,7 @@ export async function onRequest(context) {
       const seqFrom = Number(body.seq_from || 1) || 1;
       const seqTo = Number(body.seq_to || 999) || 999;
       const startAt4201 = Math.max(12, Number(body.start_at || 12) || 12);
-      const todayBe = getTodayBuddhistYmd();
+      const todayBe = getTodayBeIsoStr();
 
       // โหลดชุด VAC CID ที่มีอยู่แล้ว + max seq_no + ขนาด S/M/L ต่อ รพ.สต.
       const qMeta = await db.query(`
