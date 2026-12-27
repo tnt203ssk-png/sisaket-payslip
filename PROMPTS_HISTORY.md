@@ -1275,3 +1275,23 @@
 - **ผลการตรวจสอบ (Verification):**
   - ผ่าน V8 Syntax Check ครบ 5 ไฟล์ (`V8_ALL_5_OK=True`), `Public IP hits = 0`, Push ขึ้น GitHub (`origin/main`)
   - กู้คืนเลขตำแหน่งเดิมครบทั้ง **11 รายการ** (`14, 19, 20, 21, 36, 48, 53, 68, 94, 111, 117`) และซิงค์ `20. รพ.สต.บ้านสร้างเรือง` ตรงไฟล์ Word 2570 ครบ **12/12 อัตรา** (`is_synced = True`)
+
+
+
+---
+
+## #070 — สร้างกฎมาตรฐานโครงสร้าง "รพ.สต. ขนาดเล็ก (Size S — 7 อัตรา)" พร้อมเกณฑ์ระดับตำแหน่ง (`ปง./ชง.` vs `ปก./ชก.`) และปุ่ม `🔍 ตรวจสอบและจัดเรียงตำแหน่งให้ตรงตามเกณฑ์มาตรฐาน`
+- **วันที่/เวลา:** 2026-12-28 04:45 (+07:00)
+- **สรุปคำสั่ง/วัตถุประสงค์:**
+  1. กำหนดตารางโครงสร้างมาตรฐาน `SIZE_S_STANDARD_SLOTS` ครบทั้ง 7 ช่อง (`ผอ. 1 + 2/2/2`) พร้อมรายการตำแหน่งที่อนุญาตในแต่ละช่องครบถ้วน
+  2. สร้างกฎกำหนดระดับตำแหน่งอัตโนมัติตามสายงานและสถานะ (`normalizePositionLevelByTrackAndStatus`): อัตราว่างสายทั่วไป → `ปง./ชง.`, อัตราว่างสายวิชาการ → `ปก./ชก.`, และบุคลากรตัวจริงคงระดับจริงสูงสุดในเว็บเสมอ (`Non-Downgrade Rule`)
+  3. เพิ่มปุ่ม `🔍 ตรวจสอบและจัดเรียงตำแหน่งให้ตรงตามเกณฑ์มาตรฐาน` พร้อมตัวเลือกขอบเขต (`เฉพาะ รพ.สต. นี้` / `รพ.สต. ขนาด S ทั้งหมด`), หน้าต่าง Preview สรุปผล/คำเตือนตำแหน่งนอกเกณฑ์/เลขว่างส่วนเกินที่จะพักลงกล่องพัก, และบันทึกแบบ Batch SQL Transaction ลงทั้ง `manpower_framework` และ `personnel_data70`
+  4. เพิ่มกฎถาวร **ข้อที่ 29 (`Size S (7-Slot) Standard Structure & Rank/Level Rule`)** ใน `.antigravityrules`, อัปเดต Cache Busting และบันทึกประวัติ
+- **ไฟล์ที่แก้ไข:**
+  - `functions/api/slip.js`: เพิ่ม `SIZE_S_STANDARD_SLOTS`, `extractDirectorBasePosition2570()`, `getPositionTrack2570()`, `normalizePositionLevelByTrackAndStatus()`, `isPositionAllowedInSizeSSlot()`, `alignHospitalToStandardStructure()` (Most-Constrained-First 7-Slot Assignment + Rank Normalization + Out-of-Spec Warnings + Excess Vacant Archiving), และ Admin Endpoint `action === 'align_manpower_standard'` (Dry-Run Preview + Batch SQL Transaction Commit ด้วย `CASE` UPDATE / Multi-Row INSERT / Batch DELETE + Audit Log)
+  - `index.html`: เพิ่มกลุ่มปุ่ม `#mfStdAlignScope` + `#btnMfStdAlign` (`🔍 ตรวจสอบและจัดเรียงตำแหน่งให้ตรงตามเกณฑ์มาตรฐาน`) บนแถบเครื่องมือ Manpower Framework, เพิ่มหน้าต่าง `#mfStdAlignModal` (KPI 5 การ์ด + Progress Bar + ตาราง Preview รายช่อง + ปุ่มยืนยันบันทึก), และอัปเดต Cache Busting เป็น `data70.js?v=20261228c`
+  - `data70.js`: เพิ่มปุ่มลัดบนหัวหน้าผัง `renderManpowerOrgChart()`, เพิ่ม `SIZE_S_STANDARD_SLOTS_CLIENT`, `openManpowerStandardAlignCheck()`, `renderManpowerStandardAlignPreview()`, `commitManpowerStandardAlign()` (รองรับแบ่งชุด 25 รพ.สต./รอบ + Auto-Retry + รีโหลดผังอัตโนมัติ)
+  - `.antigravityrules`: เพิ่ม **กฎข้อที่ 29 (`Size S (7-Slot) Standard Structure & Rank/Level Rule - #070`)**
+- **ผลการตรวจสอบ (Verification):**
+  - ผ่าน V8 Syntax & Global Load Check ครบ 5 ไฟล์ (`V8_ALL_5_OK=True`), ผ่าน Unit Test ครบทั้งตาราง 7 ช่อง Size S, เกณฑ์ระดับ `ปง./ชง.` / `ปก./ชก.` + Non-Downgrade, การจัดเรียงพยาบาล 2 คน → ช่อง 4 & 6, การย้ายแพทย์แผนไทย → ช่อง 7, การพักเลขว่างส่วนเกิน, และคำเตือนตำแหน่งนอกเกณฑ์ (`SIZE_S_RULE29_070_UNIT_TESTS_PASSED=True`)
+  - ตรวจสอบ Security: `Public IP hits = 0` และ Push ขึ้น GitHub (`origin/main`) เรียบร้อยแล้ว (ไม่รัน Browser Subagent ตามคำสั่ง)

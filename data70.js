@@ -8949,6 +8949,9 @@ function renderManpowerOrgChart() {
 
   orgEl.innerHTML = `
     <div style="display:flex; justify-content:flex-end; gap:8px; flex-wrap:wrap; margin-bottom:10px; padding-bottom:8px; border-bottom:1px dashed #cbd5e1;">
+      <button type="button" onclick="openManpowerStandardAlignCheck('current')" style="background:#d97706; color:#fff; border:none; padding:6px 13px; border-radius:5px; font-weight:bold; font-size:12px; cursor:pointer; box-shadow:0 1px 4px rgba(217,119,6,0.28);">
+        🔍 ตรวจสอบและจัดเรียงตามเกณฑ์มาตรฐาน
+      </button>
       <button type="button" onclick="exportCurrentHospitalOrgChartDocx()" style="background:#1d4ed8; color:#fff; border:none; padding:6px 13px; border-radius:5px; font-weight:bold; font-size:12px; cursor:pointer; box-shadow:0 1px 4px rgba(29,78,216,0.28);">
         📄 โหลดผังโครงสร้าง รพ.สต. นี้ (.docx)
       </button>
@@ -9620,6 +9623,284 @@ async function exportAllHospitalsOrgChartDocx() {
     alert('เกิดข้อผิดพลาดในการสร้างไฟล์ Word (.docx) ภาพรวมทั้งหมด: ' + err.message);
   } finally {
     if (btn) { btn.disabled = false; btn.textContent = origTxt || '📚 โหลดผังโครงสร้างภาพรวมทั้งหมด (.docx)'; }
+  }
+}
+
+// ============================================================================
+// ระบบตรวจสอบและจัดเรียงตำแหน่งตามเกณฑ์มาตรฐาน (Size S 7 ช่อง + เกณฑ์ระดับ ปง./ชง. vs ปก./ชก. #070)
+// ============================================================================
+const SIZE_S_STANDARD_SLOTS_CLIENT = [
+  { slot_order: 1, work_group: 'ผอ.รพ.สต.', allowed_positions: ['นักวิชาการสาธารณสุข', 'พยาบาลวิชาชีพ', 'เจ้าพนักงานสาธารณสุข', 'นักสาธารณสุข'] },
+  { slot_order: 2, work_group: 'กลุ่มบริหารสาธารณสุข', allowed_positions: ['นักวิชาการสาธารณสุข', 'นักสาธารณสุข', 'เจ้าพนักงานสาธารณสุข'] },
+  { slot_order: 3, work_group: 'กลุ่มบริหารสาธารณสุข', allowed_positions: ['เจ้าพนักงานการเงินและบัญชี', 'เจ้าพนักงานธุรการ'] },
+  { slot_order: 4, work_group: 'กลุ่มส่งเสริมป้องกันควบคุมโรค', allowed_positions: ['พยาบาลวิชาชีพ'] },
+  { slot_order: 5, work_group: 'กลุ่มส่งเสริมป้องกันควบคุมโรค', allowed_positions: ['นักวิชาการสาธารณสุข', 'นักสาธารณสุข', 'เจ้าพนักงานสาธารณสุข', 'เจ้าพนักงานทันตสาธารณสุข'] },
+  { slot_order: 6, work_group: 'กลุ่มเวชปฏิบัติครอบครัว', allowed_positions: ['พยาบาลวิชาชีพ'] },
+  { slot_order: 7, work_group: 'กลุ่มเวชปฏิบัติครอบครัว', allowed_positions: ['นักวิชาการสาธารณสุข', 'นักสาธารณสุข', 'นักกายภาพบำบัด', 'แพทย์แผนไทย', 'เจ้าพนักงานสาธารณสุข', 'เจ้าพนักงานทันตสาธารณสุข', 'เจ้าพนักงานเภสัชกรรม'] }
+];
+
+const mfStdAlignState = {
+  scope: 'current',
+  smlSeq: 0,
+  hname: '',
+  hospitals: [],
+  summary: null,
+  busy: false
+};
+
+function setMfStdAlignProgress(show, pct, text) {
+  const panel = document.getElementById('mfStdAlignProgressPanel');
+  if (!panel) return;
+  panel.style.display = show ? 'block' : 'none';
+  if (!show) return;
+  const safePct = Math.max(0, Math.min(100, Math.round(Number(pct || 0))));
+  const bar = document.getElementById('mfStdAlignProgressBar');
+  const txt = document.getElementById('mfStdAlignProgressText');
+  const pEl = document.getElementById('mfStdAlignProgressPct');
+  if (bar) bar.style.width = `${safePct}%`;
+  if (txt && text !== undefined) txt.textContent = text;
+  if (pEl) pEl.textContent = `${safePct}%`;
+}
+
+function closeManpowerStandardAlignModal() {
+  const modal = document.getElementById('mfStdAlignModal');
+  if (modal) modal.style.display = 'none';
+}
+
+function renderManpowerStandardAlignPreview() {
+  const sum = mfStdAlignState.summary || { hospitals_count: 0, reordered_total: 0, vacant_level_fixed_total: 0, archived_total: 0, warning_total: 0 };
+  const setTxt = (id, v) => { const el = document.getElementById(id); if (el) el.textContent = String(v); };
+  setTxt('mfStdKpiHosp', sum.hospitals_count || 0);
+  setTxt('mfStdKpiReord', sum.reordered_total || 0);
+  setTxt('mfStdKpiLvl', sum.vacant_level_fixed_total || 0);
+  setTxt('mfStdKpiArch', sum.archived_total || 0);
+  setTxt('mfStdKpiWarn', sum.warning_total || 0);
+
+  const bodyEl = document.getElementById('mfStdAlignPreviewBody');
+  if (!bodyEl) return;
+  const list = Array.isArray(mfStdAlignState.hospitals) ? mfStdAlignState.hospitals : [];
+  if (list.length === 0) {
+    bodyEl.innerHTML = '<div style="text-align:center; padding:18px; color:#64748b;">ไม่พบ รพ.สต. ที่เข้าเกณฑ์ตรวจสอบครับ</div>';
+    return;
+  }
+
+  const cardsHtml = list.map((h) => {
+    const st = h.stats || {};
+    const hasChanges = (st.reordered_count || 0) > 0 || (st.vacant_level_fixed_count || 0) > 0 || (st.archived_count || 0) > 0 || (st.warning_count || 0) > 0;
+    const badgeColor = (st.warning_count || 0) > 0 ? '#dc2626' : (hasChanges ? '#d97706' : '#15803d');
+    const badgeLabel = (st.warning_count || 0) > 0
+      ? `⚠️ พบคำเตือน ${st.warning_count} รายการ`
+      : (hasChanges
+        ? `🔀 จัดเรียง ${st.reordered_count || 0} | ปรับระดับว่าง ${st.vacant_level_fixed_count || 0} | พักเลข ${st.archived_count || 0}`
+        : '✅ ตรงตามเกณฑ์มาตรฐานแล้ว');
+
+    const warnHtml = (h.warnings && h.warnings.length > 0)
+      ? `<div style="background:#fef2f2; border:1px solid #fecaca; color:#991b1b; border-radius:4px; padding:6px 9px; margin:6px 0; font-size:11.5px; line-height:1.5;">
+          ${h.warnings.map((w) => `• ${escAdminHtml(w)}`).join('<br>')}
+        </div>`
+      : '';
+
+    const rowsHtml = (h.slots || []).map((s) => {
+      const rowBg = !s.in_spec ? '#fef2f2' : ((s.group_changed || s.order_changed || s.level_changed) ? '#fffbeb' : '#ffffff');
+      const statusTag = s.is_vacant
+        ? `<span style="color:#dc2626; font-weight:bold;">[อัตราว่าง]</span>`
+        : `<span style="color:#166534; font-weight:bold;">${escAdminHtml(s.person_fullname || s.assigned_cid)}</span>`;
+      const changeBadges = [];
+      if (s.group_changed) changeBadges.push(`<span style="background:#fef3c7; color:#92400e; padding:1px 5px; border-radius:3px; font-size:10.5px;">ย้ายกลุ่ม: ${escAdminHtml(s.prev_work_group || '-')} → ${escAdminHtml(s.work_group)}</span>`);
+      else if (s.order_changed) changeBadges.push(`<span style="background:#e0f2fe; color:#0369a1; padding:1px 5px; border-radius:3px; font-size:10.5px;">ลำดับ ${s.prev_order} → ${s.slot_order}</span>`);
+      if (s.level_changed) changeBadges.push(`<span style="background:#cffafe; color:#155e75; padding:1px 5px; border-radius:3px; font-size:10.5px;">ระดับ: ${escAdminHtml(s.prev_level || '-')} → ${escAdminHtml(s.framework_level)}</span>`);
+      if (!s.in_spec) changeBadges.push(`<span style="background:#fee2e2; color:#991b1b; padding:1px 5px; border-radius:3px; font-size:10.5px;">⚠️ นอกเกณฑ์ Size S</span>`);
+      return `<tr style="background:${rowBg};">
+        <td align="center" style="font-weight:bold;">${s.slot_order}</td>
+        <td>${escAdminHtml(s.work_group)}</td>
+        <td><b>${escAdminHtml(s.framework_position)}</b> <span style="color:#0369a1;">${escAdminHtml(s.framework_level)}</span></td>
+        <td>${statusTag}</td>
+        <td style="font-family:Consolas,monospace; font-size:11.5px;">${escAdminHtml(s.new_position_no || '-')}</td>
+        <td>${changeBadges.join(' ') || '<span style="color:#15803d; font-size:11px;">✓ ตรงเกณฑ์</span>'}</td>
+      </tr>`;
+    }).join('');
+
+    const showDetailsOpen = list.length <= 3 || hasChanges;
+    return `
+      <details ${showDetailsOpen ? 'open' : ''} style="background:#fff; border:1px solid #cbd5e1; border-radius:6px; margin-bottom:8px; padding:8px 10px;">
+        <summary style="cursor:pointer; font-size:12.5px; font-weight:bold; color:#0f172a; display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:6px;">
+          <span>${h.sml_seq}. ${escAdminHtml(h.hname)} (ขนาด ${escAdminHtml(h.sml_size)} — ${st.total_slots || 0}/${h.expected_quota || 7} อัตรา)</span>
+          <span style="font-size:11.5px; color:${badgeColor};">${badgeLabel}</span>
+        </summary>
+        ${warnHtml}
+        <table width="100%" border="1" cellpadding="4" cellspacing="0" style="border-collapse:collapse; font-size:11.5px; margin-top:6px;">
+          <thead style="background:#f1f5f9; color:#334155;">
+            <tr>
+              <th width="42">ลำดับ</th>
+              <th width="165">กลุ่มงาน</th>
+              <th>ตำแหน่ง / ระดับ</th>
+              <th width="180">ผู้ครอง / สถานะ</th>
+              <th width="145">เลขที่ตำแหน่ง</th>
+              <th>ผลการตรวจสอบ</th>
+            </tr>
+          </thead>
+          <tbody>${rowsHtml}</tbody>
+        </table>
+      </details>
+    `;
+  }).join('');
+
+  bodyEl.innerHTML = cardsHtml;
+}
+
+async function openManpowerStandardAlignCheck(overrideScope) {
+  if (!hasData70AdminPermission()) {
+    alert('⛔ เฉพาะผู้ดูแลระบบเท่านั้นที่มีสิทธิ์ตรวจสอบและจัดเรียงกรอบอัตรากำลัง');
+    return;
+  }
+  if (mfStdAlignState.busy) return;
+  const scopeSel = document.getElementById('mfStdAlignScope');
+  const scope = overrideScope || (scopeSel ? scopeSel.value : 'current') || 'current';
+  const hosp = getMfHospitalBySmlSeq(mfState.currentSmlSeq);
+
+  mfStdAlignState.scope = scope;
+  mfStdAlignState.smlSeq = hosp ? hosp.sml_seq : Number(mfState.currentSmlSeq || 1);
+  mfStdAlignState.hname = hosp ? hosp.hname : '';
+  mfStdAlignState.hospitals = [];
+  mfStdAlignState.summary = { hospitals_count: 0, reordered_total: 0, group_changed_total: 0, vacant_level_fixed_total: 0, archived_total: 0, warning_total: 0 };
+  mfStdAlignState.busy = true;
+
+  const modal = document.getElementById('mfStdAlignModal');
+  if (modal) modal.style.display = 'flex';
+  const commitBtn = document.getElementById('btnMfStdAlignCommit');
+  if (commitBtn) commitBtn.disabled = true;
+  const bodyEl = document.getElementById('mfStdAlignPreviewBody');
+  if (bodyEl) bodyEl.innerHTML = '<div style="text-align:center; padding:24px; color:#92400e;">⏳ กำลังตรวจสอบโครงสร้างและเกณฑ์ระดับตำแหน่ง...</div>';
+
+  try {
+    const actorCid = getActiveActorCid();
+    if (scope === 'all_size_s') {
+      const maxSeq = Math.max(145, DATA70_HOSPITALS.reduce((m, h) => Math.max(m, Number(h.sml_seq) || 0), 0));
+      const chunkSize = 25;
+      const ranges = [];
+      for (let s = 1; s <= maxSeq; s += chunkSize) ranges.push([s, Math.min(maxSeq, s + chunkSize - 1)]);
+      for (let i = 0; i < ranges.length; i++) {
+        const [sFrom, sTo] = ranges[i];
+        setMfStdAlignProgress(true, Math.round(((i + 1) / ranges.length) * 100), `🔍 กำลังตรวจสอบ รพ.สต. ขนาด S ลำดับที่ ${sFrom}–${sTo} จาก ${maxSeq}...`);
+        const res = await apiPost2570WithRetry({
+          action: 'align_manpower_standard',
+          requester_cid: actorCid,
+          admin_cid: actorCid,
+          scope: 'all_size_s',
+          seq_from: sFrom,
+          seq_to: sTo,
+          dry_run: true
+        });
+        if (!res || !res.success) throw new Error((res && res.message) || `ตรวจสอบช่วง ${sFrom}–${sTo} ไม่สำเร็จ`);
+        if (Array.isArray(res.hospitals)) mfStdAlignState.hospitals.push(...res.hospitals);
+        const sSum = res.summary || {};
+        mfStdAlignState.summary.hospitals_count += Number(sSum.hospitals_count || 0);
+        mfStdAlignState.summary.reordered_total += Number(sSum.reordered_total || 0);
+        mfStdAlignState.summary.group_changed_total += Number(sSum.group_changed_total || 0);
+        mfStdAlignState.summary.vacant_level_fixed_total += Number(sSum.vacant_level_fixed_total || 0);
+        mfStdAlignState.summary.archived_total += Number(sSum.archived_total || 0);
+        mfStdAlignState.summary.warning_total += Number(sSum.warning_total || 0);
+      }
+      setMfStdAlignProgress(false);
+    } else {
+      setMfStdAlignProgress(true, 45, `🔍 กำลังตรวจสอบ ${mfStdAlignState.smlSeq}. ${mfStdAlignState.hname}...`);
+      const res = await apiPost2570WithRetry({
+        action: 'align_manpower_standard',
+        requester_cid: actorCid,
+        admin_cid: actorCid,
+        scope: 'current',
+        sml_seq: mfStdAlignState.smlSeq,
+        hname: mfStdAlignState.hname,
+        dry_run: true
+      });
+      setMfStdAlignProgress(false);
+      if (!res || !res.success) throw new Error((res && res.message) || 'ตรวจสอบไม่สำเร็จ');
+      mfStdAlignState.hospitals = res.hospitals || [];
+      mfStdAlignState.summary = res.summary || mfStdAlignState.summary;
+    }
+
+    mfStdAlignState.hospitals.sort((a, b) => Number(a.sml_seq || 0) - Number(b.sml_seq || 0));
+    renderManpowerStandardAlignPreview();
+    if (commitBtn) commitBtn.disabled = mfStdAlignState.hospitals.length === 0;
+  } catch (err) {
+    setMfStdAlignProgress(false);
+    if (bodyEl) bodyEl.innerHTML = `<div style="color:#dc2626; padding:16px; font-weight:bold;">❌ เกิดข้อผิดพลาด: ${escAdminHtml(err.message)}</div>`;
+  } finally {
+    mfStdAlignState.busy = false;
+  }
+}
+
+async function commitManpowerStandardAlign() {
+  if (!hasData70AdminPermission() || mfStdAlignState.busy) return;
+  const count = mfStdAlignState.hospitals.length;
+  if (count === 0) return;
+  const sum = mfStdAlignState.summary || {};
+  const ok = confirm(
+    `ยืนยันบันทึกการจัดเรียงตำแหน่งตามเกณฑ์มาตรฐานจำนวน ${count} รพ.สต. ลงทั้ง manpower_framework และ personnel_data70?\n` +
+    `• จัดเรียงช่อง/เปลี่ยนกลุ่มงาน: ${sum.reordered_total || 0} ช่อง\n` +
+    `• ปรับระดับอัตราว่าง (ปง./ชง. / ปก./ชก.): ${sum.vacant_level_fixed_total || 0} ช่อง\n` +
+    `• พักเลขว่างส่วนเกินลงกล่องพัก: ${sum.archived_total || 0} รายการ`
+  );
+  if (!ok) return;
+
+  mfStdAlignState.busy = true;
+  const commitBtn = document.getElementById('btnMfStdAlignCommit');
+  const origTxt = commitBtn ? commitBtn.textContent : '';
+  if (commitBtn) { commitBtn.disabled = true; commitBtn.textContent = '⏳ กำลังบันทึก Batch SQL...'; }
+
+  try {
+    const actorCid = getActiveActorCid();
+    let totalSaved = 0;
+    if (mfStdAlignState.scope === 'all_size_s') {
+      const maxSeq = Math.max(145, DATA70_HOSPITALS.reduce((m, h) => Math.max(m, Number(h.sml_seq) || 0), 0));
+      const chunkSize = 25;
+      const ranges = [];
+      for (let s = 1; s <= maxSeq; s += chunkSize) ranges.push([s, Math.min(maxSeq, s + chunkSize - 1)]);
+      for (let i = 0; i < ranges.length; i++) {
+        const [sFrom, sTo] = ranges[i];
+        setMfStdAlignProgress(true, Math.round(((i + 1) / ranges.length) * 100), `💾 กำลังบันทึก รพ.สต. ขนาด S ช่วงลำดับ ${sFrom}–${sTo} จาก ${maxSeq}...`);
+        const res = await apiPost2570WithRetry({
+          action: 'align_manpower_standard',
+          requester_cid: actorCid,
+          admin_cid: actorCid,
+          scope: 'all_size_s',
+          seq_from: sFrom,
+          seq_to: sTo,
+          dry_run: false
+        });
+        if (!res || !res.success) throw new Error((res && res.message) || `บันทึกช่วง ${sFrom}–${sTo} ไม่สำเร็จ`);
+        totalSaved += Number(res.hospitals_count || 0);
+      }
+    } else {
+      setMfStdAlignProgress(true, 60, `💾 กำลังบันทึก ${mfStdAlignState.smlSeq}. ${mfStdAlignState.hname}...`);
+      const res = await apiPost2570WithRetry({
+        action: 'align_manpower_standard',
+        requester_cid: actorCid,
+        admin_cid: actorCid,
+        scope: 'current',
+        sml_seq: mfStdAlignState.smlSeq,
+        hname: mfStdAlignState.hname,
+        dry_run: false
+      });
+      if (!res || !res.success) throw new Error((res && res.message) || 'บันทึกไม่สำเร็จ');
+      totalSaved = Number(res.hospitals_count || 1);
+    }
+
+    setMfStdAlignProgress(false);
+    alert(`✅ ตรวจสอบและจัดเรียงตำแหน่งตามเกณฑ์มาตรฐานสำเร็จ ${totalSaved} รพ.สต. (ซิงค์ทั้ง manpower_framework และ personnel_data70 ครบ 100%)`);
+    closeManpowerStandardAlignModal();
+    if (typeof loadManpowerFrameworkForSeq === 'function') {
+      await loadManpowerFrameworkForSeq(mfState.currentSmlSeq);
+    }
+    if (typeof loadAdminData70List === 'function') {
+      loadAdminData70List().catch(() => {});
+    }
+  } catch (err) {
+    setMfStdAlignProgress(false);
+    alert('❌ บันทึกไม่สำเร็จ: ' + err.message);
+  } finally {
+    mfStdAlignState.busy = false;
+    if (commitBtn) { commitBtn.disabled = false; commitBtn.textContent = origTxt || '✅ ยืนยันบันทึกการจัดเรียงลงทั้ง 2 ตาราง'; }
   }
 }
 
