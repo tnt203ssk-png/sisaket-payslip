@@ -1168,3 +1168,17 @@
   - ผ่าน V8 Syntax & Global Load Check ครบ 5 ไฟล์ (`V8_ALL_5_OK=True`)
   - ผ่าน Unit Test สร้างไฟล์ OOXML `.docx` และ Pure-JS ZIP Fallback (XML ทุกส่วน Well-Formed 100%, ฟอนต์ `TH Sarabun New`, A4 Portrait `11906x16838`, Page Break = `N-1`, ขยายชื่อเต็มทางการ, เรียงลำดับ 1..N ตรงแผนผัง 2570, ไฟล์ ZIP ผ่าน `zipfile.testzip()`)
   - ตรวจสอบ Security: `Public IP hits = 0` และ Push ขึ้น GitHub (`origin/main`) เรียบร้อยแล้ว (ไม่รัน Browser Subagent ตามคำสั่ง)
+
+
+---
+
+## #063 — เพิ่ม "ส่วนลงนาม ผอ.รพ.สต. ด้านล่างซ้าย" ในไฟล์ Word (`.docx`) ผังโครงสร้างองค์กรทุกหน้า (ทั้งรายแห่งและภาพรวมทั้งหมด) ฟอนต์ `TH Sarabun New` 14 pt พอดี 1 หน้า A4 ทุกขนาด S/M/L และอัปเดตกฎข้อที่ 27
+- **วันที่/เวลา:** 2026-12-27 14:10 (+07:00)
+- **สรุปคำสั่ง/วัตถุประสงค์:** อัปเดตฟังก์ชันส่งออกเอกสาร Microsoft Word (`.docx`) ในเมนูผังโครงสร้างองค์กร (ทั้งปุ่มโหลดเฉพาะ รพ.สต. นี้ และปุ่มโหลดภาพรวมทั้งหมด) ให้เพิ่มส่วนลงนาม ผอ.รพ.สต. ด้านล่างซ้ายใต้ตาราง 3 กลุ่มงาน (ฟอนต์ `TH Sarabun New` ขนาด 14 pt) พร้อมดึงชื่อ ผอ.รพ.สต. / ผู้รักษาการในตำแหน่ง (หรือ `(......................................................)` หากว่าง) และชื่อ รพ.สต. แบบย่ออัตโนมัติ, ปรับระยะขอบ/ระยะห่างบรรทัดให้พอดี 1 หน้า A4 ทุกขนาด (S/M/L) โดยไม่ล้นหน้า, และอัปเดตกฎข้อที่ 27
+- **ไฟล์ที่แก้ไข:**
+  - `data70.js`: เพิ่ม `formatShortHospitalNameForDocxSign()` และ `resolveDirectorSignatureForDocx()`, อัปเดต `buildSingleHospitalOrgChartDocxBodyXml()` ให้แทรกตารางส่วนลงนามชิดซ้ายด้านล่าง (`ลงชื่อ ....` / `([ชื่อ-สกุล หรือ ....])` / `ผอ.รพ.สต.[ชื่อย่อ]` หรือ `รักษาการในตำแหน่ง ผอ.รพ.สต.[ชื่อย่อ]`, ฟอนต์ `TH Sarabun New` 14 pt, `cantSplit`), และปรับระยะขอบ A4 (`top=454`, `bottom=425`) + ระยะห่างแบบ Adaptive สำหรับขนาด S / M / L ใน `buildOrgChartDocxXmlFiles()`
+  - `index.html`: อัปเดต Cache Busting เป็น `data70.js?v=20261227d`
+  - `.antigravityrules`: ต่อยอดเงื่อนไขส่วนลงนาม ผอ.รพ.สต. ด้านล่างซ้ายใน **กฎข้อที่ 27 (`Org Chart DOCX Export Rule`)**
+- **ผลการตรวจสอบ (Verification):**
+  - ผ่าน V8 Syntax & Global Load Check ครบ 5 ไฟล์ (`V8_ALL_5_OK=True`)
+  - ผ่าน Unit Test สร้างไฟล์ `.docx` ครบทั้ง 3 เคสลงนาม (มี ผอ. ตัวจริง / ว่างแต่มีผู้รักษาการ ผอ. / ว่างไม่มีผู้รักษาการ) + ครบทั้ง 3 ขนาด (S=7, M=12, L=14), XML Well-Formed 100%, ฟอนต์ `TH Sarabun New` 14 pt, Page Break = `N-1`, ZIP Store ผ่าน `zipfile.testzip()` และ `Public IP hits = 0`

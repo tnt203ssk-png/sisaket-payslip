@@ -8974,6 +8974,71 @@ function formatOfficialHospitalFullNameForDocx(rawHname) {
   return s;
 }
 
+function formatShortHospitalNameForDocxSign(rawHname) {
+  let s = String(rawHname || '').replace(/\s+/g, ' ').trim();
+  s = s.replace(/^\d+\.\s*/, '').trim();
+  s = s.replace(/^โรงพยาบาลส่งเสริมสุขภาพตำบล\s*/, 'รพ.สต.');
+  s = s.replace(/^รพ\.\s*สต\.\s*/, 'รพ.สต.');
+  s = s.replace(/\s+(?:ต\.|ตำบล|อ\.|อำเภอ|จ\.|จังหวัด).*$/, '').trim();
+  if (!s) return 'รพ.สต.';
+  if (!/^รพ\.สต\./.test(s)) s = `รพ.สต.${s}`;
+  return s;
+}
+
+function resolveDirectorSignatureForDocx(hospData, dir, slots) {
+  const shortHosp = formatShortHospitalNameForDocxSign(hospData && hospData.hname ? hospData.hname : '');
+  const blankDots = '......................................................';
+  const dirHasIncumbent = Boolean(dir && dir.assigned_cid && String(dir.assigned_cid).length === 13 && String(dir.person_fullname || '').trim());
+  const dirActing = dir ? String(dir.acting_note || '').trim() : '';
+
+  if (dirHasIncumbent) {
+    const cleanName = String(dir.person_fullname || '').replace(/\s+/g, ' ').trim();
+    const isActingTitle = /(?:รักษาการ|รักษาราชการแทน)/.test(dirActing) && /(?:ผอ\.?|ผู้อำนวยการ)/.test(dirActing);
+    return {
+      signerNameLine: `(${cleanName})`,
+      signerTitleLine: isActingTitle ? `รักษาการในตำแหน่ง ผอ.${shortHosp}` : `ผอ.${shortHosp}`
+    };
+  }
+
+  // กรณีช่อง ผอ.รพ.สต. ว่าง: ตรวจสอบว่ามีผู้รักษาการในตำแหน่ง ผอ.รพ.สต. หรือไม่
+  if (dirActing) {
+    const mName = dirActing.match(/((?:ว่าที่\s*(?:ร้อยตรี|ร้อยโท|ร้อยเอก|ร\.ต\.|ร\.ท\.|ร\.อ\.)\s*|นางสาว|น\.ส\.|นาย|นาง|ดร\.)\s*[^\s()]+(?:\s+[^\s()]+)?)/);
+    if (mName && mName[1]) {
+      const candidate = mName[1]
+        .replace(/\s*(?:รักษาการ|รักษาราชการแทน|ตำแหน่ง|พยาบาล|นักวิชาการ|นักสาธารณสุข|เจ้าพนักงาน|แพทย์แผนไทย).*$/, '')
+        .replace(/\s+/g, ' ')
+        .trim();
+      if (candidate && candidate.includes(' ')) {
+        return {
+          signerNameLine: `(${candidate})`,
+          signerTitleLine: `รักษาการในตำแหน่ง ผอ.${shortHosp}`
+        };
+      }
+    }
+  }
+
+  const allSlots = Array.isArray(slots) ? slots : [];
+  for (const s of allSlots) {
+    const act = String(s.acting_note || '').trim();
+    if (!act) continue;
+    const isActingDirector =
+      (/(?:รักษาการ|รักษาราชการแทน)/.test(act) && /(?:ผอ\.?|ผู้อำนวยการ)/.test(act));
+    if (isActingDirector && s.assigned_cid && String(s.assigned_cid).length === 13 && String(s.person_fullname || '').trim()) {
+      const cleanName = String(s.person_fullname).replace(/\s+/g, ' ').trim();
+      return {
+        signerNameLine: `(${cleanName})`,
+        signerTitleLine: `รักษาการในตำแหน่ง ผอ.${shortHosp}`
+      };
+    }
+  }
+
+  // กรณีช่อง ผอ.รพ.สต. เป็นอัตราว่างและยังไม่มีผู้รักษาการ
+  return {
+    signerNameLine: `(${blankDots})`,
+    signerTitleLine: `ผอ.${shortHosp}`
+  };
+}
+
 function sanitizeDocxFilenamePart(str) {
   return String(str || '')
     .replace(/[\\/:*?"<>|]/g, '')
@@ -9027,7 +9092,6 @@ function buildSingleHospitalOrgChartDocxBodyXml(hospData) {
   const fullHospName = formatOfficialHospitalFullNameForDocx(hospData.hname || '');
   const slots = Array.isArray(hospData.slots) ? hospData.slots : [];
   const totalSlots = slots.length;
-  const isDense = totalSlots >= 13; // ขนาด L (14 อัตรา) ปรับระยะห่างกระชับเล็กน้อยให้พอดี 1 หน้า A4 เป๊ะ
 
   const dirSlots = slots.filter((s) => normalizeMfWorkGroupClient(s.work_group) === 'ผอ.รพ.สต.');
   const dir = dirSlots[0] || null;
@@ -9055,18 +9119,24 @@ function buildSingleHospitalOrgChartDocxBodyXml(hospData) {
     return { ...g, items };
   });
 
+  const maxColItems = Math.max(0, ...groupedSlots.map((g) => g.items.length));
+  const isDense = totalSlots >= 13 || maxColItems >= 6; // ขนาด L (14 อัตรา) หรือคอลัมน์ >= 6 ตำแหน่ง
+  const isMedium = !isDense && (totalSlots >= 10 || maxColItems >= 5); // ขนาด M (12 อัตรา)
+
   const szTitle = 32; // 16 pt
   const szSubTitle = 30; // 15 pt
   const szBoxHdr = isDense ? 28 : 30; // 14-15 pt
-  const szSlot = isDense ? 27 : 28; // 13.5-14 pt
+  const szSlot = isDense ? 26 : 28; // 13-14 pt (กระชับสำหรับขนาด L เพื่อไม่ให้ล้นหน้า A4 พร้อมช่องลงนาม)
   const szAct = isDense ? 24 : 26; // 12-13 pt
-  const lineSp = isDense ? 205 : 225;
-  const slotGapAfter = isDense ? 55 : 95;
+  const szSign = 28; // 14 pt มาตรฐานราชการสำหรับส่วนลงนามด้านล่างซ้าย
+  const lineSp = isDense ? 195 : (isMedium ? 210 : 225);
+  const slotGapAfter = isDense ? 40 : (isMedium ? 65 : 90);
+  const signTopGap = isDense ? 200 : (isMedium ? 280 : 380); // เว้นระยะเหนือ "ลงชื่อ" 1-2 บรรทัดให้พอดี 1 หน้า A4
 
   // ส่วนหัวกระดาษ
   const headerXml = [
-    buildDocxParagraphXml(buildDocxRunXml('กรอบโครงสร้างอัตรากำลังใหม่ 2570', { sz: szTitle, bold: true, underline: true }), { align: 'center', before: 0, after: 30, line: 240 }),
-    buildDocxParagraphXml(buildDocxRunXml(`${seq}. ${fullHospName}`, { sz: szSubTitle, bold: true }), { align: 'center', before: 0, after: 110, line: 240 })
+    buildDocxParagraphXml(buildDocxRunXml('กรอบโครงสร้างอัตรากำลังใหม่ 2570', { sz: szTitle, bold: true, underline: true }), { align: 'center', before: 0, after: 20, line: 230 }),
+    buildDocxParagraphXml(buildDocxRunXml(`${seq}. ${fullHospName}`, { sz: szSubTitle, bold: true }), { align: 'center', before: 0, after: isDense ? 70 : 100, line: 230 })
   ].join('');
 
   // กล่องส่วนหัว (ผอ.รพ.สต. + ช่องกรอบรวมด้านขวา)
@@ -9196,7 +9266,31 @@ function buildSingleHospitalOrgChartDocxBodyXml(hospData) {
     </w:tbl>
   `;
 
-  return `${headerXml}${directorTableXml}${spacerXml}${groupsTableXml}`;
+  // ส่วนลงนาม ผอ.รพ.สต. ด้านล่างซ้าย (ฟอนต์ TH Sarabun New ขนาด 14 pt พอดีภายใน 1 หน้า A4)
+  const sigInfo = resolveDirectorSignatureForDocx(hospData, dir, slots);
+  const signCellMar = '<w:tcMar><w:top w:w="0" w:type="dxa"/><w:left w:w="40" w:type="dxa"/><w:bottom w:w="0" w:type="dxa"/><w:right w:w="40" w:type="dxa"/></w:tcMar>';
+  const signatureTableXml = `
+    <w:tbl>
+      <w:tblPr>
+        <w:tblW w:w="5400" w:type="dxa"/>
+        <w:jc w:val="left"/>
+        <w:tblBorders>${noBorder}<w:insideH w:val="none" w:sz="0" w:space="0" w:color="auto"/><w:insideV w:val="none" w:sz="0" w:space="0" w:color="auto"/></w:tblBorders>
+        <w:tblLayout w:type="fixed"/>
+      </w:tblPr>
+      <w:tblGrid><w:gridCol w:w="5400"/></w:tblGrid>
+      <w:tr>
+        <w:trPr><w:cantSplit/></w:trPr>
+        <w:tc>
+          <w:tcPr><w:tcW w:w="5400" w:type="dxa"/><w:tcBorders>${noBorder}</w:tcBorders>${signCellMar}<w:vAlign w:val="top"/></w:tcPr>
+          ${buildDocxParagraphXml(buildDocxRunXml('ลงชื่อ ......................................................', { sz: szSign }), { align: 'left', before: signTopGap, after: 25, line: 220, keepNext: true })}
+          ${buildDocxParagraphXml(buildDocxRunXml(sigInfo.signerNameLine, { sz: szSign }), { align: 'center', leftIndent: 450, before: 0, after: 15, line: 220, keepNext: true })}
+          ${buildDocxParagraphXml(buildDocxRunXml(sigInfo.signerTitleLine, { sz: szSign }), { align: 'center', leftIndent: 450, before: 0, after: 0, line: 220 })}
+        </w:tc>
+      </w:tr>
+    </w:tbl>
+  `;
+
+  return `${headerXml}${directorTableXml}${spacerXml}${groupsTableXml}${signatureTableXml}`;
 }
 
 function buildOrgChartDocxXmlFiles(hospitalsList) {
@@ -9213,7 +9307,7 @@ function buildOrgChartDocxXmlFiles(hospitalsList) {
     ${bodySections}
     <w:sectPr>
       <w:pgSz w:w="11906" w:h="16838" w:orient="portrait"/>
-      <w:pgMar w:top="567" w:right="567" w:bottom="567" w:left="567" w:header="284" w:footer="284" w:gutter="0"/>
+      <w:pgMar w:top="454" w:right="567" w:bottom="425" w:left="567" w:header="227" w:footer="227" w:gutter="0"/>
     </w:sectPr>
   </w:body>
 </w:document>`;
