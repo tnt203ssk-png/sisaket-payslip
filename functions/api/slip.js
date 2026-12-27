@@ -2417,8 +2417,11 @@ function getStandardGroupQuotaBySize(size) {
 }
 
 // ============================================================================
-// กฎมาตรฐานโครงสร้าง รพ.สต. ขนาดเล็ก (Size S — 7 อัตรา = ผอ. 1 + 2/2/2)
-// และขนาดกลาง (Size M — 12 อัตรา = ผอ. 1 + 3/3/5) พร้อมเกณฑ์ระดับตำแหน่ง (#070 / #071)
+// กฎมาตรฐานโครงสร้าง รพ.สต. ครบทั้ง 3 ขนาด:
+//   - Size S (7 อัตรา = ผอ. 1 + 2/2/2)  (#070)
+//   - Size M (12 อัตรา = ผอ. 1 + 3/3/5) (#071)
+//   - Size L (14 อัตรา = ผอ. 1 + 3/4/6) (#072)
+// พร้อมเกณฑ์ระดับตำแหน่ง (ปง./ชง. vs ปก./ชก. และ Non-Downgrade)
 // ============================================================================
 const SIZE_S_STANDARD_SLOTS = [
   {
@@ -2562,10 +2565,114 @@ const SIZE_M_STANDARD_SLOTS = [
   }
 ];
 
+const SIZE_L_STANDARD_SLOTS = [
+  {
+    slot_order: 1,
+    work_group: 'ผอ.รพ.สต.',
+    allowed_positions: ['นักวิชาการสาธารณสุข', 'พยาบาลวิชาชีพ', 'เจ้าพนักงานสาธารณสุข', 'นักสาธารณสุข'],
+    default_vacant_position: 'ผู้อำนวยการโรงพยาบาลส่งเสริมสุขภาพตำบล',
+    default_vacant_level: 'ปก./ชก.'
+  },
+  {
+    slot_order: 2,
+    work_group: 'กลุ่มบริหารสาธารณสุข',
+    allowed_positions: ['นักวิชาการสาธารณสุข', 'นักสาธารณสุข', 'เจ้าพนักงานสาธารณสุข'],
+    default_vacant_position: 'นักวิชาการสาธารณสุข',
+    default_vacant_level: 'ปก./ชก.'
+  },
+  {
+    slot_order: 3,
+    work_group: 'กลุ่มบริหารสาธารณสุข',
+    allowed_positions: ['เจ้าพนักงานการเงินและบัญชี'],
+    preferred_position: 'เจ้าพนักงานการเงินและบัญชี',
+    default_vacant_position: 'เจ้าพนักงานการเงินและบัญชี',
+    default_vacant_level: 'ปง./ชง.'
+  },
+  {
+    slot_order: 4,
+    work_group: 'กลุ่มบริหารสาธารณสุข',
+    allowed_positions: ['เจ้าพนักงานธุรการ'],
+    preferred_position: 'เจ้าพนักงานธุรการ',
+    default_vacant_position: 'เจ้าพนักงานธุรการ',
+    default_vacant_level: 'ปง./ชง.'
+  },
+  {
+    slot_order: 5,
+    work_group: 'กลุ่มส่งเสริมป้องกันควบคุมโรค',
+    allowed_positions: ['พยาบาลวิชาชีพ'],
+    default_vacant_position: 'พยาบาลวิชาชีพ',
+    default_vacant_level: 'ปก./ชก.'
+  },
+  {
+    slot_order: 6,
+    work_group: 'กลุ่มส่งเสริมป้องกันควบคุมโรค',
+    allowed_positions: ['นักวิชาการสาธารณสุข', 'นักสาธารณสุข', 'เจ้าพนักงานสาธารณสุข'],
+    default_vacant_position: 'นักวิชาการสาธารณสุข',
+    default_vacant_level: 'ปก./ชก.'
+  },
+  {
+    slot_order: 7,
+    work_group: 'กลุ่มส่งเสริมป้องกันควบคุมโรค',
+    allowed_positions: ['นักวิชาการสาธารณสุข', 'นักสาธารณสุข', 'เจ้าพนักงานสาธารณสุข'],
+    default_vacant_position: 'นักสาธารณสุข',
+    default_vacant_level: 'ปก./ชก.'
+  },
+  {
+    slot_order: 8,
+    work_group: 'กลุ่มส่งเสริมป้องกันควบคุมโรค',
+    allowed_positions: ['นักวิชาการสาธารณสุข', 'นักสาธารณสุข', 'เจ้าพนักงานทันตสาธารณสุข'],
+    default_vacant_position: 'เจ้าพนักงานทันตสาธารณสุข',
+    default_vacant_level: 'ปง./ชง.'
+  },
+  {
+    slot_order: 9,
+    work_group: 'กลุ่มเวชปฏิบัติครอบครัว',
+    allowed_positions: ['พยาบาลวิชาชีพ'],
+    default_vacant_position: 'พยาบาลวิชาชีพ',
+    default_vacant_level: 'ปก./ชก.'
+  },
+  {
+    slot_order: 10,
+    work_group: 'กลุ่มเวชปฏิบัติครอบครัว',
+    allowed_positions: ['พยาบาลวิชาชีพ'],
+    default_vacant_position: 'พยาบาลวิชาชีพ',
+    default_vacant_level: 'ปก./ชก.'
+  },
+  {
+    slot_order: 11,
+    work_group: 'กลุ่มเวชปฏิบัติครอบครัว',
+    allowed_positions: ['นักวิชาการสาธารณสุข', 'นักสาธารณสุข', 'เจ้าพนักงานสาธารณสุข', 'เจ้าพนักงานทันตสาธารณสุข'],
+    default_vacant_position: 'นักวิชาการสาธารณสุข',
+    default_vacant_level: 'ปก./ชก.'
+  },
+  {
+    slot_order: 12,
+    work_group: 'กลุ่มเวชปฏิบัติครอบครัว',
+    allowed_positions: ['นักวิชาการสาธารณสุข', 'นักสาธารณสุข', 'เจ้าพนักงานสาธารณสุข', 'เจ้าพนักงานทันตสาธารณสุข'],
+    default_vacant_position: 'นักสาธารณสุข',
+    default_vacant_level: 'ปก./ชก.'
+  },
+  {
+    slot_order: 13,
+    work_group: 'กลุ่มเวชปฏิบัติครอบครัว',
+    allowed_positions: ['นักกายภาพบำบัด', 'แพทย์แผนไทย', 'เจ้าพนักงานสาธารณสุข'],
+    default_vacant_position: 'แพทย์แผนไทย',
+    default_vacant_level: 'ปก./ชก.'
+  },
+  {
+    slot_order: 14,
+    work_group: 'กลุ่มเวชปฏิบัติครอบครัว',
+    allowed_positions: ['นักวิชาการสาธารณสุข', 'นักสาธารณสุข', 'เภสัชกร', 'เจ้าพนักงานเภสัชกรรม'],
+    default_vacant_position: 'เจ้าพนักงานเภสัชกรรม',
+    default_vacant_level: 'ปง./ชง.'
+  }
+];
+
 function getStandardSlotSpecsBySize(size) {
   const sz = String(size || '').trim().toUpperCase();
   if (sz === 'S') return SIZE_S_STANDARD_SLOTS;
   if (sz === 'M') return SIZE_M_STANDARD_SLOTS;
+  if (sz === 'L') return SIZE_L_STANDARD_SLOTS;
   return null;
 }
 
@@ -2615,7 +2722,11 @@ function isPositionAllowedInSizeMSlot(slotOrder, positionTitle) {
   return isPositionAllowedInStandardSlot(SIZE_M_STANDARD_SLOTS, slotOrder, positionTitle);
 }
 
-// ตรวจสอบและจัดเรียงตำแหน่ง รพ.สต. ให้ตรงตามเกณฑ์มาตรฐาน (Size S = 7 ช่อง, Size M = 12 ช่อง + เกณฑ์ระดับ ปง./ชง. vs ปก./ชก. สำหรับทุกขนาด #070/#071)
+function isPositionAllowedInSizeLSlot(slotOrder, positionTitle) {
+  return isPositionAllowedInStandardSlot(SIZE_L_STANDARD_SLOTS, slotOrder, positionTitle);
+}
+
+// ตรวจสอบและจัดเรียงตำแหน่ง รพ.สต. ให้ตรงตามเกณฑ์มาตรฐานครบทั้ง 3 ขนาด (Size S = 7, Size M = 12, Size L = 14 + เกณฑ์ระดับ ปง./ชง. vs ปก./ชก. #070-#072)
 function alignHospitalToStandardStructure(dRows, mRows, fallbackHname, seq) {
   const baseline = buildWebFirstSlotsForHospital(dRows, mRows, fallbackHname, seq, { enforceQuota: false });
   const smlSize = baseline.smlSize;
@@ -2897,6 +3008,7 @@ function alignHospitalToStandardStructure(dRows, mRows, fallbackHname, seq) {
     sml_size: smlSize,
     is_size_s: smlSize === 'S',
     is_size_m: smlSize === 'M',
+    is_size_l: smlSize === 'L',
     expected_quota: totalQuota,
     slots: finalSlots,
     archived_vacants: archivedVacants,
@@ -10486,7 +10598,7 @@ export async function onRequest(context) {
         return auth.response;
       }
 
-      const scope = String(body.scope || 'current').trim().toLowerCase(); // 'current' | 'all_size_s' | 'all_size_m' | 'all_size_sm'
+      const scope = String(body.scope || 'current').trim().toLowerCase(); // 'current' | 'all_size_s' | 'all_size_m' | 'all_size_l' | 'all_size_sm' | 'all_size_all'
       const singleSeq = Number(body.sml_seq || 0) || 0;
       const seqFrom = Number(body.seq_from || 1) || 1;
       const seqTo = Number(body.seq_to || 999) || 999;
@@ -10494,16 +10606,35 @@ export async function onRequest(context) {
       let targetSeqs = [];
       const targetSizeFilter = scope === 'all_size_s'
         ? ['S']
-        : (scope === 'all_size_m' ? ['M'] : (scope === 'all_size_sm' ? ['S', 'M'] : []));
+        : (scope === 'all_size_m'
+          ? ['M']
+          : (scope === 'all_size_l'
+            ? ['L']
+            : (scope === 'all_size_sm'
+              ? ['S', 'M']
+              : (scope === 'all_size_all' ? ['S', 'M', 'L'] : []))));
       if (targetSizeFilter.length > 0) {
-        const sizeInSql = targetSizeFilter.map((sz) => sqlEsc(sz)).join(',');
-        const qSeqs = await db.query(`
-          SELECT DISTINCT sml_seq FROM personnel_data70
-          WHERE sml_seq BETWEEN ${seqFrom} AND ${seqTo}
-            AND UPPER(TRIM(COALESCE(NULLIF(TRIM(facility_size), ''), sml_size, ''))) IN (${sizeInSql})
-          ORDER BY sml_seq ASC;
-        `);
-        targetSeqs = (qSeqs.rows || []).map((r) => Number(r.sml_seq || 0)).filter((n) => n >= 1 && n <= 999);
+        if (scope === 'all_size_all') {
+          const qSeqs = await db.query(`
+            SELECT DISTINCT sml_seq FROM (
+              SELECT sml_seq FROM personnel_data70 WHERE sml_seq BETWEEN ${seqFrom} AND ${seqTo}
+              UNION
+              SELECT sml_seq FROM manpower_framework WHERE sml_seq BETWEEN ${seqFrom} AND ${seqTo}
+            ) t
+            WHERE sml_seq >= 1 AND sml_seq <= 999
+            ORDER BY sml_seq ASC;
+          `);
+          targetSeqs = (qSeqs.rows || []).map((r) => Number(r.sml_seq || 0)).filter((n) => n >= 1 && n <= 999);
+        } else {
+          const sizeInSql = targetSizeFilter.map((sz) => sqlEsc(sz)).join(',');
+          const qSeqs = await db.query(`
+            SELECT DISTINCT sml_seq FROM personnel_data70
+            WHERE sml_seq BETWEEN ${seqFrom} AND ${seqTo}
+              AND UPPER(TRIM(COALESCE(NULLIF(TRIM(facility_size), ''), sml_size, ''))) IN (${sizeInSql})
+            ORDER BY sml_seq ASC;
+          `);
+          targetSeqs = (qSeqs.rows || []).map((r) => Number(r.sml_seq || 0)).filter((n) => n >= 1 && n <= 999);
+        }
       } else if (singleSeq >= 1 && singleSeq <= 999) {
         targetSeqs = [singleSeq];
       }
@@ -10710,7 +10841,13 @@ export async function onRequest(context) {
           actorCid: auth.adminCid,
           actorName,
           actorRole: auth.status?.role || 'admin',
-          actionType: scope === 'all_size_m' ? 'ALIGN_MANPOWER_STANDARD_SIZE_M' : (scope === 'all_size_sm' ? 'ALIGN_MANPOWER_STANDARD_SIZE_SM' : 'ALIGN_MANPOWER_STANDARD_SIZE_S'),
+          actionType: scope === 'all_size_l'
+            ? 'ALIGN_MANPOWER_STANDARD_SIZE_L'
+            : (scope === 'all_size_all'
+              ? 'ALIGN_MANPOWER_STANDARD_ALL_SML'
+              : (scope === 'all_size_m'
+                ? 'ALIGN_MANPOWER_STANDARD_SIZE_M'
+                : (scope === 'all_size_sm' ? 'ALIGN_MANPOWER_STANDARD_SIZE_SM' : 'ALIGN_MANPOWER_STANDARD_SIZE_S'))),
           targetCid: targetSizeFilter.length > 0 ? `${scope.toUpperCase()}_${seqFrom}_${seqTo}` : `SEQ_${singleSeq}`,
           targetName: `ตรวจสอบและจัดเรียงตำแหน่งตามเกณฑ์มาตรฐาน (${plans.length} รพ.สต.)`,
           changedFields: `scope=${scope} | จัดเรียง/เปลี่ยนกลุ่ม=${summary.reordered_total} | ปรับระดับอัตราว่าง(ปง./ชง.,ปก./ชก.)=${summary.vacant_level_fixed_total} | พักเลขว่างส่วนเกิน=${summary.archived_total} | คำเตือนนอกเกณฑ์=${summary.warning_total} | รพ.สต.=${plans.map((p) => p.sml_seq).join(',')}`.slice(0, 1000),

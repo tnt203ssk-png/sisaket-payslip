@@ -1315,3 +1315,23 @@
 - **ผลการตรวจสอบ (Verification):**
   - ผ่าน V8 Syntax & Global Load Check ครบ 5 ไฟล์ (`V8_ALL_5_OK=True`), ผ่าน Unit Test ครบทั้ง Size S (7 ช่อง) และ Size M (12 ช่อง: พยาบาล 3 คน → 5/8/9, การเงิน+ธุรการ → 3/4, แพทย์แผนไทย → 11, เภสัชกร/จพ.เภสัชฯ → 12, ทันตฯ → 7/10, ปรับระดับอัตราว่าง `ปง./ชง.` / `ปก./ชก.`, พักเลขว่างส่วนเกิน) (`SIZE_SM_RULE30_071_UNIT_TESTS_PASSED=True`)
   - ตรวจสอบ Security: `Public IP hits = 0` และ Push ขึ้น GitHub (`origin/main`) เรียบร้อยแล้ว (ไม่รัน Browser Subagent ตามคำสั่ง)
+
+
+
+---
+
+## #072 — สร้างกฎมาตรฐานโครงสร้าง "รพ.สต. ขนาดใหญ่ (Size L — 14 อัตรา)" และอัปเกรดปุ่มตรวจสอบ/จัดเรียงครบสมบูรณ์ทั้ง 3 ขนาด (Size S = 7, Size M = 12, Size L = 14) + กฎข้อที่ 31
+- **วันที่/เวลา:** 2026-12-28 05:00 (+07:00)
+- **สรุปคำสั่ง/วัตถุประสงค์:**
+  1. กำหนดตารางโครงสร้างมาตรฐาน `SIZE_L_STANDARD_SLOTS` ครบทั้ง 14 ช่อง (`ผอ. 1 + บริหารฯ 3 + ส่งเสริมฯ 4 + เวชปฏิบัติฯ 6`) พร้อมรายการตำแหน่งที่อนุญาตในแต่ละช่องครบถ้วน
+  2. บังคับใช้เกณฑ์ระดับตำแหน่งอัตโนมัติเหมือนกันทั้ง 3 ขนาด S/M/L (อัตราว่างสายทั่วไป → `ปง./ชง.`, อัตราว่างสายวิชาการรวม `เภสัชกร`/`นักกายภาพบำบัด` → `ปก./ชก.`, และบุคลากรตัวจริงคงระดับจริงสูงสุดในเว็บ `Non-Downgrade Rule`)
+  3. อัปเกรดปุ่ม `🔍 ตรวจสอบและจัดเรียงตำแหน่งให้ตรงตามเกณฑ์มาตรฐาน (S / M / L)` และ Endpoint `align_manpower_standard` ให้รองรับครบทั้ง 5 ขอบเขต (`เฉพาะ รพ.สต. นี้`, `ขนาด S ทั้งหมด`, `ขนาด M ทั้งหมด`, `ขนาด L ทั้งหมด`, และ `ทั้งหมด 145+ รพ.สต. ครบ S / M / L`) พร้อม Batch SQL Transaction ลงทั้ง `manpower_framework` และ `personnel_data70`
+  4. เพิ่มกฎถาวร **ข้อที่ 31 (`Size L (14-Slot) Standard Structure & Rank/Level Rule`)** ใน `.antigravityrules` ปิดครบสมบูรณ์ทั้ง 3 ขนาด, อัปเดต Cache Busting และบันทึกประวัติ
+- **ไฟล์ที่แก้ไข:**
+  - `functions/api/slip.js`: เพิ่ม `SIZE_L_STANDARD_SLOTS`, `isPositionAllowedInSizeLSlot()`, ขยาย `getStandardSlotSpecsBySize()` รองรับ `'L'`, และขยาย `align_manpower_standard` รองรับ `all_size_l` และ `all_size_all` (ครบทั้ง 145+ รพ.สต.)
+  - `index.html`: อัปเกรดปุ่มและตัวเลือก `#mfStdAlignScope` ครบ 5 ขอบเขต (`current`, `all_size_s`, `all_size_m`, `all_size_l`, `all_size_all`), เพิ่มคำอธิบายตาราง Size L ใน `#mfStdAlignModal`, และปรับ Cache Busting เป็น `data70.js?v=20261228e`
+  - `data70.js`: เพิ่ม `SIZE_L_STANDARD_SLOTS_CLIENT` และขยาย `openManpowerStandardAlignCheck()` / `commitManpowerStandardAlign()` รองรับ `all_size_l` และ `all_size_all` แบบแบ่งชุด 25 แห่ง/รอบ
+  - `.antigravityrules`: เพิ่ม **กฎข้อที่ 31 (`Size L (14-Slot) Standard Structure & Rank/Level Rule - #072`)**
+- **ผลการตรวจสอบ (Verification):**
+  - ผ่าน V8 Syntax & Global Load Check ครบ 5 ไฟล์ (`V8_ALL_5_OK=True`), ผ่าน Unit Test ครบทั้ง 3 ขนาด (Size S = 7, Size M = 12, Size L = 14: การเงินฯ → 3, ธุรการ → 4, พยาบาล 3 คน → 5/9/10, นักกายภาพฯ/แพทย์แผนไทย → 13, เภสัชกร/จพ.เภสัชฯ → 14, ปรับระดับอัตราว่าง `ปง./ชง.` / `ปก./ชก.`, พักเลขว่างส่วนเกิน) (`SIZE_SML_RULE31_072_UNIT_TESTS_PASSED=True`)
+  - ตรวจสอบ Security: `Public IP hits = 0` และ Push ขึ้น GitHub (`origin/main`) เรียบร้อยแล้ว (ไม่รัน Browser Subagent ตามคำสั่ง)
