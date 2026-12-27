@@ -1386,3 +1386,25 @@
   - `data70.js`: เพิ่ม `setMfStdAlignFilter()`, `onMfStdAlignSearchInput()`, `resetMfStdAlignFilter()`, `openHospitalFromStdAlign()`, `openPersonData70FromStdAlign()`, `updateMfStdAlignKpiActiveUI()` และอัปเกรด `renderManpowerStandardAlignPreview()` ให้รองรับการแสดงตารางรายละเอียดเฉพาะแต่ละหมวดครบทั้ง 5 ปุ่ม (รวมถึงปุ่มลัด `🔍 เปิดผัง` และ `✏️ แก้ไข` สำหรับบุคลากรตัวจริง)
 - **ผลการตรวจสอบ (Verification):**
   - ผ่าน V8 Syntax & Global Load Check ครบทั้ง 5 ไฟล์ (`V8_ALL_5_OK=True`), ผ่าน Unit Test ครบทั้ง 5 โหมดการคลิก KPI + การสลับกลับ + ช่องค้นหา + Public IP Scan = `0` และ Push ขึ้น GitHub (`origin/main`) เรียบร้อยแล้ว
+
+
+
+---
+
+## #076 — สร้างกฎและระบบควบคุม "ตำแหน่งนอกกรอบตามโครงสร้าง S/M/L และลูกจ้างประจำ (ประเภท 2)" (เฉพาะ Size M/L + ไม่เกิน 12/14 อัตรา + ลงแทนเฉพาะช่องกลุ่มเจ้าพนักงาน) + กฎข้อที่ 33
+- **วันที่/เวลา:** 2026-12-28 05:45 (+07:00)
+- **สรุปคำสั่ง/วัตถุประสงค์:**
+  1. บังคับ Hard Block ห้ามบรรจุหรือจัดวาง `ลูกจ้างประจำ (ประเภท 2)` หรือตำแหน่งนอกกรอบมาตรฐาน S/M/L ใน รพ.สต. **ขนาดเล็ก (Size S — 7 อัตรา)** โดยเด็ดขาด (อนุญาตเฉพาะ **Size M = 12 อัตรา** และ **Size L = 14 อัตรา** เท่านั้น)
+  2. บังคับเงื่อนไขโควตาสูงสุด ต้องเป็นการลงแทนที่ช่องว่างกลุ่มเจ้าพนักงานภายในกรอบเดิมเท่านั้น ห้ามบวกเพิ่มจนเกิน **12 อัตรา (Size M)** หรือ **14 อัตรา (Size L)** พร้อมตรวจสอบจากฐานข้อมูลจริง (`checkOutOfFrameworkQuotaInDb`) และ Real-Time ฝั่งหน้าเว็บ
+  3. บังคับเงื่อนไขลำดับช่องที่อนุญาตเฉพาะช่องที่มีตัวเลือกกลุ่ม **"เจ้าพนักงาน"** เท่านั้น:
+     - **Size M (12 อัตรา):** อนุญาตเฉพาะ ลำดับที่ `2, 3, 4` (กลุ่มบริหารฯ), `6, 7` (กลุ่มส่งเสริมฯ), `10, 11, 12` (กลุ่มเวชปฏิบัติครอบครัว) *(ห้ามลงลำดับ 1, 5, 8, 9)*
+     - **Size L (14 อัตรา):** อนุญาตเฉพาะ ลำดับที่ `2, 3, 4` (กลุ่มบริหารฯ), `6, 7, 8` (กลุ่มส่งเสริมฯ), `11, 12, 13, 14` (กลุ่มเวชปฏิบัติครอบครัว) *(ห้ามลงลำดับ 1, 5, 9, 10)*
+  4. บันทึกกฎถาวร **ข้อที่ 33 (`Permanent Employee & Out-of-Framework Position Rule (M/L Only & Chao-Phanag-Ngan Slot Replacement)`)** ลงใน `.antigravityrules`, อัปเดต Cache Busting และบันทึกประวัติ
+- **ไฟล์ที่แก้ไข:**
+  - `functions/api/slip.js`: เพิ่ม `CHAO_PHANAG_NGAN_ALLOWED_SLOTS`, `STANDARD_FRAMEWORK_POSITIONS_ALL`, `isOutOfFrameworkOrPermanentPosition2570()`, `formatChaoPhanagNganAllowedSlotsHint()`, `checkOutOfFrameworkQuotaInDb()`, อัปเกรด `validatePersonWorkgroupAndPosition2570()`, `validateManpowerFrameworkSlotsStandard2570()`, `alignHospitalToStandardStructure()`, และติดตั้ง Hard Block ใน `save_data70`, `director_save_staff`, `save_manpower_framework`
+  - `data70.js`: เพิ่ม `CHAO_PHANAG_NGAN_ALLOWED_SLOTS_CLIENT`, `STANDARD_FRAMEWORK_POSITIONS_ALL_CLIENT`, `isOutOfFrameworkOrPermanentPositionClient()`, `formatChaoPhanagNganAllowedSlotsHintClient()`, อัปเกรด `validatePersonWorkgroupAndPositionClient()`, `validateManpowerFrameworkSlotsClient()`, `validateD70WorkgroupPositionRealtime()`, `validateDirStaffWorkgroupPositionRealtime()`, `addMfSlot()`, `removeMfSlot()`, และ `selectMfPersonForSlot()`
+  - `index.html`: อัปเดต Cache Busting เป็น `data70.js?v=20261228i`
+  - `.antigravityrules`: เพิ่ม **กฎข้อที่ 33 (`Permanent Employee & Out-of-Framework Position Rule (M/L Only & Chao-Phanag-Ngan Slot Replacement)`)**
+- **ผลการตรวจสอบ (Verification):**
+  - ผ่าน V8 Syntax & Global Load Check ครบทั้ง 5 ไฟล์ (`V8_ALL_5_OK=True`), ผ่าน Unit Test ครบทั้ง Frontend & Backend (Size S Hard Block, Director Hard Block, Size M/L Quota 12/14 Hard Block, ลำดับช่องเจ้าพนักงาน M: 2,3,4,6,7,10,11,12 และ L: 2,3,4,6,7,8,11,12,13,14 vs ห้ามลง 1,5,8,9 / 1,5,9,10, ไม่กระทบ พ.ก.ส. ประเภท 3) (`RULE33_076_ALL_TESTS_PASSED=True`)
+  - ตรวจสอบ Security: `Public IP hits = 0` และ Push ขึ้น GitHub (`origin/main`) เรียบร้อยแล้ว
