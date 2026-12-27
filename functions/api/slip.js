@@ -5678,6 +5678,48 @@ export async function onRequest(context) {
         return `VAC${String(Date.now()).slice(-10)}`;
       };
 
+      if (phase === 'restore_positions') {
+        const items = Array.isArray(body.items) ? body.items : [];
+        if (items.length === 0) {
+          db.close();
+          return new Response(JSON.stringify({ success: false, message: 'ไม่มีรายการ items สำหรับคืนค่าเลขตำแหน่ง' }), { status: 400, headers: corsHeaders });
+        }
+        await db.query('START TRANSACTION;');
+        try {
+          for (const it of items) {
+            const c = cleanCid13(it.cid || '');
+            const pno = formatPositionNumber(it.position_no || '');
+            if (c.length !== 13 || !pno) continue;
+            const qCur = await db.query(`SELECT position_history FROM personnel_data70 WHERE TRIM(cid) COLLATE utf8_general_ci = ${sqlEsc(c)} COLLATE utf8_general_ci LIMIT 1;`);
+            const rawHist = String(qCur.rows?.[0]?.position_history || '');
+            const cleanedHist = rawHist
+              .split('\n')
+              .filter((ln) => !ln.includes('รันเลขตำแหน่งเจ้าพนักงานการเงินและบัญชีใหม่ต่อเนื่องจาก 55-1-06-4201-012(ถ)'))
+              .join('\n')
+              .trim();
+            await db.query(`
+              UPDATE personnel_data70
+              SET position_no = ${sqlEsc(pno)},
+                  position_history = ${sqlEsc(cleanedHist)}
+              WHERE TRIM(cid) COLLATE utf8_general_ci = ${sqlEsc(c)} COLLATE utf8_general_ci;
+            `);
+            await db.query(`
+              UPDATE manpower_framework
+              SET new_position_no = ${sqlEsc(pno)},
+                  old_position_no = ${sqlEsc(pno)}
+              WHERE TRIM(assigned_cid) COLLATE utf8_general_ci = ${sqlEsc(c)} COLLATE utf8_general_ci;
+            `);
+          }
+          await db.query('COMMIT;');
+        } catch (txErr) {
+          try { await db.query('ROLLBACK;'); } catch (_) {}
+          db.close();
+          return new Response(JSON.stringify({ success: false, message: 'คืนค่าเลขตำแหน่งไม่สำเร็จ: ' + txErr.message }), { status: 500, headers: corsHeaders });
+        }
+        db.close();
+        return new Response(JSON.stringify({ success: true, phase: 'restore_positions', restored_count: items.length }), { headers: corsHeaders });
+      }
+
       if (phase === 'renumber_4201') {
         const qMf4201 = await db.query(`
           SELECT id, sml_seq, hname, work_group, slot_order,
@@ -5685,11 +5727,7 @@ export async function onRequest(context) {
                  assigned_cid, acting_note, remark
           FROM manpower_framework
           WHERE sml_seq >= 1
-            AND (
-              framework_position LIKE '%การเงินและบัญชี%'
-              OR new_position_no LIKE '%4201%'
-              OR old_position_no LIKE '%4201%'
-            )
+            AND framework_position LIKE '%การเงินและบัญชี%'
           ORDER BY sml_seq ASC, slot_order ASC, id ASC;
         `);
         const mfRows = qMf4201.rows || [];
