@@ -8919,6 +8919,14 @@ function renderManpowerOrgChart() {
   }).join('');
 
   orgEl.innerHTML = `
+    <div style="display:flex; justify-content:flex-end; gap:8px; flex-wrap:wrap; margin-bottom:10px; padding-bottom:8px; border-bottom:1px dashed #cbd5e1;">
+      <button type="button" onclick="exportCurrentHospitalOrgChartDocx()" style="background:#1d4ed8; color:#fff; border:none; padding:6px 13px; border-radius:5px; font-weight:bold; font-size:12px; cursor:pointer; box-shadow:0 1px 4px rgba(29,78,216,0.28);">
+        📄 โหลดผังโครงสร้าง รพ.สต. นี้ (.docx)
+      </button>
+      <button type="button" onclick="exportAllHospitalsOrgChartDocx()" style="background:#1e3a8a; color:#fff; border:none; padding:6px 13px; border-radius:5px; font-weight:bold; font-size:12px; cursor:pointer; box-shadow:0 1px 4px rgba(30,58,138,0.28);">
+        📚 โหลดผังโครงสร้างภาพรวมทั้งหมด (.docx)
+      </button>
+    </div>
     <div style="text-align:center; font-weight:bold; font-size:15px; color:#0f172a; margin-bottom:10px;">
       ${hosp.sml_seq}. ${escAdminHtml(hosp.hname)} (ขนาด ${hosp.sml_size} — รวมกรอบทั้งหมด ${totalSlots} อัตรา)
     </div>
@@ -8940,6 +8948,563 @@ function renderManpowerOrgChart() {
     </div>
     ${buildReplacedPositionsArchiveHtml(mfState.replacedPositions || [])}
   `;
+}
+
+// ============================================================================
+// ระบบส่งออกผังโครงสร้างองค์กรเป็นไฟล์ Microsoft Word (.docx) ตามมาตรฐานราชการ (#062)
+// ฟอนต์ TH Sarabun New ขนาด 14–16 pt | กระดาษ A4 แนวตั้ง | พอดี 1 หน้าต่อ 1 รพ.สต.
+// รองรับทั้งปุ่มโหลดเฉพาะ รพ.สต. นี้ และปุ่มโหลดภาพรวมทั้งหมด 1–145+ รพ.สต. (Page Break ทุกแห่ง)
+// ============================================================================
+function escapeXmlForDocx(str) {
+  return String(str === null || str === undefined ? '' : str)
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;')
+    .replace(/"/g, '&quot;')
+    .replace(/'/g, '&apos;');
+}
+
+function formatOfficialHospitalFullNameForDocx(rawHname) {
+  let s = String(rawHname || '').replace(/\s+/g, ' ').trim();
+  if (!s) return 'โรงพยาบาลส่งเสริมสุขภาพตำบล';
+  s = s.replace(/^รพ\.สต\.\s*/, 'โรงพยาบาลส่งเสริมสุขภาพตำบล');
+  s = s.replace(/\s+ต\.\s*/g, ' ตำบล');
+  s = s.replace(/\s+อ\.\s*/g, ' อำเภอ');
+  s = s.replace(/\s+จ\.\s*/g, ' จังหวัด');
+  return s;
+}
+
+function sanitizeDocxFilenamePart(str) {
+  return String(str || '')
+    .replace(/[\\/:*?"<>|]/g, '')
+    .replace(/\s+/g, '_')
+    .replace(/_+/g, '_')
+    .replace(/^_|_$/g, '')
+    .slice(0, 80);
+}
+
+function setMfDocxExportProgress(show, pct, text, subText) {
+  const panel = document.getElementById('mfDocxExportProgressPanel');
+  if (!panel) return;
+  panel.style.display = show ? 'block' : 'none';
+  if (!show) return;
+  const safePct = Math.max(0, Math.min(100, Math.round(Number(pct || 0))));
+  const bar = document.getElementById('mfDocxExportProgressBar');
+  const txt = document.getElementById('mfDocxExportProgressText');
+  const pctEl = document.getElementById('mfDocxExportProgressPct');
+  const sub = document.getElementById('mfDocxExportProgressSubText');
+  if (bar) bar.style.width = `${safePct}%`;
+  if (txt && text !== undefined) txt.textContent = text;
+  if (pctEl) pctEl.textContent = `${safePct}%`;
+  if (sub && subText !== undefined) sub.textContent = subText;
+}
+
+function buildDocxRunXml(text, opts) {
+  const o = opts || {};
+  const sz = Number(o.sz || 28); // 28 half-pts = 14 pt
+  const boldXml = o.bold ? '<w:b/><w:bCs/>' : '';
+  const italicXml = o.italic ? '<w:i/><w:iCs/>' : '';
+  const uXml = o.underline ? '<w:u w:val="single"/>' : '';
+  const colorXml = o.color ? `<w:color w:val="${o.color}"/>` : '<w:color w:val="000000"/>';
+  return `<w:r><w:rPr><w:rFonts w:ascii="TH Sarabun New" w:hAnsi="TH Sarabun New" w:cs="TH Sarabun New" w:eastAsia="TH Sarabun New"/>${boldXml}${italicXml}${uXml}${colorXml}<w:sz w:val="${sz}"/><w:szCs w:val="${sz}"/></w:rPr><w:t xml:space="preserve">${escapeXmlForDocx(text)}</w:t></w:r>`;
+}
+
+function buildDocxParagraphXml(runsXml, opts) {
+  const o = opts || {};
+  const jcXml = o.align ? `<w:jc w:val="${o.align}"/>` : '';
+  const before = o.before !== undefined ? Number(o.before) : 0;
+  const after = o.after !== undefined ? Number(o.after) : 0;
+  const line = o.line !== undefined ? Number(o.line) : 230;
+  const indXml = o.leftIndent ? `<w:ind w:left="${Number(o.leftIndent)}"/>` : '';
+  const keepNextXml = o.keepNext ? '<w:keepNext/>' : '';
+  const keepLinesXml = o.keepLines ? '<w:keepLines/>' : '';
+  return `<w:p><w:pPr>${keepNextXml}${keepLinesXml}<w:spacing w:before="${before}" w:after="${after}" w:line="${line}" w:lineRule="auto"/>${indXml}${jcXml}</w:pPr>${runsXml}</w:p>`;
+}
+
+// สร้าง OOXML เนื้อหาของ 1 รพ.สต. (พอดี 1 หน้า A4 แนวตั้ง ฟอนต์ TH Sarabun New ตามแบบฟอร์มกรอบโครงสร้างอัตรากำลังใหม่ 2570)
+function buildSingleHospitalOrgChartDocxBodyXml(hospData) {
+  const seq = Number(hospData.sml_seq || 0);
+  const fullHospName = formatOfficialHospitalFullNameForDocx(hospData.hname || '');
+  const slots = Array.isArray(hospData.slots) ? hospData.slots : [];
+  const totalSlots = slots.length;
+  const isDense = totalSlots >= 13; // ขนาด L (14 อัตรา) ปรับระยะห่างกระชับเล็กน้อยให้พอดี 1 หน้า A4 เป๊ะ
+
+  const dirSlots = slots.filter((s) => normalizeMfWorkGroupClient(s.work_group) === 'ผอ.รพ.สต.');
+  const dir = dirSlots[0] || null;
+  const dirName = dir && dir.assigned_cid && String(dir.assigned_cid).length === 13
+    ? (String(dir.person_fullname || '').trim() || '-ว่าง-')
+    : '-ว่าง-';
+  const dirPosNo = dir ? (String(dir.new_position_no || dir.old_position_no || '').trim() || '-') : '-';
+  const dirSubPos = dir
+    ? `${String(dir.framework_position || '').replace(/^ผู้อำนวยการโรงพยาบาลส่งเสริมสุขภาพตำบล\s*/, '').replace(/[()]/g, '').trim()}${dir.framework_level ? ' ' + String(dir.framework_level).trim() : ''}`.trim()
+    : '';
+  const dirActing = dir ? String(dir.acting_note || '').trim() : '';
+
+  const subGroupDefs = [
+    { key: 'กลุ่มบริหารสาธารณสุข', title: 'กลุ่มบริหารสาธารณสุข' },
+    { key: 'กลุ่มส่งเสริมป้องกันควบคุมโรค', title: 'กลุ่มส่งเสริมป้องกันควบคุมโรค' },
+    { key: 'กลุ่มเวชปฏิบัติครอบครัว', title: 'กลุ่มเวชปฏิบัติครอบครัว' }
+  ];
+
+  // แยกตำแหน่งลง 3 กลุ่มงานโดยยึดลำดับ slot_order ตามแผนผัง Word 2570 100%
+  const groupedSlots = subGroupDefs.map((g) => {
+    const items = slots
+      .filter((s) => normalizeMfWorkGroupClient(s.work_group) === g.key)
+      .slice()
+      .sort((a, b) => Number(a.slot_order || 0) - Number(b.slot_order || 0));
+    return { ...g, items };
+  });
+
+  const szTitle = 32; // 16 pt
+  const szSubTitle = 30; // 15 pt
+  const szBoxHdr = isDense ? 28 : 30; // 14-15 pt
+  const szSlot = isDense ? 27 : 28; // 13.5-14 pt
+  const szAct = isDense ? 24 : 26; // 12-13 pt
+  const lineSp = isDense ? 205 : 225;
+  const slotGapAfter = isDense ? 55 : 95;
+
+  // ส่วนหัวกระดาษ
+  const headerXml = [
+    buildDocxParagraphXml(buildDocxRunXml('กรอบโครงสร้างอัตรากำลังใหม่ 2570', { sz: szTitle, bold: true, underline: true }), { align: 'center', before: 0, after: 30, line: 240 }),
+    buildDocxParagraphXml(buildDocxRunXml(`${seq}. ${fullHospName}`, { sz: szSubTitle, bold: true }), { align: 'center', before: 0, after: 110, line: 240 })
+  ].join('');
+
+  // กล่องส่วนหัว (ผอ.รพ.สต. + ช่องกรอบรวมด้านขวา)
+  const dirCellParas = [
+    buildDocxParagraphXml(buildDocxRunXml('ผู้อำนวยการโรงพยาบาลส่งเสริมสุขภาพตำบล', { sz: szBoxHdr, bold: true }), { align: 'center', before: 20, after: 10, line: lineSp })
+  ];
+  if (dirSubPos) {
+    dirCellParas.push(buildDocxParagraphXml(buildDocxRunXml(`(${dirSubPos})`, { sz: szSlot }), { align: 'center', before: 0, after: 10, line: lineSp }));
+  }
+  dirCellParas.push(
+    buildDocxParagraphXml(buildDocxRunXml(dirName, { sz: szSlot, bold: dirName !== '-ว่าง-' }), { align: 'center', before: 0, after: 10, line: lineSp })
+  );
+  if (dirActing) {
+    dirCellParas.push(buildDocxParagraphXml(buildDocxRunXml(`(${dirActing})`, { sz: szAct, italic: true }), { align: 'center', before: 0, after: 10, line: lineSp }));
+  }
+  dirCellParas.push(
+    buildDocxParagraphXml(buildDocxRunXml(`เลขที่ตำแหน่ง ${dirPosNo}`, { sz: szSlot }), { align: 'center', before: 0, after: 20, line: lineSp })
+  );
+
+  const solidBorder = '<w:top w:val="single" w:sz="6" w:space="0" w:color="000000"/><w:left w:val="single" w:sz="6" w:space="0" w:color="000000"/><w:bottom w:val="single" w:sz="6" w:space="0" w:color="000000"/><w:right w:val="single" w:sz="6" w:space="0" w:color="000000"/>';
+  const noBorder = '<w:top w:val="none" w:sz="0" w:space="0" w:color="auto"/><w:left w:val="none" w:sz="0" w:space="0" w:color="auto"/><w:bottom w:val="none" w:sz="0" w:space="0" w:color="auto"/><w:right w:val="none" w:sz="0" w:space="0" w:color="auto"/>';
+  const cellMarStd = '<w:tcMar><w:top w:w="60" w:type="dxa"/><w:left w:w="90" w:type="dxa"/><w:bottom w:w="60" w:type="dxa"/><w:right w:w="90" w:type="dxa"/></w:tcMar>';
+
+  const directorTableXml = `
+    <w:tbl>
+      <w:tblPr>
+        <w:tblW w:w="6900" w:type="dxa"/>
+        <w:jc w:val="center"/>
+        <w:tblBorders>${solidBorder}<w:insideH w:val="single" w:sz="6" w:space="0" w:color="000000"/><w:insideV w:val="single" w:sz="6" w:space="0" w:color="000000"/></w:tblBorders>
+        <w:tblLayout w:type="fixed"/>
+      </w:tblPr>
+      <w:tblGrid><w:gridCol w:w="5950"/><w:gridCol w:w="950"/></w:tblGrid>
+      <w:tr>
+        <w:trPr><w:cantSplit/></w:trPr>
+        <w:tc>
+          <w:tcPr><w:tcW w:w="5950" w:type="dxa"/>${cellMarStd}<w:vAlign w:val="center"/></w:tcPr>
+          ${dirCellParas.join('')}
+        </w:tc>
+        <w:tc>
+          <w:tcPr><w:tcW w:w="950" w:type="dxa"/>${cellMarStd}<w:vAlign w:val="center"/></w:tcPr>
+          ${buildDocxParagraphXml(buildDocxRunXml(String(totalSlots), { sz: szTitle, bold: true }), { align: 'center', before: 0, after: 0, line: 240 })}
+        </w:tc>
+      </w:tr>
+    </w:tbl>
+  `;
+
+  // ช่องว่างเชื่อมระหว่างกล่อง ผอ. กับตาราง 3 กลุ่มงาน
+  const spacerXml = buildDocxParagraphXml('', { before: 0, after: isDense ? 60 : 120, line: 120 });
+
+  // ตาราง 3 กลุ่มงาน (ใช้โครงสร้าง 8 คอลัมน์: [กล่อง1 ชื่อ, กล่อง1 จำนวน, ช่องไฟ, กล่อง2 ชื่อ, กล่อง2 จำนวน, ช่องไฟ, กล่อง3 ชื่อ, กล่อง3 จำนวน] รวม 10772 dxa)
+  // แถวที่ 1: กล่องหัวกลุ่มงานทั้ง 3 กลุ่มพร้อมกรอบเส้นดำ | แถวที่ 2: รายการตำแหน่งเรียงตามเลขข้อ 1..6 / 1..11 / 1..13
+  let runningNo = 0;
+  const slotColsXml = groupedSlots.map((grp) => {
+    const pList = [];
+    if (grp.items.length === 0) {
+      pList.push(buildDocxParagraphXml(buildDocxRunXml('- ไม่มีตำแหน่ง -', { sz: szSlot, color: '666666' }), { align: 'center', before: 80, after: 0, line: lineSp }));
+    } else {
+      for (const s of grp.items) {
+        runningNo++;
+        const posLabel = `${runningNo}. ${String(s.framework_position || '-').trim()}${s.framework_level ? ' ' + String(s.framework_level).trim() : ''}`;
+        const holderName = (s.assigned_cid && String(s.assigned_cid).length === 13 && String(s.person_fullname || '').trim())
+          ? String(s.person_fullname).trim()
+          : '-ว่าง-';
+        const actNote = String(s.acting_note || '').trim();
+        const posNo = String(s.new_position_no || s.old_position_no || '').trim() || '-';
+
+        pList.push(buildDocxParagraphXml(buildDocxRunXml(posLabel, { sz: szSlot, bold: true }), { before: 20, after: 0, line: lineSp, keepNext: true }));
+        pList.push(buildDocxParagraphXml(buildDocxRunXml(holderName, { sz: szSlot, bold: false }), { leftIndent: 220, before: 0, after: 0, line: lineSp, keepNext: true }));
+        if (actNote) {
+          pList.push(buildDocxParagraphXml(buildDocxRunXml(`(${actNote})`, { sz: szAct, italic: true }), { leftIndent: 220, before: 0, after: 0, line: lineSp, keepNext: true }));
+        }
+        pList.push(buildDocxParagraphXml(buildDocxRunXml(`เลขที่ตำแหน่ง ${posNo}`, { sz: szSlot }), { leftIndent: 220, before: 0, after: slotGapAfter, line: lineSp }));
+      }
+    }
+    return pList.join('');
+  });
+
+  const colTitleW = 2940;
+  const colNumW = 500;
+  const colGapW = 226; // 3*(2940+500) + 2*226 = 10320 + 452 = 10772 dxa (A4 width minus 1cm margins)
+  const colSpanW = colTitleW + colNumW;
+  const hdrShade = '<w:shd w:val="clear" w:color="auto" w:fill="F8FAFC"/>';
+  const hdrMar = '<w:tcMar><w:top w:w="70" w:type="dxa"/><w:left w:w="70" w:type="dxa"/><w:bottom w:w="70" w:type="dxa"/><w:right w:w="70" w:type="dxa"/></w:tcMar>';
+  const bodyMar = '<w:tcMar><w:top w:w="90" w:type="dxa"/><w:left w:w="40" w:type="dxa"/><w:bottom w:w="40" w:type="dxa"/><w:right w:w="40" w:type="dxa"/></w:tcMar>';
+
+  const wgHeaderCellsXml = groupedSlots.map((grp, gIdx) => {
+    const gapCell = gIdx > 0
+      ? `<w:tc><w:tcPr><w:tcW w:w="${colGapW}" w:type="dxa"/><w:tcBorders>${noBorder}</w:tcBorders></w:tcPr>${buildDocxParagraphXml('', { before: 0, after: 0, line: 120 })}</w:tc>`
+      : '';
+    return `${gapCell}
+      <w:tc>
+        <w:tcPr><w:tcW w:w="${colTitleW}" w:type="dxa"/><w:tcBorders>${solidBorder}</w:tcBorders>${hdrShade}${hdrMar}<w:vAlign w:val="center"/></w:tcPr>
+        ${buildDocxParagraphXml(buildDocxRunXml(grp.title, { sz: szBoxHdr, bold: true }), { align: 'center', before: 0, after: 0, line: 230 })}
+      </w:tc>
+      <w:tc>
+        <w:tcPr><w:tcW w:w="${colNumW}" w:type="dxa"/><w:tcBorders>${solidBorder}</w:tcBorders>${hdrShade}${hdrMar}<w:vAlign w:val="center"/></w:tcPr>
+        ${buildDocxParagraphXml(buildDocxRunXml(String(grp.items.length), { sz: szBoxHdr, bold: true }), { align: 'center', before: 0, after: 0, line: 230 })}
+      </w:tc>`;
+  }).join('');
+
+  const wgBodyCellsXml = slotColsXml.map((colXml, gIdx) => {
+    const gapCell = gIdx > 0
+      ? `<w:tc><w:tcPr><w:tcW w:w="${colGapW}" w:type="dxa"/><w:tcBorders>${noBorder}</w:tcBorders></w:tcPr>${buildDocxParagraphXml('', { before: 0, after: 0, line: 120 })}</w:tc>`
+      : '';
+    return `${gapCell}
+      <w:tc>
+        <w:tcPr><w:tcW w:w="${colSpanW}" w:type="dxa"/><w:gridSpan w:val="2"/><w:tcBorders>${noBorder}</w:tcBorders>${bodyMar}<w:vAlign w:val="top"/></w:tcPr>
+        ${colXml}
+      </w:tc>`;
+  }).join('');
+
+  const groupsTableXml = `
+    <w:tbl>
+      <w:tblPr>
+        <w:tblW w:w="10772" w:type="dxa"/>
+        <w:jc w:val="center"/>
+        <w:tblBorders>${noBorder}<w:insideH w:val="none" w:sz="0" w:space="0" w:color="auto"/><w:insideV w:val="none" w:sz="0" w:space="0" w:color="auto"/></w:tblBorders>
+        <w:tblLayout w:type="fixed"/>
+      </w:tblPr>
+      <w:tblGrid>
+        <w:gridCol w:w="${colTitleW}"/><w:gridCol w:w="${colNumW}"/><w:gridCol w:w="${colGapW}"/>
+        <w:gridCol w:w="${colTitleW}"/><w:gridCol w:w="${colNumW}"/><w:gridCol w:w="${colGapW}"/>
+        <w:gridCol w:w="${colTitleW}"/><w:gridCol w:w="${colNumW}"/>
+      </w:tblGrid>
+      <w:tr><w:trPr><w:cantSplit/></w:trPr>${wgHeaderCellsXml}</w:tr>
+      <w:tr>${wgBodyCellsXml}</w:tr>
+    </w:tbl>
+  `;
+
+  return `${headerXml}${directorTableXml}${spacerXml}${groupsTableXml}`;
+}
+
+function buildOrgChartDocxXmlFiles(hospitalsList) {
+  const list = Array.isArray(hospitalsList) ? hospitalsList : [];
+  const pageBreakXml = '<w:p><w:pPr><w:spacing w:before="0" w:after="0" w:line="20" w:lineRule="exact"/></w:pPr><w:r><w:br w:type="page"/></w:r></w:p>';
+  const bodySections = list.map((h, idx) => {
+    const sectionXml = buildSingleHospitalOrgChartDocxBodyXml(h);
+    return (idx < list.length - 1) ? `${sectionXml}${pageBreakXml}` : sectionXml;
+  }).join('');
+
+  const documentXml = `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
+<w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships">
+  <w:body>
+    ${bodySections}
+    <w:sectPr>
+      <w:pgSz w:w="11906" w:h="16838" w:orient="portrait"/>
+      <w:pgMar w:top="567" w:right="567" w:bottom="567" w:left="567" w:header="284" w:footer="284" w:gutter="0"/>
+    </w:sectPr>
+  </w:body>
+</w:document>`;
+
+  const stylesXml = `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
+<w:styles xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main">
+  <w:docDefaults>
+    <w:rPrDefault>
+      <w:rPr>
+        <w:rFonts w:ascii="TH Sarabun New" w:hAnsi="TH Sarabun New" w:cs="TH Sarabun New" w:eastAsia="TH Sarabun New"/>
+        <w:sz w:val="28"/>
+        <w:szCs w:val="28"/>
+        <w:lang w:val="th-TH" w:bidi="th-TH"/>
+      </w:rPr>
+    </w:rPrDefault>
+    <w:pPrDefault>
+      <w:pPr><w:spacing w:before="0" w:after="0" w:line="240" w:lineRule="auto"/></w:pPr>
+    </w:pPrDefault>
+  </w:docDefaults>
+  <w:style w:type="paragraph" w:default="1" w:styleId="Normal">
+    <w:name w:val="Normal"/>
+    <w:rPr>
+      <w:rFonts w:ascii="TH Sarabun New" w:hAnsi="TH Sarabun New" w:cs="TH Sarabun New" w:eastAsia="TH Sarabun New"/>
+      <w:sz w:val="28"/>
+      <w:szCs w:val="28"/>
+    </w:rPr>
+  </w:style>
+</w:styles>`;
+
+  const contentTypesXml = `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
+<Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types">
+  <Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/>
+  <Default Extension="xml" ContentType="application/xml"/>
+  <Override PartName="/word/document.xml" ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.document.main+xml"/>
+  <Override PartName="/word/styles.xml" ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.styles+xml"/>
+</Types>`;
+
+  const rootRelsXml = `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
+<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">
+  <Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/officeDocument" Target="word/document.xml"/>
+</Relationships>`;
+
+  const docRelsXml = `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
+<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">
+  <Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/styles" Target="styles.xml"/>
+</Relationships>`;
+
+  return [
+    { path: '[Content_Types].xml', content: contentTypesXml },
+    { path: '_rels/.rels', content: rootRelsXml },
+    { path: 'word/_rels/document.xml.rels', content: docRelsXml },
+    { path: 'word/styles.xml', content: stylesXml },
+    { path: 'word/document.xml', content: documentXml }
+  ];
+}
+
+// Pure-JS ZIP Store Fallback (Zero-Dependency) กรณี JSZip CDN ออฟไลน์ เพื่อให้สร้างไฟล์ .docx ได้ 100% เสมอ
+function buildZipStoreUint8ArrayClient(entries) {
+  const enc = new TextEncoder();
+  const crcTable = new Uint32Array(256);
+  for (let n = 0; n < 256; n++) {
+    let c = n;
+    for (let k = 0; k < 8; k++) c = (c & 1) ? (0xEDB88320 ^ (c >>> 1)) : (c >>> 1);
+    crcTable[n] = c >>> 0;
+  }
+  const calcCrc32 = (u8) => {
+    let crc = 0xFFFFFFFF;
+    for (let i = 0; i < u8.length; i++) crc = crcTable[(crc ^ u8[i]) & 0xFF] ^ (crc >>> 8);
+    return (crc ^ 0xFFFFFFFF) >>> 0;
+  };
+
+  const localParts = [];
+  const centralParts = [];
+  let offset = 0;
+
+  for (const e of entries) {
+    const nameBytes = enc.encode(e.path);
+    const dataBytes = (e.content instanceof Uint8Array) ? e.content : enc.encode(String(e.content || ''));
+    const crc = calcCrc32(dataBytes);
+    const lh = new Uint8Array(30 + nameBytes.length);
+    const lv = new DataView(lh.buffer);
+    lv.setUint32(0, 0x04034b50, true);
+    lv.setUint16(4, 20, true);
+    lv.setUint16(6, 0x0800, true);
+    lv.setUint16(8, 0, true);
+    lv.setUint16(10, 0, true);
+    lv.setUint16(12, 0, true);
+    lv.setUint32(14, crc, true);
+    lv.setUint32(18, dataBytes.length, true);
+    lv.setUint32(22, dataBytes.length, true);
+    lv.setUint16(26, nameBytes.length, true);
+    lv.setUint16(28, 0, true);
+    lh.set(nameBytes, 30);
+    localParts.push(lh, dataBytes);
+
+    const ch = new Uint8Array(46 + nameBytes.length);
+    const cv = new DataView(ch.buffer);
+    cv.setUint32(0, 0x02014b50, true);
+    cv.setUint16(4, 20, true);
+    cv.setUint16(6, 20, true);
+    cv.setUint16(8, 0x0800, true);
+    cv.setUint16(10, 0, true);
+    cv.setUint16(12, 0, true);
+    cv.setUint16(14, 0, true);
+    cv.setUint32(16, crc, true);
+    cv.setUint32(20, dataBytes.length, true);
+    cv.setUint32(24, dataBytes.length, true);
+    cv.setUint16(28, nameBytes.length, true);
+    cv.setUint16(30, 0, true);
+    cv.setUint16(32, 0, true);
+    cv.setUint16(34, 0, true);
+    cv.setUint16(36, 0, true);
+    cv.setUint32(38, 0, true);
+    cv.setUint32(42, offset, true);
+    ch.set(nameBytes, 46);
+    centralParts.push(ch);
+
+    offset += lh.length + dataBytes.length;
+  }
+
+  let centralSize = 0;
+  for (const cp of centralParts) centralSize += cp.length;
+  const eocd = new Uint8Array(22);
+  const ev = new DataView(eocd.buffer);
+  ev.setUint32(0, 0x06054b50, true);
+  ev.setUint16(4, 0, true);
+  ev.setUint16(6, 0, true);
+  ev.setUint16(8, entries.length, true);
+  ev.setUint16(10, entries.length, true);
+  ev.setUint32(12, centralSize, true);
+  ev.setUint32(16, offset, true);
+  ev.setUint16(20, 0, true);
+
+  const totalLen = offset + centralSize + eocd.length;
+  const out = new Uint8Array(totalLen);
+  let pos = 0;
+  for (const p of localParts) { out.set(p, pos); pos += p.length; }
+  for (const p of centralParts) { out.set(p, pos); pos += p.length; }
+  out.set(eocd, pos);
+  return out;
+}
+
+async function generateOrgChartDocxBlob(hospitalsList) {
+  const xmlEntries = buildOrgChartDocxXmlFiles(hospitalsList);
+  const JSZipLib = await ensureJsZipLoadedFor2570();
+  const mime = 'application/vnd.openxmlformats-officedocument.wordprocessingml.document';
+  if (JSZipLib) {
+    try {
+      const zip = new JSZipLib();
+      for (const e of xmlEntries) zip.file(e.path, e.content);
+      return await zip.generateAsync({ type: 'blob', mimeType: mime, compression: 'DEFLATE' });
+    } catch (_) {}
+  }
+  const zipBytes = buildZipStoreUint8ArrayClient(xmlEntries);
+  return new Blob([zipBytes], { type: mime });
+}
+
+function triggerBlobFileDownload(blob, filename) {
+  const url = URL.createObjectURL(blob);
+  const a = document.createElement('a');
+  a.href = url;
+  a.download = filename;
+  document.body.appendChild(a);
+  a.click();
+  setTimeout(() => {
+    try { document.body.removeChild(a); } catch (_) {}
+    try { URL.revokeObjectURL(url); } catch (_) {}
+  }, 1500);
+}
+
+// ปุ่มที่ 1: "📄 โหลดผังโครงสร้าง รพ.สต. นี้ (.docx)"
+async function exportCurrentHospitalOrgChartDocx() {
+  if (!hasData70AdminPermission()) {
+    alert('⛔ ไม่มีสิทธิ์ส่งออกเอกสาร เฉพาะผู้ดูแลระบบเท่านั้น');
+    return;
+  }
+  const hosp = getMfHospitalBySmlSeq(mfState.currentSmlSeq);
+  const currentSlots = (mfState.slots || []).map((s) => {
+    const p = s.assigned_cid ? mfState.personnelMap.get(s.assigned_cid) : null;
+    return {
+      ...s,
+      person_fullname: s.assigned_cid ? (p ? p.fullname : (s.person_fullname || s.assigned_cid)) : ''
+    };
+  });
+  if (currentSlots.length === 0) {
+    alert('ยังไม่มีข้อมูลตำแหน่งในผังโครงสร้างของ รพ.สต. นี้สำหรับส่งออกครับ');
+    return;
+  }
+
+  const btn = document.getElementById('btnMfExportDocxCurrent');
+  const origTxt = btn ? btn.textContent : '';
+  if (btn) { btn.disabled = true; btn.textContent = '⏳ กำลังสร้างไฟล์ .docx...'; }
+  try {
+    const blob = await generateOrgChartDocxBlob([{
+      sml_seq: hosp.sml_seq,
+      hname: hosp.hname,
+      sml_size: hosp.sml_size,
+      slots: currentSlots
+    }]);
+    const shortName = sanitizeDocxFilenamePart(String(hosp.hname || '').split(/\s+ต\./)[0]);
+    const filename = `${hosp.sml_seq}.ผังโครงสร้าง_${shortName}_2570.docx`;
+    triggerBlobFileDownload(blob, filename);
+  } catch (err) {
+    alert('สร้างไฟล์ Word (.docx) ไม่สำเร็จ: ' + err.message);
+  } finally {
+    if (btn) { btn.disabled = false; btn.textContent = origTxt || '📄 โหลดผังโครงสร้าง รพ.สต. นี้ (.docx)'; }
+  }
+}
+
+// ปุ่มที่ 2: "📚 โหลดผังโครงสร้างภาพรวมทั้งหมด (.docx)" — ดึงข้อมูลทุก รพ.สต. เรียงตามลำดับ 1–145+ พร้อม Progress Indicator และขึ้นหน้าใหม่ทุกแห่ง
+async function exportAllHospitalsOrgChartDocx() {
+  if (!hasData70AdminPermission()) {
+    alert('⛔ ไม่มีสิทธิ์ส่งออกเอกสาร เฉพาะผู้ดูแลระบบเท่านั้น');
+    return;
+  }
+  const btn = document.getElementById('btnMfExportDocxAll');
+  const origTxt = btn ? btn.textContent : '';
+  if (btn) { btn.disabled = true; btn.textContent = '⏳ กำลังสร้างไฟล์ภาพรวม (.docx)...'; }
+
+  try {
+    const actorCid = getActiveActorCid();
+    const maxSeq = Math.max(145, DATA70_HOSPITALS.reduce((m, h) => Math.max(m, Number(h.sml_seq) || 0), 0));
+    const chunkSize = 35;
+    const ranges = [];
+    for (let s = 1; s <= maxSeq; s += chunkSize) {
+      ranges.push([s, Math.min(maxSeq, s + chunkSize - 1)]);
+    }
+
+    setMfDocxExportProgress(true, 5, `⏳ กำลังดึงข้อมูลผังโครงสร้างองค์กรทุก รพ.สต. (ลำดับ 1–${maxSeq})...`, 'แบ่งดึงเป็นชุดเพื่อป้องกันหน้าเว็บค้างและ Timeout');
+    const allHospitals = [];
+    for (let i = 0; i < ranges.length; i++) {
+      const [sFrom, sTo] = ranges[i];
+      const pct = Math.round(((i + 1) / ranges.length) * 65);
+      setMfDocxExportProgress(
+        true,
+        Math.max(8, pct),
+        `📥 กำลังดึงข้อมูลผังโครงสร้าง รพ.สต. ลำดับที่ ${sFrom}–${sTo} จาก ${maxSeq}...`,
+        `ชุดที่ ${i + 1} / ${ranges.length} — โหลดแล้ว ${allHospitals.length} รพ.สต.`
+      );
+      const res = await apiPost2570WithRetry({
+        action: 'get_all_manpower_org_charts',
+        requester_cid: actorCid,
+        admin_cid: actorCid,
+        seq_from: sFrom,
+        seq_to: sTo
+      });
+      if (!res || !res.success) {
+        throw new Error((res && res.message) || `ดึงข้อมูลชุดลำดับ ${sFrom}–${sTo} ไม่สำเร็จ`);
+      }
+      if (Array.isArray(res.hospitals)) {
+        allHospitals.push(...res.hospitals);
+      }
+      await new Promise((r) => setTimeout(r, 0));
+    }
+
+    allHospitals.sort((a, b) => Number(a.sml_seq || 0) - Number(b.sml_seq || 0));
+    if (allHospitals.length === 0) {
+      setMfDocxExportProgress(false);
+      alert('ไม่พบข้อมูลผังโครงสร้าง รพ.สต. สำหรับส่งออกครับ');
+      return;
+    }
+
+    setMfDocxExportProgress(
+      true,
+      78,
+      `📝 กำลังประกอบเอกสาร Microsoft Word (.docx) ครบทั้ง ${allHospitals.length} รพ.สต. (1 หน้าต่อ 1 แห่ง)...`,
+      'จัดฟอนต์ TH Sarabun New กระดาษ A4 แนวตั้ง เรียงตามลำดับ รพ.สต. 1, 2, 3, ...'
+    );
+    await new Promise((r) => setTimeout(r, 20));
+
+    const blob = await generateOrgChartDocxBlob(allHospitals);
+
+    setMfDocxExportProgress(
+      true,
+      100,
+      `✅ สร้างไฟล์ผังโครงสร้างภาพรวม ${allHospitals.length} รพ.สต. (.docx) สำเร็จแล้ว!`,
+      'กำลังเริ่มดาวน์โหลดไฟล์ Word (.docx)...'
+    );
+
+    const now = new Date();
+    const ymd = `${now.getFullYear()}${String(now.getMonth() + 1).padStart(2, '0')}${String(now.getDate()).padStart(2, '0')}`;
+    const filename = `ผังโครงสร้างอัตรากำลังใหม่2570_ภาพรวมทั้งหมด_${allHospitals.length}_รพสต_${ymd}.docx`;
+    triggerBlobFileDownload(blob, filename);
+
+    setTimeout(() => setMfDocxExportProgress(false), 3500);
+  } catch (err) {
+    setMfDocxExportProgress(false);
+    alert('เกิดข้อผิดพลาดในการสร้างไฟล์ Word (.docx) ภาพรวมทั้งหมด: ' + err.message);
+  } finally {
+    if (btn) { btn.disabled = false; btn.textContent = origTxt || '📚 โหลดผังโครงสร้างภาพรวมทั้งหมด (.docx)'; }
+  }
 }
 
 function updateMfSlotField(idx, field, val) {

@@ -1152,3 +1152,19 @@
   - `.antigravityrules`: เพิ่มกฎถาวร **ข้อ 26 (`#061`)**
 - **ผลการตรวจสอบ (Verification):**
   - ผ่าน V8 Syntax Check ครบ 5 ไฟล์ (`V8_ALL_5_OK=True`), Unit Test ไฟล์จริง `15. รพ.สต.บ้านแทง` ครบ 12/12 + ตรวจ `acting_note` เฉพาะลำดับ 7 (`EXACT_BAANTHAENG_12_SLOTS_ACTING_NOTE_100PCT_OK=True`), Security (`Public IP hits = 0`), Push ขึ้น GitHub และรันนำเข้าซ่อม `15. รพ.สต.บ้านแทง` จริงบนเว็บจนตรง 12/12 อัตรา 100%
+
+
+---
+
+## #062 — เพิ่มระบบส่งออกเอกสาร Microsoft Word (`.docx`) ในเมนูผังโครงสร้างองค์กร (`Manpower Framework - 145 รพ.สต.`) แยก 2 ปุ่ม (เฉพาะ รพ.สต. นี้ / ภาพรวมทั้งหมดทุกแห่ง 1 แห่งต่อ 1 หน้า) พร้อมรูปแบบราชการ `TH Sarabun New` และกฎข้อที่ 27
+- **วันที่/เวลา:** 2026-12-27 14:06 (+07:00)
+- **สรุปคำสั่ง/วัตถุประสงค์:** เพิ่มฟังก์ชันส่งออกเอกสาร Microsoft Word (`.docx`) ในเมนู **"ผังโครงสร้างองค์กร / วางแผนกรอบอัตรากำลัง (`Manpower Framework - 145 รพ.สต.`)"** แยก 2 ปุ่มชัดเจน (`📄 โหลดผังโครงสร้าง รพ.สต. นี้ (.docx)` และ `📚 โหลดผังโครงสร้างภาพรวมทั้งหมด (.docx)`) จัดรูปแบบแผนผังองค์กรราชการเหมือนต้นฉบับไฟล์ Word กรอบโครงสร้างอัตรากำลังใหม่ 2570 (`TH Sarabun New`, ขนาด 14–16 pt, กระดาษ A4 แนวตั้ง, 1 รพ.สต. ต่อ 1 หน้าพร้อม Page Break, หัวเรื่อง + ชื่อเต็มทางการ + กล่อง ผอ.รพ.สต. และกรอบรวมด้านขวา + ตาราง 3 กลุ่มงานเรียงตามลำดับ Word 2570 ไม่รวมตำแหน่งพักไว้), เพิ่มแถบ Progress Bar ระหว่างโหลดภาพรวมทั้งหมด, และบันทึกกฎถาวรข้อ 27
+- **ไฟล์ที่แก้ไข:**
+  - `functions/api/slip.js`: เพิ่ม Admin Batch Endpoint `action === 'get_all_manpower_org_charts'` (ตรวจสิทธิ์ `requireAdminAuth`, รองรับแบ่งชุด `seq_from`/`seq_to`, ใช้ Batch Query 2 ครั้งจาก `personnel_data70` + `manpower_framework` และสร้างรายการตำแหน่งเรียงตามลำดับ Word 2570 ผ่าน `buildWebFirstSlotsForHospital()` โดยไม่รวมรายการพักใน `manpower_replaced_positions`)
+  - `index.html`: เพิ่ม 2 ปุ่มส่งออก Word (`#btnMfExportDocxCurrent`, `#btnMfExportDocxAll`) และแถบความคืบหน้า (`#mfDocxExportProgressPanel`) ใน `#manpowerFrameworkModal` พร้อมอัปเดต Cache Busting เป็น `data70.js?v=20261227c`
+  - `data70.js`: เพิ่ม 2 ปุ่มส่งออก Word บนหัวหน้าผัง `renderManpowerOrgChart()` และเพิ่มชุดฟังก์ชันสร้าง OOXML `.docx` ฝั่ง Client (`formatOfficialHospitalFullNameForDocx`, `buildSingleHospitalOrgChartDocxBodyXml`, `buildOrgChartDocxXmlFiles`, `buildZipStoreUint8ArrayClient` Fallback เมื่อ CDN ออฟไลน์, `generateOrgChartDocxBlob`, `exportCurrentHospitalOrgChartDocx`, `exportAllHospitalsOrgChartDocx` แบบแบ่งชุด 35 แห่ง/รอบ พร้อม Auto-Retry และ Progress Bar)
+  - `.antigravityrules`: เพิ่มกฎถาวร **ข้อ 27 (`Org Chart DOCX Export Rule - #062`)**
+- **ผลการตรวจสอบ (Verification):**
+  - ผ่าน V8 Syntax & Global Load Check ครบ 5 ไฟล์ (`V8_ALL_5_OK=True`)
+  - ผ่าน Unit Test สร้างไฟล์ OOXML `.docx` และ Pure-JS ZIP Fallback (XML ทุกส่วน Well-Formed 100%, ฟอนต์ `TH Sarabun New`, A4 Portrait `11906x16838`, Page Break = `N-1`, ขยายชื่อเต็มทางการ, เรียงลำดับ 1..N ตรงแผนผัง 2570, ไฟล์ ZIP ผ่าน `zipfile.testzip()`)
+  - ตรวจสอบ Security: `Public IP hits = 0` และ Push ขึ้น GitHub (`origin/main`) เรียบร้อยแล้ว (ไม่รัน Browser Subagent ตามคำสั่ง)

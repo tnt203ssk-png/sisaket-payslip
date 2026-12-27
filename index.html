@@ -2339,7 +2339,26 @@
             <button type="button" id="btnMfExportTempOnly" onclick="exportManpowerTempStaffExcel('all')" style="background:#0f766e; color:#fff; border:none; padding:6px 11px; border-radius:5px; font-weight:bold; font-size:12px; cursor:pointer;" title="ส่งออกเฉพาะไฟล์ที่ 2: บัญชีรายชื่อ พ.ก.ส. และลูกจ้างชั่วคราวเงินบำรุง แยกตาม 145 รพ.สต. (.xlsx)">
               🩺 บัญชี พ.ก.ส./ลูกจ้าง (145 รพ.สต.)
             </button>
+            <div style="display:inline-flex; align-items:center; gap:5px; background:#eff6ff; border:1px solid #93c5fd; padding:2px 5px; border-radius:6px; flex-wrap:wrap;">
+              <button type="button" id="btnMfExportDocxCurrent" onclick="exportCurrentHospitalOrgChartDocx()" style="background:#1d4ed8; color:#fff; border:none; padding:5px 11px; border-radius:4px; font-weight:bold; font-size:12px; cursor:pointer; white-space:nowrap;" title="ส่งออกผังโครงสร้างองค์กรเฉพาะ รพ.สต. ที่กำลังแสดงอยู่ เป็นไฟล์ Microsoft Word (.docx) ฟอนต์ TH Sarabun New พอดี 1 หน้า A4">
+                📄 โหลดผังโครงสร้าง รพ.สต. นี้ (.docx)
+              </button>
+              <button type="button" id="btnMfExportDocxAll" onclick="exportAllHospitalsOrgChartDocx()" style="background:#1e3a8a; color:#fff; border:none; padding:5px 11px; border-radius:4px; font-weight:bold; font-size:12px; cursor:pointer; white-space:nowrap;" title="ส่งออกผังโครงสร้างองค์กรภาพรวมทุก รพ.สต. เรียงตามลำดับ 1–145+ เป็นไฟล์ Microsoft Word (.docx) เดียว (1 รพ.สต. ต่อ 1 หน้า A4)">
+                📚 โหลดผังโครงสร้างภาพรวมทั้งหมด (.docx)
+              </button>
+            </div>
           </div>
+        </div>
+        <!-- แถบความคืบหน้าขณะสร้างไฟล์ Microsoft Word (.docx) ผังโครงสร้างภาพรวมทั้งหมด -->
+        <div id="mfDocxExportProgressPanel" style="display:none; margin-top:8px; background:#fff; border:1px solid #93c5fd; border-radius:6px; padding:8px 11px;">
+          <div style="display:flex; justify-content:space-between; align-items:center; font-size:12px; font-weight:bold; color:#1e3a8a; margin-bottom:4px;">
+            <span id="mfDocxExportProgressText">⏳ กำลังเตรียมสร้างเอกสาร Word (.docx)...</span>
+            <span id="mfDocxExportProgressPct" style="font-family:Consolas,monospace;">0%</span>
+          </div>
+          <div style="width:100%; height:10px; background:#dbeafe; border-radius:999px; overflow:hidden;">
+            <div id="mfDocxExportProgressBar" style="width:0%; height:100%; background:linear-gradient(90deg, #1d4ed8, #0ea5e9); transition:width 0.15s ease;"></div>
+          </div>
+          <div id="mfDocxExportProgressSubText" style="margin-top:4px; font-size:11px; color:#475569;"></div>
         </div>
       </div>
 
@@ -4032,6 +4051,6 @@
   <script src="app.js?v=20261225b"></script>
   <script src="chospital_sisaket.js?v=20261225b"></script>
   <script src="manpower_plan2570.js?v=20261225b"></script>
-  <script src="data70.js?v=20261227b"></script>
+  <script src="data70.js?v=20261227c"></script>
 </BODY>
 </HTML>

@@ -9024,6 +9024,90 @@ export async function onRequest(context) {
       }), { headers: corsHeaders });
     }
 
+    // ดึงข้อมูลผังโครงสร้างองค์กรแบบแบ่งช่วงสำหรับส่งออกไฟล์ Microsoft Word (.docx) ภาพรวมทุก รพ.สต. (#062)
+    // ใช้ buildWebFirstSlotsForHospital ให้ได้ลำดับ 1..6 / 1..11 / 1..13 ตรงตามหน้าเว็บ 100% (ไม่รวมรายการในกล่องพักทะเบียนเลขเดิม)
+    if (action === 'get_all_manpower_org_charts') {
+      await ensureAdminUsersTable(db);
+      await ensureData70Table(db);
+      await ensureManpowerFrameworkTable(db);
+      const auth = await requireAdminAuth(db, body, url, corsHeaders);
+      if (!auth.ok) {
+        db.close();
+        return auth.response;
+      }
+
+      const seqFrom = Number(body.seq_from || 1) || 1;
+      const seqTo = Number(body.seq_to || 999) || 999;
+      const qD70Range = await db.query(`
+        SELECT cid, seq_no, sml_seq, sml_size, facility_size, hname, fullname,
+               current_position, current_level, work_group, position_no, personnel_type,
+               COALESCE(employment_status, '') AS employment_status,
+               COALESCE(employment_status_note, '') AS employment_status_note
+        FROM personnel_data70
+        WHERE sml_seq BETWEEN ${seqFrom} AND ${seqTo}
+        ORDER BY sml_seq ASC, seq_no ASC, fullname ASC;
+      `);
+      const qMfRange = await db.query(`
+        SELECT id, sml_seq, hname, work_group, slot_order,
+               old_position_no, new_position_no, framework_position, framework_level,
+               assigned_cid, acting_note, remark
+        FROM manpower_framework
+        WHERE sml_seq BETWEEN ${seqFrom} AND ${seqTo}
+        ORDER BY sml_seq ASC, slot_order ASC, id ASC;
+      `);
+
+      const d70BySeq = new Map();
+      const mfBySeq = new Map();
+      const seqSet = new Set();
+      for (const r of (qD70Range.rows || [])) {
+        const s = Number(r.sml_seq || 0);
+        if (s < 1 || s > 999) continue;
+        seqSet.add(s);
+        if (!d70BySeq.has(s)) d70BySeq.set(s, []);
+        d70BySeq.get(s).push(r);
+      }
+      for (const r of (qMfRange.rows || [])) {
+        const s = Number(r.sml_seq || 0);
+        if (s < 1 || s > 999) continue;
+        seqSet.add(s);
+        if (!mfBySeq.has(s)) mfBySeq.set(s, []);
+        mfBySeq.get(s).push(r);
+      }
+
+      const sortedSeqs = Array.from(seqSet).sort((a, b) => a - b);
+      const hospitalsOut = [];
+      for (const seq of sortedSeqs) {
+        const wf = buildWebFirstSlotsForHospital(d70BySeq.get(seq) || [], mfBySeq.get(seq) || [], '', seq);
+        hospitalsOut.push({
+          sml_seq: seq,
+          hname: wf.hname,
+          sml_size: wf.smlSize,
+          total_slots: wf.slots.length,
+          slots: wf.slots.map((sl) => ({
+            slot_order: sl.slot_order,
+            work_group: sl.work_group,
+            framework_position: sl.framework_position,
+            framework_level: sl.framework_level,
+            new_position_no: sl.new_position_no,
+            old_position_no: sl.old_position_no,
+            assigned_cid: sl.assigned_cid,
+            person_fullname: sl.person_fullname,
+            acting_note: sl.acting_note,
+            remark: sl.remark
+          }))
+        });
+      }
+
+      db.close();
+      return new Response(JSON.stringify({
+        success: true,
+        seq_from: seqFrom,
+        seq_to: seqTo,
+        count: hospitalsOut.length,
+        hospitals: hospitalsOut
+      }), { headers: corsHeaders });
+    }
+
     // ซิงค์โครงสร้างระหว่าง personnel_data70 -> manpower_framework แบบ Web-First 100% (#057)
     // ยึดรายการจริงใน personnel_data70 (ประเภท 1 ข้าราชการ + ประเภท 2 ลูกจ้างประจำ + แถวอัตราว่างที่มีเลขตำแหน่งจริง) เท่านั้น
     // ล้างแถวอัตราว่างจำลอง (55-1-06-xxxx-xxx / รอออกเลขตำแหน่งใหม่ / ว่าง) ออกจากทั้ง 2 ตาราง ห้ามสร้างแถวสมมติเพิ่ม
