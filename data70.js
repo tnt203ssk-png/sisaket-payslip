@@ -2222,7 +2222,7 @@ const POSITION_PREFIX_RULES = [
   { position: 'เภสัชกร', prefix: '55-1-06-3612', digits9: '551063612', isPermanentEmployee: false },
   { position: 'นักสาธารณสุข', prefix: '55-1-06-3617', digits9: '551063617', isPermanentEmployee: false },
   { position: 'เจ้าพนักงานธุรการ', prefix: '55-1-06-4101', digits9: '551064101', isPermanentEmployee: false },
-  { position: 'เจ้าพนักงานการเงินและบัญชี', prefix: '55-1-06-4201', digits9: '551064201', isPermanentEmployee: false },
+  { position: 'เจ้าพนักงานการเงินและบัญชี', prefix: '55-1-06-4201', digits9: '551064201', minStart: 12, isPermanentEmployee: false },
   { position: 'เจ้าพนักงานสาธารณสุข', prefix: '55-1-06-4601', digits9: '551064601', isPermanentEmployee: false },
   { position: 'เจ้าพนักงานเภสัชกรรม', prefix: '55-1-06-4608', digits9: '551064608', isPermanentEmployee: false },
   { position: 'เจ้าพนักงานทันตสาธารณสุข', prefix: '55-1-06-4609', digits9: '551064609', isPermanentEmployee: false },

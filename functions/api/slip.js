@@ -1789,7 +1789,7 @@ const POSITION_PREFIX_RULES = [
   { position: 'เภสัชกร', prefix: '55-1-06-3612', digits9: '551063612', isPermanentEmployee: false },
   { position: 'นักสาธารณสุข', prefix: '55-1-06-3617', digits9: '551063617', isPermanentEmployee: false },
   { position: 'เจ้าพนักงานธุรการ', prefix: '55-1-06-4101', digits9: '551064101', isPermanentEmployee: false },
-  { position: 'เจ้าพนักงานการเงินและบัญชี', prefix: '55-1-06-4201', digits9: '551064201', isPermanentEmployee: false },
+  { position: 'เจ้าพนักงานการเงินและบัญชี', prefix: '55-1-06-4201', digits9: '551064201', minStart: 12, isPermanentEmployee: false },
   { position: 'เจ้าพนักงานสาธารณสุข', prefix: '55-1-06-4601', digits9: '551064601', isPermanentEmployee: false },
   { position: 'เจ้าพนักงานเภสัชกรรม', prefix: '55-1-06-4608', digits9: '551064608', isPermanentEmployee: false },
   { position: 'เจ้าพนักงานทันตสาธารณสุข', prefix: '55-1-06-4609', digits9: '551064609', isPermanentEmployee: false },
@@ -3143,7 +3143,8 @@ async function computeNextPositionNoForRule(db, rule) {
   if (!rule) return { maxRun: 0, nextRun: 1, nextPositionNo: '' };
   const maxMap = await buildMaxRunningMapByDigits9(db);
   const maxRun = maxMap.get(rule.digits9) || 0;
-  const nextRun = maxRun + 1;
+  const minStart = Number(rule.minStart || 1);
+  const nextRun = Math.max(maxRun + 1, minStart);
   return {
     maxRun,
     nextRun,
@@ -5618,6 +5619,445 @@ export async function onRequest(context) {
           ? `ตรวจสอบพบผู้รอเลขตำแหน่ง ${waitingSorted.length} ราย (พร้อมออกเลข ${items.length} ราย: สวมเลขว่าง ${assumeVacantCount} + ออกเลขใหม่ MAX+1 ${maxPlus1Count} | ข้าม ${skipped.length} ราย | ข้าม พ.ก.ส./ลูกจ้างชั่วคราว ${skippedTempPksCount} ราย)`
           : `ออกเลขตำแหน่งแบบกลุ่มสำเร็จ ${items.length} ราย (สวมเลขว่างเดิม ${assumeVacantCount} ราย + ออกเลขใหม่ต่อเนื่อง MAX+1 จำนวน ${maxPlus1Count} ราย | ข้าม พ.ก.ส./ลูกจ้างชั่วคราว ${skippedTempPksCount} ราย)`
       }), { headers: corsHeaders });
+    }
+
+    // ========================================================================
+    // รันเลขตำแหน่งใหม่ "เจ้าพนักงานการเงินและบัญชี" เริ่มต้นที่ 55-1-06-4201-012(ถ) ต่อเนื่อง +1
+    // และออกเลขตำแหน่งอัตโนมัติให้อัตราว่างที่ยังไม่มีเลขตำแหน่งทั่วทั้ง 145+ รพ.สต. (#066)
+    // รองรับ phase = 'renumber_4201' และ phase = 'assign_blank_vacants' (แบ่งช่วง seq_from..seq_to)
+    // ========================================================================
+    if (action === 'renumber_4201_and_assign_vacant_numbers') {
+      await ensureAdminUsersTable(db);
+      await ensureData70Table(db);
+      await ensureManpowerFrameworkTable(db);
+      await ensureManpowerReplacedPositionsTable(db);
+      await ensureAdminAuditLogTable(db);
+      const auth = await requireAdminAuth(db, body, url, corsHeaders);
+      if (!auth.ok) {
+        db.close();
+        return auth.response;
+      }
+
+      const dryRun = body.dry_run !== false;
+      const phase = String(body.phase || 'renumber_4201').trim();
+      const seqFrom = Number(body.seq_from || 1) || 1;
+      const seqTo = Number(body.seq_to || 999) || 999;
+      const startAt4201 = Math.max(12, Number(body.start_at || 12) || 12);
+      const todayBe = getTodayBuddhistYmd();
+
+      // โหลดชุด VAC CID ที่มีอยู่แล้ว + max seq_no + ขนาด S/M/L ต่อ รพ.สต.
+      const qMeta = await db.query(`
+        SELECT MAX(seq_no) AS max_seq FROM personnel_data70;
+      `);
+      let nextSeqNo = Number(qMeta.rows?.[0]?.max_seq || 0) + 1;
+
+      const qSizes = await db.query(`
+        SELECT sml_seq, COUNT(*) AS cnt
+        FROM manpower_framework
+        WHERE sml_seq >= 1
+        GROUP BY sml_seq;
+      `);
+      const sizeBySeq = new Map();
+      for (const r of (qSizes.rows || [])) {
+        const c = Number(r.cnt || 0);
+        sizeBySeq.set(Number(r.sml_seq), c >= 14 ? 'L' : (c >= 12 ? 'M' : 'S'));
+      }
+
+      const qExistVacCids = await db.query(`SELECT cid FROM personnel_data70 WHERE UPPER(TRIM(cid)) LIKE 'VAC%';`);
+      const usedVacCidSet = new Set((qExistVacCids.rows || []).map((r) => String(r.cid || '').trim()));
+      const tsBase = String(Date.now()).slice(-6);
+      let vacGenCounter = 1;
+      const allocVacCid = () => {
+        while (vacGenCounter < 99999) {
+          const cand = `VAC${tsBase}${String(vacGenCounter++).padStart(4, '0')}`;
+          if (!usedVacCidSet.has(cand)) {
+            usedVacCidSet.add(cand);
+            return cand;
+          }
+        }
+        return `VAC${String(Date.now()).slice(-10)}`;
+      };
+
+      if (phase === 'renumber_4201') {
+        const qMf4201 = await db.query(`
+          SELECT id, sml_seq, hname, work_group, slot_order,
+                 old_position_no, new_position_no, framework_position, framework_level,
+                 assigned_cid, acting_note, remark
+          FROM manpower_framework
+          WHERE sml_seq >= 1
+            AND (
+              framework_position LIKE '%การเงินและบัญชี%'
+              OR new_position_no LIKE '%4201%'
+              OR old_position_no LIKE '%4201%'
+            )
+          ORDER BY sml_seq ASC, slot_order ASC, id ASC;
+        `);
+        const mfRows = qMf4201.rows || [];
+
+        const qD70Fin = await db.query(`
+          SELECT cid, sml_seq, hname, fullname, current_position, current_level, work_group, position_no, position_history, personnel_type
+          FROM personnel_data70
+          WHERE current_position LIKE '%การเงินและบัญชี%'
+             OR position_no LIKE '%4201%';
+        `);
+        const d70FinRows = qD70Fin.rows || [];
+        const d70ByCid = new Map();
+        const d70VacBySeq = new Map();
+        for (const r of d70FinRows) {
+          const rawCid = String(r.cid || '').trim();
+          const c13 = cleanCid13(rawCid);
+          if (c13.length === 13 && !isVacantPersonnelRow(r)) {
+            d70ByCid.set(c13, r);
+          } else if (rawCid.toUpperCase().startsWith('VAC') || isVacantPersonnelRow(r)) {
+            const s = Number(r.sml_seq || 0);
+            if (!d70VacBySeq.has(s)) d70VacBySeq.set(s, []);
+            d70VacBySeq.get(s).push({ ...r, raw_cid: rawCid, _consumed: false });
+          }
+        }
+
+        const rule4201 = POSITION_PREFIX_RULES.find((r) => r.digits9 === '551064201');
+        let runNum = startAt4201;
+        const planItems = [];
+        const mfUpdates = [];
+        const d70OccUpdates = [];
+        const d70VacUpdates = [];
+        const d70VacInserts = [];
+
+        for (const sl of mfRows) {
+          const newPosNo = formatStandardPositionNo(rule4201, runNum++);
+          const prevPosNo = formatPositionNumber(sl.new_position_no || sl.old_position_no || '');
+          const assignedCid = cleanCid13(sl.assigned_cid || '');
+          const seq = Number(sl.sml_seq || 0);
+          const sz = sizeBySeq.get(seq) || 'S';
+          const isOcc = assignedCid.length === 13;
+
+          mfUpdates.push({
+            id: Number(sl.id),
+            newPosNo,
+            oldPosNo: prevPosNo || newPosNo
+          });
+
+          if (isOcc) {
+            const pRow = d70ByCid.get(assignedCid);
+            const oldNoReal = formatPositionNumber((pRow && pRow.position_no) || prevPosNo || '');
+            const histNote = `[${todayBe}] รันเลขตำแหน่งเจ้าพนักงานการเงินและบัญชีใหม่ต่อเนื่องจาก 55-1-06-4201-012(ถ): เดิม ${oldNoReal || '-'} → ใหม่ ${newPosNo}`;
+            const nextHist = appendPositionHistoryText(pRow ? pRow.position_history : '', histNote);
+            d70OccUpdates.push({
+              cid: assignedCid,
+              fullname: normalizeSpaces((pRow && pRow.fullname) || ''),
+              oldPosNo: oldNoReal,
+              newPosNo,
+              nextHist
+            });
+            planItems.push({ sml_seq: seq, hname: sl.hname, type: 'OCCUPIED', fullname: normalizeSpaces((pRow && pRow.fullname) || assignedCid), old_pos: oldNoReal, new_pos: newPosNo });
+          } else {
+            const pool = d70VacBySeq.get(seq) || [];
+            const prevKey = normalizePositionNoKey(prevPosNo);
+            let matchVac = pool.find((v) => !v._consumed && prevKey && normalizePositionNoKey(v.position_no) === prevKey);
+            if (!matchVac) matchVac = pool.find((v) => !v._consumed);
+            if (matchVac) {
+              matchVac._consumed = true;
+              const histNote = `[${todayBe}] รันเลขตำแหน่งเจ้าพนักงานการเงินและบัญชีใหม่ต่อเนื่องจาก 55-1-06-4201-012(ถ): เดิม ${formatPositionNumber(matchVac.position_no || '') || '-'} → ใหม่ ${newPosNo} (คงเลขไว้จนกว่าจะมีผู้ครองตำแหน่ง)`;
+              d70VacUpdates.push({
+                cid: matchVac.raw_cid,
+                newPosNo,
+                work_group: sl.work_group || 'กลุ่มบริหารสาธารณสุข',
+                sml_size: sz,
+                nextHist: appendPositionHistoryText(matchVac.position_history, histNote)
+              });
+            } else {
+              const newVacCid = allocVacCid();
+              const histNote = `[${todayBe}] ออกเลขตำแหน่งเจ้าพนักงานการเงินและบัญชีต่อเนื่องจาก 55-1-06-4201-012(ถ) → ${newPosNo} (คงเลขไว้จนกว่าจะมีผู้ครองตำแหน่ง)`;
+              d70VacInserts.push({
+                seq_no: nextSeqNo++,
+                sml_seq: seq,
+                hname: normalizeSpaces(sl.hname || ''),
+                sml_size: sz,
+                cid: newVacCid,
+                work_group: sl.work_group || 'กลุ่มบริหารสาธารณสุข',
+                current_position: 'เจ้าพนักงานการเงินและบัญชี',
+                current_level: normalizeSpaces(sl.framework_level || 'ปง./ชง.'),
+                position_no: newPosNo,
+                position_history: histNote,
+                remark: 'อัตราว่างตามกรอบโครงสร้าง 2570 (คงเลขตำแหน่งไว้จนกว่าจะมีผู้ครองตำแหน่ง)'
+              });
+            }
+            planItems.push({ sml_seq: seq, hname: sl.hname, type: 'VACANT', fullname: 'อัตราว่าง', old_pos: prevPosNo || '-', new_pos: newPosNo });
+          }
+        }
+
+        // แถว VAC... ของ 4201 ที่ซ้ำซ้อน/ไม่ถูกใช้งานใน personnel_data70 -> ล้างออกให้สะอาด
+        const staleVacCidsToDelete = [];
+        for (const pool of d70VacBySeq.values()) {
+          for (const v of pool) {
+            if (!v._consumed && v.raw_cid.toUpperCase().startsWith('VAC')) {
+              staleVacCidsToDelete.push(v.raw_cid);
+            }
+          }
+        }
+
+        if (!dryRun) {
+          await db.query('START TRANSACTION;');
+          try {
+            // 1. Batch UPDATE manpower_framework ด้วย CASE WHEN id
+            for (let i = 0; i < mfUpdates.length; i += 60) {
+              const chunk = mfUpdates.slice(i, i + 60);
+              const ids = chunk.map((u) => u.id).join(',');
+              const newCase = chunk.map((u) => `WHEN ${u.id} THEN ${sqlEsc(u.newPosNo)}`).join(' ');
+              const oldCase = chunk.map((u) => `WHEN ${u.id} THEN ${sqlEsc(u.oldPosNo)}`).join(' ');
+              await db.query(`
+                UPDATE manpower_framework
+                SET new_position_no = CASE id ${newCase} END,
+                    old_position_no = CASE id ${oldCase} END
+                WHERE id IN (${ids});
+              `);
+            }
+            // 2. UPDATE บุคลากรที่มีตัวตนจริงใน personnel_data70 (เช่น 119. บ้านหัวเหล่า, 124. บ้านแก)
+            for (const ou of d70OccUpdates) {
+              await db.query(`
+                UPDATE personnel_data70
+                SET position_no = ${sqlEsc(ou.newPosNo)},
+                    position_history = ${sqlEsc(ou.nextHist)}
+                WHERE TRIM(cid) COLLATE utf8_general_ci = ${sqlEsc(ou.cid)} COLLATE utf8_general_ci;
+              `);
+            }
+            // 3. Batch UPDATE แถว VAC... เดิมใน personnel_data70
+            for (let i = 0; i < d70VacUpdates.length; i += 50) {
+              const chunk = d70VacUpdates.slice(i, i + 50);
+              const cids = chunk.map((u) => sqlEsc(u.cid)).join(',');
+              const posCase = chunk.map((u) => `WHEN ${sqlEsc(u.cid)} THEN ${sqlEsc(u.newPosNo)}`).join(' ');
+              const wgCase = chunk.map((u) => `WHEN ${sqlEsc(u.cid)} THEN ${sqlEsc(u.work_group)}`).join(' ');
+              const szCase = chunk.map((u) => `WHEN ${sqlEsc(u.cid)} THEN ${sqlEsc(u.sml_size)}`).join(' ');
+              const histCase = chunk.map((u) => `WHEN ${sqlEsc(u.cid)} THEN ${sqlEsc(u.nextHist)}`).join(' ');
+              await db.query(`
+                UPDATE personnel_data70
+                SET position_no = CASE cid ${posCase} END,
+                    current_position = 'เจ้าพนักงานการเงินและบัญชี',
+                    work_group = CASE cid ${wgCase} END,
+                    sml_size = CASE cid ${szCase} END,
+                    facility_size = CASE cid ${szCase} END,
+                    position_history = CASE cid ${histCase} END
+                WHERE cid IN (${cids});
+              `);
+            }
+            // 4. Multi-Row INSERT แถว VAC... ใหม่ของ 4201 ลง personnel_data70 เพื่อคงเลขไว้จนกว่าจะมีผู้ครองตำแหน่ง
+            for (let i = 0; i < d70VacInserts.length; i += 40) {
+              const vals = d70VacInserts.slice(i, i + 40).map((ins) => `(
+                ${ins.seq_no}, ${ins.sml_seq}, ${sqlEsc(ins.hname)}, ${sqlEsc(ins.sml_size)}, ${sqlEsc(ins.sml_size)},
+                ${sqlEsc(ins.cid)}, '', 'อัตราว่าง', '', '',
+                ${sqlEsc(ins.current_position)}, ${sqlEsc(ins.current_level)}, ${sqlEsc(ins.work_group)},
+                ${sqlEsc(ins.position_no)}, ${sqlEsc(ins.position_history)}, '', '',
+                0, 0, 0, 0, 0, 0, 0,
+                'ไม่เป็น', 0, 0, 0, 'ไม่ได้เป็นสมาชิกสหกรณ์',
+                '', '', '', '', '',
+                '', ${sqlEsc(todayBe)}, ${sqlEsc(ins.remark)},
+                'ข้าราชการ', '', '', '', ''
+              )`).join(',');
+              await db.query(`
+                INSERT INTO personnel_data70 (
+                  seq_no, sml_seq, hname, sml_size, facility_size, cid, bank_account, fullname, birth_date, transfer_date,
+                  current_position, current_level, work_group, position_no, position_history, edu_degree, edu_major,
+                  salary, allowance, position_allowance, pts_allowance, psr_allowance, house_rent, child_tuition,
+                  gpf_member, gpf_amount, ch11_allowance, total_income, coop_member,
+                  first_appoint_date, first_position, first_level,
+                  phone, email,
+                  employment_status, employment_status_date, employment_status_note,
+                  personnel_type, contract_type, wage_pay_type, contract_start_date, contract_end_date
+                ) VALUES ${vals};
+              `);
+            }
+            // 5. ล้างแถว VAC... 4201 ซ้ำซ้อนที่ไม่ถูกใช้งาน
+            if (staleVacCidsToDelete.length > 0) {
+              for (let i = 0; i < staleVacCidsToDelete.length; i += 50) {
+                const delList = staleVacCidsToDelete.slice(i, i + 50).map((c) => sqlEsc(c)).join(',');
+                await db.query(`DELETE FROM personnel_data70 WHERE cid IN (${delList});`);
+              }
+            }
+            await db.query('COMMIT;');
+          } catch (txErr) {
+            try { await db.query('ROLLBACK;'); } catch (_) {}
+            db.close();
+            return new Response(JSON.stringify({ success: false, message: 'รันเลข 4201 ไม่สำเร็จ (Rollback แล้ว): ' + txErr.message }), { status: 500, headers: corsHeaders });
+          }
+
+          const actorDisplayName = auth.status?.fullname || await resolvePersonNameByCid(db, auth.adminCid, auth.adminCid);
+          await writeAuditLog(db, {
+            actorCid: auth.adminCid,
+            actorName: actorDisplayName,
+            actorRole: auth.status?.role || 'admin',
+            actionType: 'RENUMBER_4201_SEQUENTIAL',
+            targetCid: 'ALL_4201',
+            targetName: `รันเลขเจ้าพนักงานการเงินและบัญชีใหม่ ${mfUpdates.length} อัตรา (55-1-06-4201-${String(startAt4201).padStart(3, '0')}(ถ) ถึง ${formatStandardPositionNo(rule4201, runNum - 1)})`,
+            changedFields: d70OccUpdates.map((o) => `${o.fullname}: ${o.oldPosNo}->${o.newPosNo}`).join(' | ').slice(0, 1000),
+            ipAddress: clientIp
+          });
+        }
+
+        db.close();
+        return new Response(JSON.stringify({
+          success: true,
+          phase: 'renumber_4201',
+          dry_run: dryRun,
+          total_4201_slots: mfUpdates.length,
+          range_start: formatStandardPositionNo(rule4201, startAt4201),
+          range_end: mfUpdates.length > 0 ? formatStandardPositionNo(rule4201, runNum - 1) : '',
+          occupied_updated: d70OccUpdates,
+          vacant_updated_count: d70VacUpdates.length,
+          vacant_inserted_count: d70VacInserts.length,
+          stale_vacant_deleted_count: staleVacCidsToDelete.length,
+          sample_items: planItems.slice(0, 15)
+        }), { headers: corsHeaders });
+      }
+
+      if (phase === 'assign_blank_vacants') {
+        // สร้าง maxMap จากทั้ง personnel_data70 + manpower_framework + manpower_replaced_positions (ป้องกันชนเลขเก่าที่พักไว้!)
+        const maxMap = await buildMaxRunningMapByDigits9(db);
+        try {
+          const qArch = await db.query(`SELECT old_position_no FROM manpower_replaced_positions WHERE TRIM(COALESCE(old_position_no, '')) <> '';`);
+          for (const r of (qArch.rows || [])) {
+            const p = extractPositionNoParts(formatPositionNumber(r.old_position_no || ''));
+            if (!p.isEmpty && p.digits9 && p.runNum !== null && p.runNum >= 0 && p.runNum < 1000) {
+              const prev = maxMap.get(p.digits9) || 0;
+              if (p.runNum > prev) maxMap.set(p.digits9, p.runNum);
+            }
+          }
+        } catch (_) {}
+
+        const qBlankMf = await db.query(`
+          SELECT id, sml_seq, hname, work_group, slot_order,
+                 old_position_no, new_position_no, framework_position, framework_level,
+                 assigned_cid, acting_note, remark
+          FROM manpower_framework
+          WHERE sml_seq BETWEEN ${seqFrom} AND ${seqTo}
+            AND TRIM(COALESCE(assigned_cid, '')) = ''
+          ORDER BY sml_seq ASC, slot_order ASC, id ASC;
+        `);
+        const blankRows = (qBlankMf.rows || []).filter((r) => !isValidOfficialPositionNo(r.new_position_no || ''));
+
+        const defaultDirectorRule = POSITION_PREFIX_RULES.find((r) => r.digits9 === '551063617');
+        const mfUpdates = [];
+        const d70VacInserts = [];
+        const assignedItems = [];
+        const skippedItems = [];
+
+        for (const sl of blankRows) {
+          const posName = normalizeSpaces(sl.framework_position || '');
+          let rule = getPositionPrefixRule(posName, 'ข้าราชการ');
+          if (!rule && (/ผู้อำนวยการ|ผอ\./.test(posName) || normalizeFrameworkWorkGroup(sl.work_group || '') === 'ผอ.รพ.สต.')) {
+            rule = defaultDirectorRule;
+          }
+          if (!rule) {
+            skippedItems.push({ sml_seq: sl.sml_seq, id: sl.id, framework_position: posName });
+            continue;
+          }
+          const curMax = maxMap.get(rule.digits9) || 0;
+          const nextRun = Math.max(curMax + 1, Number(rule.minStart || 1));
+          maxMap.set(rule.digits9, nextRun);
+          const newPosNo = formatStandardPositionNo(rule, nextRun);
+          const seq = Number(sl.sml_seq || 0);
+          const sz = sizeBySeq.get(seq) || 'S';
+
+          mfUpdates.push({
+            id: Number(sl.id),
+            newPosNo,
+            remark: 'อัตราว่างตามกรอบโครงสร้าง 2570 (ออกเลขตำแหน่งอัตโนมัติ — คงเลขไว้จนกว่าจะมีผู้ครองตำแหน่ง)'
+          });
+
+          const newVacCid = allocVacCid();
+          const histNote = `[${todayBe}] ออกเลขตำแหน่งอัตโนมัติให้อัตราว่างตามกรอบ 2570 (${rule.prefix} MAX+1 → ${newPosNo}) — คงเลขไว้จนกว่าจะมีผู้ครองตำแหน่ง`;
+          d70VacInserts.push({
+            seq_no: nextSeqNo++,
+            sml_seq: seq,
+            hname: normalizeSpaces(sl.hname || ''),
+            sml_size: sz,
+            cid: newVacCid,
+            work_group: normalizeFrameworkWorkGroup(sl.work_group || '') || inferDefaultWorkGroupFromPosition(posName),
+            current_position: posName || rule.position,
+            current_level: normalizeSpaces(sl.framework_level || 'ปก./ชก.'),
+            position_no: newPosNo,
+            position_history: histNote,
+            remark: 'อัตราว่างตามกรอบโครงสร้าง 2570 (ออกเลขตำแหน่งอัตโนมัติ)'
+          });
+          assignedItems.push({ sml_seq: seq, hname: sl.hname, slot_order: sl.slot_order, work_group: sl.work_group, position: posName, new_pos: newPosNo });
+        }
+
+        if (!dryRun && mfUpdates.length > 0) {
+          await db.query('START TRANSACTION;');
+          try {
+            for (let i = 0; i < mfUpdates.length; i += 60) {
+              const chunk = mfUpdates.slice(i, i + 60);
+              const ids = chunk.map((u) => u.id).join(',');
+              const posCase = chunk.map((u) => `WHEN ${u.id} THEN ${sqlEsc(u.newPosNo)}`).join(' ');
+              const remCase = chunk.map((u) => `WHEN ${u.id} THEN ${sqlEsc(u.remark)}`).join(' ');
+              await db.query(`
+                UPDATE manpower_framework
+                SET new_position_no = CASE id ${posCase} END,
+                    old_position_no = CASE id ${posCase} END,
+                    remark = CASE id ${remCase} END
+                WHERE id IN (${ids});
+              `);
+            }
+            for (let i = 0; i < d70VacInserts.length; i += 40) {
+              const vals = d70VacInserts.slice(i, i + 40).map((ins) => `(
+                ${ins.seq_no}, ${ins.sml_seq}, ${sqlEsc(ins.hname)}, ${sqlEsc(ins.sml_size)}, ${sqlEsc(ins.sml_size)},
+                ${sqlEsc(ins.cid)}, '', 'อัตราว่าง', '', '',
+                ${sqlEsc(ins.current_position)}, ${sqlEsc(ins.current_level)}, ${sqlEsc(ins.work_group)},
+                ${sqlEsc(ins.position_no)}, ${sqlEsc(ins.position_history)}, '', '',
+                0, 0, 0, 0, 0, 0, 0,
+                'ไม่เป็น', 0, 0, 0, 'ไม่ได้เป็นสมาชิกสหกรณ์',
+                '', '', '', '', '',
+                '', ${sqlEsc(todayBe)}, ${sqlEsc(ins.remark)},
+                'ข้าราชการ', '', '', '', ''
+              )`).join(',');
+              await db.query(`
+                INSERT INTO personnel_data70 (
+                  seq_no, sml_seq, hname, sml_size, facility_size, cid, bank_account, fullname, birth_date, transfer_date,
+                  current_position, current_level, work_group, position_no, position_history, edu_degree, edu_major,
+                  salary, allowance, position_allowance, pts_allowance, psr_allowance, house_rent, child_tuition,
+                  gpf_member, gpf_amount, ch11_allowance, total_income, coop_member,
+                  first_appoint_date, first_position, first_level,
+                  phone, email,
+                  employment_status, employment_status_date, employment_status_note,
+                  personnel_type, contract_type, wage_pay_type, contract_start_date, contract_end_date
+                ) VALUES ${vals};
+              `);
+            }
+            await db.query('COMMIT;');
+          } catch (txErr) {
+            try { await db.query('ROLLBACK;'); } catch (_) {}
+            db.close();
+            return new Response(JSON.stringify({ success: false, message: 'ออกเลขตำแหน่งให้อัตราว่างไม่สำเร็จ (Rollback แล้ว): ' + txErr.message }), { status: 500, headers: corsHeaders });
+          }
+
+          const actorDisplayName = auth.status?.fullname || await resolvePersonNameByCid(db, auth.adminCid, auth.adminCid);
+          await writeAuditLog(db, {
+            actorCid: auth.adminCid,
+            actorName: actorDisplayName,
+            actorRole: auth.status?.role || 'admin',
+            actionType: 'ASSIGN_BLANK_VACANT_POSNO',
+            targetCid: `SEQ_${seqFrom}_${seqTo}`,
+            targetName: `ออกเลขตำแหน่งอัตโนมัติให้อัตราว่าง ${mfUpdates.length} ช่อง (รพ.สต.ลำดับ ${seqFrom}-${seqTo})`,
+            changedFields: assignedItems.slice(0, 20).map((a) => `[${a.sml_seq}] ${a.position}: ${a.new_pos}`).join(' ; ').slice(0, 1000),
+            ipAddress: clientIp
+          });
+        }
+
+        db.close();
+        return new Response(JSON.stringify({
+          success: true,
+          phase: 'assign_blank_vacants',
+          dry_run: dryRun,
+          seq_from: seqFrom,
+          seq_to: seqTo,
+          assigned_count: mfUpdates.length,
+          skipped_count: skippedItems.length,
+          sample_items: assignedItems.slice(0, 15),
+          skipped_items: skippedItems
+        }), { headers: corsHeaders });
+      }
+
+      db.close();
+      return new Response(JSON.stringify({ success: false, message: 'ไม่รู้จัก phase: ' + phase }), { status: 400, headers: corsHeaders });
     }
 
     // ========================================================================
