@@ -9737,6 +9737,10 @@ const SIZE_L_STANDARD_SLOTS_CLIENT = [
   { slot_order: 14, work_group: 'กลุ่มเวชปฏิบัติครอบครัว', allowed_positions: ['นักวิชาการสาธารณสุข', 'นักสาธารณสุข', 'เภสัชกร', 'เจ้าพนักงานเภสัชกรรม'] }
 ];
 
+const MF_STD_ALIGN_COMMIT_CHUNK_SIZE = 2; // แบ่งส่งตอนบันทึกทีละ 2 รพ.สต. ต่อ 1 Request (#078)
+const MF_STD_ALIGN_MAX_RETRIES = 3;
+const MF_STD_ALIGN_RETRY_DELAY_MS = 1500;
+
 const mfStdAlignState = {
   scope: 'current',
   smlSeq: 0,
@@ -9745,8 +9749,69 @@ const mfStdAlignState = {
   summary: null,
   activeFilter: 'all',
   searchQuery: '',
+  savedSeqs: new Set(),
+  failedMap: new Map(), // sml_seq -> error message
   busy: false
 };
+
+async function apiPostStdAlignWithRetry(payload, onRetryCb) {
+  let lastErr = null;
+  for (let attempt = 1; attempt <= MF_STD_ALIGN_MAX_RETRIES; attempt++) {
+    try {
+      const res = await apiPost(payload);
+      if (res && res.success) return res;
+      const errMsg = (res && (res.db_error || res.message)) || 'เซิร์ฟเวอร์ตอบกลับไม่สำเร็จ';
+      const isTransient = !res || /502|503|504|timeout|เชื่อมต่อ|network|fetch|temporarily|overload/i.test(errMsg);
+      lastErr = new Error(errMsg);
+      if (!isTransient || attempt >= MF_STD_ALIGN_MAX_RETRIES) {
+        throw lastErr;
+      }
+      if (typeof onRetryCb === 'function') onRetryCb(attempt, MF_STD_ALIGN_MAX_RETRIES, errMsg);
+      await new Promise((r) => setTimeout(r, MF_STD_ALIGN_RETRY_DELAY_MS));
+    } catch (err) {
+      lastErr = err;
+      const msg = String(err && err.message || err || '');
+      const isTransient = /500|502|503|504|timeout|เชื่อมต่อ|network|fetch|temporarily|overload|failed to fetch/i.test(msg);
+      if (!isTransient || attempt >= MF_STD_ALIGN_MAX_RETRIES) {
+        throw err;
+      }
+      if (typeof onRetryCb === 'function') onRetryCb(attempt, MF_STD_ALIGN_MAX_RETRIES, msg);
+      await new Promise((r) => setTimeout(r, MF_STD_ALIGN_RETRY_DELAY_MS));
+    }
+  }
+  throw lastErr || new Error('เชื่อมต่อไม่สำเร็จ');
+}
+
+function updateMfStdAlignRetryFailedUI() {
+  const retryBtn = document.getElementById('btnMfStdAlignRetryFailed');
+  const failBanner = document.getElementById('mfStdAlignFailedBanner');
+  const failedEntries = Array.from(mfStdAlignState.failedMap.entries());
+  if (retryBtn) {
+    if (failedEntries.length > 0) {
+      retryBtn.style.display = 'inline-block';
+      retryBtn.textContent = `🔄 บันทึกเฉพาะแห่งที่ยังค้าง (${failedEntries.length} แห่ง)`;
+    } else {
+      retryBtn.style.display = 'none';
+    }
+  }
+  if (failBanner) {
+    if (failedEntries.length > 0) {
+      const lines = failedEntries.map(([seq, msg]) => {
+        const h = mfStdAlignState.hospitals.find((x) => Number(x.sml_seq) === Number(seq));
+        const label = h ? `${h.sml_seq}. ${h.hname}` : `รพ.สต. ลำดับ ${seq}`;
+        return `<div style="display:flex; justify-content:space-between; align-items:center; gap:8px; padding:3px 0; border-bottom:1px dashed #fecaca;">
+          <span>• <b>${escAdminHtml(label)}</b>: ${escAdminHtml(msg)}</span>
+          <button type="button" onclick="commitSingleHospitalStandardAlign(${Number(seq)})" style="background:#b91c1c; color:#fff; border:none; padding:2px 8px; border-radius:4px; font-size:11px; font-weight:bold; cursor:pointer; white-space:nowrap;">💾 ลองบันทึกแห่งนี้</button>
+        </div>`;
+      }).join('');
+      failBanner.style.display = 'block';
+      failBanner.innerHTML = `<div style="font-weight:bold; margin-bottom:4px;">⚠️ พบ รพ.สต. ที่บันทึกไม่สำเร็จ ${failedEntries.length} แห่ง (แห่งอื่นที่เหลือบันทึกสำเร็จแล้ว):</div>${lines}`;
+    } else {
+      failBanner.style.display = 'none';
+      failBanner.innerHTML = '';
+    }
+  }
+}
 
 function setMfStdAlignFilter(filterKey) {
   const next = String(filterKey || 'all');
@@ -9858,6 +9923,17 @@ function renderManpowerStandardAlignPreview() {
   }
 
   const jumpBtnHtml = (smlSeq) => `<button type="button" onclick="event.stopPropagation(); openHospitalFromStdAlign(${Number(smlSeq)})" style="background:#eff6ff; color:#1d4ed8; border:1px solid #93c5fd; padding:2px 7px; border-radius:4px; font-size:11px; font-weight:bold; cursor:pointer; white-space:nowrap;">🔍 เปิดผัง</button>`;
+  const saveSingleBtnHtml = (smlSeq) => {
+    const seqNum = Number(smlSeq || 0);
+    const isSaved = mfStdAlignState.savedSeqs.has(seqNum);
+    const failMsg = mfStdAlignState.failedMap.get(seqNum);
+    if (isSaved) {
+      return `<span style="background:#dcfce7; color:#15803d; border:1px solid #86efac; padding:2px 7px; border-radius:4px; font-size:11px; font-weight:bold; white-space:nowrap;">✅ บันทึกแล้ว</span>`;
+    }
+    const bg = failMsg ? '#dc2626' : '#15803d';
+    const label = failMsg ? '🔄 ลองบันทึกแห่งนี้' : '💾 บันทึกแห่งนี้';
+    return `<button type="button" onclick="event.stopPropagation(); commitSingleHospitalStandardAlign(${seqNum})" title="${failMsg ? escAdminHtml(failMsg) : 'บันทึกการจัดเรียงเฉพาะ รพ.สต. นี้ลงฐานข้อมูลทันที'}" style="background:${bg}; color:#fff; border:none; padding:2px 8px; border-radius:4px; font-size:11px; font-weight:bold; cursor:pointer; white-space:nowrap;">${label}</button>`;
+  };
   const editPersonBtnHtml = (cid, isVac) => {
     const clean = String(cid || '').replace(/[^0-9]/g, '').trim();
     if (isVac || clean.length !== 13) return '';
@@ -10128,16 +10204,22 @@ function renderManpowerStandardAlignPreview() {
       </tr>`;
     }).join('');
 
-    const showDetailsOpen = filteredHospitals.length <= 3 || hasChanges;
+    const showDetailsOpen = filteredHospitals.length <= 3 || hasChanges || mfStdAlignState.failedMap.has(Number(h.sml_seq));
+    const singleFailMsg = mfStdAlignState.failedMap.get(Number(h.sml_seq)) || '';
+    const failNoteHtml = singleFailMsg
+      ? `<div style="background:#fef2f2; border:1px solid #dc2626; color:#991b1b; border-radius:4px; padding:5px 8px; margin:6px 0; font-size:11.5px; font-weight:bold;">❌ บันทึกไม่สำเร็จ: ${escAdminHtml(singleFailMsg)}</div>`
+      : '';
     return `
-      <details ${showDetailsOpen ? 'open' : ''} style="background:#fff; border:1px solid #cbd5e1; border-radius:6px; margin-bottom:8px; padding:8px 10px;">
+      <details ${showDetailsOpen ? 'open' : ''} style="background:#fff; border:1px solid ${singleFailMsg ? '#dc2626' : '#cbd5e1'}; border-radius:6px; margin-bottom:8px; padding:8px 10px;">
         <summary style="cursor:pointer; font-size:12.5px; font-weight:bold; color:#0f172a; display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:6px;">
           <span>${h.sml_seq}. ${escAdminHtml(h.hname)} (ขนาด ${escAdminHtml(h.sml_size)} — ${st.total_slots || 0}/${h.expected_quota || 7} อัตรา)</span>
-          <span style="display:inline-flex; align-items:center; gap:8px;">
+          <span style="display:inline-flex; align-items:center; gap:6px; flex-wrap:wrap;">
             <span style="font-size:11.5px; color:${badgeColor};">${badgeLabel}</span>
+            ${saveSingleBtnHtml(h.sml_seq)}
             ${jumpBtnHtml(h.sml_seq)}
           </span>
         </summary>
+        ${failNoteHtml}
         ${warnHtml}
         ${archHtml}
         <table width="100%" border="1" cellpadding="4" cellspacing="0" style="border-collapse:collapse; font-size:11.5px; margin-top:6px;">
@@ -10177,6 +10259,9 @@ async function openManpowerStandardAlignCheck(overrideScope) {
   mfStdAlignState.summary = { hospitals_count: 0, reordered_total: 0, group_changed_total: 0, vacant_level_fixed_total: 0, archived_total: 0, warning_total: 0 };
   mfStdAlignState.activeFilter = 'all';
   mfStdAlignState.searchQuery = '';
+  mfStdAlignState.savedSeqs = new Set();
+  mfStdAlignState.failedMap = new Map();
+  updateMfStdAlignRetryFailedUI();
   const searchInp = document.getElementById('mfStdAlignSearchInput');
   if (searchInp) searchInp.value = '';
   mfStdAlignState.busy = true;
@@ -10255,86 +10340,207 @@ async function openManpowerStandardAlignCheck(overrideScope) {
   }
 }
 
-async function commitManpowerStandardAlign() {
+async function commitSingleHospitalStandardAlign(smlSeq) {
   if (!hasData70AdminPermission() || mfStdAlignState.busy) return;
-  const count = mfStdAlignState.hospitals.length;
-  if (count === 0) return;
-  const sum = mfStdAlignState.summary || {};
-  const ok = confirm(
-    `ยืนยันบันทึกการจัดเรียงตำแหน่งตามเกณฑ์มาตรฐานจำนวน ${count} รพ.สต. ลงทั้ง manpower_framework และ personnel_data70?\n` +
-    `• จัดเรียงช่อง/เปลี่ยนกลุ่มงาน: ${sum.reordered_total || 0} ช่อง\n` +
-    `• ปรับระดับอัตราว่าง (ปง./ชง. / ปก./ชก.): ${sum.vacant_level_fixed_total || 0} ช่อง\n` +
-    `• พักเลขว่างส่วนเกินลงกล่องพัก: ${sum.archived_total || 0} รายการ`
-  );
+  const seq = Number(smlSeq || 0);
+  if (!seq) return;
+  const h = mfStdAlignState.hospitals.find((x) => Number(x.sml_seq) === seq) || getMfHospitalBySmlSeq(seq);
+  const hName = h ? h.hname : `รพ.สต. ลำดับ ${seq}`;
+  const ok = confirm(`ยืนยันบันทึกการจัดเรียงตามเกณฑ์มาตรฐานเฉพาะ "${seq}. ${hName}" ลงฐานข้อมูล (manpower_framework + personnel_data70) ทันทีหรือไม่?`);
   if (!ok) return;
 
   mfStdAlignState.busy = true;
   const commitBtn = document.getElementById('btnMfStdAlignCommit');
-  const origTxt = commitBtn ? commitBtn.textContent : '';
-  if (commitBtn) { commitBtn.disabled = true; commitBtn.textContent = '⏳ กำลังบันทึก Batch SQL...'; }
-
+  if (commitBtn) commitBtn.disabled = true;
   try {
     const actorCid = getActiveActorCid();
-    let totalSaved = 0;
-    const isBatchCommit = ['all_size_s', 'all_size_m', 'all_size_l', 'all_size_sm', 'all_size_all'].includes(mfStdAlignState.scope);
-    const commitScopeLabelMap = {
-      all_size_s: 'ขนาด S (7 อัตรา)',
-      all_size_m: 'ขนาด M (12 อัตรา)',
-      all_size_l: 'ขนาด L (14 อัตรา)',
-      all_size_sm: 'ขนาด S + M',
-      all_size_all: 'ทุกขนาด (S / M / L)'
-    };
-    const commitScopeLabel = commitScopeLabelMap[mfStdAlignState.scope] || 'ขนาด S / M / L';
-    if (isBatchCommit) {
-      const maxSeq = Math.max(145, DATA70_HOSPITALS.reduce((m, h) => Math.max(m, Number(h.sml_seq) || 0), 0));
-      const chunkSize = 25;
-      const ranges = [];
-      for (let s = 1; s <= maxSeq; s += chunkSize) ranges.push([s, Math.min(maxSeq, s + chunkSize - 1)]);
-      for (let i = 0; i < ranges.length; i++) {
-        const [sFrom, sTo] = ranges[i];
-        setMfStdAlignProgress(true, Math.round(((i + 1) / ranges.length) * 100), `💾 กำลังบันทึก รพ.สต. ${commitScopeLabel} ช่วงลำดับ ${sFrom}–${sTo} จาก ${maxSeq}...`);
-        const res = await apiPost2570WithRetry({
-          action: 'align_manpower_standard',
-          requester_cid: actorCid,
-          admin_cid: actorCid,
-          scope: mfStdAlignState.scope,
-          seq_from: sFrom,
-          seq_to: sTo,
-          dry_run: false
-        });
-        if (!res || !res.success) throw new Error((res && res.message) || `บันทึกช่วง ${sFrom}–${sTo} ไม่สำเร็จ`);
-        totalSaved += Number(res.hospitals_count || 0);
-      }
-    } else {
-      setMfStdAlignProgress(true, 60, `💾 กำลังบันทึก ${mfStdAlignState.smlSeq}. ${mfStdAlignState.hname}...`);
-      const res = await apiPost2570WithRetry({
-        action: 'align_manpower_standard',
-        requester_cid: actorCid,
-        admin_cid: actorCid,
-        scope: 'current',
-        sml_seq: mfStdAlignState.smlSeq,
-        hname: mfStdAlignState.hname,
-        dry_run: false
-      });
-      if (!res || !res.success) throw new Error((res && res.message) || 'บันทึกไม่สำเร็จ');
-      totalSaved = Number(res.hospitals_count || 1);
-    }
-
+    setMfStdAlignProgress(true, 45, `💾 กำลังบันทึกเฉพาะ ${seq}. ${hName}...`);
+    const res = await apiPostStdAlignWithRetry({
+      action: 'align_manpower_standard',
+      requester_cid: actorCid,
+      admin_cid: actorCid,
+      scope: 'current',
+      sml_seq: seq,
+      sml_seqs: [seq],
+      hname: hName,
+      dry_run: false
+    }, (att, maxAtt) => {
+      setMfStdAlignProgress(true, 45, `⏳ กำลังลองเชื่อมต่อบันทึก ${seq}. ${hName} ใหม่ (ครั้งที่ ${att}/${maxAtt})...`);
+    });
+    if (!res || !res.success) throw new Error((res && (res.db_error || res.message)) || 'บันทึกไม่สำเร็จ');
+    mfStdAlignState.savedSeqs.add(seq);
+    mfStdAlignState.failedMap.delete(seq);
     setMfStdAlignProgress(false);
-    alert(`✅ ตรวจสอบและจัดเรียงตำแหน่งตามเกณฑ์มาตรฐานสำเร็จ ${totalSaved} รพ.สต. (ซิงค์ทั้ง manpower_framework และ personnel_data70 ครบ 100%)`);
-    closeManpowerStandardAlignModal();
-    if (typeof loadManpowerFrameworkForSeq === 'function') {
-      await loadManpowerFrameworkForSeq(mfState.currentSmlSeq);
+    updateMfStdAlignRetryFailedUI();
+    renderManpowerStandardAlignPreview();
+    alert(`✅ บันทึก "${seq}. ${hName}" สำเร็จเรียบร้อยแล้ว!`);
+    if (Number(mfState.currentSmlSeq) === seq && typeof loadManpowerFramework === 'function') {
+      await loadManpowerFramework(seq, true);
     }
     if (typeof loadAdminData70List === 'function') {
       loadAdminData70List().catch(() => {});
     }
   } catch (err) {
     setMfStdAlignProgress(false);
-    alert('❌ บันทึกไม่สำเร็จ: ' + err.message);
+    const errMsg = String(err && err.message || err || 'บันทึกไม่สำเร็จ');
+    mfStdAlignState.failedMap.set(seq, errMsg);
+    updateMfStdAlignRetryFailedUI();
+    renderManpowerStandardAlignPreview();
+    alert(`❌ บันทึก "${seq}. ${hName}" ไม่สำเร็จ:\n${errMsg}`);
+  } finally {
+    mfStdAlignState.busy = false;
+    if (commitBtn) commitBtn.disabled = mfStdAlignState.hospitals.length === 0;
+  }
+}
+
+async function retryFailedManpowerStandardAlign() {
+  const failedSeqs = Array.from(mfStdAlignState.failedMap.keys());
+  if (failedSeqs.length === 0) return;
+  await commitManpowerStandardAlign(failedSeqs);
+}
+
+async function commitManpowerStandardAlign(onlyTargetSeqs) {
+  if (!hasData70AdminPermission() || mfStdAlignState.busy) return;
+  const isRetrySubset = Array.isArray(onlyTargetSeqs) && onlyTargetSeqs.length > 0;
+  const targetHospitals = isRetrySubset
+    ? mfStdAlignState.hospitals.filter((h) => onlyTargetSeqs.includes(Number(h.sml_seq)))
+    : mfStdAlignState.hospitals.filter((h) => !mfStdAlignState.savedSeqs.has(Number(h.sml_seq)));
+  const finalTargets = targetHospitals.length > 0 ? targetHospitals : mfStdAlignState.hospitals;
+  const count = finalTargets.length;
+  if (count === 0) return;
+
+  const sum = mfStdAlignState.summary || {};
+  const ok = confirm(
+    (isRetrySubset
+      ? `ยืนยันลองบันทึกเฉพาะ รพ.สต. ที่ยังค้างจำนวน ${count} แห่ง (ส่งทีละ ${MF_STD_ALIGN_COMMIT_CHUNK_SIZE} รพ.สต. ต่อ 1 Request พร้อม Auto-Retry 3 ครั้ง)?`
+      : `ยืนยันบันทึกการจัดเรียงตำแหน่งตามเกณฑ์มาตรฐานจำนวน ${count} รพ.สต. ลงทั้ง manpower_framework และ personnel_data70?\n` +
+        `• ส่งข้อมูลแบบแบ่งชุดทีละ ${MF_STD_ALIGN_COMMIT_CHUNK_SIZE} รพ.สต. ต่อ 1 Request + Auto-Retry 3 ครั้ง (ไม่เกินขีดจำกัดฐานข้อมูล)\n` +
+        `• จัดเรียงช่อง/เปลี่ยนกลุ่มงาน: ${sum.reordered_total || 0} ช่อง\n` +
+        `• ปรับระดับอัตราว่าง (ปง./ชง. / ปก./ชก.): ${sum.vacant_level_fixed_total || 0} ช่อง\n` +
+        `• พักเลขว่างส่วนเกินลงกล่องพัก: ${sum.archived_total || 0} รายการ`)
+  );
+  if (!ok) return;
+
+  mfStdAlignState.busy = true;
+  const commitBtn = document.getElementById('btnMfStdAlignCommit');
+  const retryBtn = document.getElementById('btnMfStdAlignRetryFailed');
+  const origTxt = commitBtn ? commitBtn.textContent : '';
+  if (commitBtn) { commitBtn.disabled = true; commitBtn.textContent = '⏳ กำลังบันทึกทีละ 2 รพ.สต....'; }
+  if (retryBtn) retryBtn.disabled = true;
+
+  let savedInThisRun = 0;
+  const failedInThisRun = [];
+
+  try {
+    const actorCid = getActiveActorCid();
+    // แบ่งส่งทีละ 2 รพ.สต. ต่อ 1 Request เพื่อไม่ให้เกิน CPU Time / Parameter Limit (#078)
+    const chunks = [];
+    for (let i = 0; i < finalTargets.length; i += MF_STD_ALIGN_COMMIT_CHUNK_SIZE) {
+      chunks.push(finalTargets.slice(i, i + MF_STD_ALIGN_COMMIT_CHUNK_SIZE));
+    }
+
+    for (let cIdx = 0; cIdx < chunks.length; cIdx++) {
+      const chunkHosps = chunks[cIdx];
+      const chunkSeqs = chunkHosps.map((h) => Number(h.sml_seq));
+      const chunkLabel = chunkHosps.map((h) => `${h.sml_seq}. ${h.hname.split(/\s+ต\./)[0]}`).join(', ');
+      const pct = Math.round(((cIdx + 1) / chunks.length) * 100);
+      setMfStdAlignProgress(
+        true,
+        Math.max(4, Math.round((cIdx / chunks.length) * 100)),
+        `💾 ชุดที่ ${cIdx + 1}/${chunks.length} (${chunkLabel}) — สำเร็จแล้ว ${savedInThisRun}/${count} แห่ง...`
+      );
+
+      try {
+        const res = await apiPostStdAlignWithRetry({
+          action: 'align_manpower_standard',
+          requester_cid: actorCid,
+          admin_cid: actorCid,
+          scope: mfStdAlignState.scope,
+          sml_seq: chunkSeqs.length === 1 ? chunkSeqs[0] : 0,
+          sml_seqs: chunkSeqs,
+          hname: chunkSeqs.length === 1 ? chunkHosps[0].hname : '',
+          dry_run: false
+        }, (att, maxAtt) => {
+          setMfStdAlignProgress(
+            true,
+            Math.max(4, Math.round((cIdx / chunks.length) * 100)),
+            `⏳ กำลังลองเชื่อมต่อชุดที่ ${cIdx + 1}/${chunks.length} ใหม่ (ครั้งที่ ${att}/${maxAtt}) — ${chunkLabel}`
+          );
+        });
+        if (!res || !res.success) throw new Error((res && (res.db_error || res.message)) || 'บันทึกไม่สำเร็จ');
+        chunkSeqs.forEach((s) => {
+          mfStdAlignState.savedSeqs.add(s);
+          mfStdAlignState.failedMap.delete(s);
+        });
+        savedInThisRun += chunkSeqs.length;
+        setMfStdAlignProgress(true, pct, `✅ บันทึกชุดที่ ${cIdx + 1}/${chunks.length} สำเร็จ (${savedInThisRun}/${count} แห่ง)`);
+      } catch (chunkErr) {
+        // หากชุด 2 แห่งล้มเหลว ให้แยกบันทึกทีละ 1 แห่งเพื่อไม่ให้แห่งที่ปกติต้องพังไปด้วย และเก็บเฉพาะแห่งที่ล้มเหลวจริง
+        if (chunkHosps.length > 1) {
+          for (const singleH of chunkHosps) {
+            const sSeq = Number(singleH.sml_seq);
+            try {
+              setMfStdAlignProgress(true, pct, `🔁 แยกบันทึกรายแห่ง ${sSeq}. ${singleH.hname}...`);
+              const sRes = await apiPostStdAlignWithRetry({
+                action: 'align_manpower_standard',
+                requester_cid: actorCid,
+                admin_cid: actorCid,
+                scope: 'current',
+                sml_seq: sSeq,
+                sml_seqs: [sSeq],
+                hname: singleH.hname,
+                dry_run: false
+              }, (att, maxAtt) => {
+                setMfStdAlignProgress(true, pct, `⏳ ลองเชื่อมต่อ ${sSeq}. ${singleH.hname} ใหม่ (ครั้งที่ ${att}/${maxAtt})...`);
+              });
+              if (!sRes || !sRes.success) throw new Error((sRes && (sRes.db_error || sRes.message)) || 'บันทึกไม่สำเร็จ');
+              mfStdAlignState.savedSeqs.add(sSeq);
+              mfStdAlignState.failedMap.delete(sSeq);
+              savedInThisRun++;
+            } catch (singleErr) {
+              const sMsg = String(singleErr && singleErr.message || singleErr || 'บันทึกไม่สำเร็จ');
+              mfStdAlignState.failedMap.set(sSeq, sMsg);
+              failedInThisRun.push({ sml_seq: sSeq, hname: singleH.hname, message: sMsg });
+            }
+          }
+        } else {
+          const sSeq = chunkSeqs[0];
+          const sMsg = String(chunkErr && chunkErr.message || chunkErr || 'บันทึกไม่สำเร็จ');
+          mfStdAlignState.failedMap.set(sSeq, sMsg);
+          failedInThisRun.push({ sml_seq: sSeq, hname: chunkHosps[0].hname, message: sMsg });
+        }
+      }
+    }
+
+    setMfStdAlignProgress(false);
+    updateMfStdAlignRetryFailedUI();
+    renderManpowerStandardAlignPreview();
+
+    if (typeof loadManpowerFramework === 'function') {
+      await loadManpowerFramework(mfState.currentSmlSeq, true);
+    }
+    if (typeof loadAdminData70List === 'function') {
+      loadAdminData70List().catch(() => {});
+    }
+
+    if (failedInThisRun.length === 0 && mfStdAlignState.failedMap.size === 0) {
+      alert(`✅ บันทึกการจัดเรียงตำแหน่งตามเกณฑ์มาตรฐานสำเร็จครบ ${savedInThisRun} รพ.สต. (ซิงก์ทั้ง manpower_framework และ personnel_data70 ครบ 100%)`);
+      closeManpowerStandardAlignModal();
+    } else {
+      const failSummary = failedInThisRun.slice(0, 8).map((f) => `• ${f.sml_seq}. ${f.hname}: ${f.message}`).join('\n');
+      alert(
+        `⚠️ บันทึกสำเร็จ ${savedInThisRun} รพ.สต. | ยังค้างไม่สำเร็จ ${failedInThisRun.length} รพ.สต.:\n\n` +
+        `${failSummary}${failedInThisRun.length > 8 ? `\n...และอีก ${failedInThisRun.length - 8} แห่ง` : ''}\n\n` +
+        `💡 ท่านสามารถกดปุ่ม "🔄 บันทึกเฉพาะแห่งที่ยังค้าง" หรือปุ่ม "💾 ลองบันทึกแห่งนี้" รายแห่งได้ทันทีครับ`
+      );
+    }
+  } catch (err) {
+    setMfStdAlignProgress(false);
+    alert('❌ บันทึกไม่สำเร็จ: ' + (err && err.message ? err.message : String(err)));
   } finally {
     mfStdAlignState.busy = false;
     if (commitBtn) { commitBtn.disabled = false; commitBtn.textContent = origTxt || '✅ ยืนยันบันทึกการจัดเรียงลงทั้ง 2 ตาราง'; }
+    if (retryBtn) retryBtn.disabled = false;
   }
 }
 

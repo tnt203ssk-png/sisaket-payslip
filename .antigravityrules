@@ -206,6 +206,10 @@
   - **Endpoint อ่านข้อมูลหลักหน้า `data70` (`action === 'list_data70'`) ต้องเป็น Pure Read-Only `SELECT` เท่านั้น ห้ามรันคำสั่ง Write / DDL (`CREATE TABLE` / `ALTER TABLE` / `UPDATE` / `INSERT` / `DELETE`) / Auto-Heal / Sync ทั้งจังหวัด หรือ Double Unindexed `LEFT JOIN` ในจังหวะเปิดหน้าเว็บ เพื่อป้องกัน Cloudflare Worker HTTP 503 Timeout**
   - ใช้ `SELECT d.* FROM personnel_data70 d` เพียงตารางเดียว (Single Query, Zero N+1 Query) ร่วมกับ In-Isolate Schema Cache (`_ensuredTablesCache`) และ Counts Cache (`_data70CountsCache`) เพื่อให้ตอบกลับภายในไม่กี่ร้อยมิลลิวินาที
   - ฝั่งหน้าเว็บ (`loadAdminData70List` ใน `data70.js`) ต้องมีกลไก **Auto-Retry อัตโนมัติสูงสุด 3 ครั้ง (เว้นระยะ 1 วินาที)** เมื่อพบ HTTP `503`/`502`/`504` พร้อมแสดงข้อความ `"⏳ กำลังเชื่อมต่อฐานข้อมูลอีกครั้ง (ครั้งที่ 1/3)..."` แทนการขึ้นข้อความสีแดงทันที
+- **Standard S/M/L Alignment Chunked Commit & Sub-Batch Rule (`#078`):**
+  - **การบันทึกผลจัดเรียงโครงสร้าง S/M/L แบบกลุ่ม (`action === 'align_manpower_standard'`, `dry_run: false`) ต้องแบ่งส่งทีละ `2` รพ.สต. ต่อ 1 Request (`MF_STD_ALIGN_COMMIT_CHUNK_SIZE = 2`, ส่งผ่าน `sml_seqs`) พร้อม Auto-Retry สูงสุด 3 ครั้ง เว้นระยะ 1.5 วินาที (`1500 ms`) และแยกบันทึกทีละ 1 แห่งอัตโนมัติหากชุด 2 แห่งล้มเหลว โดยไม่หยุดชะงักการบันทึกของแห่งอื่นที่เหลือ**
+  - **ฝั่ง Backend (`functions/api/slip.js`):** ต้องแยกชุดคำสั่ง SQL / D1 `db.batch` ไม่เกิน **40 คำสั่ง/แถวต่อ 1 รอบ (`STD_ALIGN_MAX_BATCH_SIZE = 40`)** พร้อมเคลียร์โครงสร้างเดิมของ `hoscode`/`sml_seq` นั้น (`DELETE FROM manpower_framework WHERE sml_seq IN (...)`) ก่อน `INSERT` โครงสร้างใหม่เพื่อป้องกัน Unique Constraint Error และต้องส่งคืนข้อความ Error จริงจากฐานข้อมูล (`err.message` / `db_error`) กลับไปให้หน้าเว็บเห็นชัดเจนเสมอ
+  - **ฝั่ง UI (`#mfStdAlignModal`):** ต้องมีทั้งปุ่ม **บันทึกรายแห่ง (`💾 บันทึกแห่งนี้`)** บนการ์ด รพ.สต. แต่ละแห่ง และปุ่ม **บันทึกเฉพาะแห่งที่ยังค้าง (`🔄 บันทึกเฉพาะแห่งที่ยังค้าง`)** เมื่อมีบางแห่งล้มเหลว
 
 
 ## 17. ก.จ. ว 42 Workforce Analysis & Master Audit Rule (กฎวิเคราะห์กรอบอัตรากำลัง ก.จ. ว 42 และรายงาน Master Audit 4 ชีต - #025, #026)

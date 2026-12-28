@@ -1427,3 +1427,22 @@
   - `.antigravityrules`: เพิ่มข้อย่อยที่ 4 ใน **กฎข้อที่ 33 (`Permanent Employee & Out-of-Framework Position Rule`)**
 - **ผลการตรวจสอบ (Verification):**
   - ผ่าน V8 Syntax & Global Load Check ครบทั้ง 5 ไฟล์ (`V8_ALL_5_OK=True`), ผ่าน Unit Test (`RULE33_077_PARK_RESTORE_ALL_PASSED=True`) + Public IP Scan = `0` และ Push ขึ้น GitHub (`origin/main`) เรียบร้อยแล้ว
+
+
+
+---
+
+## #078 — แก้ไข Error บันทึกผลจัดเรียงมาตรฐาน S/M/L (แบ่งส่งทีละ 2 รพ.สต. + Auto-Retry 3 ครั้ง + แบ่ง Batch SQL ≤ 40 คำสั่ง + ส่งคืน Error จริง + ปุ่มบันทึกรายแห่ง/เฉพาะแห่งที่ค้าง) + ต่อยอดกฎข้อที่ 16
+- **วันที่/เวลา:** 2026-12-28 08:29 (+07:00)
+- **สรุปคำสั่ง/วัตถุประสงค์:**
+  1. ลดขนาดการส่งข้อมูลตอนบันทึกผลจัดเรียง S/M/L จาก 25 รพ.สต./รอบ เหลือ **`2` รพ.สต. ต่อ 1 Request** (`MF_STD_ALIGN_COMMIT_CHUNK_SIZE = 2`) พร้อม **Auto-Retry สูงสุด 3 ครั้ง เว้นระยะ 1.5 วินาที** และ Fallback แยกบันทึกทีละ 1 แห่งหากชุด 2 แห่งล้มเหลว โดยไม่หยุดชะงักแห่งอื่นที่เหลือ
+  2. ฝั่ง Backend (`align_manpower_standard` ใน `slip.js`): รองรับ `body.sml_seqs`, เคลียร์โครงสร้างเดิมของ รพ.สต. (`DELETE FROM manpower_framework WHERE sml_seq IN (...)`) ก่อน `INSERT` ใหม่เพื่อป้องกัน Unique Constraint Error, แยก Batch SQL ไม่เกิน **40 คำสั่ง/แถวต่อรอบ** (`STD_ALIGN_MAX_BATCH_SIZE = 40`), และส่งคืนข้อความ Error จริงจากฐานข้อมูล (`err.message` / `db_error`) กลับไปให้หน้าเว็บเห็นชัดเจนแทนข้อความครอบจักรวาล
+  3. เพิ่มปุ่ม **`💾 บันทึกแห่งนี้`** ราย รพ.สต. ในหน้าต่างสรุปผลการตรวจสอบ 112 รพ.สต. และปุ่ม **`🔄 บันทึกเฉพาะแห่งที่ยังค้าง (X แห่ง)`** + แถบรายงานแห่งที่ล้มเหลว (พร้อมแก้จุดเรียก `loadManpowerFramework` หลังบันทึกเสร็จ)
+  4. ต่อยอดเงื่อนไขลงใน **กฎข้อที่ 16** ของ `.antigravityrules`, อัปเดต Cache Busting และบันทึกประวัติ
+- **ไฟล์ที่แก้ไข:**
+  - `functions/api/slip.js`: อัปเกรด `align_manpower_standard` รองรับ `body.sml_seqs`, `STD_ALIGN_MAX_BATCH_SIZE = 40`, Deduplicate CIDs ใน `CASE UPDATE`, เคลียร์โครงสร้างเดิมก่อน `INSERT`, คืน `db_error: realErrMsg` และครอบ `writeAuditLog` ด้วย `try/catch`
+  - `data70.js`: เพิ่ม `MF_STD_ALIGN_COMMIT_CHUNK_SIZE = 2`, `apiPostStdAlignWithRetry()` (3 ครั้ง เว้น 1.5 วินาที), `commitSingleHospitalStandardAlign()`, `retryFailedManpowerStandardAlign()`, `updateMfStdAlignRetryFailedUI()`, อัปเกรด `commitManpowerStandardAlign()` และเพิ่มปุ่ม `💾 บันทึกแห่งนี้` / ป้าย `✅ บันทึกแล้ว` ใน `renderManpowerStandardAlignPreview()`
+  - `index.html`: เพิ่ม `#mfStdAlignFailedBanner`, `#btnMfStdAlignRetryFailed` และอัปเดต Cache Busting เป็น `data70.js?v=20261228k`
+  - `.antigravityrules`: ต่อยอด **กฎข้อที่ 16 (`Standard S/M/L Alignment Chunked Commit & Sub-Batch Rule - #078`)**
+- **ผลการตรวจสอบ (Verification):**
+  - ผ่าน V8 Syntax & Global Load Check ครบทั้ง 5 ไฟล์ (`V8_ALL_5_OK=True`), ผ่านการตรวจสอบทุกเงื่อนไข (`STD_ALIGN_078_ALL_CHECKS_PASSED=True`) + Public IP Scan = `0` และ Push ขึ้น GitHub (`origin/main`) เรียบร้อยแล้ว

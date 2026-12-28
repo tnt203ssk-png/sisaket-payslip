@@ -11486,6 +11486,9 @@ export async function onRequest(context) {
 
       const scope = String(body.scope || 'current').trim().toLowerCase(); // 'current' | 'all_size_s' | 'all_size_m' | 'all_size_l' | 'all_size_sm' | 'all_size_all'
       const singleSeq = Number(body.sml_seq || 0) || 0;
+      const explicitSeqs = Array.isArray(body.sml_seqs)
+        ? Array.from(new Set(body.sml_seqs.map((n) => Number(n || 0)).filter((n) => n >= 1 && n <= 999))).sort((a, b) => a - b)
+        : [];
       const seqFrom = Number(body.seq_from || 1) || 1;
       const seqTo = Number(body.seq_to || 999) || 999;
 
@@ -11499,7 +11502,9 @@ export async function onRequest(context) {
             : (scope === 'all_size_sm'
               ? ['S', 'M']
               : (scope === 'all_size_all' ? ['S', 'M', 'L'] : []))));
-      if (targetSizeFilter.length > 0) {
+      if (explicitSeqs.length > 0) {
+        targetSeqs = explicitSeqs;
+      } else if (targetSizeFilter.length > 0) {
         if (scope === 'all_size_all') {
           const qSeqs = await db.query(`
             SELECT DISTINCT sml_seq FROM (
@@ -11607,13 +11612,25 @@ export async function onRequest(context) {
 
       if (!dryRun && plans.length > 0) {
         const committedSeqs = plans.map((p) => p.sml_seq);
+        const STD_ALIGN_MAX_BATCH_SIZE = 40; // จำกัดไม่เกิน 40 รายการ/คำสั่งต่อ 1 ชุดย่อย ป้องกัน Parameter Limit / Packet Timeout (#078)
+        const chunkArr40 = (arr) => {
+          const out = [];
+          for (let i = 0; i < arr.length; i += STD_ALIGN_MAX_BATCH_SIZE) {
+            out.push(arr.slice(i, i + STD_ALIGN_MAX_BATCH_SIZE));
+          }
+          return out;
+        };
+
         await db.query('START TRANSACTION;');
         try {
-          // 1) Batch DELETE + Multi-Row INSERT สำหรับ manpower_framework
-          await db.query(`DELETE FROM manpower_framework WHERE sml_seq IN (${committedSeqs.join(',')});`);
+          // 1) เคลียร์โครงสร้างเดิมของ รพ.สต. ที่จะบันทึกใน manpower_framework ก่อนเสมอ เพื่อป้องกัน Unique Constraint ระหว่างสลับช่องตำแหน่ง
+          for (const seqChunk of chunkArr40(committedSeqs)) {
+            await db.query(`DELETE FROM manpower_framework WHERE sml_seq IN (${seqChunk.join(',')});`);
+          }
+
           const mfInsertVals = [];
-          const d70WgUpdates = []; // { cid, wg }
-          const d70VacLvlUpdates = []; // { cid, lvl }
+          const d70WgUpdateMap = new Map(); // cid -> wg (กัน cid ซ้ำใน CASE)
+          const d70VacLvlUpdateMap = new Map(); // cid -> lvl (กัน cid ซ้ำใน CASE)
           const d70VacDeletes = new Set();
           const allArchived = [];
 
@@ -11628,32 +11645,35 @@ export async function onRequest(context) {
                 ${sqlEsc(sl.assigned_cid || '')}, ${sqlEsc(sl.acting_note || '')}, ${sqlEsc(sl.remark || '')}
               )`);
               if (sl.d70_row && sl.d70_row.cid) {
+                const rowCid = String(sl.d70_row.cid).trim();
                 const origWg = normalizeSpaces(sl.d70_row.work_group || '');
                 if (origWg !== sl.work_group) {
-                  d70WgUpdates.push({ cid: String(sl.d70_row.cid).trim(), wg: sl.work_group });
+                  d70WgUpdateMap.set(rowCid, sl.work_group);
                 }
                 // ปรับ current_level เฉพาะแถวอัตราว่าง (คนครองตำแหน่งคงระดับจริงตาม Non-Downgrade Rule เสมอ!)
                 if (sl.is_vacant && normalizeSpaces(sl.d70_row.current_level || '') !== sl.framework_level) {
-                  d70VacLvlUpdates.push({ cid: String(sl.d70_row.cid).trim(), lvl: sl.framework_level });
+                  d70VacLvlUpdateMap.set(rowCid, sl.framework_level);
                 }
               }
             }
           }
 
-          if (mfInsertVals.length > 0) {
+          // INSERT โครงสร้างใหม่ลง manpower_framework แบ่งชุดย่อยไม่เกิน 40 แถวต่อ 1 Batch Call
+          for (const valChunk of chunkArr40(mfInsertVals)) {
             await db.query(`
               INSERT INTO manpower_framework (
                 sml_seq, hname, work_group, slot_order,
                 old_position_no, new_position_no, framework_position, framework_level,
                 assigned_cid, acting_note, remark
-              ) VALUES ${mfInsertVals.join(',')};
+              ) VALUES ${valChunk.join(',')};
             `);
           }
 
-          // 2) Batch UPDATE work_group ใน personnel_data70 ด้วยคำสั่ง CASE เพียง 1 Query
-          if (d70WgUpdates.length > 0) {
-            const caseWg = d70WgUpdates.map((u) => `WHEN ${sqlEsc(u.cid)} THEN ${sqlEsc(u.wg)}`).join(' ');
-            const inCids = d70WgUpdates.map((u) => sqlEsc(u.cid)).join(',');
+          // 2) Batch UPDATE work_group ใน personnel_data70 แบ่งชุดย่อยไม่เกิน 40 รายการต่อรอบ
+          const d70WgUpdates = Array.from(d70WgUpdateMap.entries()).map(([cid, wg]) => ({ cid, wg }));
+          for (const wgChunk of chunkArr40(d70WgUpdates)) {
+            const caseWg = wgChunk.map((u) => `WHEN ${sqlEsc(u.cid)} THEN ${sqlEsc(u.wg)}`).join(' ');
+            const inCids = wgChunk.map((u) => sqlEsc(u.cid)).join(',');
             await db.query(`
               UPDATE personnel_data70
               SET work_group = CASE cid ${caseWg} ELSE work_group END
@@ -11661,10 +11681,11 @@ export async function onRequest(context) {
             `);
           }
 
-          // 3) Batch UPDATE current_level เฉพาะแถวอัตราว่างใน personnel_data70 ด้วยคำสั่ง CASE เพียง 1 Query
-          if (d70VacLvlUpdates.length > 0) {
-            const caseLvl = d70VacLvlUpdates.map((u) => `WHEN ${sqlEsc(u.cid)} THEN ${sqlEsc(u.lvl)}`).join(' ');
-            const inCids = d70VacLvlUpdates.map((u) => sqlEsc(u.cid)).join(',');
+          // 3) Batch UPDATE current_level เฉพาะแถวอัตราว่างใน personnel_data70 แบ่งชุดย่อยไม่เกิน 40 รายการต่อรอบ
+          const d70VacLvlUpdates = Array.from(d70VacLvlUpdateMap.entries()).map(([cid, lvl]) => ({ cid, lvl }));
+          for (const lvlChunk of chunkArr40(d70VacLvlUpdates)) {
+            const caseLvl = lvlChunk.map((u) => `WHEN ${sqlEsc(u.cid)} THEN ${sqlEsc(u.lvl)}`).join(' ');
+            const inCids = lvlChunk.map((u) => sqlEsc(u.cid)).join(',');
             await db.query(`
               UPDATE personnel_data70
               SET current_level = CASE cid ${caseLvl} ELSE current_level END
@@ -11672,17 +11693,17 @@ export async function onRequest(context) {
             `);
           }
 
-          // 4) Batch DELETE แถวอัตราว่างส่วนเกิน/จำลองที่ถูกย้ายเข้ากล่องพักแล้ว (ห้ามลบคนจริง!)
+          // 4) Batch DELETE แถวอัตราว่างส่วนเกิน/จำลองที่ถูกย้ายเข้ากล่องพักแล้ว (ห้ามลบคนจริง!) แบ่งชุดไม่เกิน 40 รายการ
           const safeVacDel = Array.from(d70VacDeletes).filter((c) => c.toUpperCase().startsWith('VAC'));
-          if (safeVacDel.length > 0) {
+          for (const delChunk of chunkArr40(safeVacDel)) {
             await db.query(`
               DELETE FROM personnel_data70
-              WHERE cid IN (${safeVacDel.map((c) => sqlEsc(c)).join(',')})
+              WHERE cid IN (${delChunk.map((c) => sqlEsc(c)).join(',')})
                 AND sml_seq IN (${committedSeqs.join(',')});
             `);
           }
 
-          // 5) Batch INSERT เลขตำแหน่งว่างที่ถูกพักลงกล่องพัก manpower_replaced_positions (กันซ้ำตาม sml_seq + old_position_no)
+          // 5) Batch INSERT เลขตำแหน่งว่างที่ถูกพักลงกล่องพัก manpower_replaced_positions แบ่งชุดไม่เกิน 40 แถว
           if (allArchived.length > 0) {
             const qExArch = await db.query(`
               SELECT sml_seq, old_position_no FROM manpower_replaced_positions
@@ -11704,14 +11725,14 @@ export async function onRequest(context) {
                 ${sqlEsc(rp.reason)}, ${sqlEsc(rp.source_file || 'standard_align_size_s')}
               )`);
             }
-            if (archVals.length > 0) {
+            for (const archChunk of chunkArr40(archVals)) {
               await db.query(`
                 INSERT INTO manpower_replaced_positions (
                   sml_seq, hname, sml_size, work_group,
                   old_position_no, old_position_name, old_level,
                   replaced_by_position, replaced_by_slot_order, replaced_by_position_no,
                   replaced_by_fullname, reason, source_file
-                ) VALUES ${archVals.join(',')};
+                ) VALUES ${archChunk.join(',')};
               `);
             }
           }
@@ -11719,26 +11740,41 @@ export async function onRequest(context) {
           await db.query('COMMIT;');
         } catch (txErr) {
           try { await db.query('ROLLBACK;'); } catch (_) {}
-          throw txErr;
+          const realErrMsg = String(txErr?.message || txErr || 'Unknown database error').slice(0, 400);
+          console.error('[align_manpower_standard] TX Error:', realErrMsg);
+          db.close();
+          return new Response(JSON.stringify({
+            success: false,
+            code: 'ALIGN_STANDARD_DB_ERROR',
+            db_error: realErrMsg,
+            failed_seqs: committedSeqs,
+            message: `บันทึกจัดเรียงมาตรฐานไม่สำเร็จ (รพ.สต. ลำดับ ${committedSeqs.join(', ')}): ${realErrMsg}`
+          }), { status: 500, headers: corsHeaders });
         }
 
-        const actorName = auth.status?.fullname || await resolvePersonNameByCid(db, auth.adminCid, auth.adminCid);
-        await writeAuditLog(db, {
-          actorCid: auth.adminCid,
-          actorName,
-          actorRole: auth.status?.role || 'admin',
-          actionType: scope === 'all_size_l'
-            ? 'ALIGN_MANPOWER_STANDARD_SIZE_L'
-            : (scope === 'all_size_all'
-              ? 'ALIGN_MANPOWER_STANDARD_ALL_SML'
-              : (scope === 'all_size_m'
-                ? 'ALIGN_MANPOWER_STANDARD_SIZE_M'
-                : (scope === 'all_size_sm' ? 'ALIGN_MANPOWER_STANDARD_SIZE_SM' : 'ALIGN_MANPOWER_STANDARD_SIZE_S'))),
-          targetCid: targetSizeFilter.length > 0 ? `${scope.toUpperCase()}_${seqFrom}_${seqTo}` : `SEQ_${singleSeq}`,
-          targetName: `ตรวจสอบและจัดเรียงตำแหน่งตามเกณฑ์มาตรฐาน (${plans.length} รพ.สต.)`,
-          changedFields: `scope=${scope} | จัดเรียง/เปลี่ยนกลุ่ม=${summary.reordered_total} | ปรับระดับอัตราว่าง(ปง./ชง.,ปก./ชก.)=${summary.vacant_level_fixed_total} | พักเลขว่างส่วนเกิน=${summary.archived_total} | คำเตือนนอกเกณฑ์=${summary.warning_total} | รพ.สต.=${plans.map((p) => p.sml_seq).join(',')}`.slice(0, 1000),
-          ipAddress: clientIp
-        });
+        try {
+          const actorName = auth.status?.fullname || await resolvePersonNameByCid(db, auth.adminCid, auth.adminCid);
+          await writeAuditLog(db, {
+            actorCid: auth.adminCid,
+            actorName,
+            actorRole: auth.status?.role || 'admin',
+            actionType: scope === 'all_size_l'
+              ? 'ALIGN_MANPOWER_STANDARD_SIZE_L'
+              : (scope === 'all_size_all'
+                ? 'ALIGN_MANPOWER_STANDARD_ALL_SML'
+                : (scope === 'all_size_m'
+                  ? 'ALIGN_MANPOWER_STANDARD_SIZE_M'
+                  : (scope === 'all_size_sm' ? 'ALIGN_MANPOWER_STANDARD_SIZE_SM' : 'ALIGN_MANPOWER_STANDARD_SIZE_S'))),
+            targetCid: explicitSeqs.length > 0
+              ? `SEQ_${explicitSeqs.join('_')}`.slice(0, 50)
+              : (targetSizeFilter.length > 0 ? `${scope.toUpperCase()}_${seqFrom}_${seqTo}` : `SEQ_${singleSeq}`),
+            targetName: `ตรวจสอบและจัดเรียงตำแหน่งตามเกณฑ์มาตรฐาน (${plans.length} รพ.สต.)`,
+            changedFields: `scope=${scope} | จัดเรียง/เปลี่ยนกลุ่ม=${summary.reordered_total} | ปรับระดับอัตราว่าง(ปง./ชง.,ปก./ชก.)=${summary.vacant_level_fixed_total} | พักเลขว่างส่วนเกิน=${summary.archived_total} | คำเตือนนอกเกณฑ์=${summary.warning_total} | รพ.สต.=${plans.map((p) => p.sml_seq).join(',')}`.slice(0, 1000),
+            ipAddress: clientIp
+          });
+        } catch (auditErr) {
+          console.error('[align_manpower_standard] Audit log warning:', auditErr?.message || String(auditErr));
+        }
       }
 
       db.close();

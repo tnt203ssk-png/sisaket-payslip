@@ -2480,14 +2480,18 @@
           </button>
         </div>
       </div>
+      <div id="mfStdAlignFailedBanner" style="display:none; background:#fef2f2; border:1.5px solid #dc2626; border-radius:6px; padding:8px 11px; margin-bottom:10px; font-size:12px; color:#991b1b; max-height:140px; overflow-y:auto;"></div>
       <div id="mfStdAlignPreviewBody" style="max-height:46vh; overflow-y:auto; border:1px solid #cbd5e1; border-radius:6px; padding:10px; background:#f8fafc; margin-bottom:12px;"></div>
       <div style="display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:8px;">
         <div style="font-size:11.5px; color:#475569;">
-          🔒 ระบบจะบันทึกแบบ <b>Batch SQL Transaction</b> ลงทั้ง <code>manpower_framework</code> และ <code>personnel_data70</code> พร้อมกัน (ห้ามลบคนจริง และคงระดับสูงสุดในเว็บเสมอ)
+          🔒 แบ่งส่งทีละ <b>2 รพ.สต./รอบ</b> + Auto-Retry 3 ครั้ง (Batch ≤ 40 คำสั่ง/รอบ) ลงทั้ง <code>manpower_framework</code> และ <code>personnel_data70</code> พร้อมปุ่มบันทึกรายแห่ง
         </div>
-        <div style="display:flex; gap:8px;">
+        <div style="display:flex; gap:8px; flex-wrap:wrap;">
           <button type="button" onclick="closeManpowerStandardAlignModal()" style="background:#f1f5f9; color:#334155; border:1px solid #cbd5e1; padding:8px 14px; border-radius:5px; font-weight:bold; font-size:13px; cursor:pointer;">
             ปิดหน้าต่าง
+          </button>
+          <button type="button" id="btnMfStdAlignRetryFailed" onclick="retryFailedManpowerStandardAlign()" style="display:none; background:#dc2626; color:#fff; border:none; padding:8px 14px; border-radius:5px; font-weight:bold; font-size:13px; cursor:pointer; box-shadow:0 2px 6px rgba(220,38,38,0.28);">
+            🔄 บันทึกเฉพาะแห่งที่ยังค้าง
           </button>
           <button type="button" id="btnMfStdAlignCommit" onclick="commitManpowerStandardAlign()" style="background:#15803d; color:#fff; border:none; padding:8px 16px; border-radius:5px; font-weight:bold; font-size:13px; cursor:pointer; box-shadow:0 2px 6px rgba(21,128,61,0.28);">
             ✅ ยืนยันบันทึกการจัดเรียงลงทั้ง 2 ตาราง
@@ -4144,6 +4148,6 @@
   <script src="app.js?v=20261225b"></script>
   <script src="chospital_sisaket.js?v=20261225b"></script>
   <script src="manpower_plan2570.js?v=20261225b"></script>
-  <script src="data70.js?v=20261228j"></script>
+  <script src="data70.js?v=20261228k"></script>
 </BODY>
 </HTML>
