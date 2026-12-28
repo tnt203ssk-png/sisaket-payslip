@@ -2355,11 +2355,11 @@
             </div>
             <div style="display:inline-flex; align-items:center; gap:5px; background:#fef3c7; border:1px solid #f59e0b; padding:2px 5px; border-radius:6px; flex-wrap:wrap;">
               <select id="mfStdAlignScope" style="padding:4px 6px; font-size:11.5px; font-weight:bold; color:#92400e; background:#fff; border:1px solid #fcd34d; border-radius:4px; cursor:pointer;" title="เลือกขอบเขตการตรวจสอบและจัดเรียงตำแหน่งให้ตรงตามเกณฑ์มาตรฐาน (S / M / L)">
-                <option value="current">เฉพาะ รพ.สต. นี้</option>
+                <option value="current" selected>⚡ เฉพาะ รพ.สต. ปัจจุบัน (Instant)</option>
+                <option value="all_size_all">🔍 ทั้งหมด 145+ รพ.สต. (ครบ S / M / L)</option>
                 <option value="all_size_s">รพ.สต. ขนาด S (7 อัตรา) ทั้งหมด</option>
                 <option value="all_size_m">รพ.สต. ขนาด M (12 อัตรา) ทั้งหมด</option>
                 <option value="all_size_l">รพ.สต. ขนาด L (14 อัตรา) ทั้งหมด</option>
-                <option value="all_size_all">ทั้งหมด 145+ รพ.สต. (ครบ S / M / L)</option>
               </select>
               <button type="button" id="btnMfStdAlign" onclick="openManpowerStandardAlignCheck()" style="background:#d97706; color:#fff; border:none; padding:5px 11px; border-radius:4px; font-weight:bold; font-size:12px; cursor:pointer; white-space:nowrap;" title="ตรวจสอบและจัดเรียงตำแหน่งลงช่องมาตรฐานครบทั้ง 3 ขนาด Size S (7 อัตรา), Size M (12 อัตรา), Size L (14 อัตรา) พร้อมปรับระดับอัตราว่าง (ปง./ชง. / ปก./ชก.) และคงระดับจริงผู้ครองตำแหน่ง">
                 🔍 ตรวจสอบและจัดเรียงตำแหน่งให้ตรงตามเกณฑ์มาตรฐาน (S / M / L)
@@ -2438,6 +2438,20 @@
         <b>Size M (12 อัตรา = 1+3+3+5):</b> ลำดับ 1 ผอ. | บริหารฯ (2: นวก./นส./จพ.สธ., 3–4: การเงิน/ธุรการ) | ส่งเสริมฯ (5: พยาบาล, 6: นวก./นส./จพ.สธ., 7: นวก./นส./ทันตฯ) | เวชปฏิบัติฯ (8–9: พยาบาล, 10: นวก./นส./จพ.สธ./ทันตฯ, 11: กายภาพฯ/แผนไทย/จพ.สธ., 12: นวก./นส./เภสัชกร/จพ.เภสัชฯ)<br>
         <b>Size L (14 อัตรา = 1+3+4+6):</b> ลำดับ 1 ผอ. | บริหารฯ (2: นวก./นส./จพ.สธ., 3: การเงินฯ, 4: ธุรการ) | ส่งเสริมฯ (5: พยาบาล, 6–7: นวก./นส./จพ.สธ., 8: นวก./นส./ทันตฯ) | เวชปฏิบัติฯ (9–10: พยาบาล, 11–12: นวก./นส./จพ.สธ./ทันตฯ, 13: กายภาพฯ/แผนไทย/จพ.สธ., 14: นวก./นส./เภสัชกร/จพ.เภสัชฯ)<br>
         <b>เกณฑ์ระดับตำแหน่ง (ทุกขนาด S/M/L):</b> อัตราว่างสายทั่วไป → <code>ปง./ชง.</code> | อัตราว่างสายวิชาการ → <code>ปก./ชก.</code> | บุคลากรตัวจริง → คงระดับจริงสูงสุดในเว็บเสมอ (Non-Downgrade)
+      </div>
+      <div id="mfStdAlignModeBar" style="display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:6px; background:#f8fafc; border:1px solid #cbd5e1; border-radius:6px; padding:7px 10px; margin-bottom:10px;">
+        <div style="display:flex; align-items:center; gap:6px; flex-wrap:wrap;">
+          <button type="button" id="btnMfStdModeCurrent" onclick="openManpowerStandardAlignCheck('current')" style="background:#0f766e; color:#fff; border:none; padding:5px 11px; border-radius:5px; font-weight:bold; font-size:12px; cursor:pointer;" title="คำนวณตรวจสอบ รพ.สต. ที่กำลังเปิดอยู่ทันทีจากข้อมูลบนหน้าจอ (0.01 วินาที ไม่ต้องรอโหลดทั้งจังหวัด)">
+            ⚡ ตรวจสอบเฉพาะ รพ.สต. ปัจจุบัน (Instant)
+          </button>
+          <button type="button" id="btnMfStdModeAll" onclick="openManpowerStandardAlignCheck('all_size_all')" style="background:#1d4ed8; color:#fff; border:none; padding:5px 11px; border-radius:5px; font-weight:bold; font-size:12px; cursor:pointer;" title="สแกนตรวจสอบทั้งหมด 145+ รพ.สต. แบบแบ่งชุดเบา (Light SELECT + Auto-Retry 3 ครั้ง)">
+            🔍 สแกนตรวจสอบทั้งหมด 145+ รพ.สต.
+          </button>
+          <button type="button" id="btnMfStdModeS" onclick="openManpowerStandardAlignCheck('all_size_s')" style="background:#fff; color:#92400e; border:1px solid #f59e0b; padding:4px 9px; border-radius:5px; font-weight:bold; font-size:11.5px; cursor:pointer;">Size S ทั้งหมด</button>
+          <button type="button" id="btnMfStdModeM" onclick="openManpowerStandardAlignCheck('all_size_m')" style="background:#fff; color:#92400e; border:1px solid #f59e0b; padding:4px 9px; border-radius:5px; font-weight:bold; font-size:11.5px; cursor:pointer;">Size M ทั้งหมด</button>
+          <button type="button" id="btnMfStdModeL" onclick="openManpowerStandardAlignCheck('all_size_l')" style="background:#fff; color:#92400e; border:1px solid #f59e0b; padding:4px 9px; border-radius:5px; font-weight:bold; font-size:11.5px; cursor:pointer;">Size L ทั้งหมด</button>
+        </div>
+        <span id="mfStdAlignModeBadge" style="font-size:11.5px; color:#0f766e; font-weight:bold;"></span>
       </div>
       <div id="mfStdAlignProgressPanel" style="display:none; background:#fff; border:1px solid #f59e0b; border-radius:6px; padding:8px 11px; margin-bottom:10px;">
         <div style="display:flex; justify-content:space-between; font-size:12px; font-weight:bold; color:#92400e; margin-bottom:4px;">
@@ -4158,6 +4172,6 @@
   <script src="app.js?v=20261225b"></script>
   <script src="chospital_sisaket.js?v=20261225b"></script>
   <script src="manpower_plan2570.js?v=20261225b"></script>
-  <script src="data70.js?v=20261228l"></script>
+  <script src="data70.js?v=20261228m"></script>
 </BODY>
 </HTML>

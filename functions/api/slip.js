@@ -11488,12 +11488,15 @@ export async function onRequest(context) {
     // ดึงข้อมูลผังโครงสร้างองค์กรแบบแบ่งช่วงสำหรับส่งออกไฟล์ Microsoft Word (.docx) ภาพรวมทุก รพ.สต. (#062)
     // ใช้ buildWebFirstSlotsForHospital ให้ได้ลำดับ 1..6 / 1..11 / 1..13 ตรงตามหน้าเว็บ 100% (ไม่รวมรายการในกล่องพักทะเบียนเลขเดิม)
     if (action === 'align_manpower_standard') {
-      await ensureAdminUsersTable(db);
-      await ensureData70Table(db);
-      await ensureManpowerFrameworkTable(db);
-      await ensureManpowerReplacedPositionsTable(db);
       const dryRun = body.dry_run === true || body.dry_run === '1' || body.dry_run === 1;
-      if (!dryRun) await ensureAdminAuditLogTable(db);
+      // Preview Scan (dry_run = true): Pure Read-Only Light SELECT — ห้ามรัน DDL / ALTER TABLE / CREATE TABLE / Write ใดๆ (#081)
+      if (!dryRun) {
+        await ensureAdminUsersTable(db);
+        await ensureData70Table(db);
+        await ensureManpowerFrameworkTable(db);
+        await ensureManpowerReplacedPositionsTable(db);
+        await ensureAdminAuditLogTable(db);
+      }
       const auth = await requireAdminAuth(db, body, url, corsHeaders);
       if (!auth.ok) {
         db.close();
@@ -11523,12 +11526,9 @@ export async function onRequest(context) {
       } else if (targetSizeFilter.length > 0) {
         if (scope === 'all_size_all') {
           const qSeqs = await db.query(`
-            SELECT DISTINCT sml_seq FROM (
-              SELECT sml_seq FROM personnel_data70 WHERE sml_seq BETWEEN ${seqFrom} AND ${seqTo}
-              UNION
-              SELECT sml_seq FROM manpower_framework WHERE sml_seq BETWEEN ${seqFrom} AND ${seqTo}
-            ) t
-            WHERE sml_seq >= 1 AND sml_seq <= 999
+            SELECT DISTINCT sml_seq
+            FROM personnel_data70
+            WHERE sml_seq BETWEEN ${seqFrom} AND ${seqTo}
             ORDER BY sml_seq ASC;
           `);
           targetSeqs = (qSeqs.rows || []).map((r) => Number(r.sml_seq || 0)).filter((n) => n >= 1 && n <= 999);
@@ -11551,6 +11551,7 @@ export async function onRequest(context) {
         return new Response(JSON.stringify({
           success: true,
           dry_run: dryRun,
+          read_only_light_scan: dryRun,
           scope,
           hospitals_count: 0,
           hospitals: [],
@@ -11559,30 +11560,22 @@ export async function onRequest(context) {
         }), { headers: corsHeaders });
       }
 
+      // Pure Read-Only Light SELECT: ดึงเฉพาะคอลัมน์ที่จำเป็นต่อการจัดเรียง S/M/L (ห้าม SELECT * 83 คอลัมน์ #081)
+      const seqInSql = targetSeqs.join(',');
       const qD70 = await db.query(`
         SELECT cid, seq_no, sml_seq, sml_size, facility_size, hname, fullname,
                current_position, current_level, work_group, position_no, personnel_type,
-               COALESCE(employment_status, '') AS employment_status,
-               COALESCE(employment_status_date, '') AS employment_status_date,
-               COALESCE(employment_status_note, '') AS employment_status_note,
-               COALESCE(salary, 0) AS salary,
-               COALESCE(position_allowance, 0) AS position_allowance,
-               COALESCE(allowance, 0) AS allowance,
-               COALESCE(pts_allowance, 0) AS pts_allowance,
-               COALESCE(psr_allowance, 0) AS psr_allowance,
-               COALESCE(ch11_allowance, 0) AS ch11_allowance,
-               COALESCE(total_income, 0) AS total_income,
-               COALESCE(edu_degree, '') AS edu_degree
+               COALESCE(employment_status, '') AS employment_status
         FROM personnel_data70
-        WHERE sml_seq IN (${targetSeqs.join(',')})
+        WHERE sml_seq IN (${seqInSql})
         ORDER BY sml_seq ASC, seq_no ASC, fullname ASC;
       `);
       const qMf = await db.query(`
         SELECT id, sml_seq, hname, work_group, slot_order,
                old_position_no, new_position_no, framework_position, framework_level,
-               assigned_cid, acting_note, remark, updated_at
+               assigned_cid, acting_note, remark
         FROM manpower_framework
-        WHERE sml_seq IN (${targetSeqs.join(',')})
+        WHERE sml_seq IN (${seqInSql})
         ORDER BY sml_seq ASC, slot_order ASC, id ASC;
       `);
 
@@ -11797,6 +11790,7 @@ export async function onRequest(context) {
       return new Response(JSON.stringify({
         success: true,
         dry_run: dryRun,
+        read_only_light_scan: dryRun,
         scope,
         hospitals_count: plans.length,
         summary,

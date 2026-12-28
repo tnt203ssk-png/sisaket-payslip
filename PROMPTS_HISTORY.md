@@ -1462,3 +1462,20 @@
   - `.antigravityrules`: อัปเดต **กฎข้อที่ 14** ระบุเงื่อนไขข้อยกเว้นเฉพาะแอดมินสำหรับการนำเข้าไฟล์ Excel/CSV
 - **ผลการตรวจสอบ (Verification):**
   - ผ่าน V8 Syntax & Global Load Check ครบทั้ง 5 ไฟล์ (`V8_ALL_5_OK=True`), ผ่าน Unit Test ทดสอบกับไฟล์จริง `Template_Import_Data70.xlsx` (10 รายการ: `strictPassed=1`, `adminPassed=10`, `adminOverrideCount=9`, `nonAdminAllowedFlag=false`, `shortCidAllowed=false`), Public IP Scan = `0`, และ Push ขึ้น GitHub (`origin/main`) เรียบร้อยแล้ว
+
+## #081 — แก้ไข HTTP 503 ตอนเปิดหน้าต่างตรวจสอบและจัดเรียงมาตรฐาน S/M/L (Pure Read-Only Light SELECT + Chunked Fetch 20 แห่ง + Auto-Retry 3 ครั้ง + Instant Single-Facility Check 0.01 วินาที) + ต่อยอดกฎข้อที่ 16
+- **วันที่/เวลา:** 2026-12-28 18:45 (+07:00)
+- **สรุปคำสั่ง/วัตถุประสงค์:**
+  1. **Backend (`functions/api/slip.js`):** ปรับ `action === 'align_manpower_standard'` โหมดตรวจสอบ (`dry_run: true`) ให้เป็น **Pure Read-Only Light SELECT** อย่างสมบูรณ์ — ห้ามรันคำสั่ง DDL (`ensure*Table` / `ALTER TABLE` / `CREATE TABLE` / Write) เมื่อ `dry_run === true`, ตัดคอลัมน์ที่ไม่จำเป็น (เช่น `salary`, `allowance`, `edu_degree`, `employment_status_date/note`) ออกจาก Query เหลือเฉพาะคอลัมน์จำเป็นต่อการจัดเรียง S/M/L, ตัด `UNION` Query ที่ช้าออกเมื่อรับ `sml_seqs`, และส่งคืน `read_only_light_scan: dryRun`
+  2. **Frontend (`data70.js`, `index.html`):**
+     - เพิ่มโหมด **Instant Single-Facility Check (`computeLocalInstantStdAlignPlanForCurrentHospital`)** เป็นค่าเริ่มต้นเมื่อเปิดหน้าต่างตรวจสอบ รพ.สต. ปัจจุบัน (คำนวณทันทีภายใน ~0.01 วินาทีจากข้อมูลที่โหลดอยู่บนหน้าผังโครงสร้างโดยไม่ต้องรอโหลดทั้งจังหวัดและไม่เสี่ยง HTTP 503)
+     - เพิ่มแถบสลับโหมดทันทีภายใน Modal (`#mfStdAlignModeBar`): **`⚡ ตรวจสอบเฉพาะ รพ.สต. ปัจจุบัน (Instant)`**, **`🔍 สแกนตรวจสอบทั้งหมด 145+ รพ.สต.`**, และปุ่มเลือก `Size S / M / L ทั้งหมด`
+     - อัปเกรดการสแกนทั้งจังหวัดให้แบ่งดึงชุดละ **`20` รพ.สต. (`MF_STD_ALIGN_SCAN_CHUNK_SIZE = 20`)** ผ่าน `sml_seqs` + **Auto-Retry สูงสุด 3 ครั้ง (เว้นระยะ 1.5 วินาที)** พร้อม Progress Bar แสดงสถานะลองเชื่อมต่อใหม่ (`ลองเชื่อมต่อใหม่ครั้งที่ X/3`), อัปเดตการ์ด KPI แบบ Progressive ทีละชุดไม่ค้างเลข 0, มี Fallback แยกดึงชุดละ 5 แห่งเมื่อเกิด 503, และปุ่ม **`🔄 สแกนซ้ำเฉพาะช่วงที่ค้าง`**
+  3. ต่อยอด **กฎข้อที่ 16** ใน `.antigravityrules`, อัปเดต Cache Busting เป็น `data70.js?v=20261228m`, และบันทึกประวัติลง `PROMPTS_HISTORY.md` และ `CHAT_LOG.md`
+- **ไฟล์ที่แก้ไข:**
+  - `functions/api/slip.js`: ปรับ `align_manpower_standard` (`dry_run: true`) เป็น Pure Read-Only Light SELECT ข้าม `ensure*Table` DDL ทั้งหมดและลดคอลัมน์เหลือเฉพาะที่จำเป็น
+  - `data70.js`: เพิ่ม `MF_STD_ALIGN_SCAN_CHUNK_SIZE = 20`, `MF_STD_ALIGN_SCAN_FALLBACK_CHUNK = 5`, `normalizeStdLevelClient`, `computeLocalInstantStdAlignPlanForCurrentHospital`, `updateMfStdAlignModeButtonsUI`, `buildTargetSeqsForStdAlignScan`, `recalcMfStdAlignSummaryFromHospitals`, `mergeScannedHospitalsIntoStdAlignState`, `scanStdAlignSeqChunksWithFallback`, `retryFailedStdAlignScanSeqs`, `renderStdAlignScanFailedBanner` และอัปเกรด `openManpowerStandardAlignCheck`
+  - `index.html`: เพิ่มแถบสลับโหมด `#mfStdAlignModeBar`, ตั้งค่าเริ่มต้น `#mfStdAlignScope` เป็น `current (Instant)` และอัปเดต Cache Busting เป็น `data70.js?v=20261228m`
+  - `.antigravityrules`: ต่อยอด **กฎข้อที่ 16 (`Standard S/M/L Preview Scan Light SELECT & Instant Single-Facility Rule - #081`)**
+- **ผลการตรวจสอบ (Verification):**
+  - ผ่าน V8 Syntax & Global Load Check ครบทั้ง 5 ไฟล์ (`V8_ALL_5_OK=True`), ผ่าน Unit Test `verify_081.py` (Instant Single-Facility Check + Light SELECT + Chunked Fetch 20/5 + Auto-Retry 3x), Public IP Scan = `0`, และ Push ขึ้น GitHub (`origin/main`) เรียบร้อยแล้ว
