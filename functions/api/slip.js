@@ -10135,9 +10135,11 @@ export async function onRequest(context) {
 
       const importMaxRunMap = await buildMaxRunningMapByDigits9(db);
       const importBeToday = getTodayBeIsoStr();
+      const allowInvalidCidAdmin = Boolean(body.allow_invalid_cid_admin) && Boolean(auth.ok);
       let importedCount = 0;
       let syncedMainCount = 0;
       let legacyMophImportedCount = 0;
+      let tempCidAdminCount = 0;
       const skippedDuplicates = [];
       const seenCidsInBatch = new Map();
 
@@ -10159,9 +10161,19 @@ export async function onRequest(context) {
             legacyMophImportedCount++;
           }
         }
-        if (!isValidThaiCid(cid)) {
-          skippedDuplicates.push(`ข้าม ${cid || '(ว่าง)'} (${normFullname || '-'}): เลข 13 หลักไม่ถูกต้องตามหลักตรวจสอบ (Checksum ผิด หรือเป็นเลขชั่วคราว/ตัวอย่าง)`);
+        const isCid13Digits = /^\d{13}$/.test(cid);
+        const isCidChecksumOk = isValidThaiCid(cid);
+        if (!isCid13Digits || (!isCidChecksumOk && !allowInvalidCidAdmin)) {
+          skippedDuplicates.push(
+            `ข้าม ${cid || '(ว่าง)'} (${normFullname || '-'}): ` +
+            (!isCid13Digits
+              ? 'เลขประจำตัวประชาชนไม่ครบ 13 หลัก'
+              : 'เลข 13 หลักไม่ถูกต้องตามหลักตรวจสอบ (Checksum ผิด หรือเป็นเลขชั่วคราว/ตัวอย่าง)')
+          );
           continue;
+        }
+        if (!isCidChecksumOk && allowInvalidCidAdmin) {
+          tempCidAdminCount++;
         }
 
         // 1. ตรวจสอบเลข 13 หลักซ้ำกันภายในไฟล์เดียวกันแต่คนละชื่อ
@@ -10171,11 +10183,11 @@ export async function onRequest(context) {
           continue;
         }
 
-        // 2. ตรวจสอบชื่อ-สกุลซ้ำกับเลข 13 หลักอื่น (หากแถวเดิมเป็นเลขปลอม/ผิด Checksum ให้โอนมาใช้เลขจริงอัตโนมัติ)
+        // 2. ตรวจสอบชื่อ-สกุลซ้ำกับเลข 13 หลักอื่น (หากแถวเดิมเป็นเลขชั่วคราว/ผิด Checksum และแถวใหม่เป็นเลข 13 หลักจริง ให้โอนมาใช้เลขจริงอัตโนมัติ)
         if (normFullname && nameToCidMap.has(normFullname)) {
           const owner = nameToCidMap.get(normFullname);
           if (owner.cid !== cid) {
-            if (!isValidThaiCid(owner.cid)) {
+            if (isCidChecksumOk && !isValidThaiCid(owner.cid)) {
               try {
                 await db.query(`DELETE FROM personnel_data70 WHERE TRIM(cid) = ${sqlEsc(owner.cid)};`);
               } catch (_) {}
@@ -10444,6 +10456,7 @@ export async function onRequest(context) {
         const loggedImported = Number(body.total_imported_so_far || 0) + importedCount;
         const loggedSynced = Number(body.total_synced_so_far || 0) + syncedMainCount;
         const loggedSkipped = Number(body.total_skipped_so_far || 0) + skippedDuplicates.length;
+        const loggedTempCid = Number(body.total_temp_cid_so_far || 0) + tempCidAdminCount;
         await writeAuditLog(db, {
           actorCid: auth.adminCid,
           actorName: auth.status?.fullname || '',
@@ -10452,6 +10465,7 @@ export async function onRequest(context) {
           targetCid: 'BATCH',
           targetName: `นำเข้า ${loggedImported} รายการ (${importFileName})`,
           changedFields: `ไฟล์: ${importFileName} | นำเข้า/อัปเดตสำเร็จ: ${loggedImported} คน | ซิงก์ลง tbmain/tbdetail: ${loggedSynced} คน` +
+            (loggedTempCid > 0 ? ` | 🔓 ข้อยกเว้นแอดมิน (เลข 13 หลักชั่วคราว/ผิด Checksum): ${loggedTempCid} คน` : '') +
             (loggedSkipped > 0 ? ` | ข้ามรายการซ้ำ: ${loggedSkipped} คน` : ''),
           ipAddress: clientIp
         });
@@ -10462,8 +10476,10 @@ export async function onRequest(context) {
         success: true,
         imported_count: importedCount,
         synced_main_count: syncedMainCount,
+        temp_cid_imported_count: tempCidAdminCount,
         skipped_duplicates: skippedDuplicates,
         message: `นำเข้าข้อมูลบุคลากร (data70) สำเร็จ ${importedCount} รายการ และซิงก์ข้อมูลลงตารางใบแจ้งเงินเดือน (tbmain / person / tbdetail) ${syncedMainCount} รายการ` +
+          (tempCidAdminCount > 0 ? `\n🔓 ข้อยกเว้นแอดมิน (เลข 13 หลักชั่วคราว/ผิด Checksum): ${tempCidAdminCount} รายการ` : '') +
           (skippedDuplicates.length > 0 ? `\n⚠️ ข้ามรายการที่ชื่อ-สกุลหรือเลขตำแหน่งซ้ำ ${skippedDuplicates.length} รายการ` : '')
       }), { headers: corsHeaders });
     }
@@ -15909,6 +15925,7 @@ export async function onRequest(context) {
       const overwriteExisting = body.overwrite_existing !== false;
       const syncPerson = body.sync_person !== false;
       const onlyPhoneEmail = Boolean(body.only_phone_email);
+      const allowInvalidCidAdmin = Boolean(body.allow_invalid_cid_admin) && Boolean(auth.ok);
       const logAudit = body.log_audit !== false;
 
       if (rows.length === 0) {
@@ -15922,13 +15939,19 @@ export async function onRequest(context) {
       let syncedPerson = 0;
       let autoFilledHoscode = 0;
       let invalidCidSkipped = 0;
+      let tempCidAdminCount = 0;
 
       for (const item of rows) {
         const idno = cleanCid13(item.idno || '');
-        if (!isValidThaiCid(idno)) {
+        const isIdno13Digits = /^\d{13}$/.test(idno);
+        const isIdnoChecksumOk = isValidThaiCid(idno);
+        if (!isIdno13Digits || (!isIdnoChecksumOk && !allowInvalidCidAdmin)) {
           skippedTbmain++;
           invalidCidSkipped++;
           continue;
+        }
+        if (!isIdnoChecksumOk && allowInvalidCidAdmin) {
+          tempCidAdminCount++;
         }
         const nname = normalizeSpaces(item.nname || '');
         const nobank = String(item.nobank || '').trim();
@@ -16049,6 +16072,7 @@ export async function onRequest(context) {
           targetCid: 'BATCH',
           targetName: `นำเข้าบุคลากร tbmain/person (${rows.length} รายการ)`,
           changedFields: `เพิ่มใหม่ tbmain: ${insertedTbmain} | อัปเดต tbmain: ${updatedTbmain} | ข้าม: ${skippedTbmain} | ซิงก์ person: ${syncedPerson}` +
+            (tempCidAdminCount > 0 ? ` | 🔓 ข้อยกเว้นแอดมิน (เลข 13 หลักชั่วคราว/ผิด Checksum): ${tempCidAdminCount}` : '') +
             (autoFilledHoscode > 0 ? ` | เติมรหัส 5 หลักจาก chospital.sql: ${autoFilledHoscode}` : '') +
             `${onlyPhoneEmail ? ' (เฉพาะเบอร์โทร/อีเมล)' : ''}`,
           ipAddress: clientIp
@@ -16062,6 +16086,7 @@ export async function onRequest(context) {
         updated_tbmain: updatedTbmain,
         skipped_tbmain: skippedTbmain,
         invalid_cid_skipped: invalidCidSkipped,
+        temp_cid_imported_count: tempCidAdminCount,
         synced_person: syncedPerson,
         auto_filled_hoscode: autoFilledHoscode
       }), { headers: corsHeaders });

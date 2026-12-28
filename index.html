@@ -1905,6 +1905,12 @@
             </button>
           </div>
         </div>
+        <div id="admD70AdminCidOverrideWrap" style="margin-top:6px; padding:5px 9px; background:#fffbeb; border:1px solid #fcd34d; border-radius:5px; font-size:12px; color:#92400e; display:flex; align-items:center; gap:6px; flex-wrap:wrap;">
+          <label style="display:inline-flex; align-items:center; gap:6px; cursor:pointer; font-weight:bold;">
+            <input type="checkbox" id="chkAdminAllowTempCidImport" checked onchange="reparseLastData70ImportFile()">
+            <span>🔓 ข้อยกเว้นสำหรับแอดมิน: อนุญาตนำเข้าแถวที่เลข 13 หลักชั่วคราว/ผิด Checksum (ต้องเป็นตัวเลขครบ 13 หลัก และรอแก้ไขเป็นเลขจริงภายหลัง — ระบบจะ Auto-Heal โอนเป็นเลขจริงอัตโนมัติเมื่อนำเข้าเลขจริงในอนาคต)</span>
+          </label>
+        </div>
         <div id="admD70ImportStatus" style="display:none; margin-top:6px; font-size:12.5px; color:#1e3a8a; background:#fff; padding:6px 10px; border-radius:4px; border:1px solid #bbf7d0;"></div>
       </div>
 
@@ -2944,6 +2950,10 @@
           <label style="display:flex; align-items:center; gap:5px; cursor:pointer;">
             <input type="checkbox" id="pmImpOnlyPhoneEmail">
             <span>อัปเดตเฉพาะเบอร์โทรและอีเมลเท่านั้น</span>
+          </label>
+          <label style="display:flex; align-items:center; gap:5px; cursor:pointer; color:#92400e; font-weight:bold;">
+            <input type="checkbox" id="pmImpAllowTempCid" checked onchange="reparseLastPersonManagerImportFile()">
+            <span>🔓 ข้อยกเว้นแอดมิน: อนุญาตนำเข้าเลข 13 หลักชั่วคราว/ผิด Checksum (ครบ 13 หลัก)</span>
           </label>
         </div>
         <div style="display:flex; align-items:center; gap:10px; flex-wrap:wrap;">
@@ -4148,6 +4158,6 @@
   <script src="app.js?v=20261225b"></script>
   <script src="chospital_sisaket.js?v=20261225b"></script>
   <script src="manpower_plan2570.js?v=20261225b"></script>
-  <script src="data70.js?v=20261228k"></script>
+  <script src="data70.js?v=20261228l"></script>
 </BODY>
 </HTML>

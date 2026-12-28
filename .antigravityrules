@@ -171,12 +171,18 @@
   - **การบังคับใช้ฝั่ง Server:** ทุกคำขอต้องผ่านการยืนยันตัวตนด้วย **Signed Bearer Token** ร่วมกับการตรวจสอบขอบเขตหน่วยบริการ (`isStaffInDirectorScope`) ฝั่ง Server และดำเนินการอัปเดตหลายตารางภายใต้ **Database Transaction (`START TRANSACTION` / `COMMIT` / `ROLLBACK`)** พร้อมบันทึก `admin_audit_log` ทุกครั้ง
 
 
-## 14. CID Mod-11 Checksum & Anti-Mock Data Rule (กฎตรวจสอบเลข 13 หลัก Mod-11 และป้องกันข้อมูลตัวอย่าง/เลขปลอม - #014)
+## 14. CID Mod-11 Checksum & Anti-Mock Data Rule (กฎตรวจสอบเลข 13 หลัก Mod-11 และป้องกันข้อมูลตัวอย่าง/เลขปลอม - #014, #080)
 - **การตรวจสอบความถูกต้องของเลขประจำตัวประชาชน 13 หลัก (`isValidThaiCid` / `isValidThaiCidClient`):**
   - ทุกจุดนำเข้าไฟล์ Excel/CSV และบันทึกข้อมูล (`import_data70_batch`, `tbmain_person_import_batch`, `tbmain_person_save`, `save_data70`, `handleData70FileSelect`, `handlePersonManagerImportFile`) ต้องตรวจสอบเลข 13 หลักด้วยสูตร **Mod-11 Checksum** ของกรมการปกครอง
-- **การกรองตัดข้อมูลตัวอย่างและเลขปลอมอัตโนมัติ:**
-  - กรองตัดอีเมลตัวอย่าง (`example*@gmail.com` ผ่าน `sanitizeImportEmail` / `sanitizeImportEmailClient`), แถวตัวอย่างใน Template, และบล็อกเลขปลอม/ชั่วคราว (เช่น `9000000000001` ฯลฯ) ไม่ให้ถูกนำเข้าสู่ฐานข้อมูล
-  - คงกลไก **Auto-Heal** ใน `checkData70Duplicates` และ `save_data70` เพื่อโอนแถวเดิมที่เป็นเลขปลอม/ผิด Checksum ของชื่อเดียวกันมาเป็นเลข 13 หลักจริงอัตโนมัติ แทนการบล็อกไม่ให้บุคลากรตัวจริงบันทึกข้อมูลได้
+- **ข้อยกเว้นเฉพาะผู้ดูแลระบบสำหรับไฟล์นำเข้า Excel/CSV (Admin Temporary/Invalid-Checksum CID Import Exception - #080):**
+  - อนุญาตให้ **Admin / Super Admin เท่านั้น** (ผ่านตัวเลือก `#chkAdminAllowTempCidImport` / `#pmImpAllowTempCid` และ flag `allow_invalid_cid_admin: true` ที่ตรวจสอบสิทธิ์ `requireAdminAuth` ฝั่ง Server ทุกครั้ง) นำเข้าแถวข้อมูลบุคลากรที่มีเลข 13 หลักชั่วคราวหรือผิด Mod-11 Checksum ได้ (เช่น บุคลากรย้าย/บรรจุใหม่ปีงบ 2570 ที่ยังไม่ได้รับเลขบัตรประชาชนจริง) โดยมีเงื่อนไขบังคับดังนี้:
+    1. ต้องเป็น **ตัวเลขครบ 13 หลัก** (`/^\d{13}$/`) ห้ามว่างหรือน้อยกว่า/เกิน 13 หลัก
+    2. แถวที่มีชื่อ-สกุลระบุคำว่า `"ตัวอย่าง"` หรือเลขขึ้นต้น `110000000000` โดยไม่มีชื่อจริง ยังคงถูกตัดทิ้งเป็นแถวตัวอย่างอัตโนมัติ (`isTemplateSampleRowClient`)
+    3. หน้าพรีวิวต้องแจ้งเตือนแถบสีเหลืองอำพัน (`🔓 ใช้ข้อยกเว้นเฉพาะแอดมิน`) พร้อมติดป้ายกำกับบนแถวเลขชั่วคราวชัดเจน และฝั่ง Server ต้องบันทึกจำนวนรายการที่ใช้ข้อยกเว้นลงใน `admin_audit_log` ทุกครั้ง
+    4. บุคลากรทั่วไป / ผอ.รพ.สต. ที่ไม่ใช่ Admin ยังคงถูกบล็อก Mod-11 Checksum อย่างเข้มงวดเช่นเดิม
+- **การกรองตัดข้อมูลตัวอย่างและกลไก Auto-Heal:**
+  - กรองตัดอีเมลตัวอย่าง (`example*@gmail.com` ผ่าน `sanitizeImportEmail` / `sanitizeImportEmailClient`) และแถวตัวอย่างใน Template ไม่ให้ถูกนำเข้าสู่ฐานข้อมูล
+  - คงกลไก **Auto-Heal** ใน `checkData70Duplicates`, `save_data70`, `handleData70FileSelect`, และ `import_data70_batch` เพื่อโอนแถวเดิมที่เป็นเลขชั่วคราว/ผิด Checksum ของชื่อเดียวกันมาเป็นเลข 13 หลักจริงอัตโนมัติทันทีที่มีการบันทึกหรือนำเข้าเลขจริงในภายหลัง แทนการบล็อกไม่ให้บุคลากรตัวจริงบันทึกข้อมูลได้
 
 
 ## 15. Dynamic 145+ Hospitals & Standard Name Normalization Rule (กฎระบบ Dynamic 145+ รพ.สต. และการปรับมาตรฐานชื่อหน่วยบริการ - #027, #028, #036–#038)

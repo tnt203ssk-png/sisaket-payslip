@@ -5940,9 +5940,9 @@ function renderData70ImportPreviewTable(rows) {
       ? `<div style="font-size:11px; color:#0f766e;">${childDetails.join('<br>')}</div>`
       : `<span style="color:#94a3b8; font-size:11px;">-</span>`;
     trs.push(`
-      <tr style="border-bottom:1px solid #e2e8f0;">
+      <tr style="border-bottom:1px solid #e2e8f0;${r._temp_cid_admin_override ? ' background:#fffbeb;' : ''}">
         <td align="center">${i + 1}</td>
-        <td align="center" style="font-family:Consolas, monospace;">${esc(r.cid)}</td>
+        <td align="center" style="font-family:Consolas, monospace;">${esc(r.cid)}${r._temp_cid_admin_override ? '<div style="font-size:10px; color:#b45309; font-family:inherit; font-weight:bold;">🔓 เลขชั่วคราว (ข้อยกเว้นแอดมิน)</div>' : ''}</td>
         <td align="left"><b>${esc(r.fullname || '-')}</b>${renderPersonnelTypeBadge(r.personnel_type, r.contract_type, r.wage_pay_type)}</td>
         <td align="center" style="font-family:Consolas, monospace; white-space:nowrap;">${esc(formatThaiDateISO(r.birth_date) || '-')}</td>
         <td align="center" style="font-family:Consolas, monospace; white-space:nowrap;">${esc(formatThaiDateISO(r.transfer_date || r.contract_start_date) || '-')}</td>
@@ -5993,15 +5993,53 @@ function renderData70ImportPreviewTable(rows) {
 }
 
 let parsedImportFileName = '';
+let lastSelectedData70ImportFile = null;
+
+function isTemplateSampleRowClient(cid, fullname) {
+  const cleanCid = String(cid || '').replace(/[^0-9]/g, '');
+  const cleanName = normalizeFullnameSpaces(fullname);
+  if (cleanName.includes('ตัวอย่าง')) return true;
+  if (cleanCid.startsWith('110000000000') && !cleanName) return true;
+  return false;
+}
+
+function isAdminTempCidOverrideAllowed() {
+  if (!hasData70AdminPermission()) return false;
+  const chk = document.getElementById('chkAdminAllowTempCidImport');
+  return Boolean(chk && chk.checked);
+}
+
+function reparseLastData70ImportFile() {
+  if (lastSelectedData70ImportFile) {
+    processData70ImportFile(lastSelectedData70ImportFile);
+  }
+}
+
+function enableAdminTempCidOverrideAndReparse() {
+  if (!hasData70AdminPermission()) {
+    alert('⛔ ข้อยกเว้นนี้ใช้ได้เฉพาะผู้ดูแลระบบ (Admin / Super Admin) เท่านั้น');
+    return;
+  }
+  const chk = document.getElementById('chkAdminAllowTempCidImport');
+  if (chk) chk.checked = true;
+  reparseLastData70ImportFile();
+}
 
 function handleData70FileSelect(e) {
   const file = e.target.files && e.target.files[0];
+  if (!file) return;
+  lastSelectedData70ImportFile = file;
+  processData70ImportFile(file);
+}
+
+function processData70ImportFile(file) {
   if (!file) return;
   parsedImportFileName = file.name || '';
   if (typeof XLSX === 'undefined') {
     alert('ไม่พบไลบรารีอ่านไฟล์ Excel กรุณารีเฟรชหน้าเว็บ');
     return;
   }
+  const allowAdminTempCid = isAdminTempCidOverrideAllowed();
 
   const reader = new FileReader();
   reader.onload = function (evt) {
@@ -6047,6 +6085,7 @@ function handleData70FileSelect(e) {
         }
         const duplicateWarnings = [];
         const invalidCidWarnings = [];
+        const tempCidOverrideWarnings = [];
         let sampleData70Count = 0;
         let autoHoscodeCount = 0;
 
@@ -6057,13 +6096,25 @@ function handleData70FileSelect(e) {
           const cid = rawCid.replace(/[^0-9]/g, '');
           const normFullname = normalizeFullnameSpaces(cleanExcelTextValue(row[6]));
           if (!cid && !normFullname) continue;
-          if (cid.startsWith('110000000000') || normFullname.includes('ตัวอย่าง')) {
+          if (isTemplateSampleRowClient(cid, normFullname)) {
             sampleData70Count++;
             continue;
           }
-          if (!isValidThaiCidClient(cid)) {
-            invalidCidWarnings.push(`แถวที่ ${r + 1}: "${normFullname || '-'}" — เลข 13 หลัก "${rawCid || '(ว่าง)'}" ผิด Checksum กรมการปกครอง หรือเป็นเลขชั่วคราว/ปลอม`);
+          const isCid13Digits = /^\d{13}$/.test(cid);
+          const isCidChecksumOk = isValidThaiCidClient(cid);
+          let isAdminTempCidOverride = false;
+          if (!isCid13Digits) {
+            invalidCidWarnings.push(`แถวที่ ${r + 1}: "${normFullname || '-'}" — เลขประจำตัวประชาชน "${rawCid || '(ว่าง)'}" ไม่ครบ 13 หลัก`);
             continue;
+          }
+          if (!isCidChecksumOk) {
+            if (allowAdminTempCid) {
+              isAdminTempCidOverride = true;
+              tempCidOverrideWarnings.push(`แถวที่ ${r + 1}: "${normFullname || '-'}" — เลข 13 หลัก "${cid}" (ผิด Checksum/ชั่วคราว — อนุญาตนำเข้าด้วยข้อยกเว้นแอดมิน)`);
+            } else {
+              invalidCidWarnings.push(`แถวที่ ${r + 1}: "${normFullname || '-'}" — เลข 13 หลัก "${rawCid || '(ว่าง)'}" ผิด Checksum กรมการปกครอง หรือเป็นเลขชั่วคราว/ปลอม`);
+              continue;
+            }
           }
           const hname = cleanExcelTextValue(row[3]);
           const matchedHosp = DATA70_HOSPITALS.find(h => h.hname === hname);
@@ -6084,7 +6135,7 @@ function handleData70FileSelect(e) {
           }
           if (normFullname && seenNameMap.has(normFullname)) {
             const owner = seenNameMap.get(normFullname);
-            if (owner.cid !== cid && isValidThaiCidClient(owner.cid)) {
+            if (owner.cid !== cid && !(isCidChecksumOk && !isValidThaiCidClient(owner.cid))) {
               duplicateWarnings.push(`แถวที่ ${r + 1}: ชื่อ-สกุล "${normFullname}" (${cid}) ซ้ำกับเลข 13 หลัก ${owner.cid} (${owner.hname || '-'})`);
               continue;
             }
@@ -6153,7 +6204,8 @@ function handleData70FileSelect(e) {
             email: sanitizeImportEmailClient(cleanExcelTextValue(row[23])),
             child1_school_type: '', child1_grade: '', child1_tuition: 0,
             child2_school_type: '', child2_grade: '', child2_tuition: 0,
-            child3_school_type: '', child3_grade: '', child3_tuition: 0
+            child3_school_type: '', child3_grade: '', child3_tuition: 0,
+            _temp_cid_admin_override: isAdminTempCidOverride
           };
           for (let i = 1; i <= 14; i++) {
             rec[`change_date_${i}`] = '';
@@ -6174,10 +6226,18 @@ function handleData70FileSelect(e) {
           if (sampleData70Count > 0) {
             html += `<div style="margin-top:6px; padding:6px 9px; background:#fef2f2; border:1px solid #fca5a5; color:#b91c1c; border-radius:4px; font-weight:bold;">🚨 ตรวจพบและข้ามแถวตัวอย่าง ${sampleData70Count} แถวอัตโนมัติ</div>`;
           }
+          if (tempCidOverrideWarnings.length > 0) {
+            html += `<div style="margin-top:6px; padding:6px 9px; background:#fffbeb; border:1px solid #f59e0b; border-radius:4px; color:#92400e; font-size:12px;">
+              <b>🔓 ใช้ข้อยกเว้นเฉพาะแอดมิน: อนุญาตนำเข้าแถวที่เลข 13 หลักชั่วคราว/ผิด Checksum (${tempCidOverrideWarnings.length} รายการ — กรุณาแก้ไขเป็นเลข 13 หลักจริงเมื่อได้รับข้อมูล ระบบจะ Auto-Heal โอนเป็นเลขจริงให้อัตโนมัติ):</b><br>
+              ${tempCidOverrideWarnings.slice(0, 15).map(w => `• ${w}`).join('<br>')}
+              ${tempCidOverrideWarnings.length > 15 ? `<br>...และอีก ${tempCidOverrideWarnings.length - 15} รายการ` : ''}
+            </div>`;
+          }
           if (invalidCidWarnings.length > 0) {
             html += `<div style="margin-top:6px; padding:6px 9px; background:#fff7ed; border:1px solid #fdba74; border-radius:4px; color:#9a3412; font-size:12px;">
               <b>🚫 พบแถวที่เลข 13 หลักไม่ถูกต้อง/ผิด Checksum หรือเป็นเลขปลอม (${invalidCidWarnings.length} รายการ ระบบตัดออก):</b><br>
               ${invalidCidWarnings.slice(0, 15).map(w => `• ${w}`).join('<br>')}
+              ${hasData70AdminPermission() && !allowAdminTempCid ? `<div style="margin-top:6px;"><button type="button" onclick="enableAdminTempCidOverrideAndReparse()" style="background:#d97706; color:#fff; border:none; padding:4px 10px; border-radius:4px; font-weight:bold; font-size:12px; cursor:pointer;">🔓 เปิดข้อยกเว้นแอดมินเพื่อนำเข้าแถวที่เลขครบ 13 หลัก</button></div>` : ''}
             </div>`;
           }
           if (duplicateWarnings.length > 0) {
@@ -6240,6 +6300,7 @@ function handleData70FileSelect(e) {
 
       const duplicateWarnings = [];
       const invalidCidWarnings = [];
+      const tempCidOverrideWarnings = [];
       let sampleData70Count = 0;
 
       for (let r = startRow; r < rows.length; r++) {
@@ -6250,13 +6311,25 @@ function handleData70FileSelect(e) {
         const cid = rawCid.replace(/[^0-9]/g, '');
         const sampleCheckName = normalizeFullnameSpaces(cleanExcelTextValue(row[6]));
         if (!cid && !sampleCheckName) continue;
-        if (cid.startsWith('110000000000') || sampleCheckName.includes('ตัวอย่าง')) {
+        if (isTemplateSampleRowClient(cid, sampleCheckName)) {
           sampleData70Count++;
           continue;
         }
-        if (!isValidThaiCidClient(cid)) {
-          invalidCidWarnings.push(`แถวที่ ${r + 1}: "${sampleCheckName || '-'}" — เลข 13 หลัก "${rawCid || '(ว่าง)'}" ผิด Checksum กรมการปกครอง หรือเป็นเลขชั่วคราว/ปลอม`);
+        const isCid13Digits = /^\d{13}$/.test(cid);
+        const isCidChecksumOk = isValidThaiCidClient(cid);
+        let isAdminTempCidOverride = false;
+        if (!isCid13Digits) {
+          invalidCidWarnings.push(`แถวที่ ${r + 1}: "${sampleCheckName || '-'}" — เลขประจำตัวประชาชน "${rawCid || '(ว่าง)'}" ไม่ครบ 13 หลัก`);
           continue;
+        }
+        if (!isCidChecksumOk) {
+          if (allowAdminTempCid) {
+            isAdminTempCidOverride = true;
+            tempCidOverrideWarnings.push(`แถวที่ ${r + 1}: "${sampleCheckName || '-'}" — เลข 13 หลัก "${cid}" (ผิด Checksum/ชั่วคราว — อนุญาตนำเข้าด้วยข้อยกเว้นแอดมิน)`);
+          } else {
+            invalidCidWarnings.push(`แถวที่ ${r + 1}: "${sampleCheckName || '-'}" — เลข 13 หลัก "${rawCid || '(ว่าง)'}" ผิด Checksum กรมการปกครอง หรือเป็นเลขชั่วคราว/ปลอม`);
+            continue;
+          }
         }
 
         const hname = cleanExcelTextValue(row[2]);
@@ -6277,10 +6350,10 @@ function handleData70FileSelect(e) {
           continue;
         }
 
-        // 2. ตรวจสอบชื่อ-สกุลซ้ำกับเลข 13 หลักอื่น
+        // 2. ตรวจสอบชื่อ-สกุลซ้ำกับเลข 13 หลักอื่น (อนุญาต Auto-Heal หากแถวเดิมเป็นเลขชั่วคราวและแถวใหม่เป็นเลข 13 หลักจริง)
         if (normFullname && seenNameMap.has(normFullname)) {
           const owner = seenNameMap.get(normFullname);
-          if (owner.cid !== cid) {
+          if (owner.cid !== cid && !(isCidChecksumOk && !isValidThaiCidClient(owner.cid))) {
             duplicateWarnings.push(
               `แถวที่ ${r + 1}: ชื่อ-สกุล "${normFullname}" (${cid} | ${hname || '-'} | โทร: ${rowPhone || '-'}) ` +
               `ซ้ำกับเลข 13 หลัก ${owner.cid} (${owner.hname || '-'} | 📞 โทรติดต่อ: ${owner.phone || 'ไม่ระบุ'})`
@@ -6380,7 +6453,8 @@ function handleData70FileSelect(e) {
           child2_tuition: c2.amt,
           child3_school_type: c3.st,
           child3_grade: c3.gr,
-          child3_tuition: c3.amt
+          child3_tuition: c3.amt,
+          _temp_cid_admin_override: isAdminTempCidOverride
         };
 
         for (let i = 1; i <= 14; i++) {
@@ -6404,10 +6478,18 @@ function handleData70FileSelect(e) {
         if (sampleData70Count > 0) {
           html += `<div style="margin-top:6px; padding:6px 9px; background:#fef2f2; border:1px solid #fca5a5; color:#b91c1c; border-radius:4px; font-weight:bold;">🚨 ตรวจพบและข้ามแถวตัวอย่าง ${sampleData70Count} แถวอัตโนมัติ (แนะนำให้ลบแถวตัวอย่างออกจากไฟล์ต้นฉบับด้วย)</div>`;
         }
+        if (tempCidOverrideWarnings.length > 0) {
+          html += `<div style="margin-top:6px; padding:6px 9px; background:#fffbeb; border:1px solid #f59e0b; border-radius:4px; color:#92400e; font-size:12px;">
+            <b>🔓 ใช้ข้อยกเว้นเฉพาะแอดมิน: อนุญาตนำเข้าแถวที่เลข 13 หลักชั่วคราว/ผิด Checksum (${tempCidOverrideWarnings.length} รายการ — กรุณาแก้ไขเป็นเลข 13 หลักจริงเมื่อได้รับข้อมูล ระบบจะ Auto-Heal โอนเป็นเลขจริงให้อัตโนมัติ):</b><br>
+            ${tempCidOverrideWarnings.slice(0, 15).map(w => `• ${w}`).join('<br>')}
+            ${tempCidOverrideWarnings.length > 15 ? `<br>...และอีก ${tempCidOverrideWarnings.length - 15} รายการ` : ''}
+          </div>`;
+        }
         if (invalidCidWarnings.length > 0) {
           html += `<div style="margin-top:6px; padding:6px 9px; background:#fff7ed; border:1px solid #fdba74; border-radius:4px; color:#9a3412; font-size:12px;">
             <b>🚫 พบแถวที่เลข 13 หลักไม่ถูกต้อง/ผิด Checksum หรือเป็นเลขปลอม (${invalidCidWarnings.length} รายการ ระบบตัดออกจากการนำเข้าเพื่อป้องกันข้อมูลชนกับเลขจริง):</b><br>
             ${invalidCidWarnings.slice(0, 15).map(w => `• ${w}`).join('<br>')}
+            ${hasData70AdminPermission() && !allowAdminTempCid ? `<div style="margin-top:6px;"><button type="button" onclick="enableAdminTempCidOverrideAndReparse()" style="background:#d97706; color:#fff; border:none; padding:4px 10px; border-radius:4px; font-weight:bold; font-size:12px; cursor:pointer;">🔓 เปิดข้อยกเว้นแอดมินเพื่อนำเข้าแถวที่เลขครบ 13 หลัก</button></div>` : ''}
           </div>`;
         }
         if (duplicateWarnings.length > 0) {
@@ -6470,9 +6552,11 @@ async function executeImportData70Batch() {
     let totalImported = 0;
     let totalSynced = 0;
     let totalSkipped = 0;
+    let totalTempCidImported = 0;
     const chunkSize = 50;
     const totalChunks = Math.max(1, Math.ceil(parsedImportData70Rows.length / chunkSize));
     const actorCid = getActiveActorCid();
+    const allowInvalidCidAdmin = isAdminTempCidOverrideAllowed();
     const fileInput = document.getElementById('admD70ImportFile');
     const fileName = parsedImportFileName || (fileInput && fileInput.files && fileInput.files[0] ? fileInput.files[0].name : 'Excel/CSV');
 
@@ -6484,11 +6568,13 @@ async function executeImportData70Batch() {
         requester_cid: actorCid,
         admin_cid: actorCid,
         file_name: fileName,
+        allow_invalid_cid_admin: allowInvalidCidAdmin,
         chunk_index: chunkIndex,
         total_chunks: totalChunks,
         total_imported_so_far: totalImported,
         total_synced_so_far: totalSynced,
         total_skipped_so_far: totalSkipped,
+        total_temp_cid_so_far: totalTempCidImported,
         items: chunk
       });
       if (!res || !res.success) {
@@ -6497,9 +6583,17 @@ async function executeImportData70Batch() {
       totalImported += Number(res.imported_count || 0);
       totalSynced += Number(res.synced_main_count || 0);
       totalSkipped += Array.isArray(res.skipped_duplicates) ? res.skipped_duplicates.length : 0;
+      totalTempCidImported += Number(res.temp_cid_imported_count || 0);
     }
 
-    alert(`✅ นำเข้าข้อมูลบุคลากร (data70) ลงฐานข้อมูลสำเร็จ!\n\n• นำเข้า/อัปเดตข้อมูลบุคลากร: ${totalImported} คน\n• ซิงก์เบอร์โทรศัพท์และอีเมลลงตาราง tbmain: ${totalSynced} คน`);
+    alert(
+      `✅ นำเข้าข้อมูลบุคลากร (data70) ลงฐานข้อมูลสำเร็จ!\n\n` +
+      `• นำเข้า/อัปเดตข้อมูลบุคลากร: ${totalImported} คน\n` +
+      `• ซิงก์เบอร์โทรศัพท์และอีเมลลงตาราง tbmain: ${totalSynced} คน` +
+      (totalTempCidImported > 0 ? `\n• 🔓 นำเข้าด้วยข้อยกเว้นแอดมิน (เลข 13 หลักชั่วคราว/ผิด Checksum): ${totalTempCidImported} คน (รออัปเดตเลขจริงภายหลัง)` : '') +
+      (totalSkipped > 0 ? `\n• ⚠️ ข้ามรายการซ้ำ/ไม่ผ่านเงื่อนไข: ${totalSkipped} คน` : '')
+    );
+    lastSelectedData70ImportFile = null;
     const infoEl = document.getElementById('admD70ImportStatus');
     if (infoEl) infoEl.style.display = 'none';
     if (btn) btn.style.display = 'none';
@@ -15544,13 +15638,32 @@ function mapTbmainImportRow(rowArr, colMap) {
   return { idno, nname, nobank, nposit, noffice, passc, cbank, mbphone, chn, email, hosp1, tam1, amp1, provine1, hoscode, _hoscodeAutoFilled: hoscodeAutoFilled };
 }
 
+function isPmAdminTempCidOverrideAllowed() {
+  if (!hasData70AdminPermission()) return false;
+  const chk = document.getElementById('pmImpAllowTempCid');
+  return Boolean(chk && chk.checked);
+}
+
+function reparseLastPersonManagerImportFile() {
+  if (pmState && pmState.lastSelectedFile) {
+    processPersonManagerImportFile(pmState.lastSelectedFile);
+  }
+}
+
 function handlePersonManagerImportFile(e) {
   const file = e && e.target && e.target.files ? e.target.files[0] : null;
+  if (!file) return;
+  pmState.lastSelectedFile = file;
+  processPersonManagerImportFile(file, e);
+}
+
+function processPersonManagerImportFile(file, e) {
   if (!file) return;
   if (typeof XLSX === 'undefined') {
     alert('ไม่พบไลบรารี SheetJS (XLSX) กรุณารีเฟรชหน้าเว็บ');
     return;
   }
+  const allowAdminTempCid = isPmAdminTempCidOverrideAllowed();
 
   const reader = new FileReader();
   reader.onload = (ev) => {
@@ -15587,6 +15700,7 @@ function handlePersonManagerImportFile(e) {
       let duplicateCount = 0;
       let invalidCidCount = 0;
       let invalidChecksumCount = 0;
+      let tempCidOverrideCount = 0;
       let sampleRowCount = 0;
       let autoFilledHoscodeCount = 0;
 
@@ -15602,13 +15716,18 @@ function handlePersonManagerImportFile(e) {
           invalidCidCount++;
           continue;
         }
-        if (m.nname.includes('ตัวอย่าง') || m.idno.startsWith('110000000000')) {
+        if (isTemplateSampleRowClient(m.idno, m.nname)) {
           sampleRowCount++;
           continue;
         }
         if (!isValidThaiCidClient(m.idno)) {
-          invalidChecksumCount++;
-          continue;
+          if (allowAdminTempCid && /^\d{13}$/.test(m.idno)) {
+            m._temp_cid_admin_override = true;
+            tempCidOverrideCount++;
+          } else {
+            invalidChecksumCount++;
+            continue;
+          }
         }
         m.email = sanitizeImportEmailClient(m.email);
         if (seenIdnos.has(m.idno)) {
@@ -15637,6 +15756,7 @@ function handlePersonManagerImportFile(e) {
       if (progEl) {
         const notes = [];
         if (autoFilledHoscodeCount > 0) notes.push(`🏥 ตรวจสอบและเติมรหัสสถานพยาบาล 5 หลักจาก chospital.sql อัตโนมัติ ${autoFilledHoscodeCount.toLocaleString('th-TH')} รายการ`);
+        if (tempCidOverrideCount > 0) notes.push(`🔓 ข้อยกเว้นแอดมิน: อนุญาตนำเข้าเลข 13 หลักชั่วคราว/ผิด Checksum ${tempCidOverrideCount} แถว`);
         if (invalidCidCount > 0) notes.push(`⚠️ ข้ามแถวเลข 13 หลักไม่ครบ ${invalidCidCount} แถว`);
         if (invalidChecksumCount > 0) notes.push(`🚫 ตัดแถวเลข 13 หลักผิด Checksum/เลขปลอมออก ${invalidChecksumCount} แถว`);
         if (duplicateCount > 0) notes.push(`⚠️ ตัดเลข 13 หลักซ้ำในไฟล์ออก ${duplicateCount} แถว`);
@@ -15656,6 +15776,7 @@ function handlePersonManagerImportFile(e) {
 
 function cancelPersonManagerImport() {
   pmState.parsedImportRows = [];
+  pmState.lastSelectedFile = null;
   const box = document.getElementById('pmImportPreviewBox');
   if (box) box.style.display = 'none';
   const progEl = document.getElementById('pmImportProgressText');
@@ -15673,6 +15794,7 @@ async function executePersonManagerImport() {
   const overwriteExisting = Boolean(document.getElementById('pmImpOverwrite')?.checked);
   const syncPerson = Boolean(document.getElementById('pmImpSyncPerson')?.checked);
   const onlyPhoneEmail = Boolean(document.getElementById('pmImpOnlyPhoneEmail')?.checked);
+  const allowInvalidCidAdmin = isPmAdminTempCidOverrideAllowed();
 
   if (!confirm(`ยืนยันการนำเข้าข้อมูลบุคลากรจำนวน ${rows.length.toLocaleString('th-TH')} รายการ ลงตาราง [tbmain]${syncPerson ? ' และซิงก์ตาราง [person]' : ''} ใช่หรือไม่?`)) {
     return;
@@ -15689,6 +15811,7 @@ async function executePersonManagerImport() {
   let totalUpdated = 0;
   let totalSkipped = 0;
   let totalSyncedPerson = 0;
+  let totalTempCidImported = 0;
   let totalAutoHoscode = rows.filter((r) => r && r._hoscodeAutoFilled).length;
   let serverAutoHoscode = 0;
 
@@ -15709,6 +15832,7 @@ async function executePersonManagerImport() {
         overwrite_existing: overwriteExisting,
         sync_person: syncPerson,
         only_phone_email: onlyPhoneEmail,
+        allow_invalid_cid_admin: allowInvalidCidAdmin,
         log_audit: isLast
       });
       if (!res || !res.success) {
@@ -15718,6 +15842,7 @@ async function executePersonManagerImport() {
       totalUpdated += Number(res.updated_tbmain || 0);
       totalSkipped += Number(res.skipped_tbmain || 0);
       totalSyncedPerson += Number(res.synced_person || 0);
+      totalTempCidImported += Number(res.temp_cid_imported_count || 0);
       serverAutoHoscode += Number(res.auto_filled_hoscode || 0);
     }
 
@@ -15728,6 +15853,7 @@ async function executePersonManagerImport() {
       `• อัปเดตข้อมูลเดิมใน tbmain: ${totalUpdated.toLocaleString('th-TH')} รายการ\n` +
       `• ข้ามรายการซ้ำ: ${totalSkipped.toLocaleString('th-TH')} รายการ\n` +
       `• ซิงก์ตาราง person: ${totalSyncedPerson.toLocaleString('th-TH')} รายการ` +
+      (totalTempCidImported > 0 ? `\n• 🔓 นำเข้าด้วยข้อยกเว้นแอดมิน (เลข 13 หลักชั่วคราว/ผิด Checksum): ${totalTempCidImported.toLocaleString('th-TH')} รายการ` : '') +
       (combinedAutoHoscode > 0 ? `\n• 🏥 เติมรหัสสถานพยาบาล 5 หลักจาก chospital.sql อัตโนมัติ: ${combinedAutoHoscode.toLocaleString('th-TH')} รายการ` : '')
     );
     cancelPersonManagerImport();

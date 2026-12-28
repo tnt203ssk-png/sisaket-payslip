@@ -1446,3 +1446,19 @@
   - `.antigravityrules`: ต่อยอด **กฎข้อที่ 16 (`Standard S/M/L Alignment Chunked Commit & Sub-Batch Rule - #078`)**
 - **ผลการตรวจสอบ (Verification):**
   - ผ่าน V8 Syntax & Global Load Check ครบทั้ง 5 ไฟล์ (`V8_ALL_5_OK=True`), ผ่านการตรวจสอบทุกเงื่อนไข (`STD_ALIGN_078_ALL_CHECKS_PASSED=True`) + Public IP Scan = `0` และ Push ขึ้น GitHub (`origin/main`) เรียบร้อยแล้ว
+
+## #079/#080 — สร้างข้อยกเว้นเฉพาะแอดมินสำหรับนำเข้าไฟล์ Excel/CSV ที่เลข 13 หลักชั่วคราว/ผิด Mod-11 Checksum + ปรับปรุงกฎข้อที่ 14
+- **วันที่/เวลา:** 2026-12-28 17:58 (+07:00)
+- **สรุปคำสั่ง/วัตถุประสงค์:**
+  1. สร้างข้อยกเว้นเฉพาะผู้ดูแลระบบ (**Admin / Super Admin**) สำหรับการนำเข้าไฟล์ Excel/CSV (`data70` 83 คอลัมน์, ต้นแบบลูกจ้าง/พ.ก.ส. 24 คอลัมน์, และนำเข้า `tbmain/person`) ให้สามารถนำเข้าแถวที่เลขประจำตัวประชาชนเป็นเลขชั่วคราวหรือผิด Mod-11 Checksum ได้ (เช่น บุคลากรย้าย/บรรจุใหม่ปีงบ 2570 ที่ยังไม่ได้รับเลข 13 หลักจริง) โดยต้องเป็นตัวเลขครบ **13 หลัก (`/^\d{13}$/`)** เท่านั้น
+  2. ปรับปรุงตรรกะตรวจจับแถวตัวอย่าง (`isTemplateSampleRowClient`) ให้ตัดทิ้งเฉพาะแถวที่มีคำว่า `"ตัวอย่าง"` ในชื่อ-สกุล หรือเลข `110000000000*` ที่ไม่มีชื่อจริง เพื่อไม่ให้ตัดรายชื่อบุคลากรจริงที่กรอกเลขชั่วคราวทิ้งโดยอัตโนมัติ
+  3. ฝั่ง Frontend (`index.html`, `data70.js`): เพิ่มตัวเลือก Checkbox `#chkAdminAllowTempCidImport` (และ `#pmImpAllowTempCid` ในหน้าต่างจัดการบุคลากร `tbmain`) ที่เปิดไว้ให้แอดมินเป็นค่าเริ่มต้นพร้อมอ่านไฟล์ใหม่ทันทีเมื่อสลับสวิตช์ (`reparseLastData70ImportFile`), แสดงแถบแจ้งเตือนสีเหลืองอำพัน (`🔓 ใช้ข้อยกเว้นเฉพาะแอดมิน`) และป้ายกำกับบนแถวพรีวิว, เพิ่มปุ่มเปิดข้อยกเว้น 1 คลิกกรณีปิดไว้, และรองรับ Auto-Heal ในฝั่งพรีวิวเมื่อนำเข้าเลข 13 หลักจริงในภายหลัง
+  4. ฝั่ง Backend (`functions/api/slip.js`): รองรับ `allow_invalid_cid_admin` ใน `import_data70_batch` และ `tbmain_person_import_batch` โดยบังคับตรวจสอบสิทธิ์แอดมิน (`Boolean(auth.ok)`) + ตัวเลขครบ 13 หลัก (`/^\d{13}$/`), บันทึกจำนวนรายการที่ใช้ข้อยกเว้นลง `admin_audit_log` ทุกครั้ง, และคงกลไก Auto-Heal โอนเลขชั่วคราวเป็นเลขจริงอัตโนมัติเมื่อนำเข้าเลขจริงในอนาคต
+  5. อัปเดต **กฎข้อที่ 14** ใน `.antigravityrules` และอัปเดต Cache Busting เป็น `data70.js?v=20261228l`
+- **ไฟล์ที่แก้ไข:**
+  - `index.html`: เพิ่ม `#chkAdminAllowTempCidImport`, `#pmImpAllowTempCid`, และอัปเดต `data70.js?v=20261228l`
+  - `data70.js`: เพิ่ม `isTemplateSampleRowClient`, `isAdminTempCidOverrideAllowed`, `reparseLastData70ImportFile`, `enableAdminTempCidOverrideAndReparse`, `isPmAdminTempCidOverrideAllowed`, `reparseLastPersonManagerImportFile`, อัปเดต `processData70ImportFile`, `renderData70ImportPreviewTable`, `executeImportData70Batch`, `processPersonManagerImportFile`, และ `executePersonManagerImport`
+  - `functions/api/slip.js`: อัปเดต `import_data70_batch` และ `tbmain_person_import_batch` รองรับ `allow_invalid_cid_admin` ภายใต้ `requireAdminAuth` + `admin_audit_log` + คืนค่า `temp_cid_imported_count`
+  - `.antigravityrules`: อัปเดต **กฎข้อที่ 14** ระบุเงื่อนไขข้อยกเว้นเฉพาะแอดมินสำหรับการนำเข้าไฟล์ Excel/CSV
+- **ผลการตรวจสอบ (Verification):**
+  - ผ่าน V8 Syntax & Global Load Check ครบทั้ง 5 ไฟล์ (`V8_ALL_5_OK=True`), ผ่าน Unit Test ทดสอบกับไฟล์จริง `Template_Import_Data70.xlsx` (10 รายการ: `strictPassed=1`, `adminPassed=10`, `adminOverrideCount=9`, `nonAdminAllowedFlag=false`, `shortCidAllowed=false`), Public IP Scan = `0`, และ Push ขึ้น GitHub (`origin/main`) เรียบร้อยแล้ว
