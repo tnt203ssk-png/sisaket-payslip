@@ -1525,6 +1525,7 @@ const DATA70_AUDIT_FIELD_SPECS = (() => {
     { key: 'first_appoint_date', label: 'วันบรรจุครั้งแรก', type: 'date' },
     { key: 'first_position', label: 'ตำแหน่งแรกบรรจุ', type: 'text' },
     { key: 'first_level', label: 'ระดับแรกบรรจุ', type: 'text' },
+    { key: 'transfer_type', label: 'ประเภทการถ่ายโอน', type: 'text' },
     { key: 'phone', label: 'เบอร์โทรศัพท์', type: 'text' },
     { key: 'email', label: 'อีเมล', type: 'text' },
     { key: 'child1_school_type', label: 'บุตรคนที่ 1 ประเภทสถานศึกษา', type: 'text' },
@@ -4778,6 +4779,23 @@ function sanitizeData70FirstLevel(rawLevel) {
   return DATA70_ALLOWED_FIRST_LVL_SET.has(lvl) ? lvl : '';
 }
 
+const DATA70_ALLOWED_TRANSFER_TYPES = [
+  'พรบ.กระจายอำนาจฯ ฉบับที่ 2',
+  'ระเบียบ ก.พ.',
+  'สอบคัดเลือก'
+];
+const DATA70_ALLOWED_TRANSFER_TYPE_SET = new Set(DATA70_ALLOWED_TRANSFER_TYPES);
+
+function sanitizeData70TransferType(rawVal) {
+  const s = normalizeSpaces(rawVal || '');
+  if (!s || s === '-' || s === 'ไม่มี') return '';
+  if (DATA70_ALLOWED_TRANSFER_TYPE_SET.has(s)) return s;
+  if (/กระจายอำนาจ|พรบ\.?\s*กระจาย|พ\.?ร\.?บ\.?\s*กระจาย|ภารกิจ/i.test(s)) return 'พรบ.กระจายอำนาจฯ ฉบับที่ 2';
+  if (/ระเบียบ\s*ก\.?พ\.?|ก\.?พ\.?/i.test(s)) return 'ระเบียบ ก.พ.';
+  if (/สอบคัดเลือก|สรรหา|สอบแข่งขัน/i.test(s)) return 'สอบคัดเลือก';
+  return '';
+}
+
 const DATA70_ALLOWED_CHANGE_POSITIONS_1_7 = [
   'เจ้าพนักงานการเงินและบัญชี',
   'เจ้าพนักงานทันตสาธารณสุข',
@@ -4993,6 +5011,7 @@ async function ensureData70NullableSchema(db, force = false) {
       MODIFY COLUMN gpf_member VARCHAR(50) NULL DEFAULT NULL,
       MODIFY COLUMN gpf_amount DECIMAL(12,2) NULL DEFAULT NULL,
       MODIFY COLUMN first_level VARCHAR(100) NULL DEFAULT NULL,
+      MODIFY COLUMN transfer_type VARCHAR(100) NULL DEFAULT NULL,
       MODIFY COLUMN child1_school_type VARCHAR(100) NULL DEFAULT NULL,
       MODIFY COLUMN child1_grade VARCHAR(100) NULL DEFAULT NULL,
       MODIFY COLUMN child1_tuition DECIMAL(12,2) NULL DEFAULT NULL,
@@ -5040,9 +5059,9 @@ async function ensureData70Indexes(db) {
 async function ensureData70Table(db) {
   if (_ensuredTablesCache.data70) return;
 
-  // Fast-Path 1: ตรวจสอบคอลัมน์ล่าสุด (position_history) เพียง 1 query — หากครบแล้วข้าม Migration/CREATE INDEX ทันที (#083)
+  // Fast-Path 1: ตรวจสอบคอลัมน์ล่าสุด (transfer_type) เพียง 1 query — หากครบแล้วข้าม Migration/CREATE INDEX ทันที (#083, #088)
   try {
-    const qFastLatest = await db.query("SHOW COLUMNS FROM personnel_data70 LIKE 'position_history';");
+    const qFastLatest = await db.query("SHOW COLUMNS FROM personnel_data70 LIKE 'transfer_type';");
     if (qFastLatest.rows && qFastLatest.rows.length > 0) {
       await ensureData70NullableSchema(db, false);
       await ensureTempMaintenanceTable(db);
@@ -5051,7 +5070,21 @@ async function ensureData70Table(db) {
     }
   } catch (_) {}
 
-  // Fast-Path 2: หากมี contract_end_date แล้ว เติมเฉพาะ 2 คอลัมน์ใหม่ (facility_size, position_history) อย่างรวดเร็วไม่ให้ Timeout
+  // Fast-Path 1b: หากมี position_history แล้ว เติมเฉพาะคอลัมน์ transfer_type อย่างรวดเร็วไม่ให้ Timeout (#088)
+  try {
+    const qFastPosHist = await db.query("SHOW COLUMNS FROM personnel_data70 LIKE 'position_history';");
+    if (qFastPosHist.rows && qFastPosHist.rows.length > 0) {
+      try {
+        await db.query("ALTER TABLE personnel_data70 ADD COLUMN transfer_type VARCHAR(100) NULL DEFAULT NULL AFTER first_level;");
+      } catch (_) {}
+      await ensureData70NullableSchema(db, false);
+      await ensureTempMaintenanceTable(db);
+      _ensuredTablesCache.data70 = true;
+      return;
+    }
+  } catch (_) {}
+
+  // Fast-Path 2: หากมี contract_end_date แล้ว เติมเฉพาะคอลัมน์ใหม่ (facility_size, position_history, transfer_type) อย่างรวดเร็วไม่ให้ Timeout
   try {
     const qFastPrev = await db.query("SHOW COLUMNS FROM personnel_data70 LIKE 'contract_end_date';");
     if (qFastPrev.rows && qFastPrev.rows.length > 0) {
@@ -5062,6 +5095,9 @@ async function ensureData70Table(db) {
       }
       if (!colNames.has('position_history')) {
         await db.query("ALTER TABLE personnel_data70 ADD COLUMN position_history TEXT AFTER position_no;");
+      }
+      if (!colNames.has('transfer_type')) {
+        await db.query("ALTER TABLE personnel_data70 ADD COLUMN transfer_type VARCHAR(100) NULL DEFAULT NULL AFTER first_level;");
       }
       try {
         await db.query("UPDATE personnel_data70 SET facility_size = UPPER(TRIM(sml_size)) WHERE TRIM(COALESCE(facility_size, '')) = '' AND TRIM(COALESCE(sml_size, '')) <> '';");
@@ -5105,6 +5141,7 @@ async function ensureData70Table(db) {
       first_appoint_date VARCHAR(40) DEFAULT '',
       first_position VARCHAR(150) DEFAULT '',
       first_level VARCHAR(100) NULL DEFAULT NULL,
+      transfer_type VARCHAR(100) NULL DEFAULT NULL,
       ${DATA70_CHANGE_COLS_DDL},
       phone VARCHAR(50) DEFAULT '',
       email VARCHAR(150) DEFAULT '',
@@ -5149,7 +5186,8 @@ async function ensureData70Table(db) {
     { name: 'contract_type', ddl: "VARCHAR(80) DEFAULT ''", after: 'personnel_type' },
     { name: 'wage_pay_type', ddl: "VARCHAR(40) DEFAULT ''", after: 'contract_type' },
     { name: 'contract_start_date', ddl: "VARCHAR(40) DEFAULT ''", after: 'wage_pay_type' },
-    { name: 'contract_end_date', ddl: "VARCHAR(40) DEFAULT ''", after: 'contract_start_date' }
+    { name: 'contract_end_date', ddl: "VARCHAR(40) DEFAULT ''", after: 'contract_start_date' },
+    { name: 'transfer_type', ddl: 'VARCHAR(100) NULL DEFAULT NULL', after: 'first_level' }
   ];
   for (const col of childMigrationCols) {
     if (!existingCols.has(col.name)) {
@@ -8962,6 +9000,7 @@ export async function onRequest(context) {
       rec.contract_end_date = contractEndDate;
       rec.first_position = sanitizeData70FirstPosition(rec.first_position);
       rec.first_level = isTempRestricted ? null : sanitizeData70FirstLevel(rec.first_level);
+      rec.transfer_type = isTempRestricted ? null : sanitizeData70TransferType(rec.transfer_type);
       rec.edu_major = sanitizeData70EduMajor(rec.edu_major);
 
       // สถานะการดำรงตำแหน่งรายบุคคล (รองรับ เสียชีวิต / ย้ายไปต่างจังหวัด / เกษียณอายุ / ย้ายไปหน่วยงานอื่น หรือค่าว่าง=ปฏิบัติงานปกติ)
@@ -9113,7 +9152,7 @@ export async function onRequest(context) {
           current_position, current_level, work_group, position_no, position_history, edu_degree, edu_major,
           salary, allowance, position_allowance, pts_allowance, psr_allowance, house_rent, child_tuition,
           gpf_member, gpf_amount, ch11_allowance, total_income, coop_member,
-          first_appoint_date, first_position, first_level,
+          first_appoint_date, first_position, first_level, transfer_type,
           ${changeCols.join(', ')},
           phone, email,
           child1_school_type, child1_grade, child1_tuition,
@@ -9154,6 +9193,7 @@ export async function onRequest(context) {
           ${sqlEsc(stdFirstAppointDate)},
           ${sqlEsc(String(rec.first_position || '').trim())},
           ${sqlEscNullable(rec.first_level)},
+          ${sqlEscNullable(rec.transfer_type)},
           ${changeVals.join(', ')},
           ${sqlEsc(rawPhone)},
           ${sqlEsc(rawEmail)},
@@ -9207,6 +9247,7 @@ export async function onRequest(context) {
           first_appoint_date = VALUES(first_appoint_date),
           first_position = VALUES(first_position),
           first_level = VALUES(first_level),
+          transfer_type = VALUES(transfer_type),
           ${changeUpds.join(', ')},
           phone = VALUES(phone),
           email = VALUES(email),
@@ -9513,6 +9554,7 @@ export async function onRequest(context) {
         first_appoint_date: stdFirstAppointDate,
         first_position: String(rec.first_position || '').trim(),
         first_level: String(rec.first_level || '').trim(),
+        transfer_type: String(rec.transfer_type || '').trim(),
         phone: rawPhone,
         email: rawEmail,
         child1_school_type: child1SchoolType,
@@ -9664,7 +9706,7 @@ export async function onRequest(context) {
         ? `d.seq_no, d.sml_seq, d.sml_size, d.facility_size, d.hname,
            d.cid, d.fullname, d.current_position, d.current_level, d.work_group,
            d.position_no, d.position_history, d.salary, d.total_income, d.phone,
-           d.transfer_date, d.first_appoint_date,
+           d.transfer_date, d.first_appoint_date, d.transfer_type,
            d.personnel_type, d.contract_type, d.wage_pay_type,
            d.employment_status, d.employment_status_date, d.employment_status_note`
         : 'd.*';
@@ -9684,7 +9726,8 @@ export async function onRequest(context) {
         qRows = await db.query(mainListSql);
         _ensuredTablesCache.data70 = true;
       } catch (readErr) {
-        if (/doesn't exist|no such table/i.test(String(readErr && readErr.message || ''))) {
+        if (/doesn't exist|no such table|Unknown column/i.test(String(readErr && readErr.message || ''))) {
+          _ensuredTablesCache.data70 = false;
           await ensureData70Table(db);
           qRows = await db.query(mainListSql);
         } else {
@@ -10092,6 +10135,7 @@ export async function onRequest(context) {
             gpf_member = NULL,
             gpf_amount = NULL,
             first_level = NULL,
+            transfer_type = NULL,
             child1_school_type = NULL, child1_grade = NULL, child1_tuition = NULL,
             child2_school_type = NULL, child2_grade = NULL, child2_tuition = NULL,
             child3_school_type = NULL, child3_grade = NULL, child3_tuition = NULL,
@@ -10161,6 +10205,7 @@ export async function onRequest(context) {
           gpf_member = NULL,
           gpf_amount = NULL,
           first_level = NULL,
+          transfer_type = NULL,
           child1_school_type = NULL, child1_grade = NULL, child1_tuition = NULL,
           child2_school_type = NULL, child2_grade = NULL, child2_tuition = NULL,
           child3_school_type = NULL, child3_grade = NULL, child3_tuition = NULL,
@@ -10475,6 +10520,7 @@ export async function onRequest(context) {
         rec.work_group = normalizeWorkGroupNullable(rec.work_group);
         rec.first_position = sanitizeData70FirstPosition(rec.first_position);
         rec.first_level = impIsTempRestricted ? null : sanitizeData70FirstLevel(rec.first_level);
+        rec.transfer_type = impIsTempRestricted ? null : sanitizeData70TransferType(rec.transfer_type);
         rec.edu_major = sanitizeData70EduMajor(rec.edu_major);
 
         const stdBirthDate = formatThaiDateISO(rec.birth_date || '');
@@ -10487,7 +10533,7 @@ export async function onRequest(context) {
             current_position, current_level, work_group, position_no, position_history, edu_degree, edu_major,
             salary, allowance, position_allowance, pts_allowance, psr_allowance, house_rent, child_tuition,
             gpf_member, gpf_amount, ch11_allowance, total_income, coop_member,
-            first_appoint_date, first_position, first_level,
+            first_appoint_date, first_position, first_level, transfer_type,
             ${changeCols.join(', ')},
             phone, email,
             child1_school_type, child1_grade, child1_tuition,
@@ -10526,6 +10572,7 @@ export async function onRequest(context) {
             ${sqlEsc(stdFirstAppointDate)},
             ${sqlEsc(String(rec.first_position || '').trim())},
             ${sqlEscNullable(rec.first_level)},
+            ${sqlEscNullable(rec.transfer_type)},
             ${changeVals.join(', ')},
             ${sqlEsc(rawPhone)},
             ${sqlEsc(rawEmail)},
@@ -10575,6 +10622,7 @@ export async function onRequest(context) {
             first_appoint_date = VALUES(first_appoint_date),
             first_position = VALUES(first_position),
             first_level = VALUES(first_level),
+            transfer_type = VALUES(transfer_type),
             ${changeUpds.join(', ')},
             phone = VALUES(phone),
             email = VALUES(email),
@@ -12032,17 +12080,29 @@ export async function onRequest(context) {
         ? `sml_seq IN (${explicitSeqs.join(',')})`
         : `sml_seq BETWEEN ${seqFrom} AND ${seqTo}`;
 
-      // Pure Read-Only Light SELECT (Zero DDL, Zero SELECT * 83 คอลัมน์)
-      const qD70 = await db.query(`
+      // Pure Read-Only Light SELECT (Zero DDL, Zero SELECT * 83 คอลัมน์; lazy-migrate once if transfer_type column missing)
+      const surveyD70Sql = `
         SELECT cid, seq_no, sml_seq, sml_size, facility_size, hname, fullname,
                current_position, current_level, work_group, position_no, position_history,
-               personnel_type, contract_type, wage_pay_type, transfer_date, first_appoint_date,
+               personnel_type, contract_type, wage_pay_type, transfer_date, first_appoint_date, transfer_type,
                COALESCE(employment_status, '') AS employment_status,
                COALESCE(employment_status_note, '') AS employment_status_note
         FROM personnel_data70
         WHERE ${whereSeqSql}
         ORDER BY sml_seq ASC, seq_no ASC, fullname ASC;
-      `);
+      `;
+      let qD70;
+      try {
+        qD70 = await db.query(surveyD70Sql);
+      } catch (surveyErr) {
+        if (/Unknown column.*transfer_type/i.test(String(surveyErr && surveyErr.message || ''))) {
+          _ensuredTablesCache.data70 = false;
+          await ensureData70Table(db);
+          qD70 = await db.query(surveyD70Sql);
+        } else {
+          throw surveyErr;
+        }
+      }
       let mfRows = [];
       try {
         const qMf = await db.query(`
@@ -12149,6 +12209,7 @@ export async function onRequest(context) {
             position_no: formatPositionNumber(sl.new_position_no || sl.old_position_no || (dr ? dr.position_no : '') || ''),
             transfer_date: isVac ? '' : formatThaiDateISO((dr && dr.transfer_date) || ''),
             first_appoint_date: isVac ? '' : formatThaiDateISO((dr && dr.first_appoint_date) || ''),
+            transfer_type: isVac ? '' : sanitizeData70TransferType((dr && dr.transfer_type) || ''),
             position_history: isVac ? '' : String((dr && dr.position_history) || ''),
             acting_note: normalizeSpaces(sl.acting_note || ''),
             remark: normalizeSpaces(sl.remark || (dr && dr.employment_status_note) || '')
@@ -17442,7 +17503,7 @@ export async function onRequest(context) {
               extraSetClauses.push(
                 'allowance = NULL', 'position_allowance = NULL', 'psr_allowance = NULL',
                 'house_rent = NULL', 'child_tuition = NULL', 'gpf_member = NULL', 'gpf_amount = NULL',
-                'first_level = NULL',
+                'first_level = NULL', 'transfer_type = NULL',
                 'child1_school_type = NULL', 'child1_grade = NULL', 'child1_tuition = NULL',
                 'child2_school_type = NULL', 'child2_grade = NULL', 'child2_tuition = NULL',
                 'child3_school_type = NULL', 'child3_grade = NULL', 'child3_tuition = NULL',

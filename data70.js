@@ -291,6 +291,23 @@ const DATA70_FIRST_LEVELS = [
   "ไม่มี"
 ];
 
+// รายการประเภทการถ่ายโอนมาตรฐาน (เฉพาะข้าราชการและลูกจ้างประจำ #088)
+const DATA70_TRANSFER_TYPES = [
+  "พรบ.กระจายอำนาจฯ ฉบับที่ 2",
+  "ระเบียบ ก.พ.",
+  "สอบคัดเลือก"
+];
+
+function normalizeData70TransferType(rawVal) {
+  const s = String(rawVal || '').trim().replace(/\s+/g, ' ');
+  if (!s || s === '-' || s === 'ไม่มี') return '';
+  if (DATA70_TRANSFER_TYPES.includes(s)) return s;
+  if (/กระจายอำนาจ|พรบ\.?\s*กระจาย|พ\.?ร\.?บ\.?\s*กระจาย|ภารกิจ/i.test(s)) return 'พรบ.กระจายอำนาจฯ ฉบับที่ 2';
+  if (/ระเบียบ\s*ก\.?พ\.?|ก\.?พ\.?/i.test(s)) return 'ระเบียบ ก.พ.';
+  if (/สอบคัดเลือก|สรรหา|สอบแข่งขัน/i.test(s)) return 'สอบคัดเลือก';
+  return '';
+}
+
 // รายการตำแหน่งที่เปลี่ยนครั้งที่ 1-7 ที่อนุญาต (เฉพาะ 17 ตำแหน่งนี้เท่านั้น)
 const DATA70_CHANGE_POSITIONS_1_7 = [
   "เจ้าพนักงานการเงินและบัญชี",
@@ -571,6 +588,7 @@ DATA70_EXPORT_COLUMNS.push(
   { key: "child3_school_type", header: "ประเภทสถานศึกษา 3" },
   { key: "child3_grade", header: "ระดับชั้น 3" },
   { key: "child3_tuition", header: "จำนวนเงิน 3", isNum: true },
+  { key: "transfer_type", header: "ประเภทการถ่ายโอน" },
   { key: "personnel_type", header: "ประเภทบุคลากร" },
   { key: "contract_type", header: "ประเภทสัญญาจ้าง" },
   { key: "wage_pay_type", header: "รูปแบบค่าจ้าง" },
@@ -954,6 +972,7 @@ function initData70UI() {
   populateSelectOptions(document.getElementById('d70_coop_member'), DATA70_COOPS, '-- เลือกสหกรณ์ออมทรัพย์ --');
   populateSelectOptions(document.getElementById('d70_first_position'), DATA70_FIRST_POSITIONS, '-- เลือกตำแหน่งบรรจุครั้งแรก --');
   populateSelectOptions(document.getElementById('d70_first_level'), DATA70_FIRST_LEVELS, '-- เลือกระดับบรรจุครั้งแรก --');
+  populateSelectOptions(document.getElementById('d70_transfer_type'), DATA70_TRANSFER_TYPES, '-- โปรดเลือก --');
 
   // เติม Dropdown ค่าเล่าเรียนบุตร คนที่ 1 - 3
   for (let c = 1; c <= 3; c++) {
@@ -2083,7 +2102,8 @@ function applyD70PersonnelTypeFieldRules(ptype) {
     { id: 'd70_child_tuition', wrapId: 'd70ChildTuitionMainWrap', kind: 'readonly_num' },
     { id: 'd70_gpf_member', wrapId: 'd70GpfMemberWrap', kind: 'gpf_select' },
     { id: 'd70_gpf_amount', wrapId: 'd70GpfAmountWrap', kind: 'num' },
-    { id: 'd70_first_level', wrapId: 'd70FirstLevelWrap', kind: 'select' }
+    { id: 'd70_first_level', wrapId: 'd70FirstLevelWrap', kind: 'select' },
+    { id: 'd70_transfer_type', wrapId: 'd70TransferTypeWrap', kind: 'select' }
   ];
 
   for (const f of restrictedSingleFields) {
@@ -4804,6 +4824,7 @@ async function openData70Modal(targetCid, isNewFromAdmin, forceAdminEditMode, de
         first_appoint_date: '',
         first_position: splitPos.pos || '',
         first_level: '',
+        transfer_type: '',
         phone: parseValidThaiPhone(fbMem.mbphone, '').formatted,
         email: fbMem.email || '',
         child1_school_type: '',
@@ -4872,6 +4893,7 @@ function resetData70FormFields(cid) {
     first_appoint_date: '',
     first_position: '',
     first_level: '',
+    transfer_type: '',
     phone: '',
     email: '',
     child1_school_type: '',
@@ -5094,6 +5116,12 @@ function populateData70Form(r) {
     populateSelectOptions(firstLvlSel, DATA70_FIRST_LEVELS, '-- เลือกระดับบรรจุครั้งแรก --');
     firstLvlSel.value = DATA70_FIRST_LEVELS.includes(firstLvlVal) ? firstLvlVal : '';
   }
+  const transferTypeVal = normalizeData70TransferType(r.transfer_type || '');
+  const transferTypeSel = document.getElementById('d70_transfer_type');
+  if (transferTypeSel) {
+    populateSelectOptions(transferTypeSel, DATA70_TRANSFER_TYPES, '-- โปรดเลือก --');
+    transferTypeSel.value = DATA70_TRANSFER_TYPES.includes(transferTypeVal) ? transferTypeVal : '';
+  }
 
   let highestActiveStep = 7;
   for (let i = 1; i <= 14; i++) {
@@ -5225,6 +5253,7 @@ function collectData70FormRecord() {
     first_appoint_date: stdFirstAppointDate,
     first_position: document.getElementById('d70_first_position').value.trim(),
     first_level: isTempPType ? null : document.getElementById('d70_first_level').value.trim(),
+    transfer_type: isTempPType ? null : normalizeData70TransferType(document.getElementById('d70_transfer_type') ? document.getElementById('d70_transfer_type').value.trim() : ''),
     phone: document.getElementById('d70_phone').value.trim(),
     email: document.getElementById('d70_email').value.trim(),
     child1_school_type: isTempPType ? null : (document.getElementById('d70_child1_school_type') ? document.getElementById('d70_child1_school_type').value.trim() : ''),
@@ -5857,7 +5886,7 @@ async function deleteAdminData70Row(cid, fullname) {
 // ============================================================================
 const DATA70_TEMP_RESTRICTED_COL_KEYS = new Set([
   'allowance', 'position_allowance', 'psr_allowance', 'house_rent', 'child_tuition',
-  'gpf_member', 'gpf_amount', 'first_level',
+  'gpf_member', 'gpf_amount', 'first_level', 'transfer_type',
   'child1_school_type', 'child1_grade', 'child1_tuition',
   'child2_school_type', 'child2_grade', 'child2_tuition',
   'child3_school_type', 'child3_grade', 'child3_tuition',
@@ -6425,6 +6454,13 @@ function processData70ImportFile(file) {
       };
 
       const shift = hasWorkGroupCol ? 1 : 0;
+      const transferTypeColIdx = findColIdxByHeader(['ประเภทการถ่ายโอน', 'transfer_type'], -1);
+      const changeStartIdx = findColIdxByHeader(
+        ['วันเดือนปีที่เปลี่ยนตำแหน่งและระดับครั้งที่1 (หากยังไม่เคยปรับให้ว่างไว้)', 'วันเดือนปีที่เปลี่ยนตำแหน่งและระดับครั้งที่1', 'change_date_1'],
+        29 + shift
+      );
+      const phoneColIdx = findColIdxByHeader(['หมายเลขโทรศัพท์', 'เบอร์โทรศัพท์', 'phone'], 71 + shift);
+      const emailColIdx = findColIdxByHeader(['อีเมล', 'email'], 72 + shift);
       const childColIdx = {
         c1_st: findColIdxByHeader(['ประเภทสถานศึกษา 1', 'ประเภทสถานศึกษา1', 'child1_school_type'], 73 + shift),
         c1_gr: findColIdxByHeader(['ระดับชั้น 1', 'ระดับชั้น1', 'child1_grade'], 74 + shift),
@@ -6493,7 +6529,7 @@ function processData70ImportFile(file) {
         const normFullname = normalizeFullnameSpaces(cleanExcelTextValue(row[6]));
         const workGroupVal = hasWorkGroupCol ? cleanExcelTextValue(row[11]) : '';
         const normPosNo = normalizeFullnameSpaces(cleanExcelTextValue(row[11 + shift]));
-        const rowPhone = cleanExcelTextValue(row[71 + shift]);
+        const rowPhone = cleanExcelTextValue(row[phoneColIdx]);
 
         // 1. ตรวจสอบเลข 13 หลักซ้ำในไฟล์เดียวกัน
         if (seenCidInFileMap.has(cid)) {
@@ -6600,6 +6636,7 @@ function processData70ImportFile(file) {
           first_appoint_date: formatThaiDateISO(cleanExcelTextValue(row[26 + shift])),
           first_position: cleanExcelTextValue(row[27 + shift]),
           first_level: cleanExcelTextValue(row[28 + shift]),
+          transfer_type: transferTypeColIdx >= 0 ? normalizeData70TransferType(cleanExcelTextValue(row[transferTypeColIdx])) : '',
           child1_school_type: c1.st,
           child1_grade: c1.gr,
           child1_tuition: c1.amt,
@@ -6613,14 +6650,14 @@ function processData70ImportFile(file) {
         };
 
         for (let i = 1; i <= 14; i++) {
-          const baseIdx = (29 + shift) + (i - 1) * 3;
+          const baseIdx = changeStartIdx + (i - 1) * 3;
           rec[`change_date_${i}`] = formatThaiDateISO(cleanExcelTextValue(row[baseIdx]));
           rec[`change_pos_${i}`] = cleanExcelTextValue(row[baseIdx + 1]) || 'ยังไม่ได้ปรับเปลี่ยนตำแหน่ง';
           rec[`change_level_${i}`] = cleanExcelTextValue(row[baseIdx + 2]) || 'ยังไม่ได้ปรับระดับ';
         }
 
-        rec.phone = cleanExcelTextValue(row[71 + shift]);
-        rec.email = sanitizeImportEmailClient(cleanExcelTextValue(row[72 + shift]));
+        rec.phone = cleanExcelTextValue(row[phoneColIdx]);
+        rec.email = sanitizeImportEmailClient(cleanExcelTextValue(row[emailColIdx]));
 
         parsedImportData70Rows.push(rec);
       }
@@ -16784,6 +16821,7 @@ function collectCurrentData70FormForPdf() {
     first_appoint_date: formatThaiDateISO(val('d70_first_appoint_date')),
     first_position: val('d70_first_position') || '-',
     first_level: isTempPType ? '-' : (val('d70_first_level') || '-'),
+    transfer_type: isTempPType ? '-' : (val('d70_transfer_type') || '-'),
     employment_status: val('d70_employment_status'),
     employment_status_date: formatThaiDateISO(val('d70_employment_status_date')),
     employment_status_note: val('d70_employment_status_note'),
@@ -16973,6 +17011,10 @@ function buildPersonalData70PdfHtml(d) {
             <td style="border:1px solid #cbd5e1; padding:5px 8px;">${esc(d.first_position)}</td>
             <td style="border:1px solid #cbd5e1; padding:5px 8px; background:#f8fafc; font-weight:bold;">ระดับแรกบรรจุ</td>
             <td style="border:1px solid #cbd5e1; padding:5px 8px;">${esc(d.first_level)}</td>
+          </tr>
+          <tr>
+            <td style="border:1px solid #cbd5e1; padding:5px 8px; background:#f8fafc; font-weight:bold;">ประเภทการถ่ายโอน</td>
+            <td colspan="3" style="border:1px solid #cbd5e1; padding:5px 8px;">${esc(d.transfer_type)}</td>
           </tr>
         </tbody>
       </table>
@@ -22382,6 +22424,14 @@ function classifySurvey21PersonnelCategory(personnelType, isVacant) {
 function classifySurvey21TransferType(rec, isVacant) {
   if (isVacant) return '';
   const pCat = classifySurvey21PersonnelCategory(rec.personnel_type, false);
+  // 1. ดึงค่า "ประเภทการถ่ายโอน" (transfer_type) ที่บันทึกไว้ในฐานข้อมูล personnel_data70 มาใส่เลข 1 ให้ตรงช่อง H/I/J ทันที (#088)
+  if (pCat === 'D' || pCat === 'E') {
+    const savedTt = normalizeData70TransferType(rec.transfer_type || '');
+    if (savedTt === 'พรบ.กระจายอำนาจฯ ฉบับที่ 2') return 'H';
+    if (savedTt === 'ระเบียบ ก.พ.') return 'I';
+    if (savedTt === 'สอบคัดเลือก') return 'J';
+  }
+  // 2. ตรรกะสำรองเดิม (กรณีฐานข้อมูลยังไม่ได้เลือก transfer_type หรือเป็นประเภท 3/4)
   const hist = `${rec.position_history || ''} ${rec.remark || ''} ${rec.employment_status_note || ''}`;
   if (/ระเบียบ\s*ก\.?พ\.?|โอนตาม\s*ก\.?พ\.?/i.test(hist)) return 'I';
   if (pCat === 'F' || pCat === 'G') return 'J';
@@ -22929,6 +22979,7 @@ function mergeData70RowsIntoSurvey21Registry(personRows, registry) {
         position_no: formatPositionNumber(r.position_no || ''),
         transfer_date: isVac ? '' : formatThaiDateISO(r.transfer_date || ''),
         first_appoint_date: isVac ? '' : formatThaiDateISO(r.first_appoint_date || ''),
+        transfer_type: isVac ? '' : normalizeData70TransferType(r.transfer_type || ''),
         position_history: isVac ? '' : String(r.position_history || ''),
         acting_note: '',
         remark: normalizeFullnameSpaces(r.employment_status_note || '')

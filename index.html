@@ -1716,6 +1716,15 @@
                 <label style="font-size:12.5px; font-weight:bold; display:block; margin-bottom:4px;">ระดับที่บรรจุรับราชการครั้งแรก:</label>
                 <select id="d70_first_level" style="width:100%; padding:8px; font-size:13.5px; border:1px solid #94a3b8; border-radius:4px; box-sizing:border-box;"></select>
               </div>
+              <div id="d70TransferTypeWrap">
+                <label for="d70_transfer_type" style="font-size:12.5px; font-weight:bold; display:block; margin-bottom:4px;">ประเภทการถ่ายโอน:</label>
+                <select id="d70_transfer_type" style="width:100%; padding:8px; font-size:13.5px; border:1px solid #94a3b8; border-radius:4px; box-sizing:border-box;">
+                  <option value="">-- โปรดเลือก --</option>
+                  <option value="พรบ.กระจายอำนาจฯ ฉบับที่ 2">พรบ.กระจายอำนาจฯ ฉบับที่ 2</option>
+                  <option value="ระเบียบ ก.พ.">ระเบียบ ก.พ.</option>
+                  <option value="สอบคัดเลือก">สอบคัดเลือก</option>
+                </select>
+              </div>
             </div>
           </div>
         </div>
@@ -1890,10 +1899,10 @@
             📥 นำเข้าไฟล์ Excel / CSV ตามโครงสร้างชีต <code>data70</code> (83 คอลัมน์ รวมกลุ่มงานและค่าเล่าเรียนบุตร 1–3 พร้อมตรวจสอบข้อมูลก่อนนำเข้า):
           </div>
           <div style="display:flex; align-items:center; gap:8px; flex-wrap:wrap;">
-            <a href="templates/Template_Import_Data70.xlsx" download="Template_Import_Data70.xlsx" style="display:inline-flex; align-items:center; background:#dcfce7; color:#166534; border:1px solid #86efac; padding:5px 11px; border-radius:5px; font-weight:bold; font-size:12px; text-decoration:none; cursor:pointer; white-space:nowrap;" title="ดาวน์โหลดไฟล์ต้นแบบ Excel ข้าราชการ (83 คอลัมน์ ครบ 3 ชีต พร้อม Dropdown + สูตรเติมอัตโนมัติ)">
+            <a href="templates/Template_Import_Data70.xlsx" download="Template_Import_Data70.xlsx" style="display:inline-flex; align-items:center; background:#dcfce7; color:#166534; border:1px solid #86efac; padding:5px 11px; border-radius:5px; font-weight:bold; font-size:12px; text-decoration:none; cursor:pointer; white-space:nowrap;" title="ดาวน์โหลดไฟล์ต้นแบบ Excel ข้าราชการ (84 คอลัมน์ รวมประเภทการถ่ายโอน ครบ 3 ชีต พร้อม Dropdown + สูตรเติมอัตโนมัติ)">
               📥 โหลดต้นแบบข้าราชการ data70 (.xlsx)
             </a>
-            <a href="templates/Template_Import_Data70.csv" download="Template_Import_Data70.csv" style="display:inline-flex; align-items:center; background:#eff6ff; color:#1e40af; border:1px solid #93c5fd; padding:5px 10px; border-radius:5px; font-weight:bold; font-size:12px; text-decoration:none; cursor:pointer; white-space:nowrap;" title="ดาวน์โหลดไฟล์ต้นแบบ CSV ข้าราชการ (UTF-8 BOM 83 คอลัมน์)">
+            <a href="templates/Template_Import_Data70.csv" download="Template_Import_Data70.csv" style="display:inline-flex; align-items:center; background:#eff6ff; color:#1e40af; border:1px solid #93c5fd; padding:5px 10px; border-radius:5px; font-weight:bold; font-size:12px; text-decoration:none; cursor:pointer; white-space:nowrap;" title="ดาวน์โหลดไฟล์ต้นแบบ CSV ข้าราชการ (UTF-8 BOM 84 คอลัมน์ รวมประเภทการถ่ายโอน)">
               📄 ต้นแบบข้าราชการ (.csv)
             </a>
             <a href="templates/Template_Import_TempStaff.xlsx" download="Template_Import_TempStaff.xlsx" style="display:inline-flex; align-items:center; background:#ccfbf1; color:#115e59; border:1px solid #5eead4; padding:5px 11px; border-radius:5px; font-weight:bold; font-size:12px; text-decoration:none; cursor:pointer; white-space:nowrap;" title="ดาวน์โหลดไฟล์ต้นแบบ Excel นำเข้า พ.ก.ส. (สัญญา 4 ปี) &amp; ลูกจ้างชั่วคราวเงินบำรุง (24 คอลัมน์ ครบ 3 ชีต พร้อม 22 ตำแหน่ง ก-ฮ และรหัส 5 หลักจาก chospital.sql)">
@@ -4269,6 +4278,6 @@
   <script src="app.js?v=20261230a"></script>
   <script src="chospital_sisaket.js?v=20261225b"></script>
   <script src="manpower_plan2570.js?v=20261225b"></script>
-  <script src="data70.js?v=20261231b"></script>
+  <script src="data70.js?v=20261231c"></script>
 </BODY>
 </HTML>

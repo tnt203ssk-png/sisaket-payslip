@@ -1581,3 +1581,23 @@
   - `.antigravityrules`: อัปเดต **กฎข้อที่ 36 (`#087`)**
 - **ผลการตรวจสอบ (Verification):**
   - ผ่าน V8 Syntax & Global Load Check ครบทั้ง 5 ไฟล์ (`V8_ALL_5_OK=True`), ผ่าน Unit Test `verify_087.py` ครบทั้ง 3 แบบ (`gov_perm`, `temp_pks`, `all`) + ชื่อไฟล์และสูตร `SUM(D14:D...)` ตรงตามยอดจริง 100%, Public IP Scan = `0`, และ Push ขึ้น GitHub (`origin/main`) เรียบร้อยแล้ว
+
+
+---
+
+## #088 — เพิ่มช่องกรอก "ประเภทการถ่ายโอน" (`transfer_type`) ในแท็บ 3 "การบรรจุครั้งแรก", คอลัมน์ฐานข้อมูล `personnel_data70`, เทมเพลต Excel/CSV และซิงค์เลข `1` เข้าคอลัมน์ H–J ของรายงาน 21 คอลัมน์อัตโนมัติ + กฎข้อ 37
+- **วันที่/เวลา:** 2026-12-31 01:45 (+07:00)
+- **สรุปคำสั่ง/วัตถุประสงค์:**
+  1. เพิ่ม Dropdown `"ประเภทการถ่ายโอน:"` (`#d70_transfer_type` ภายใต้ `#d70TransferTypeWrap`) ในแท็บ 3 `"3 การบรรจุครั้งแรก"` ต่อจากช่อง `"ระดับที่บรรจุรับราชการครั้งแรก:"` โดยมี 3 ตัวเลือกมาตรฐาน (`พรบ.กระจายอำนาจฯ ฉบับที่ 2`, `ระเบียบ ก.พ.`, `สอบคัดเลือก`) และปิดการใช้งาน (`disabled`/สีเทา/ล้างค่าว่าง/Tooltip) สำหรับบุคลากรประเภท 3 (พ.ก.ส.) และประเภท 4 (ลูกจ้างทุกประเภท) เปิดใช้เฉพาะข้าราชการและลูกจ้างประจำ
+  2. เพิ่มคอลัมน์ `transfer_type VARCHAR(100) NULL DEFAULT NULL` ใน `personnel_data70` (รองรับ Schema Migration ผ่าน `ensureData70Table` + `_ensuredTablesCache` และ Lazy Self-Heal เมื่อ `Unknown column` ใน `list_data70` / `get_sml_survey_21col_chunk`) และเชื่อมครบทั้ง `save_data70`, `get_data70`, `list_data70`, `import_data70`, `get_sml_survey_21col_chunk`, `cleanup_type34_restricted_data`, `director_save_staff`
+  3. เชื่อมโยงเข้ากับรายงาน 21 คอลัมน์ (`classifySurvey21TransferType`) ให้ดึงค่า `transfer_type` มาใส่เลข `1` ลงคอลัมน์ **H** (`พรบ.กระจายอำนาจฯ ฉบับที่ 2`), **I** (`ระเบียบ ก.พ.`), หรือ **J** (`สอบคัดเลือก`) ทันที และใช้ตรรกะสำรองจากประวัติ/วันที่ถ่ายโอนกรณีฐานข้อมูลยังไม่ได้เลือก
+  4. เพิ่มคอลัมน์ `ประเภทการถ่ายโอน` พร้อม Dropdown 3 ตัวเลือก (`D70_TransferType`) ในเทมเพลต `templates/Template_Import_Data70.xlsx` (คอลัมน์ `CF`), `templates/Template_Import_Data70.csv`, และการส่งออก/นำเข้า Excel/CSV ของ `data70` (รองรับย้อนหลังกับไฟล์ 83 คอลัมน์เดิม)
+  5. เพิ่ม **กฎข้อ 37 (`Transfer Type Field & 21-Column Sync Rule`)** ใน `.antigravityrules`, อัปเดต Cache Busting `data70.js?v=20261231c` และบันทึกประวัติ
+- **ไฟล์ที่แก้ไข:**
+  - `index.html`: เพิ่ม `#d70TransferTypeWrap` / `#d70_transfer_type` ใน `#d70TabPanel3`, อัปเดต Tooltip เทมเพลตเป็น 84 คอลัมน์ และปรับ Cache Busting เป็น `data70.js?v=20261231c`
+  - `functions/api/slip.js`: เพิ่ม `DATA70_ALLOWED_TRANSFER_TYPES`, `sanitizeData70TransferType`, คอลัมน์ `transfer_type` ใน `personnel_data70` + `ensureData70Table` Fast-Path + `ensureData70NullableSchema` + `DATA70_AUDIT_FIELDS` + `save_data70` + `import_data70` + `list_data70` + `get_sml_survey_21col_chunk` + `cleanup_type34_restricted_data` + `director_save_staff`
+  - `data70.js`: เพิ่ม `DATA70_TRANSFER_TYPES`, `normalizeData70TransferType`, ผูก Dropdown ใน `initData70Form` / `populateData70Form` / `collectData70FormRecord` / `applyD70PersonnelTypeFieldRules` / `DATA70_TEMP_RESTRICTED_COL_KEYS` / `DATA70_EXPORT_COLUMNS` / `handleData70ImportFile` (Header-Aware) / Personal PDF Summary และอัปเกรด `classifySurvey21TransferType` + `mergeData70RowsIntoSurvey21Registry`
+  - `templates/Template_Import_Data70.xlsx` & `templates/Template_Import_Data70.csv`: เพิ่มคอลัมน์ 84 (`CF`) `ประเภทการถ่ายโอน` พร้อม Named Range `D70_TransferType` และ Data Validation Dropdown 3 ตัวเลือกบน `CF3:CF500`
+  - `.antigravityrules`: เพิ่ม **กฎข้อ 37 (`Transfer Type Field & 21-Column Sync Rule`)**
+- **ผลการตรวจสอบ (Verification):**
+  - ผ่าน V8 Syntax & Global Load Check ครบทั้ง 5 ไฟล์ (`V8_ALL_5_OK=True`), Public IP Scan = `0`, และ Unit Test `verify_088.py` ครบทั้ง UI Type 1/2 vs Type 3/4, 21-Column Sync (`H`/`I`/`J` + Fallback + Excel `=SUM`), และ Template 84-col Dropdown + Import Compatibility

@@ -555,3 +555,23 @@
   - **4. การดึงข้อมูลแบบ Pure Read-Only Light Chunked Fetch, โครงสร้างฐาน รพ.สต. ตั้งต้น และการจับคู่ด้วย `hoscode` (Zero HTTP 503 & Zero Empty Report — `#084`, `#086`):**
     - **รายงาน 21 คอลัมน์ต้องสร้างโครงสร้างหน่วยบริการตั้งต้นจากฐานรายชื่อ รพ.สต. ทั้งจังหวัด (`DATA70_HOSPITALS` + `chospital_sisaket.js` เรียง `S → M → L`) เสมอเพื่อป้องกันหน้าว่าง 0 รายการ (แม้ รพ.สต. ใดยังไม่มีคนครองก็ต้องแสดงโครงสร้างครบพร้อม `-ว่าง-`)**
     - Endpoint `action === 'get_sml_survey_21col_chunk'` ใน `functions/api/slip.js` ต้องเป็น **Pure Read-Only Light SELECT** เฉพาะคอลัมน์ที่จำเป็น (ห้าม `SELECT *` 83 คอลัมน์ และห้ามรัน DDL `ensure*Table`) และฝั่งหน้าเว็บต้องทยอยดึงชุดละ **`20` รพ.สต.** พร้อม Auto-Retry 3 ครั้ง และ Fallback แยกชุดย่อยทีละ 5 แห่ง รวมถึงมี **Direct `list_data70` Chunked Fetch (`limit=400, offset=...`) + State Fallback** ที่รองรับทุกโครงสร้าง Response (`Array.isArray(res) ? res : (res.rows || res.data || res.records || [])`) และจับคู่บุคลากรเข้าหน่วยบริการด้วยรหัส 5 หลัก **`hoscode`** (`resolveHoscodeFromChospital`) เป็นหลักร่วมกับ `sml_seq` และชื่อหน่วยบริการแบบ Normalized เสมอ
+
+
+
+37. **Transfer Type Field & 21-Column Sync Rule (`#088` — กฎช่องเลือก "ประเภทการถ่ายโอน" ในแท็บ 3 การบรรจุครั้งแรก และการซิงค์เลข `1` เข้าคอลัมน์ H–J ของรายงาน 21 คอลัมน์):**
+  - **1. ฟอร์มแท็บ 3 ("3 การบรรจุครั้งแรก" ใน `index.html` / `data70.js`):**
+    - หน้าต่างแก้ไขข้อมูลส่วนบุคคล (`#data70Modal` ภายใต้แท็บ `#d70TabPanel3`) ต้องมีช่องเลือก **"ประเภทการถ่ายโอน:"** (`#d70_transfer_type` ภายใต้ `#d70TransferTypeWrap`) ต่อจากช่อง `"ระดับที่บรรจุรับราชการครั้งแรก:"` โดยมีตัวเลือกมาตรฐาน 3 ตัวเลือก (พร้อม `"-- โปรดเลือก --"`):
+      1. `พรบ.กระจายอำนาจฯ ฉบับที่ 2`
+      2. `ระเบียบ ก.พ.`
+      3. `สอบคัดเลือก`
+    - **กฎปิดการใช้งานสำหรับประเภท 3 และ 4:** เปิดให้กรอกเฉพาะ **ข้าราชการ (ประเภท 1)** และ **ลูกจ้างประจำ (ประเภท 2)** เท่านั้น — หากเป็น `3. พ.ก.ส.` หรือ `4. ลูกจ้างชั่วคราวเงินบำรุง/ลูกจ้างทุกประเภท` ต้องปิดการใช้งาน (`disabled` + สีเทา + ล้างค่าว่าง + Tooltip) และบันทึกเป็น `NULL` ฝั่งฐานข้อมูลเช่นเดียวกับ `first_level`
+  - **2. ฐานข้อมูล `personnel_data70`, API และเทมเพลตนำเข้า/ส่งออก:**
+    - คงคอลัมน์ `transfer_type VARCHAR(100) NULL DEFAULT NULL` ใน `personnel_data70` พร้อม Schema Migration ผ่าน `ensureData70Table` / `_ensuredTablesCache` (รวมถึง Lazy Self-Heal เมื่อ `Unknown column` ใน Endpoint อ่าน `list_data70` และ `get_sml_survey_21col_chunk` เพื่อไม่ให้เกิด Downtime) และรองรับครบทุกเส้นทาง (`save_data70`, `get_data70`, `list_data70`, `import_data70`, `get_sml_survey_21col_chunk`, `cleanup_type34_restricted_data`)
+    - รองรับคอลัมน์ `ประเภทการถ่ายโอน` พร้อม Dropdown 3 ตัวเลือกในเทมเพลต `templates/Template_Import_Data70.xlsx` (คอลัมน์ `CF` + Named Range `D70_TransferType`), `templates/Template_Import_Data70.csv`, และการส่งออก/นำเข้า Excel/CSV ของ `data70` (รองรับย้อนหลังกับไฟล์ 83 คอลัมน์เดิม)
+  - **3. การซิงค์เลข `1` อัตโนมัติเข้าคอลัมน์ H–J ของรายงาน 21 คอลัมน์ (`classifySurvey21TransferType`):**
+    - สำหรับข้าราชการและลูกจ้างประจำ ให้ดึงค่า `transfer_type` ที่บันทึกไว้ใน `personnel_data70` มาใส่เลข `1` (Numeric `1`) ลงคอลัมน์ H–J ทันที:
+      - `พรบ.กระจายอำนาจฯ ฉบับที่ 2` → คอลัมน์ **H** (`รับโอนตามภารกิจฯ พรบ.กระจายอำนาจฯ ฉบับที่ 2`)
+      - `ระเบียบ ก.พ.` → คอลัมน์ **I** (`รับโอนตาม ระเบียบ ก.พ.`)
+      - `สอบคัดเลือก` → คอลัมน์ **J** (`สรรหาเอง สอบคัดเลือก`)
+    - หากในฐานข้อมูลยังไม่ได้เลือก `transfer_type` ค่อยใช้ตรรกะสำรองเดิมจากประวัติ/วันที่ถ่ายโอน
+
