@@ -1479,3 +1479,22 @@
   - `.antigravityrules`: ต่อยอด **กฎข้อที่ 16 (`Standard S/M/L Preview Scan Light SELECT & Instant Single-Facility Rule - #081`)**
 - **ผลการตรวจสอบ (Verification):**
   - ผ่าน V8 Syntax & Global Load Check ครบทั้ง 5 ไฟล์ (`V8_ALL_5_OK=True`), ผ่าน Unit Test `verify_081.py` (Instant Single-Facility Check + Light SELECT + Chunked Fetch 20/5 + Auto-Retry 3x), Public IP Scan = `0`, และ Push ขึ้น GitHub (`origin/main`) เรียบร้อยแล้ว
+
+## #082 — แก้ไข HTTP 503 หน้าจัดการฐานข้อมูลบุคลากร data70 แบบถาวร (Light 21-Column Query + Auto-Chunked Pagination 400 แถว + Adaptive Chunk Retry + On-Demand 83-Column Export + Zero-Copy MySqlDriver + DB Indexes) + เพิ่มกฎข้อที่ 34
+- **วันที่/เวลา:** 2026-12-30 11:30 (+07:00)
+- **สรุปคำสั่ง/วัตถุประสงค์:**
+  1. **แก้คอขวด CPU ระดับไดรเวอร์ (`MySqlDriver` ใน `functions/api/slip.js`):** แทนที่ `this.buffer = this.buffer.slice(4 + len)` ที่สร้างปัญหา `O(N^2)` Memory Copy ระดับกิกะไบต์บนผลลัพธ์ขนาดใหญ่ด้วย **O(1) Zero-Copy Chunk Queue (`chunks` + `headIdx` + `headOffset` + `consumeBytes` + `buf.subarray`)** พร้อมจับ `_closedErr` ป้องกัน Promise ค้าง
+  2. **แยก Light Table Query ออกจาก Full 83-Column Record (`list_data70` ใน `functions/api/slip.js`):**
+     - เมื่อโหลดหน้าตารางหลัก (`mode='light'` / `light=1`) ดึงเฉพาะ 21 คอลัมน์แสดงผลและกรองหลักแทน `SELECT d.*` 83 คอลัมน์, รองรับ `limit`/`offset` (`LIMIT pageLimit+1` เช็ก `has_more` โดยไม่ยิง `COUNT(*)` ซ้ำทุกชุด), รองรับ `client_sort=1` และข้ามการแปลงวันที่ 17 คอลัมน์ซ้ำบน Worker
+     - สร้าง `ensureData70Indexes(db)` เพิ่ม Index บน `sml_seq/seq_no`, `personnel_type`, `work_group`, `position_no` (ผ่าน `_ensuredTablesCache.data70Indexes` ครั้งเดียวต่อ Isolate โดยไม่รัน DDL ใน `list_data70`)
+  3. **Auto-Chunked Pagination & Adaptive Chunk Retry (`data70.js`):**
+     - เพิ่ม `fetchData70RowsChunked()` ทยอยดึงตารางหลักทีละ **400 แถว** พร้อมแถบสถานะชุดที่กำลังโหลด และ **Adaptive Chunk Retry** ลดขนาด `limit` ลงครึ่งหนึ่งอัตโนมัติ (ขั้นต่ำ 50 แถว) สูงสุด 3 ครั้งเมื่อพบ HTTP 503/502/504 พร้อมแก้ `#admD70SummaryText` ไม่ให้ค้าง `"กำลังโหลดข้อมูล..."` เมื่อเกิด Error
+     - เพิ่ม `fetchFullData70RowsForExport()` สำหรับส่งออก Excel/CSV เต็ม 83 คอลัมน์แบบแบ่งชุดทีละ **250 แถว** (ส่วนการกดแก้ไขรายบุคคลยังคงดึงเต็ม 83 คอลัมน์เฉพาะบุคคลผ่าน `get_data70`)
+  4. เพิ่ม **กฎข้อที่ 34 (`Data70 Light Table & Chunked Fetch Rule`)** ลงใน `.antigravityrules`, อัปเดต Cache Busting เป็น `data70.js?v=20261230a`, และบันทึกประวัติลง `PROMPTS_HISTORY.md` และ `CHAT_LOG.md`
+- **ไฟล์ที่แก้ไข:**
+  - `functions/api/slip.js`: อัปเกรด `MySqlDriver` เป็น Zero-Copy Chunk Queue, เพิ่ม `ensureData70Indexes`, อัปเกรด `list_data70` รองรับ `mode='light'`, `limit`/`offset`, `has_more`, `client_sort` และ `_data70CountsCache.d70Count`
+  - `data70.js`: เพิ่ม `fetchData70RowsChunked`, `fetchFullData70RowsForExport`, `getAdminData70CurrentFilters` และอัปเกรด `loadAdminData70List`, `exportData70Excel`, `exportData70Csv`
+  - `index.html`: อัปเดต Cache Busting เป็น `data70.js?v=20261230a`
+  - `.antigravityrules`: เพิ่ม **กฎข้อที่ 34 (`Data70 Light Table & Chunked Fetch Rule (Zero HTTP 503)`)**
+- **ผลการตรวจสอบ (Verification):**
+  - ผ่าน V8 Syntax & Global Load Check ครบทั้ง 5 ไฟล์ (`V8_ALL_5_OK=True`), ผ่าน Stress Test Zero-Copy `MySqlDriver` (2,000 แพ็กเก็ตแบ่งเศษ 137 ไบต์ ถูกต้อง 100%), ผ่าน Unit Test `fetchData70RowsChunked` Adaptive Chunk Retry (`400 → 200` ครบ 950 รายการไม่ซ้ำไม่หาย), Public IP Scan = `0`, และ Push ขึ้น GitHub (`origin/main`) เรียบร้อยแล้ว

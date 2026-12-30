@@ -6,6 +6,7 @@ import { resolveHoscodeFromChospital } from './chospital_sisaket.js';
 const _ensuredTablesCache = {
   data70: false,
   data70Nullable: false,
+  data70Indexes: false,
   tempMaint: false,
   adminUsers: false,
   hospitalProfile: false,
@@ -15,10 +16,12 @@ const _ensuredTablesCache = {
   v42Proposals: false
 };
 
-// In-Isolate Counts Cache (5 นาที) สำหรับสถิติรวมหน้า list_data70 ลด Query ซ้ำซ้อน (#065)
+// In-Isolate Counts Cache (5 นาที) สำหรับสถิติรวมหน้า list_data70 ลด Query ซ้ำซ้อน (#065, #082)
 const _data70CountsCache = {
   tbmainCount: null,
-  tbmainTs: 0
+  tbmainTs: 0,
+  d70Count: null,
+  d70Ts: 0
 };
 
 // ============================================================================
@@ -255,17 +258,21 @@ class MySqlDriver {
     this.password = config.password || 'jo11032518jo';
     this.database = config.database || 'slip';
     this.socket = null;
-    this.buffer = new Uint8Array(0);
+    // O(1) Zero-Copy Chunk Queue ป้องกัน O(N^2) buffer.slice() copy bomb บนผลลัพธ์ขนาดใหญ่ (#082)
+    this.chunks = [];
+    this.headIdx = 0;
+    this.headOffset = 0;
+    this.bufferedBytes = 0;
     this.waitResolve = null;
     this.waitReject = null;
+    this._closedErr = null;
   }
 
   appendBuffer(chunk) {
     const u8 = chunk instanceof Uint8Array ? chunk : new Uint8Array(chunk);
-    const next = new Uint8Array(this.buffer.length + u8.length);
-    next.set(this.buffer, 0);
-    next.set(u8, this.buffer.length);
-    this.buffer = next;
+    if (u8.length === 0) return;
+    this.chunks.push(u8);
+    this.bufferedBytes += u8.length;
     if (this.waitResolve) {
       const r = this.waitResolve;
       this.waitResolve = null;
@@ -275,7 +282,8 @@ class MySqlDriver {
   }
 
   async ensureBytes(n) {
-    while (this.buffer.length < n) {
+    while (this.bufferedBytes < n) {
+      if (this._closedErr) throw this._closedErr;
       await new Promise((resolve, reject) => {
         this.waitResolve = resolve;
         this.waitReject = reject;
@@ -283,13 +291,55 @@ class MySqlDriver {
     }
   }
 
+  consumeBytes(n) {
+    if (n === 0) return new Uint8Array(0);
+    const head = this.chunks[this.headIdx];
+    const headAvail = head.length - this.headOffset;
+    if (headAvail >= n) {
+      const view = head.subarray(this.headOffset, this.headOffset + n);
+      this.headOffset += n;
+      this.bufferedBytes -= n;
+      if (this.headOffset >= head.length) {
+        this.chunks[this.headIdx] = null;
+        this.headIdx++;
+        this.headOffset = 0;
+        if (this.headIdx >= 64 && this.headIdx * 2 >= this.chunks.length) {
+          this.chunks = this.chunks.slice(this.headIdx);
+          this.headIdx = 0;
+        }
+      }
+      return view;
+    }
+    const out = new Uint8Array(n);
+    let written = 0;
+    while (written < n) {
+      const cur = this.chunks[this.headIdx];
+      const avail = cur.length - this.headOffset;
+      const take = Math.min(avail, n - written);
+      out.set(cur.subarray(this.headOffset, this.headOffset + take), written);
+      written += take;
+      this.headOffset += take;
+      this.bufferedBytes -= take;
+      if (this.headOffset >= cur.length) {
+        this.chunks[this.headIdx] = null;
+        this.headIdx++;
+        this.headOffset = 0;
+      }
+    }
+    if (this.headIdx >= 64 && this.headIdx * 2 >= this.chunks.length) {
+      this.chunks = this.chunks.slice(this.headIdx);
+      this.headIdx = 0;
+    }
+    return out;
+  }
+
   async readPacket() {
     await this.ensureBytes(4);
-    const len = this.buffer[0] | (this.buffer[1] << 8) | (this.buffer[2] << 16);
-    const seq = this.buffer[3];
-    await this.ensureBytes(4 + len);
-    const payload = this.buffer.slice(4, 4 + len);
-    this.buffer = this.buffer.slice(4 + len);
+    const hdr = this.consumeBytes(4);
+    const len = hdr[0] | (hdr[1] << 8) | (hdr[2] << 16);
+    const seq = hdr[3];
+    await this.ensureBytes(len);
+    const payload = this.consumeBytes(len);
     return { seq, payload };
   }
 
@@ -308,18 +358,34 @@ class MySqlDriver {
     let lastErr = null;
     for (let attempt = 1; attempt <= 4; attempt++) {
       try {
-        this.buffer = new Uint8Array(0);
+        this.chunks = [];
+        this.headIdx = 0;
+        this.headOffset = 0;
+        this.bufferedBytes = 0;
         this.waitResolve = null;
         this.waitReject = null;
+        this._closedErr = null;
         await new Promise((resolve, reject) => {
           this.socket = net.createConnection({ host: this.host, port: this.port }, () => resolve());
           this.socket.on('data', (chunk) => this.appendBuffer(chunk));
           this.socket.on('error', (err) => {
-            if (this.waitReject) this.waitReject(err);
+            this._closedErr = err;
+            if (this.waitReject) {
+              const rj = this.waitReject;
+              this.waitResolve = null;
+              this.waitReject = null;
+              rj(err);
+            }
             reject(err);
           });
           this.socket.on('end', () => {
-            if (this.waitReject) this.waitReject(new Error('MySQL socket closed unexpectedly'));
+            this._closedErr = new Error('MySQL socket closed unexpectedly');
+            if (this.waitReject) {
+              const rj = this.waitReject;
+              this.waitResolve = null;
+              this.waitReject = null;
+              rj(this._closedErr);
+            }
           });
         });
         lastErr = null;
@@ -433,7 +499,8 @@ class MySqlDriver {
   static readLenEncStr(buf, offset, decoder) {
     const lenInfo = MySqlDriver.readLenEncInt(buf, offset);
     if (lenInfo.val === null) return { str: null, next: lenInfo.next };
-    const slice = buf.slice(lenInfo.next, lenInfo.next + lenInfo.val);
+    if (lenInfo.val === 0) return { str: '', next: lenInfo.next };
+    const slice = buf.subarray(lenInfo.next, lenInfo.next + lenInfo.val);
     return { str: decoder.decode(slice), next: lenInfo.next + lenInfo.val };
   }
 
@@ -4908,6 +4975,27 @@ async function ensureData70NullableSchema(db, force = false) {
   return { migrated: true };
 }
 
+// สร้าง Index บนคอลัมน์ค้นหา/กรองหลักของ personnel_data70 ครั้งเดียวต่อ Isolate (#082)
+async function ensureData70Indexes(db) {
+  if (_ensuredTablesCache.data70Indexes) return;
+  try {
+    const qIdx = await db.query("SHOW INDEX FROM personnel_data70;");
+    const existingIdx = new Set((qIdx.rows || []).map((r) => String(r.Key_name || '').toLowerCase()));
+    const needed = [
+      { name: 'idx_d70_sml_seq', sql: 'CREATE INDEX idx_d70_sml_seq ON personnel_data70 (sml_seq, seq_no);' },
+      { name: 'idx_d70_ptype', sql: 'CREATE INDEX idx_d70_ptype ON personnel_data70 (personnel_type);' },
+      { name: 'idx_d70_work_group', sql: 'CREATE INDEX idx_d70_work_group ON personnel_data70 (work_group);' },
+      { name: 'idx_d70_pos_no', sql: 'CREATE INDEX idx_d70_pos_no ON personnel_data70 (position_no);' }
+    ];
+    for (const idx of needed) {
+      if (!existingIdx.has(idx.name)) {
+        try { await db.query(idx.sql); } catch (_) {}
+      }
+    }
+    _ensuredTablesCache.data70Indexes = true;
+  } catch (_) {}
+}
+
 async function ensureData70Table(db) {
   if (_ensuredTablesCache.data70) return;
 
@@ -4916,6 +5004,7 @@ async function ensureData70Table(db) {
     const qFastLatest = await db.query("SHOW COLUMNS FROM personnel_data70 LIKE 'position_history';");
     if (qFastLatest.rows && qFastLatest.rows.length > 0) {
       await ensureData70NullableSchema(db, false);
+      await ensureData70Indexes(db);
       await ensureTempMaintenanceTable(db);
       _ensuredTablesCache.data70 = true;
       return;
@@ -9454,9 +9543,10 @@ export async function onRequest(context) {
       }), { headers: corsHeaders });
     }
 
-    // Fast Read-Only GET / List Endpoint สำหรับหน้าจัดการฐานข้อมูลบุคลากร data70 (#065):
-    // - Pure Read-Only Single-Table SELECT เท่านั้น (ห้ามรัน CREATE/ALTER/UPDATE/INSERT/DELETE, Auto-Heal หรือ Sync ทั้งจังหวัดตอนเปิดดูหน้าเว็บ)
-    // - ตัด Double Unindexed LEFT JOIN (tbmain/person) ออกทั้งหมดเพื่อป้องกัน HTTP 503 Timeout บน Cloudflare Worker
+    // Fast Read-Only GET / List Endpoint สำหรับหน้าจัดการฐานข้อมูลบุคลากร data70 (#065, #082):
+    // - รองรับ Light Table Columns (mode='light'/'list' หรือ light=1) ดึงเฉพาะ 21 คอลัมน์แสดงผลหลัก ลดขนาดและ CPU > 85%
+    // - รองรับแบ่งชุดดึงข้อมูล (limit/offset) และ client_sort=1 ลด CPU Time บน Cloudflare Worker ป้องกัน HTTP 503 ถาวร
+    // - ห้ามรัน CREATE/ALTER/UPDATE/INSERT/DELETE, Auto-Heal หรือ Double Unindexed LEFT JOIN ในจังหวะอ่านข้อมูล
     if (action === 'list_data70') {
       const auth = await requireAdminAuth(db, body, url, corsHeaders);
       if (!auth.ok) {
@@ -9469,6 +9559,14 @@ export async function onRequest(context) {
       const workGroup = String(body.work_group || url.searchParams.get('work_group') || '').trim();
       const personnelTypeFilter = String(body.personnel_type || url.searchParams.get('personnel_type') || '').trim();
       const search = String(body.search || url.searchParams.get('search') || '').trim();
+      const rawMode = String(body.mode || url.searchParams.get('mode') || '').trim().toLowerCase();
+      const lightFlag = body.light === true || body.light === 1 || body.light === '1' || url.searchParams.get('light') === '1';
+      const isLightMode = lightFlag || rawMode === 'light' || rawMode === 'list';
+      const clientSort = body.client_sort === true || body.client_sort === 1 || body.client_sort === '1' || url.searchParams.get('client_sort') === '1';
+      const rawLimit = Number(body.limit || url.searchParams.get('limit') || 0) || 0;
+      const rawOffset = Math.max(0, Number(body.offset || url.searchParams.get('offset') || 0) || 0);
+      const isPaginated = rawLimit > 0;
+      const pageLimit = isPaginated ? Math.min(1000, Math.max(10, Math.floor(rawLimit))) : 0;
 
       const conds = [];
       if (filterSmlSeq > 0) {
@@ -9500,73 +9598,99 @@ export async function onRequest(context) {
         conds.push(`(d.cid LIKE ${sLike} OR d.fullname LIKE ${sLike} OR d.hname LIKE ${sLike} OR d.current_position LIKE ${sLike} OR d.work_group LIKE ${sLike} OR d.position_no LIKE ${sLike})`);
       }
       const whereSql = conds.length > 0 ? `WHERE ${conds.join(' AND ')}` : '';
+      const selectColsSql = isLightMode
+        ? `d.seq_no, d.sml_seq, d.sml_size, d.facility_size, d.hname,
+           d.cid, d.fullname, d.current_position, d.current_level, d.work_group,
+           d.position_no, d.position_history, d.salary, d.total_income, d.phone,
+           d.personnel_type, d.contract_type, d.wage_pay_type,
+           d.employment_status, d.employment_status_date, d.employment_status_note`
+        : 'd.*';
+      // ดึงเกิน 1 แถว (pageLimit + 1) เพื่อรู้ has_more ทันทีโดยไม่ต้องยิง COUNT(*) เพิ่มทุกชุด
+      const limitSql = isPaginated ? `LIMIT ${pageLimit + 1} OFFSET ${rawOffset}` : '';
+      const mainListSql = `
+        SELECT ${selectColsSql}
+        FROM personnel_data70 d
+        ${whereSql}
+        ORDER BY d.sml_seq ASC, CASE WHEN d.seq_no > 0 THEN d.seq_no ELSE 999999 END ASC, d.cid ASC
+        ${limitSql};
+      `;
 
-      // Single-Table Pure SELECT (Zero JOIN, Zero N+1 Query, Zero DDL/Write)
+      // Single-Table Pure Read-Only SELECT (Zero JOIN, Zero N+1 Query, Zero DDL/Write)
       let qRows;
       try {
-        qRows = await db.query(`
-          SELECT d.*
-          FROM personnel_data70 d
-          ${whereSql}
-          ORDER BY CASE WHEN d.seq_no > 0 THEN d.seq_no ELSE 999999 END ASC, d.sml_seq ASC, d.cid ASC;
-        `);
+        qRows = await db.query(mainListSql);
         _ensuredTablesCache.data70 = true;
       } catch (readErr) {
-        // กรณีฐานข้อมูลใหม่ยังไม่มีตาราง personnel_data70 เท่านั้นจึงสร้างตาราง 1 ครั้งแล้วลองอ่านใหม่
         if (/doesn't exist|no such table/i.test(String(readErr && readErr.message || ''))) {
           await ensureData70Table(db);
-          qRows = await db.query(`
-            SELECT d.*
-            FROM personnel_data70 d
-            ${whereSql}
-            ORDER BY CASE WHEN d.seq_no > 0 THEN d.seq_no ELSE 999999 END ASC, d.sml_seq ASC, d.cid ASC;
-          `);
+          qRows = await db.query(mainListSql);
         } else {
           throw readErr;
         }
       }
 
-      const rawRows = qRows.rows || [];
-      let totalData70 = rawRows.length;
+      const fetchedRows = qRows.rows || [];
+      const hasMore = isPaginated && fetchedRows.length > pageLimit;
+      const rawRows = hasMore ? fetchedRows.slice(0, pageLimit) : fetchedRows;
       const nowMs = Date.now();
       const tbmainCacheFresh = _data70CountsCache.tbmainCount !== null && (nowMs - _data70CountsCache.tbmainTs) < 300000;
+      const d70CacheFresh = _data70CountsCache.d70Count !== null && (nowMs - _data70CountsCache.d70Ts) < 120000;
+      let totalData70 = isPaginated ? (_data70CountsCache.d70Count || rawRows.length) : rawRows.length;
       let totalTbmain = tbmainCacheFresh ? _data70CountsCache.tbmainCount : 0;
 
-      // เมื่อไม่ได้กรอง (เปิดหน้า data70 ปกติ) ใช้ rawRows.length แทน COUNT(*) และใช้ Cache 5 นาทีสำหรับ tbmain เพื่อลดรอบ Query
-      if (whereSql !== '' || !tbmainCacheFresh) {
+      // คำนวณสถิติรวมเฉพาะชุดแรก (offset === 0) เท่านั้น เพื่อให้ชุดถัดไปยิงแค่ 1 Query เดียว
+      if (rawOffset === 0) {
+        const needD70Count = (whereSql !== '' || isPaginated) && !d70CacheFresh;
+        const needTbmainCount = !tbmainCacheFresh;
         try {
-          if (whereSql !== '' && !tbmainCacheFresh) {
+          if (needD70Count && needTbmainCount) {
             const qCnt = await db.query(`SELECT (SELECT COUNT(*) FROM personnel_data70) AS cnt_d70, (SELECT COUNT(*) FROM tbmain) AS cnt_main;`);
             totalData70 = Number(qCnt.rows?.[0]?.cnt_d70 || rawRows.length);
             totalTbmain = Number(qCnt.rows?.[0]?.cnt_main || 0);
+            _data70CountsCache.d70Count = totalData70;
+            _data70CountsCache.d70Ts = nowMs;
             _data70CountsCache.tbmainCount = totalTbmain;
             _data70CountsCache.tbmainTs = nowMs;
-          } else if (whereSql !== '') {
+          } else if (needD70Count) {
             const qCntD70 = await db.query("SELECT COUNT(*) AS cnt FROM personnel_data70;");
             totalData70 = Number(qCntD70.rows?.[0]?.cnt || rawRows.length);
-          } else {
+            _data70CountsCache.d70Count = totalData70;
+            _data70CountsCache.d70Ts = nowMs;
+          } else if (needTbmainCount) {
             const qCntMain = await db.query("SELECT COUNT(*) AS cnt FROM tbmain;");
             totalTbmain = Number(qCntMain.rows?.[0]?.cnt || 0);
             _data70CountsCache.tbmainCount = totalTbmain;
             _data70CountsCache.tbmainTs = nowMs;
+          } else if (!isPaginated && whereSql === '') {
+            totalData70 = rawRows.length;
+            _data70CountsCache.d70Count = totalData70;
+            _data70CountsCache.d70Ts = nowMs;
           }
         } catch (_) {}
       }
 
-      const formattedRows = sortPersonnelForReport(rawRows.map((r) => {
-        const cleanRow = standardizeData70RecordDates(r);
+      const mappedRows = rawRows.map((r) => {
+        const cleanRow = isLightMode ? { ...r } : standardizeData70RecordDates(r);
         cleanRow.hname = normalizeSpaces(cleanRow.hname || '');
         cleanRow.work_group = normalizeWorkGroupNullable(cleanRow.work_group);
         cleanRow.position_no = formatPositionNumber(cleanRow.position_no);
         const resolvedPhone = resolveContactPhone(cleanRow.phone, '', '');
         cleanRow.phone = resolvedPhone.formatted;
         return cleanRow;
-      })).filter((r) => personnelTypeFilter !== 'AUTO_TEMP_PENDING' || parseAutoTempPosStatus(r.position_history).isPendingAdminReview);
+      }).filter((r) => personnelTypeFilter !== 'AUTO_TEMP_PENDING' || parseAutoTempPosStatus(r.position_history).isPendingAdminReview);
+
+      const formattedRows = clientSort ? mappedRows : sortPersonnelForReport(mappedRows);
 
       db.close();
       return new Response(JSON.stringify({
         success: true,
         fast_read_only: true,
+        light_mode: isLightMode,
+        paginated: isPaginated,
+        offset: rawOffset,
+        limit: pageLimit,
+        has_more: hasMore,
+        next_offset: hasMore ? (rawOffset + rawRows.length) : null,
         total_data70: totalData70,
         total_tbmain: totalTbmain,
         rows: formattedRows

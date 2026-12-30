@@ -5486,12 +5486,13 @@ function closeAdminData70Modal() {
   if (modal) modal.style.display = 'none';
 }
 
-async function loadAdminData70List() {
-  if (!hasData70AdminPermission()) {
-    alert('⛔ ไม่มีสิทธิ์เข้าถึงเมนูนี้ เฉพาะผู้ดูแลระบบเท่านั้น');
-    closeAdminData70Modal();
-    return;
-  }
+const DATA70_LIST_DEFAULT_CHUNK_SIZE = 400; // แบ่งดึงตารางหลัก data70 ทีละ 400 แถว (Light Columns #082)
+const DATA70_LIST_MIN_CHUNK_SIZE = 50;
+const DATA70_EXPORT_FULL_CHUNK_SIZE = 250; // แบ่งดึงข้อมูลเต็ม 83 คอลัมน์สำหรับส่งออกทีละ 250 แถว (#082)
+const DATA70_CHUNK_MAX_RETRIES = 3;
+const DATA70_CHUNK_RETRY_DELAY_MS = 1200;
+
+function getAdminData70CurrentFilters() {
   const hospFilterEl = document.getElementById('admD70FilterHosp');
   const hname = hospFilterEl ? hospFilterEl.value : '';
   const selectedHospOpt = (hospFilterEl && hospFilterEl.selectedIndex >= 0) ? hospFilterEl.options[hospFilterEl.selectedIndex] : null;
@@ -5499,31 +5500,54 @@ async function loadAdminData70List() {
   const work_group = document.getElementById('admD70FilterWorkGroup') ? document.getElementById('admD70FilterWorkGroup').value : '';
   const personnel_type = document.getElementById('admD70FilterType') ? document.getElementById('admD70FilterType').value : '';
   const search = document.getElementById('admD70SearchInput') ? document.getElementById('admD70SearchInput').value.trim() : '';
-  const tbody = document.getElementById('admD70TableBody');
-  const sumEl = document.getElementById('admD70SummaryText');
+  return { hname, sml_seq, work_group, personnel_type, search };
+}
 
-  if (tbody) {
-    tbody.innerHTML = '<tr><td colspan="11" align="center" style="padding:16px; color:#64748b;">⏳ กำลังโหลดข้อมูลบุคลากร (data70)...</td></tr>';
-  }
+// ตัวดึงข้อมูล personnel_data70 แบบแบ่งชุดอัตโนมัติ (Auto-Chunked Pagination + Adaptive Chunk Retry ลด limit ครึ่งหนึ่งเมื่อเจอ 503 #082)
+async function fetchData70RowsChunked({ mode = 'light', initialChunkSize = DATA70_LIST_DEFAULT_CHUNK_SIZE, filters = null, onProgress = null } = {}) {
+  const f = filters || getAdminData70CurrentFilters();
+  const actorCid = getActiveActorCid();
+  const allRows = [];
+  let offset = 0;
+  let chunkLimit = Math.max(DATA70_LIST_MIN_CHUNK_SIZE, Number(initialChunkSize) || DATA70_LIST_DEFAULT_CHUNK_SIZE);
+  let batchNo = 0;
+  let totalData70 = 0;
+  let totalTbmain = 0;
+  let hasMore = true;
 
-  try {
-    const actorCid = getActiveActorCid();
-    const listPayload = {
-      action: 'list_data70',
-      requester_cid: actorCid,
-      admin_cid: actorCid,
-      hname,
-      sml_seq,
-      work_group,
-      personnel_type,
-      search
-    };
-    const MAX_LIST_RETRIES = 3;
+  while (hasMore && offset < 25000) {
+    batchNo++;
     let res = null;
     let lastErr = null;
-    for (let attempt = 0; attempt <= MAX_LIST_RETRIES; attempt++) {
+    const estTotalBatches = totalData70 > 0 ? Math.max(batchNo, Math.ceil(totalData70 / Math.max(1, chunkLimit))) : batchNo;
+    if (typeof onProgress === 'function') {
+      onProgress({
+        phase: 'fetching',
+        batchNo,
+        estTotalBatches,
+        loadedCount: allRows.length,
+        totalData70,
+        chunkLimit
+      });
+    }
+
+    for (let attempt = 0; attempt <= DATA70_CHUNK_MAX_RETRIES; attempt++) {
       try {
-        res = await apiPost(listPayload, 1);
+        res = await apiPost({
+          action: 'list_data70',
+          requester_cid: actorCid,
+          admin_cid: actorCid,
+          mode,
+          light: mode === 'light' ? 1 : 0,
+          client_sort: 1,
+          limit: chunkLimit,
+          offset,
+          hname: f.hname,
+          sml_seq: f.sml_seq,
+          work_group: f.work_group,
+          personnel_type: f.personnel_type,
+          search: f.search
+        }, 1);
         lastErr = null;
         break;
       } catch (reqErr) {
@@ -5534,28 +5558,133 @@ async function loadAdminData70List() {
           httpSt === 503 || httpSt === 502 || httpSt === 504 ||
           /\b(503|502|504)\b|Failed to fetch|NetworkError|Load failed|timeout|ชั่วคราวไม่พร้อมให้บริการ/i.test(msgStr)
         );
-        if (!isTransient || attempt >= MAX_LIST_RETRIES) {
+        if (!isTransient || attempt >= DATA70_CHUNK_MAX_RETRIES) {
           throw reqErr;
         }
-        const retryNo = attempt + 1;
-        if (tbody) {
-          tbody.innerHTML = `<tr><td colspan="11" align="center" style="padding:16px; color:#b45309; background:#fffbeb; font-weight:bold;">⏳ กำลังเชื่อมต่อฐานข้อมูลอีกครั้ง (ครั้งที่ ${retryNo}/${MAX_LIST_RETRIES})...</td></tr>`;
+        // Adaptive Chunk Retry: ลดขนาด limit ลงครึ่งหนึ่งอัตโนมัติ (ขั้นต่ำ 50 แถว) แล้วลองใหม่
+        chunkLimit = Math.max(DATA70_LIST_MIN_CHUNK_SIZE, Math.floor(chunkLimit / 2));
+        if (typeof onProgress === 'function') {
+          onProgress({
+            phase: 'retrying',
+            batchNo,
+            attempt: attempt + 1,
+            maxRetries: DATA70_CHUNK_MAX_RETRIES,
+            loadedCount: allRows.length,
+            totalData70,
+            chunkLimit
+          });
         }
-        await new Promise((resolve) => setTimeout(resolve, 1000));
+        await new Promise((resolve) => setTimeout(resolve, DATA70_CHUNK_RETRY_DELAY_MS));
       }
     }
     if (lastErr) throw lastErr;
+    if (!res || !res.success) {
+      return { success: false, code: res && res.code, message: (res && res.message) || 'โหลดข้อมูลไม่สำเร็จ', rows: [] };
+    }
+
+    if (offset === 0) {
+      totalData70 = Number(res.total_data70 || 0);
+      totalTbmain = Number(res.total_tbmain || 0);
+    }
+    const chunkRows = Array.isArray(res.rows) ? res.rows : [];
+    if (chunkRows.length > 0) {
+      allRows.push(...chunkRows);
+    }
+    hasMore = Boolean(res.has_more) && chunkRows.length > 0;
+    offset = hasMore ? (Number(res.next_offset) || (offset + chunkRows.length)) : offset + chunkRows.length;
+  }
+
+  return {
+    success: true,
+    rows: allRows,
+    total_data70: totalData70 || allRows.length,
+    total_tbmain: totalTbmain
+  };
+}
+
+async function fetchFullData70RowsForExport(labelText) {
+  const sumEl = document.getElementById('admD70SummaryText');
+  const prevHtml = sumEl ? sumEl.innerHTML : '';
+  try {
+    const res = await fetchData70RowsChunked({
+      mode: 'full',
+      initialChunkSize: DATA70_EXPORT_FULL_CHUNK_SIZE,
+      onProgress: (info) => {
+        if (!sumEl) return;
+        if (info.phase === 'retrying') {
+          sumEl.innerHTML = `<span style="color:#b45309; font-weight:bold;">⏳ กำลังเตรียมข้อมูลเต็ม 83 คอลัมน์ (${escapeHtml(labelText || 'ส่งออก')}) — ลดขนาดชุดเป็น ${info.chunkLimit} แถว ลองใหม่ครั้งที่ ${info.attempt}/${info.maxRetries}...</span>`;
+        } else {
+          const totalHint = info.totalData70 > 0 ? `/${info.totalData70.toLocaleString('th-TH')} รายการ` : ' รายการ';
+          sumEl.innerHTML = `<span style="color:#1e40af; font-weight:bold;">⏳ กำลังดึงข้อมูลเต็ม 83 คอลัมน์สำหรับ${escapeHtml(labelText || 'ส่งออก')} (ชุดที่ ${info.batchNo}${info.estTotalBatches > 1 ? '/' + info.estTotalBatches : ''} — โหลดแล้ว ${info.loadedCount.toLocaleString('th-TH')}${totalHint})...</span>`;
+        }
+      }
+    });
+    if (sumEl && prevHtml) sumEl.innerHTML = prevHtml;
+    if (!res || !res.success) {
+      throw new Error((res && res.message) || 'ดึงข้อมูลเต็ม 83 คอลัมน์ไม่สำเร็จ');
+    }
+    return sortPersonnelForReport((res.rows || []).map(standardizeData70RowDates));
+  } catch (err) {
+    if (sumEl && prevHtml) sumEl.innerHTML = prevHtml;
+    throw err;
+  }
+}
+
+async function loadAdminData70List() {
+  if (!hasData70AdminPermission()) {
+    alert('⛔ ไม่มีสิทธิ์เข้าถึงเมนูนี้ เฉพาะผู้ดูแลระบบเท่านั้น');
+    closeAdminData70Modal();
+    return;
+  }
+  const filters = getAdminData70CurrentFilters();
+  const tbody = document.getElementById('admD70TableBody');
+  const sumEl = document.getElementById('admD70SummaryText');
+
+  if (tbody) {
+    tbody.innerHTML = '<tr><td colspan="11" align="center" style="padding:16px; color:#64748b;">⏳ กำลังโหลดข้อมูลบุคลากรแบบ Light Columns (ชุดที่ 1)...</td></tr>';
+  }
+  if (sumEl) {
+    sumEl.innerHTML = '<span style="color:#1e40af;">⏳ กำลังโหลดข้อมูลบุคลากร (Light Table Query แบบแบ่งชุด)...</span>';
+  }
+
+  try {
+    const res = await fetchData70RowsChunked({
+      mode: 'light',
+      initialChunkSize: DATA70_LIST_DEFAULT_CHUNK_SIZE,
+      filters,
+      onProgress: (info) => {
+        if (info.phase === 'retrying') {
+          if (tbody) {
+            tbody.innerHTML = `<tr><td colspan="11" align="center" style="padding:16px; color:#b45309; background:#fffbeb; font-weight:bold;">⏳ กำลังเชื่อมต่อฐานข้อมูลอีกครั้ง (ลดขนาดชุดเป็น ${info.chunkLimit} แถว | ครั้งที่ ${info.attempt}/${info.maxRetries})...</td></tr>`;
+          }
+          if (sumEl) {
+            sumEl.innerHTML = `<span style="color:#b45309; font-weight:bold;">⏳ กำลังเชื่อมต่อฐานข้อมูลอีกครั้ง (ชุดที่ ${info.batchNo} ลดเหลือ ${info.chunkLimit} แถว | ครั้งที่ ${info.attempt}/${info.maxRetries})...</span>`;
+          }
+        } else {
+          const totalLabel = info.totalData70 > 0 ? ` — โหลดแล้ว ${info.loadedCount.toLocaleString('th-TH')}/${info.totalData70.toLocaleString('th-TH')} รายการ` : (info.loadedCount > 0 ? ` — โหลดแล้ว ${info.loadedCount.toLocaleString('th-TH')} รายการ` : '');
+          const batchLabel = info.estTotalBatches > 1 ? `ชุดที่ ${info.batchNo}/${info.estTotalBatches}` : `ชุดที่ ${info.batchNo}`;
+          if (tbody) {
+            tbody.innerHTML = `<tr><td colspan="11" align="center" style="padding:16px; color:#1e40af;">⏳ กำลังโหลดข้อมูลบุคลากร (${batchLabel}${totalLabel})...</td></tr>`;
+          }
+          if (sumEl) {
+            sumEl.innerHTML = `<span style="color:#1e40af;">⏳ กำลังโหลดข้อมูลบุคลากร (${batchLabel}${totalLabel})...</span>`;
+          }
+        }
+      }
+    });
+
     if (!res || !res.success) {
       if (res && res.code === 'FORBIDDEN') {
         alert(res.message || '⛔ ไม่มีสิทธิ์เข้าถึงเมนูนี้ เฉพาะผู้ดูแลระบบเท่านั้น');
         closeAdminData70Modal();
         return;
       }
+      if (sumEl) sumEl.innerHTML = `<span style="color:#dc2626; font-weight:bold;">⚠️ ${(res && res.message) || 'โหลดข้อมูลไม่สำเร็จ'}</span>`;
       if (tbody) tbody.innerHTML = `<tr><td colspan="11" align="center" style="color:#dc2626; padding:14px;">${(res && res.message) || 'โหลดข้อมูลไม่สำเร็จ'}</td></tr>`;
       return;
     }
 
-    adminData70List = sortPersonnelForReport((res.rows || []).map(standardizeData70RowDates));
+    adminData70List = sortPersonnelForReport(res.rows || []);
     syncDynamicHospitalsFromRows(adminData70List);
     if (sumEl) {
       const vacCnt = adminData70List.filter((x) => isVacantPersonnelRow(x)).length;
@@ -5626,8 +5755,12 @@ async function loadAdminData70List() {
       `;
     }).join('');
   } catch (err) {
+    const errText = err && err.message ? err.message : String(err);
+    if (sumEl) {
+      sumEl.innerHTML = `<span style="color:#dc2626; font-weight:bold;">⚠️ โหลดข้อมูลไม่สำเร็จชั่วคราว: ${escapeHtml(errText)} — กรุณากดปุ่ม "🔄 ลองโหลดใหม่อีกครั้ง"</span>`;
+    }
     if (tbody) {
-      tbody.innerHTML = `<tr><td colspan="11" align="center" style="color:#dc2626; padding:16px;"><div>เกิดข้อผิดพลาด: ${escapeHtml(err && err.message ? err.message : String(err))}</div><div style="margin-top:8px;"><button type="button" onclick="loadAdminData70List()" style="background:#2563eb; color:#fff; border:none; padding:5px 14px; border-radius:5px; font-size:12px; font-weight:bold; cursor:pointer;">🔄 ลองโหลดใหม่อีกครั้ง</button></div></td></tr>`;
+      tbody.innerHTML = `<tr><td colspan="11" align="center" style="color:#dc2626; padding:16px;"><div>เกิดข้อผิดพลาด: ${escapeHtml(errText)}</div><div style="margin-top:8px;"><button type="button" onclick="loadAdminData70List()" style="background:#2563eb; color:#fff; border:none; padding:5px 14px; border-radius:5px; font-size:12px; font-weight:bold; cursor:pointer;">🔄 ลองโหลดใหม่อีกครั้ง</button></div></td></tr>`;
     }
   }
 }
@@ -5742,15 +5875,21 @@ async function exportData70Excel() {
     alert('ไม่พบไลบรารี SheetJS (XLSX) กรุณารีเฟรชหน้าเว็บแล้วลองใหม่');
     return;
   }
-  // รีเฟรชข้อมูลล่าสุดจากฐานข้อมูล personnel_data70 ก่อนส่งออกทุกครั้ง
-  await loadAdminData70List();
-  if (!adminData70List || adminData70List.length === 0) {
+  // ดึงข้อมูลเต็ม 83 คอลัมน์แบบแบ่งชุด (Chunked Export + Adaptive Retry) เฉพาะตอนกดส่งออก Excel (#082)
+  let fullRows = [];
+  try {
+    fullRows = await fetchFullData70RowsForExport('ส่งออกไฟล์ Excel (.xlsx)');
+  } catch (err) {
+    alert('❌ ดึงข้อมูลสำหรับส่งออก Excel ไม่สำเร็จ: ' + (err && err.message ? err.message : String(err)));
+    return;
+  }
+  if (!fullRows || fullRows.length === 0) {
     alert('ยังไม่มีข้อมูลสำหรับส่งออก กรุณาโหลดข้อมูลก่อน');
     return;
   }
 
   // กรองตัดรายการ "อัตราว่าง" ออกทั้งหมด และจัดเรียงตามกฎมาตรฐานกลาง sortPersonnelForReport
-  const sortedRows = sortPersonnelForReport(filterActivePersonnelForExport(adminData70List));
+  const sortedRows = sortPersonnelForReport(filterActivePersonnelForExport(fullRows));
   if (sortedRows.length === 0) {
     alert('ไม่พบบุคลากรที่มีตัวตนปฏิบัติงานจริงสำหรับส่งออก (รายการอัตราว่างถูกกรองออกอัตโนมัติตามกฎการส่งออก)');
     return;
@@ -5810,9 +5949,15 @@ async function exportData70Csv() {
     alert('⛔ ไม่มีสิทธิ์เข้าถึงเมนูนี้ เฉพาะผู้ดูแลระบบเท่านั้น');
     return;
   }
-  // รีเฟรชข้อมูลล่าสุดจากฐานข้อมูล personnel_data70 ก่อนส่งออกทุกครั้ง
-  await loadAdminData70List();
-  if (!adminData70List || adminData70List.length === 0) {
+  // ดึงข้อมูลเต็ม 83 คอลัมน์แบบแบ่งชุด (Chunked Export + Adaptive Retry) เฉพาะตอนกดส่งออก CSV (#082)
+  let fullRows = [];
+  try {
+    fullRows = await fetchFullData70RowsForExport('ส่งออกไฟล์ CSV (.csv)');
+  } catch (err) {
+    alert('❌ ดึงข้อมูลสำหรับส่งออก CSV ไม่สำเร็จ: ' + (err && err.message ? err.message : String(err)));
+    return;
+  }
+  if (!fullRows || fullRows.length === 0) {
     alert('ยังไม่มีข้อมูลสำหรับส่งออก กรุณาโหลดข้อมูลก่อน');
     return;
   }
@@ -5830,7 +5975,7 @@ async function exportData70Csv() {
   };
 
   // กรองตัดรายการ "อัตราว่าง" ออกทั้งหมด และจัดเรียงตามกฎมาตรฐานกลาง sortPersonnelForReport
-  const sortedCsvRows = sortPersonnelForReport(filterActivePersonnelForExport(adminData70List));
+  const sortedCsvRows = sortPersonnelForReport(filterActivePersonnelForExport(fullRows));
   if (sortedCsvRows.length === 0) {
     alert('ไม่พบบุคลากรที่มีตัวตนปฏิบัติงานจริงสำหรับส่งออก CSV (รายการอัตราว่างถูกกรองออกอัตโนมัติตามกฎการส่งออก)');
     return;
