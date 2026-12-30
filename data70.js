@@ -22483,6 +22483,9 @@ function buildSmlSurvey21ReportRows(hospitalsList, filters) {
   const scope = String((filters && filters.scope) || 'all');
   const singleSeq = Number((filters && filters.smlSeq) || 0);
   const query = String((filters && filters.search) || '').trim().toLowerCase();
+  const rawGroup = String((filters && filters.personGroup) || 'all').trim().toLowerCase();
+  const personGroup = (rawGroup === 'gov_perm' || rawGroup === 'temp_pks') ? rawGroup : 'all';
+  const showEmptyHospForTemp = Boolean(filters && filters.showEmptyHospForTemp);
   const sizeRank = { S: 1, M: 2, L: 3 };
 
   let filteredHosps = (Array.isArray(hospitalsList) ? hospitalsList : []).filter((h) => {
@@ -22518,49 +22521,96 @@ function buildSmlSurvey21ReportRows(hospitalsList, filters) {
     const slots = Array.isArray(h.slots) ? [...h.slots].sort((a, b) => Number(a.slot_order || 0) - Number(b.slot_order || 0)) : [];
     const extras = Array.isArray(h.extra_temp_staff) ? h.extra_temp_staff : [];
 
-    // เติมแถวตำแหน่งมาตรฐานให้ครบโควตา S=7 / M=12 / L=14 (หากในฐานข้อมูลมีน้อยกว่าโควตา)
     const rowItems = [];
-    for (let i = 0; i < Math.max(quota, slots.length); i++) {
-      const sl = slots[i] || {
-        slot_order: i + 1,
-        work_group: '',
-        is_vacant: true,
-        fullname: '',
-        personnel_type: '',
-        framework_position: '',
-        framework_level: '',
-        position_no: '',
-        transfer_date: '',
-        first_appoint_date: '',
-        position_history: '',
-        acting_note: '',
-        remark: ''
+    if (personGroup === 'temp_pks') {
+      // แบบที่ 2: เฉพาะลูกจ้างชั่วคราวและ พ.ก.ส. (ประเภท 3–4) เรียง 1, 2, 3... ราย รพ.สต. (ไม่มีแถวข้าราชการและไม่มีแถวอัตราว่าง #087)
+      const seenTempKeys = new Set();
+      const pushTempRec = (ex) => {
+        if (!ex) return;
+        const k = String(ex.cid || ex.assigned_cid || ex.fullname || '').trim();
+        if (k && seenTempKeys.has(k)) return;
+        if (k) seenTempKeys.add(k);
+        rowItems.push({
+          slot_order: rowItems.length + 1,
+          work_group: ex.work_group || '',
+          is_vacant: false,
+          assigned_cid: ex.cid || ex.assigned_cid || '',
+          fullname: ex.fullname || '',
+          personnel_type: ex.personnel_type || '',
+          contract_type: ex.contract_type || '',
+          wage_pay_type: ex.wage_pay_type || '',
+          framework_position: ex.current_position || ex.framework_position || '',
+          framework_level: ex.current_level || ex.framework_level || '',
+          position_no: ex.position_no || '',
+          transfer_date: ex.transfer_date || '',
+          first_appoint_date: ex.first_appoint_date || '',
+          position_history: ex.position_history || '',
+          acting_note: '',
+          remark: ex.employment_status_note || ex.remark || '',
+          _seqInHosp: rowItems.length + 1,
+          _isExtraTemp: true
+        });
       };
-      rowItems.push({ ...sl, _seqInHosp: i + 1, _isExtraTemp: false });
-    }
-    // แทรกบุคลากร พ.ก.ส. (ประเภท 3) / ลูกจ้างชั่วคราวเงินบำรุง (ประเภท 4) เกินกรอบต่อท้าย รพ.สต. นั้นอัตโนมัติ (หมายเหตุข้อ 1)
-    extras.forEach((ex) => {
-      rowItems.push({
-        slot_order: rowItems.length + 1,
-        work_group: ex.work_group || '',
-        is_vacant: false,
-        assigned_cid: ex.cid || '',
-        fullname: ex.fullname || '',
-        personnel_type: ex.personnel_type || '',
-        contract_type: ex.contract_type || '',
-        wage_pay_type: ex.wage_pay_type || '',
-        framework_position: ex.current_position || '',
-        framework_level: ex.current_level || '',
-        position_no: ex.position_no || '',
-        transfer_date: ex.transfer_date || '',
-        first_appoint_date: ex.first_appoint_date || '',
-        position_history: ex.position_history || '',
-        acting_note: '',
-        remark: ex.employment_status_note || '',
-        _seqInHosp: rowItems.length + 1,
-        _isExtraTemp: true
+      extras.forEach(pushTempRec);
+      // กันตกหล่นกรณีมี พ.ก.ส./ลูกจ้างชั่วคราวอยู่ใน slots
+      slots.forEach((sl) => {
+        const cat = classifySurvey21PersonnelCategory(sl.personnel_type, Boolean(sl.is_vacant));
+        if (cat === 'F' || cat === 'G') pushTempRec(sl);
       });
-    });
+      if (rowItems.length === 0 && !showEmptyHospForTemp) {
+        continue;
+      }
+    } else {
+      // แบบที่ 1 (gov_perm) และแบบที่ 3 (all): โครงสร้างมาตรฐาน S=7 / M=12 / L=14 (ข้าราชการ/ลูกจ้างประจำ/อัตราว่าง)
+      const govSlots = slots.filter((sl) => {
+        if (Boolean(sl.is_vacant)) return true;
+        const cat = classifySurvey21PersonnelCategory(sl.personnel_type, false);
+        return cat === 'D' || cat === 'E' || cat === '';
+      });
+      for (let i = 0; i < Math.max(quota, govSlots.length); i++) {
+        const sl = govSlots[i] || {
+          slot_order: i + 1,
+          work_group: '',
+          is_vacant: true,
+          fullname: '',
+          personnel_type: '',
+          framework_position: '',
+          framework_level: '',
+          position_no: '',
+          transfer_date: '',
+          first_appoint_date: '',
+          position_history: '',
+          acting_note: '',
+          remark: ''
+        };
+        rowItems.push({ ...sl, _seqInHosp: i + 1, _isExtraTemp: false });
+      }
+      // แบบที่ 3 (all) เท่านั้นที่แทรกแถว พ.ก.ส./ลูกจ้างชั่วคราวต่อท้ายใน รพ.สต. นั้น (แบบที่ 1 ไม่แทรก)
+      if (personGroup === 'all') {
+        extras.forEach((ex) => {
+          rowItems.push({
+            slot_order: rowItems.length + 1,
+            work_group: ex.work_group || '',
+            is_vacant: false,
+            assigned_cid: ex.cid || '',
+            fullname: ex.fullname || '',
+            personnel_type: ex.personnel_type || '',
+            contract_type: ex.contract_type || '',
+            wage_pay_type: ex.wage_pay_type || '',
+            framework_position: ex.current_position || '',
+            framework_level: ex.current_level || '',
+            position_no: ex.position_no || '',
+            transfer_date: ex.transfer_date || '',
+            first_appoint_date: ex.first_appoint_date || '',
+            position_history: ex.position_history || '',
+            acting_note: '',
+            remark: ex.employment_status_note || '',
+            _seqInHosp: rowItems.length + 1,
+            _isExtraTemp: true
+          });
+        });
+      }
+    }
 
     const mappedRows = [];
     for (const item of rowItems) {
@@ -22632,7 +22682,9 @@ function buildSmlSurvey21ReportRows(hospitalsList, filters) {
       hname: hName,
       sml_size: sz,
       quota,
-      extra_count: extras.length,
+      person_group: personGroup,
+      temp_count: personGroup === 'temp_pks' ? mappedRows.length : extras.length,
+      extra_count: personGroup === 'gov_perm' ? 0 : extras.length,
       A: '',
       B: hName,
       C: sz
@@ -22649,7 +22701,7 @@ function buildSmlSurvey21ReportRows(hospitalsList, filters) {
     }
   }
 
-  return { entries, counts };
+  return { entries, counts, personGroup };
 }
 
 function setSmlSurvey21Progress(show, pct, text) {
@@ -22676,7 +22728,41 @@ function populateSmlSurvey21HospitalDropdown(preferredSeq) {
   }
 }
 
+function closeSmlSurvey21ExportMenu() {
+  const menu = document.getElementById('smlSurvey21ExportMenu');
+  if (menu) menu.style.display = 'none';
+}
+
+function toggleSmlSurvey21ExportMenu(ev) {
+  if (ev && typeof ev.stopPropagation === 'function') ev.stopPropagation();
+  const menu = document.getElementById('smlSurvey21ExportMenu');
+  if (!menu) return;
+  const isOpen = menu.style.display === 'block';
+  menu.style.display = isOpen ? 'none' : 'block';
+  if (!isOpen) {
+    const onDocClick = (e) => {
+      const wrap = document.getElementById('smlSurvey21ExportWrap');
+      if (wrap && !wrap.contains(e.target)) {
+        closeSmlSurvey21ExportMenu();
+        document.removeEventListener('click', onDocClick);
+      }
+    };
+    setTimeout(() => document.addEventListener('click', onDocClick), 0);
+  }
+}
+
+function onSmlSurvey21PersonGroupChange() {
+  const groupSel = document.getElementById('smlSurvey21PersonGroup');
+  const showEmptyWrap = document.getElementById('smlSurvey21ShowEmptyHospWrap');
+  const groupVal = groupSel ? groupSel.value : 'all';
+  if (showEmptyWrap) {
+    showEmptyWrap.style.display = groupVal === 'temp_pks' ? 'inline-flex' : 'none';
+  }
+  renderSmlSurvey21Preview();
+}
+
 function closeSmlSurvey21ReportModal() {
+  closeSmlSurvey21ExportMenu();
   const modal = document.getElementById('smlSurvey21Modal');
   if (modal) modal.style.display = 'none';
 }
@@ -23045,7 +23131,9 @@ function renderSmlSurvey21Preview() {
   const scope = document.getElementById('smlSurvey21Scope')?.value || 'all';
   const smlSeq = Number(document.getElementById('smlSurvey21HospSelect')?.value || 0);
   const search = document.getElementById('smlSurvey21Search')?.value || '';
-  const built = buildSmlSurvey21ReportRows(smlSurvey21State.hospitals, { scope, smlSeq, search });
+  const personGroup = document.getElementById('smlSurvey21PersonGroup')?.value || 'all';
+  const showEmptyHospForTemp = Boolean(document.getElementById('smlSurvey21ShowEmptyHospForTemp')?.checked);
+  const built = buildSmlSurvey21ReportRows(smlSurvey21State.hospitals, { scope, smlSeq, search, personGroup, showEmptyHospForTemp });
   smlSurvey21State.lastBuilt = built;
   const c = built.counts;
 
@@ -23084,12 +23172,17 @@ function renderSmlSurvey21Preview() {
   const shown = built.entries.slice(0, maxPreviewRows);
   const bodyHtml = shown.map((row) => {
     if (row.type === 'hospital_header') {
+      const headerDesc = row.person_group === 'temp_pks'
+        ? `เฉพาะ พ.ก.ส. / ลูกจ้างชั่วคราวเงินบำรุง: ${row.temp_count || 0} คน`
+        : (row.person_group === 'gov_perm'
+          ? `กรอบมาตรฐาน ${row.quota} อัตรา (เฉพาะข้าราชการ/ลูกจ้างประจำและอัตราว่าง)`
+          : `กรอบมาตรฐาน ${row.quota} อัตรา${row.extra_count > 0 ? ` + พ.ก.ส./ลูกจ้างเกินกรอบ ${row.extra_count} คน` : ''}`);
       return `
         <tr style="background:#e2f0d9; font-weight:bold; color:#14532d;">
           <td align="center"></td>
           <td colspan="1" style="white-space:nowrap;">${escAdminHtml(row.B)}</td>
           <td align="center" style="background:#bbf7d0;">${escAdminHtml(row.C)}</td>
-          <td colspan="18" style="font-size:11px; color:#166534;">กรอบมาตรฐาน ${row.quota} อัตรา${row.extra_count > 0 ? ` + พ.ก.ส./ลูกจ้างเกินกรอบ ${row.extra_count} คน` : ''}</td>
+          <td colspan="18" style="font-size:11px; color:#166534;">${headerDesc}</td>
         </tr>
       `;
     }
@@ -23285,7 +23378,8 @@ function buildSmlSurvey21ExcelWorkbook(built, scopeLabel) {
   return wb;
 }
 
-function exportSmlSurvey21Excel() {
+function exportSmlSurvey21Excel(overridePersonGroup) {
+  closeSmlSurvey21ExportMenu();
   if (!hasData70AdminPermission()) {
     alert('⛔ เฉพาะผู้ดูแลระบบเท่านั้นที่มีสิทธิ์ส่งออกรายงาน');
     return;
@@ -23294,32 +23388,50 @@ function exportSmlSurvey21Excel() {
     alert('ไม่พบไลบรารี SheetJS (XLSX) กรุณารีเฟรชหน้าเว็บแล้วลองใหม่');
     return;
   }
-  const built = smlSurvey21State.lastBuilt || buildSmlSurvey21ReportRows(smlSurvey21State.hospitals, {
-    scope: document.getElementById('smlSurvey21Scope')?.value || 'all',
-    smlSeq: Number(document.getElementById('smlSurvey21HospSelect')?.value || 0),
-    search: document.getElementById('smlSurvey21Search')?.value || ''
-  });
-  if (!built || !built.entries || built.entries.length === 0) {
+  if (!smlSurvey21State.hospitals || smlSurvey21State.hospitals.length === 0) {
     alert('ยังไม่มีข้อมูลสำหรับส่งออก กรุณากดปุ่ม "🔄 โหลดข้อมูลล่าสุด" ก่อน');
     return;
   }
 
   const scope = document.getElementById('smlSurvey21Scope')?.value || 'all';
-  const scopeTagMap = {
-    all: 'ภาพรวมทั้งหมด_S_M_L',
-    S: 'ขนาดS',
-    M: 'ขนาดM',
-    L: 'ขนาดL',
-    single: `รพสต_${Number(document.getElementById('smlSurvey21HospSelect')?.value || 0)}`
+  const smlSeq = Number(document.getElementById('smlSurvey21HospSelect')?.value || 0);
+  const search = document.getElementById('smlSurvey21Search')?.value || '';
+  const selectedGroup = overridePersonGroup || (document.getElementById('smlSurvey21PersonGroup')?.value || 'all');
+  const personGroup = (selectedGroup === 'gov_perm' || selectedGroup === 'temp_pks') ? selectedGroup : 'all';
+  const showEmptyHospForTemp = Boolean(document.getElementById('smlSurvey21ShowEmptyHospForTemp')?.checked);
+
+  const built = buildSmlSurvey21ReportRows(smlSurvey21State.hospitals, { scope, smlSeq, search, personGroup, showEmptyHospForTemp });
+  if (!built || !built.entries || built.entries.length === 0) {
+    alert('ไม่พบข้อมูลบุคลากรในหมวดที่เลือกสำหรับส่งออก');
+    return;
+  }
+
+  const groupBaseFileMap = {
+    gov_perm: 'รายงาน21คอลัมน์_ข้าราชการและลูกจ้างประจำ',
+    temp_pks: 'รายงาน21คอลัมน์_ลูกจ้างชั่วคราวและพกส',
+    all: 'รายงาน21คอลัมน์_ทุกประเภท'
+  };
+  const groupTitleMap = {
+    gov_perm: 'เฉพาะข้าราชการและลูกจ้างประจำ (ประเภท 1–2)',
+    temp_pks: 'เฉพาะลูกจ้างชั่วคราวและ พ.ก.ส. (ประเภท 3–4)',
+    all: 'ทุกประเภท — ภาพรวมทั้งหมด'
   };
   const scopeLabelMap = {
     all: 'ภาพรวมทั้งหมด 145+ รพ.สต. เรียง S → M → L',
     S: 'เฉพาะขนาด S (7 อัตรา/แห่ง)',
     M: 'เฉพาะขนาด M (12 อัตรา/แห่ง)',
     L: 'เฉพาะขนาด L (14 อัตรา/แห่ง)',
-    single: 'เฉพาะ รพ.สต. ที่เลือก'
+    single: `เฉพาะ รพ.สต. ลำดับ ${smlSeq}`
   };
-  const wb = buildSmlSurvey21ExcelWorkbook(built, scopeLabelMap[scope] || scopeLabelMap.all);
-  const today = new Date().toISOString().slice(0, 10);
-  XLSX.writeFile(wb, `รายงานบัญชีบุคลากรตามขนาดSML_21คอลัมน์_${scopeTagMap[scope] || 'all'}_${today}.xlsx`);
+  const scopeFileSuffixMap = {
+    all: '',
+    S: '_ขนาดS',
+    M: '_ขนาดM',
+    L: '_ขนาดL',
+    single: `_รพสต_${smlSeq}`
+  };
+  const fullTitle = `${groupTitleMap[personGroup]} | ${scopeLabelMap[scope] || scopeLabelMap.all}`;
+  const wb = buildSmlSurvey21ExcelWorkbook(built, fullTitle);
+  const fileName = `${groupBaseFileMap[personGroup]}${scopeFileSuffixMap[scope] || ''}.xlsx`;
+  XLSX.writeFile(wb, fileName);
 }

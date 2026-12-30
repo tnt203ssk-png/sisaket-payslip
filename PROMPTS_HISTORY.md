@@ -1565,3 +1565,19 @@
   - `.antigravityrules`: ต่อยอด **กฎข้อที่ 36 (`#086`)**
 - **ผลการตรวจสอบ (Verification):**
   - ผ่าน V8 Syntax & Global Load Check ครบทั้ง 5 ไฟล์ (`V8_ALL_5_OK=True`), ผ่าน Unit Test `verify_086.py` (ฐาน 145 รพ.สต. พร้อมรหัส 5 หลักจาก `chospital_sisaket.js`, เรียง `S → M → L` ไม่เคยได้ 0 แถว, จับคู่บุคลากรด้วย `hoscode` และชื่อ Normalized, รองรับทุกโครงสร้าง Response JSON), Public IP Scan = `0`, และ Push ขึ้น GitHub (`origin/main`) เรียบร้อยแล้ว
+
+## #087 — อัปเกรดหน้าต่างรายงานแบบสำรวจ 21 คอลัมน์ รองรับตัวกรองและส่งออกไฟล์ Excel (.xlsx) แยกครบ 3 แบบตามประเภทบุคลากร + อัปเดตกฎข้อที่ 36
+- **วันที่/เวลา:** 2026-12-31 00:50 (+07:00)
+- **สรุปคำสั่ง/วัตถุประสงค์:**
+  1. เพิ่ม Dropdown **`ประเภทบุคลากร`** (`#smlSurvey21PersonGroup`) ในแถบควบคุมด้านบนของ `#smlSurvey21Modal` ให้เลือกดูได้ 3 แบบ:
+     - **แบบที่ 1: เฉพาะข้าราชการและลูกจ้างประจำ (`gov_perm`)** — แสดงกรอบมาตรฐาน S(7) → M(12) → L(14) + ข้าราชการ (`D=1`) + ลูกจ้างประจำ (`E=1`) + อัตราว่าง (`-ว่าง-`) โดยไม่แทรก พ.ก.ส./ลูกจ้างชั่วคราว
+     - **แบบที่ 2: เฉพาะลูกจ้างชั่วคราวและ พ.ก.ส. (`temp_pks`)** — แสดงเฉพาะ พรก./พ.ก.ส. (`F=1`) และลูกจ้างชั่วคราวเงินบำรุง (`G=1`) เรียงลำดับ 1, 2, 3... ราย รพ.สต. (ไม่แสดงข้าราชการ/อัตราว่าง, แสดงเฉพาะหน่วยบริการที่มีคน พร้อม Checkbox `#smlSurvey21ShowEmptyHospForTemp` เลือกแสดงทุก รพ.สต. ได้)
+     - **แบบที่ 3: ทุกประเภท — ภาพรวมทั้งหมด (`all`)** — แสดงกรอบ S/M/L ครบทั้งหมดพร้อมแทรกแถว พ.ก.ส./ลูกจ้างชั่วคราวต่อท้ายในแต่ละ รพ.สต.
+  2. อัปเกรดปุ่ม **`📥 ส่งออกไฟล์ Excel (.xlsx) ▼`** เป็นเมนูดรอปดาวน์ 3 ไฟล์ชัดเจน (`รายงาน21คอลัมน์_ข้าราชการและลูกจ้างประจำ.xlsx`, `รายงาน21คอลัมน์_ลูกจ้างชั่วคราวและพกส.xlsx`, `รายงาน21คอลัมน์_ทุกประเภท.xlsx`) พร้อมคำนวณยอดรวมแถบด้านบนและสูตร `=SUM(D14:D...)` แถวที่ 12 ตรงตามแบบที่เลือกส่งออก 100%
+  3. อัปเดต **กฎข้อที่ 36 (`21-Column SML Personnel Survey Report Rule`)** ใน `.antigravityrules`, อัปเดต Cache Busting `data70.js?v=20261231b` ใน `index.html`, และบันทึกประวัติลง `PROMPTS_HISTORY.md` และ `CHAT_LOG.md`
+- **ไฟล์ที่แก้ไข:**
+  - `index.html`: เพิ่ม `#smlSurvey21PersonGroup`, `#smlSurvey21ShowEmptyHospForTemp`, เมนูดรอปดาวน์ส่งออก 3 ไฟล์ `#smlSurvey21ExportMenu`, และอัปเดต `data70.js?v=20261231b`
+  - `data70.js`: อัปเกรด `buildSmlSurvey21ReportRows`, `renderSmlSurvey21Preview`, `exportSmlSurvey21Excel` และเพิ่ม `toggleSmlSurvey21ExportMenu`, `closeSmlSurvey21ExportMenu`, `onSmlSurvey21PersonGroupChange`
+  - `.antigravityrules`: อัปเดต **กฎข้อที่ 36 (`#087`)**
+- **ผลการตรวจสอบ (Verification):**
+  - ผ่าน V8 Syntax & Global Load Check ครบทั้ง 5 ไฟล์ (`V8_ALL_5_OK=True`), ผ่าน Unit Test `verify_087.py` ครบทั้ง 3 แบบ (`gov_perm`, `temp_pks`, `all`) + ชื่อไฟล์และสูตร `SUM(D14:D...)` ตรงตามยอดจริง 100%, Public IP Scan = `0`, และ Push ขึ้น GitHub (`origin/main`) เรียบร้อยแล้ว
