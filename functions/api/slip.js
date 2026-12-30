@@ -11135,6 +11135,81 @@ export async function onRequest(context) {
         const parts = s.split(' ').filter(Boolean);
         return parts.length >= 2 ? parts[parts.length - 1] : '';
       };
+      const calcBigramSim = (a, b) => {
+        const s1 = String(a || '');
+        const s2 = String(b || '');
+        if (!s1 || !s2) return 0;
+        if (s1 === s2) return 1;
+        if (s1.length < 2 || s2.length < 2) return s1 === s2 ? 1 : 0;
+        const m1 = new Map();
+        for (let i = 0; i < s1.length - 1; i++) {
+          const bg = s1.slice(i, i + 2);
+          m1.set(bg, (m1.get(bg) || 0) + 1);
+        }
+        let inter = 0;
+        for (let i = 0; i < s2.length - 1; i++) {
+          const bg = s2.slice(i, i + 2);
+          const cnt = m1.get(bg) || 0;
+          if (cnt > 0) { inter++; m1.set(bg, cnt - 1); }
+        }
+        return (2 * inter) / ((s1.length - 1) + (s2.length - 1));
+      };
+      const isSimilarThaiPersonName = (nameA, nameB) => {
+        const ca = stripTitleAndSpaces(nameA);
+        const cb = stripTitleAndSpaces(nameB);
+        if (!ca || !cb) return false;
+        if (ca === cb) return true;
+        const sa = extractSurname(nameA);
+        const sb = extractSurname(nameB);
+        if (sa && sb && sa === sb) {
+          const fa = ca.slice(0, Math.max(1, ca.length - sa.length));
+          const fb = cb.slice(0, Math.max(1, cb.length - sb.length));
+          if (calcBigramSim(fa, fb) >= 0.45) return true;
+        }
+        return calcBigramSim(ca, cb) >= 0.62;
+      };
+
+      // โหมดกู้คืนเฉพาะรายการที่จับคู่ผิดพลาดโดย Super Admin (Rollback safety)
+      if (Array.isArray(body.revert_rows) && body.revert_rows.length > 0 && auth.status?.isSuperAdmin) {
+        const reverted = [];
+        for (const rv of body.revert_rows) {
+          const rCid = cleanCid13(rv.cid || '');
+          if (rCid.length !== 13) continue;
+          const qCur = await db.query(`SELECT cid, salary, total_income, position_history FROM personnel_data70 WHERE cid = ${sqlEsc(rCid)} LIMIT 1;`);
+          const cur = qCur.rows && qCur.rows[0];
+          if (!cur) continue;
+          const oldSal = Number(rv.old_salary || 0);
+          const curSal = Number(cur.salary || 0);
+          const curTot = Number(cur.total_income || 0);
+          const fixedTot = oldSal > 0 && curSal !== oldSal ? Math.max(0, curTot - (curSal - oldSal)) : curTot;
+          const oldLvl = normalizeSpaces(rv.old_level || '');
+          const oldPos = normalizeSpaces(rv.old_position || 'พยาบาลวิชาชีพ');
+          const cleanHist = String(cur.position_history || '')
+            .split('|')
+            .map((p) => p.trim())
+            .filter((p) => p && !p.includes(`ที่ ${orderNo}`))
+            .join(' | ');
+          const sets = [
+            `current_level = ${sqlEsc(oldLvl)}`,
+            `position_history = ${sqlEsc(cleanHist)}`
+          ];
+          if (oldSal > 0) {
+            sets.push(`salary = ${sqlNum(oldSal)}`, `total_income = ${sqlNum(fixedTot)}`);
+          }
+          const hSlot = Number(rv.clear_history_slot || 0);
+          if (hSlot >= 1 && hSlot <= 14) {
+            sets.push(`change_date_${hSlot} = ''`, `change_pos_${hSlot} = 'ยังไม่ได้ปรับเปลี่ยนตำแหน่ง'`, `change_level_${hSlot} = 'ยังไม่ได้ปรับระดับ'`);
+          }
+          await db.query(`UPDATE personnel_data70 SET ${sets.join(', ')} WHERE cid = ${sqlEsc(rCid)};`);
+          await db.query(`UPDATE manpower_framework SET framework_level = ${sqlEsc(oldLvl)} WHERE TRIM(assigned_cid) COLLATE utf8_general_ci = ${sqlEsc(rCid)} COLLATE utf8_general_ci;`);
+          try {
+            await db.query(`UPDATE tbmain SET nposit = ${sqlEsc(`${oldPos}${oldLvl}`)} WHERE TRIM(idno) COLLATE utf8_general_ci = ${sqlEsc(rCid)} COLLATE utf8_general_ci;`);
+          } catch (_) {}
+          reverted.push({ cid: rCid, restored_level: oldLvl, restored_salary: oldSal });
+        }
+        db.close();
+        return new Response(JSON.stringify({ success: true, reverted_count: reverted.length, reverted }), { headers: corsHeaders });
+      }
 
       const chgSelectCols = [];
       for (let i = 1; i <= 14; i++) {
@@ -11149,6 +11224,7 @@ export async function onRequest(context) {
         WHERE UPPER(TRIM(cid)) NOT LIKE 'VAC%';
       `);
 
+      const allActiveList = [];
       const byPosKey = new Map();
       const byCoreName = new Map();
       const bySurname = new Map();
@@ -11157,6 +11233,7 @@ export async function onRequest(context) {
       for (const r of (qAllActive.rows || [])) {
         const c13 = cleanCid13(r.cid || '');
         if (c13.length !== 13 || isVacantPersonnelRow(r)) continue;
+        allActiveList.push(r);
         const pk = normalizePositionNoKey(r.position_no || '');
         if (pk) {
           if (!byPosKey.has(pk)) byPosKey.set(pk, []);
@@ -11201,41 +11278,43 @@ export async function onRequest(context) {
         let targetRow = null;
         let matchedBy = '';
 
-        // 1) จับคู่ด้วยเลขที่ตำแหน่งเดิม
-        if (oldPk && byPosKey.has(oldPk)) {
-          const hits = byPosKey.get(oldPk);
-          targetRow = hits.length === 1 ? hits[0] : (hits.find((h) => stripTitleAndSpaces(h.fullname) === stripTitleAndSpaces(inputName)) || hits[0]);
-          matchedBy = 'old_position_no';
-        }
-        // 2) จับคู่ด้วยเลขที่ตำแหน่งใหม่
-        if (!targetRow && newPk && byPosKey.has(newPk)) {
-          const hits = byPosKey.get(newPk);
-          targetRow = hits.length === 1 ? hits[0] : (hits.find((h) => stripTitleAndSpaces(h.fullname) === stripTitleAndSpaces(inputName)) || hits[0]);
-          matchedBy = 'new_position_no';
-        }
-        // 3) จับคู่ด้วยชื่อ-สกุล (ตัดคำนำหน้าและช่องว่างเกิน)
-        if (!targetRow && inputName) {
+        // 1) จับคู่ด้วยชื่อ-สกุลตรงกันก่อนเสมอ (Name-First Matching ป้องกันเลขตำแหน่งเก่าที่ย้ายไปเป็นของคนอื่นแล้ว!)
+        if (inputName) {
           const cn = stripTitleAndSpaces(inputName);
           const hits = cn ? (byCoreName.get(cn) || []) : [];
           if (hits.length === 1) {
             targetRow = hits[0];
             matchedBy = 'fullname';
-          } else if (hits.length > 1 && inputHname) {
+          } else if (hits.length > 1) {
+            const posHit = hits.find((h) => {
+              const hpk = normalizePositionNoKey(h.position_no || '');
+              return (newPk && hpk === newPk) || (oldPk && hpk === oldPk);
+            });
             const hospHint = inputHname.replace(/^รพ\.สต\.(?:บ้าน)?/, '').split(' ')[0];
-            const hHit = hits.find((h) => String(h.hname || '').includes(hospHint));
-            if (hHit) { targetRow = hHit; matchedBy = 'fullname'; }
+            const hHit = hospHint ? hits.find((h) => String(h.hname || '').includes(hospHint)) : null;
+            targetRow = posHit || hHit || hits[0];
+            matchedBy = 'fullname';
           }
         }
-        // 4) สำรอง: จับคู่ด้วยนามสกุล + ชื่อ รพ.สต. (เฉพาะเมื่อพบเพียง 1 คน)
-        if (!targetRow && inputName && inputHname) {
-          const sn = extractSurname(inputName);
-          const hospHint = inputHname.replace(/^รพ\.สต\.(?:บ้าน)?/, '').split(' ')[0];
-          if (sn && hospHint) {
-            const sHits = (bySurname.get(sn) || []).filter((h) => String(h.hname || '').includes(hospHint));
-            if (sHits.length === 1) {
-              targetRow = sHits[0];
-              matchedBy = 'surname_hosp';
-            }
+        // 2) จับคู่ด้วยเลขที่ตำแหน่งเดิม/ใหม่ (ต้องผ่านการยืนยันความคล้ายคลึงชื่อ-สกุล ห้ามจับคู่ข้ามบุคคลเด็ดขาด!)
+        if (!targetRow && newPk && byPosKey.has(newPk)) {
+          const hit = byPosKey.get(newPk).find((h) => !inputName || isSimilarThaiPersonName(inputName, h.fullname));
+          if (hit) { targetRow = hit; matchedBy = 'new_position_no'; }
+        }
+        if (!targetRow && oldPk && byPosKey.has(oldPk)) {
+          const hit = byPosKey.get(oldPk).find((h) => !inputName || isSimilarThaiPersonName(inputName, h.fullname));
+          if (hit) { targetRow = hit; matchedBy = 'old_position_no'; }
+        }
+        // 3) สำรอง: จับคู่ชื่อ-สกุลคล้ายกัน (สะกดเพี้ยน 1–2 ตัวอักษร เช่น ธนิดา/ธนิถา, สุมนา/สมุนา, คำภู่/คำกู่)
+        if (!targetRow && inputName) {
+          const simHits = allActiveList.filter((h) => isSimilarThaiPersonName(inputName, h.fullname));
+          if (simHits.length === 1) {
+            targetRow = simHits[0];
+            matchedBy = 'fullname_fuzzy';
+          } else if (simHits.length > 1 && inputHname) {
+            const hospHint = inputHname.replace(/^รพ\.สต\.(?:บ้าน)?/, '').split(' ')[0];
+            const hHit = hospHint ? simHits.find((h) => String(h.hname || '').includes(hospHint)) : null;
+            if (hHit) { targetRow = hHit; matchedBy = 'fullname_fuzzy'; }
           }
         }
 
