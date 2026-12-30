@@ -24037,7 +24037,8 @@ async function applyManpowerFacilitySizeChange(overrideSizeRaw) {
       hospname: hosp.hname,
       size: newSize,
       new_size: newSize,
-      sml_size: newSize
+      sml_size: newSize,
+      facility_size: newSize
     });
     if (!res || !res.success) {
       if (res && res.code === 'OCCUPIED_EXCEEDS_NEW_SIZE' && Array.isArray(res.occupied_list)) {

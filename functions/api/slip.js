@@ -8394,8 +8394,7 @@ export async function onRequest(context) {
     if (
       action === 'get_v42_framework_analysis' ||
       action === 'submit_v42_proposal' ||
-      action === 'review_v42_proposal' ||
-      action === 'update_facility_size'
+      action === 'review_v42_proposal'
     ) {
       await ensureAdminUsersTable(db);
       await ensureData70Table(db);
@@ -8466,36 +8465,6 @@ export async function onRequest(context) {
           || /ปฏิบัติงาน|ชำนาญงาน|อาวุโส/.test(lvl)
           || pParts.digits9 === '551064601';
       };
-
-      if (action === 'update_facility_size') {
-        if (!actorStatus.isAdmin) {
-          db.close();
-          return new Response(JSON.stringify({ success: false, code: 'FORBIDDEN', message: '⛔ เฉพาะ Admin/Super Admin เท่านั้นที่ปรับขนาด รพ.สต. ได้' }), { status: 403, headers: corsHeaders });
-        }
-        const targetSmlSeq = Number(body.sml_seq || 0) || 0;
-        const targetHname = normalizeSpaces(body.hname || '');
-        const newSize = String(body.facility_size || '').trim().toUpperCase();
-        if (!['S', 'M', 'L'].includes(newSize) || (targetSmlSeq <= 0 && !targetHname)) {
-          db.close();
-          return new Response(JSON.stringify({ success: false, message: 'กรุณาระบุ รพ.สต. และขนาด (S / M / L) ให้ถูกต้อง' }), { headers: corsHeaders });
-        }
-        const hospWhere = targetSmlSeq > 0
-          ? `sml_seq = ${targetSmlSeq}`
-          : `TRIM(hname) COLLATE utf8_general_ci = ${sqlEsc(targetHname)} COLLATE utf8_general_ci`;
-        await db.query(`UPDATE personnel_data70 SET facility_size = ${sqlEsc(newSize)}, sml_size = ${sqlEsc(newSize)} WHERE ${hospWhere};`);
-        await writeAuditLog(db, {
-          actorCid: requesterCid,
-          actorName: actorStatus.fullname || '',
-          actorRole: actorStatus.role || 'admin',
-          actionType: 'UPDATE_FACILITY_SIZE',
-          targetCid: `SML_${targetSmlSeq || 'HOSP'}`,
-          targetName: targetHname || `รพ.สต. ลำดับที่ ${targetSmlSeq}`,
-          changedFields: `ปรับขนาด รพ.สต. (facility_size / sml_size) เป็นขนาด ${newSize} (เกณฑ์ ว 42 = ${getQuotaBySize(newSize).total} อัตรา)`,
-          ipAddress: clientIp
-        });
-        db.close();
-        return new Response(JSON.stringify({ success: true, facility_size: newSize, quota: getQuotaBySize(newSize), message: `ปรับขนาด รพ.สต. เป็นขนาด ${newSize} (${getQuotaBySize(newSize).total} อัตราตาม ว 42) เรียบร้อยแล้ว` }), { headers: corsHeaders });
-      }
 
       if (action === 'submit_v42_proposal') {
         const reqSmlSeq = actorStatus.isAdmin ? (Number(body.sml_seq || 0) || 0) : Number(dirScope.smlSeq || 0);
@@ -13799,6 +13768,8 @@ export async function onRequest(context) {
           hoscode,
           old_size: oldSize,
           new_size: newSize,
+          facility_size: newSize,
+          quota: getStandardGroupQuotaBySize(newSize),
           expected_quota: newQuota,
           slots_count: plan.slots.length,
           archived_count: archivedCount,

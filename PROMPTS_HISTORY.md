@@ -1672,3 +1672,16 @@
   - `.antigravityrules`: ต่อยอดกฎข้อที่ 38 (`#092`)
 - **ผลการตรวจสอบ (Verification):**
   - ผ่าน V8 Syntax & Global Load Check ครบ 5 ไฟล์ (`V8_ALL_5_OK=True`), Public IP Scan = `0` และ Unit Test `verify_092.py` (Normalize `"ขนาด M (12 อัตรา)" → "M"`, L 14 → M 12 + เก็บ 2 อัตราว่างลงกล่องพัก) ผ่าน 100%
+
+
+---
+
+## #093 — แก้ไขต้นตอจริงของ `"❌ กรุณาระบุ รพ.สต. และขนาด (S / M / L) ให้ถูกต้อง"` (ลบ Handler `action === 'update_facility_size'` ตัวเก่าซ้ำซ้อนในบล็อก ว 42 บรรทัดที่ 8470 ที่ดักรับ Request ก่อนถึง Handler ใหม่)
+- **วันที่/เวลา:** 2026-12-31 03:03 (+07:00)
+- **สาเหตุที่พบ:** ใน `functions/api/slip.js` มี Handler เก่า `if (action === 'update_facility_size')` อยู่ในบล็อก ว 42 Simulator ที่บรรทัด 8470 ซึ่งอ่านเฉพาะ `body.facility_size` เพียง Key เดียว และดักรับคำขอไปก่อนถึง Handler ใหม่ที่บรรทัด 13576 ทำให้ฟ้องข้อความ `"กรุณาระบุ รพ.สต. และขนาด (S / M / L) ให้ถูกต้อง"` เสมอ
+- **ไฟล์ที่แก้ไข:**
+  - `functions/api/slip.js`: ลบ `action === 'update_facility_size'` ออกจากบล็อก ว 42 เก่า (บรรทัด 8398 และ 8470–8500) เพื่อให้ทุกคำขอ (`Manpower Framework` และ `ว 42 Simulator`) วิ่งเข้า Handler กลางชุดเดียวที่บันทึก `facility_config`, ปรับโครงสร้าง `manpower_framework`, ย้ายอัตราว่างส่วนเกินลงกล่องพัก และส่งคืน `facility_size` + `quota` ครบถ้วน
+  - `data70.js`: เพิ่ม Key `facility_size: newSize` ใน Payload ของ `applyManpowerFacilitySizeChange`
+  - `index.html`: อัปเดต Cache Busting เป็น `data70.js?v=20261231h`
+- **ผลการตรวจสอบ (Verification):**
+  - ตรวจสอบ `action === 'update_facility_size'` ใน `slip.js` เหลือเพียง 1 จุดเดียว (Zero Duplicate Handlers), ผ่าน V8 Syntax Check ครบ 5 ไฟล์ (`V8_ALL_5_OK=True`), Public IP Scan = `0` และ Push ขึ้น `origin/main`
