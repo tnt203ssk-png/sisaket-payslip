@@ -4792,7 +4792,7 @@ function sanitizeData70TransferType(rawVal) {
   if (DATA70_ALLOWED_TRANSFER_TYPE_SET.has(s)) return s;
   if (/กระจายอำนาจ|พรบ\.?\s*กระจาย|พ\.?ร\.?บ\.?\s*กระจาย|ภารกิจ/i.test(s)) return 'พรบ.กระจายอำนาจฯ ฉบับที่ 2';
   if (/ระเบียบ\s*ก\.?พ\.?|ก\.?พ\.?/i.test(s)) return 'ระเบียบ ก.พ.';
-  if (/สอบคัดเลือก|สรรหา|สอบแข่งขัน/i.test(s)) return 'สอบคัดเลือก';
+  if (/สอบคัดเลือก|สอบบรรจุ|สอบแข่งขัน|คัดเลือก|สรรหา/i.test(s)) return 'สอบคัดเลือก';
   return '';
 }
 
@@ -10716,6 +10716,203 @@ export async function onRequest(context) {
         message: `นำเข้าข้อมูลบุคลากร (data70) สำเร็จ ${importedCount} รายการ และซิงก์ข้อมูลลงตารางใบแจ้งเงินเดือน (tbmain / person / tbdetail) ${syncedMainCount} รายการ` +
           (tempCidAdminCount > 0 ? `\n🔓 ข้อยกเว้นแอดมิน (เลข 13 หลักชั่วคราว/ผิด Checksum): ${tempCidAdminCount} รายการ` : '') +
           (skippedDuplicates.length > 0 ? `\n⚠️ ข้ามรายการที่ชื่อ-สกุลหรือเลขตำแหน่งซ้ำ ${skippedDuplicates.length} รายการ` : '')
+      }), { headers: corsHeaders });
+    }
+
+    // Admin Action (#089): อัปเดตเฉพาะคอลัมน์ "ประเภทการถ่ายโอน (transfer_type)" แบบกลุ่ม จับคู่เลข 13 หลัก (สำรองด้วยชื่อ-สกุล) — จำกัด <= 40 รายการ/รอบ
+    if (action === 'bulk_update_transfer_type') {
+      await ensureAdminUsersTable(db);
+      await ensureData70Table(db);
+      await ensureAdminAuditLogTable(db);
+      const auth = await requireAdminAuth(db, body, url, corsHeaders);
+      if (!auth.ok) {
+        db.close();
+        return auth.response;
+      }
+
+      const items = Array.isArray(body.items) ? body.items : [];
+      if (items.length === 0) {
+        db.close();
+        return new Response(JSON.stringify({ success: false, message: 'ไม่พบรายการข้อมูลสำหรับอัปเดตประเภทการถ่ายโอน' }), { status: 400, headers: corsHeaders });
+      }
+      if (items.length > 40) {
+        db.close();
+        return new Response(JSON.stringify({ success: false, message: 'กรุณาแบ่งส่งข้อมูลไม่เกิน 40 รายการต่อรอบเพื่อป้องกัน Timeout' }), { status: 400, headers: corsHeaders });
+      }
+
+      const dryRun = Boolean(body.dry_run);
+      const defaultTt = sanitizeData70TransferType(body.default_transfer_type || '');
+
+      const stripThaiNameKey = (rawName) => {
+        let s = normalizeSpaces(rawName || '');
+        if (!s) return '';
+        s = s
+          .replace(/^ว่าที่\s*(?:ร้อยตรีหญิง|ร้อยตรี|ร\.?ต\.?หญิง|ร\.?ต\.?|รต\.?หญิง|รต\.?)\s*/i, '')
+          .replace(/^(?:นางสาว|น\.ส\.|นาง|นาย|ดร\.|ทพ\.|ทพญ\.|ภก\.|ภญ\.|นพ\.|พญ\.)\s*/i, '')
+          .replace(/\s+/g, '');
+        return s;
+      };
+
+      const cleanedCids = Array.from(new Set(
+        items.map((it) => String(it?.cid || '').replace(/[^0-9]/g, '').trim()).filter((c) => c.length === 13)
+      ));
+
+      const dbByCid = new Map();
+      if (cleanedCids.length > 0) {
+        const cidInSql = cleanedCids.map((c) => sqlEsc(c)).join(',');
+        const qByCid = await db.query(`
+          SELECT cid, fullname, hname, sml_seq, current_position, personnel_type, transfer_type
+          FROM personnel_data70
+          WHERE REPLACE(TRIM(cid), '-', '') IN (${cidInSql});
+        `);
+        for (const row of (qByCid.rows || [])) {
+          const k = String(row.cid || '').replace(/[^0-9]/g, '').trim();
+          if (k) dbByCid.set(k, row);
+        }
+      }
+
+      // เตรียม Fallback จับคู่ด้วยชื่อ-สกุลเฉพาะกรณีมีรายการที่เลข 13 หลักไม่พบใน DB
+      const needNameFallback = items.some((it) => {
+        const c = String(it?.cid || '').replace(/[^0-9]/g, '').trim();
+        const nm = normalizeSpaces(it?.fullname || '');
+        return nm && (!c || !dbByCid.has(c));
+      });
+      const dbByExactName = new Map();
+      const dbByCoreName = new Map();
+      if (needNameFallback) {
+        const qAllNames = await db.query(`
+          SELECT cid, fullname, hname, sml_seq, current_position, personnel_type, transfer_type
+          FROM personnel_data70
+          WHERE UPPER(TRIM(cid)) NOT LIKE 'VAC%';
+        `);
+        for (const row of (qAllNames.rows || [])) {
+          const normNm = normalizeSpaces(row.fullname || '').replace(/\s+/g, '');
+          if (normNm) {
+            if (!dbByExactName.has(normNm)) dbByExactName.set(normNm, []);
+            dbByExactName.get(normNm).push(row);
+          }
+          const coreNm = stripThaiNameKey(row.fullname || '');
+          if (coreNm) {
+            if (!dbByCoreName.has(coreNm)) dbByCoreName.set(coreNm, []);
+            dbByCoreName.get(coreNm).push(row);
+          }
+        }
+      }
+
+      const matchedList = [];
+      const skippedType34List = [];
+      const notFoundList = [];
+      const invalidList = [];
+      let matchedByCidCount = 0;
+      let matchedByNameCount = 0;
+      let updatedCount = 0;
+
+      for (const it of items) {
+        const inputCid = String(it?.cid || '').replace(/[^0-9]/g, '').trim();
+        const inputName = normalizeSpaces(it?.fullname || '');
+        const targetTt = sanitizeData70TransferType(it?.transfer_type || defaultTt);
+
+        if (!targetTt) {
+          invalidList.push({ cid: inputCid, fullname: inputName, raw_transfer_type: String(it?.transfer_type || ''), reason: 'ประเภทการถ่ายโอนไม่ถูกต้องตามมาตรฐาน 3 ตัวเลือก' });
+          continue;
+        }
+
+        let targetRow = null;
+        let matchedBy = '';
+        if (inputCid.length === 13 && dbByCid.has(inputCid)) {
+          targetRow = dbByCid.get(inputCid);
+          matchedBy = 'cid';
+        } else if (inputName) {
+          const exactKey = inputName.replace(/\s+/g, '');
+          const exactHits = dbByExactName.get(exactKey) || [];
+          if (exactHits.length === 1) {
+            targetRow = exactHits[0];
+            matchedBy = 'fullname';
+          } else {
+            const coreKey = stripThaiNameKey(inputName);
+            const coreHits = coreKey ? (dbByCoreName.get(coreKey) || []) : [];
+            if (coreHits.length === 1) {
+              targetRow = coreHits[0];
+              matchedBy = 'fullname';
+            }
+          }
+        }
+
+        if (!targetRow) {
+          notFoundList.push({ cid: inputCid || String(it?.cid || '').trim(), fullname: inputName, transfer_type: targetTt });
+          continue;
+        }
+
+        const pType = normalizePersonnelType(targetRow.personnel_type, targetRow.current_position);
+        if (isTempMaintenanceType(pType)) {
+          skippedType34List.push({
+            input_cid: inputCid,
+            db_cid: targetRow.cid,
+            fullname: normalizeSpaces(targetRow.fullname || inputName),
+            hname: normalizeSpaces(targetRow.hname || ''),
+            personnel_type: pType,
+            matched_by: matchedBy,
+            reason: 'ข้าม (พ.ก.ส./ลูกจ้างชั่วคราว ไม่รองรับประเภทการถ่ายโอนตามกฎข้อ 37)'
+          });
+          continue;
+        }
+
+        if (!dryRun) {
+          await db.query(`
+            UPDATE personnel_data70
+            SET transfer_type = ${sqlEsc(targetTt)}
+            WHERE cid = ${sqlEsc(targetRow.cid)};
+          `);
+          updatedCount++;
+        }
+        if (matchedBy === 'cid') matchedByCidCount++;
+        else matchedByNameCount++;
+
+        matchedList.push({
+          input_cid: inputCid,
+          db_cid: targetRow.cid,
+          fullname: normalizeSpaces(targetRow.fullname || inputName),
+          hname: normalizeSpaces(targetRow.hname || ''),
+          sml_seq: Number(targetRow.sml_seq || 0),
+          personnel_type: pType,
+          old_transfer_type: normalizeSpaces(targetRow.transfer_type || ''),
+          new_transfer_type: targetTt,
+          matched_by: matchedBy
+        });
+      }
+
+      if (!dryRun && (Number(body.total_chunks || 1) <= 1 || Number(body.chunk_index || 1) >= Number(body.total_chunks || 1))) {
+        const srcLabel = normalizeSpaces(body.file_name || '') || 'Bulk Transfer-Type Updater';
+        const totalUpdatedLog = Number(body.total_updated_so_far || 0) + updatedCount;
+        const totalNotFoundLog = Number(body.total_not_found_so_far || 0) + notFoundList.length;
+        await writeAuditLog(db, {
+          actorCid: auth.adminCid,
+          actorName: auth.status?.fullname || '',
+          actorRole: auth.status?.role || 'admin',
+          actionType: 'BULK_UPDATE_TRANSFER_TYPE',
+          targetCid: 'BATCH_TRANSFER_TYPE',
+          targetName: `อัปเดตประเภทการถ่ายโอน ${totalUpdatedLog} ราย (${srcLabel})`,
+          changedFields: `แหล่งข้อมูล: ${srcLabel} | อัปเดต transfer_type สำเร็จ: ${totalUpdatedLog} ราย | ไม่พบในฐานข้อมูล: ${totalNotFoundLog} ราย | ข้ามประเภท 3/4: ${skippedType34List.length} ราย`,
+          ipAddress: clientIp
+        });
+      }
+
+      db.close();
+      return new Response(JSON.stringify({
+        success: true,
+        dry_run: dryRun,
+        total_input: items.length,
+        matched_count: matchedList.length,
+        updated_count: dryRun ? matchedList.length : updatedCount,
+        matched_by_cid_count: matchedByCidCount,
+        matched_by_name_count: matchedByNameCount,
+        skipped_type34_count: skippedType34List.length,
+        not_found_count: notFoundList.length,
+        invalid_count: invalidList.length,
+        matched_list: matchedList,
+        skipped_type34_list: skippedType34List,
+        not_found_list: notFoundList,
+        invalid_list: invalidList
       }), { headers: corsHeaders });
     }
 

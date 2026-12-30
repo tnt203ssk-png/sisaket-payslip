@@ -1912,6 +1912,9 @@
               📄 ต้นแบบลูกจ้าง (.csv)
             </a>
             <input type="file" id="admD70ImportFile" accept=".xlsx,.xls,.csv" onchange="handleData70FileSelect(event)" style="font-size:12.5px; background:#fff; border:1px solid #16a34a; padding:4px 8px; border-radius:4px;">
+            <button type="button" onclick="openBulkTransferTypeModal()" style="background:#7c3aed; color:#fff; border:none; padding:5px 11px; border-radius:5px; font-weight:bold; font-size:12px; cursor:pointer; white-space:nowrap;" title="อัปเดตเฉพาะคอลัมน์ transfer_type จากไฟล์ CSV/Excel โดยจับคู่เลข 13 หลัก (ไม่กระทบเงินเดือน/ตำแหน่งเดิม)">
+              🔄 อัปเดตเฉพาะ 'ประเภทการถ่ายโอน' จากไฟล์ CSV/Excel (จับคู่เลข 13 หลัก)
+            </button>
             <button type="button" id="btnConfirmImportD70" onclick="confirmImportData70Batch()" style="display:none; background:#15803d; color:#fff; border:none; padding:6px 14px; border-radius:5px; font-weight:bold; font-size:12.5px; cursor:pointer;">
               🚀 ยืนยันนำเข้าข้อมูลลงฐานข้อมูล personnel_data70
             </button>
@@ -4275,9 +4278,64 @@
     </div>
   </div>
 
+  <!-- ================================================================== -->
+  <!-- MODAL: อัปเดตเฉพาะ "ประเภทการถ่ายโอน" แบบกลุ่ม (จับคู่เลข 13 หลัก #089) -->
+  <!-- ================================================================== -->
+  <div id="bulkTransferTypeModal" style="display:none; position:fixed; inset:0; background:rgba(15,23,42,0.7); z-index:10065; justify-content:center; align-items:center; padding:14px;">
+    <div style="background:#fff; width:100%; max-width:960px; max-height:92vh; overflow:auto; border-radius:10px; box-shadow:0 20px 50px rgba(0,0,0,0.35); padding:18px 20px; font-family:Tahoma, sans-serif;">
+      <div style="display:flex; justify-content:space-between; align-items:center; border-bottom:2px solid #7c3aed; padding-bottom:10px; margin-bottom:12px;">
+        <div>
+          <h3 style="margin:0; color:#5b21b6; font-size:17px;">🔄 อัปเดตเฉพาะ "ประเภทการถ่ายโอน" จากไฟล์ CSV / Excel (จับคู่เลข 13 หลัก)</h3>
+          <div style="font-size:12px; color:#475569; margin-top:3px;">
+            อัปเดตเฉพาะคอลัมน์ <code>transfer_type</code> ในตาราง <code>personnel_data70</code> (ไม่ทับเงินเดือน/ตำแหน่งเดิม) แปลง <code>สอบบรรจุ</code>/<code>สอบแข่งขัน</code>/<code>คัดเลือก</code> → <b>สอบคัดเลือก</b> อัตโนมัติ (แบ่งชุด ≤ 35 รายการ/รอบ)
+          </div>
+        </div>
+        <button type="button" onclick="closeBulkTransferTypeModal()" style="border:none; background:#f1f5f9; padding:6px 12px; border-radius:5px; cursor:pointer; font-weight:bold;">✕</button>
+      </div>
+
+      <div style="background:#f5f3ff; border:1px solid #c4b5fd; border-radius:8px; padding:12px; margin-bottom:12px;">
+        <div style="display:grid; grid-template-columns:repeat(auto-fit, minmax(240px, 1fr)); gap:10px; align-items:end;">
+          <div>
+            <label for="bulkTransferTypeFileInput" style="display:block; font-size:12.5px; font-weight:bold; color:#4c1d95; margin-bottom:4px;">📂 เลือกไฟล์ CSV / Excel (.xlsx, .xls, .csv):</label>
+            <input type="file" id="bulkTransferTypeFileInput" accept=".xlsx,.xls,.csv" onchange="handleBulkTransferTypeFile(event)" style="width:100%; background:#fff; border:1px solid #8b5cf6; padding:6px; border-radius:5px; font-size:12.5px; box-sizing:border-box;">
+          </div>
+          <div>
+            <label for="bulkTransferTypeDefaultSelect" style="display:block; font-size:12.5px; font-weight:bold; color:#4c1d95; margin-bottom:4px;">🏷️ ค่าเริ่มต้น (กรณีไฟล์ไม่มีคอลัมน์ประเภทการถ่ายโอน):</label>
+            <select id="bulkTransferTypeDefaultSelect" onchange="reparseBulkTransferTypeRows()" style="width:100%; padding:7px; border:1px solid #8b5cf6; border-radius:5px; font-size:13px; background:#fff;">
+              <option value="สอบคัดเลือก">สอบคัดเลือก (แปลงจาก สอบบรรจุ/สอบแข่งขัน/คัดเลือก)</option>
+              <option value="พรบ.กระจายอำนาจฯ ฉบับที่ 2">พรบ.กระจายอำนาจฯ ฉบับที่ 2</option>
+              <option value="ระเบียบ ก.พ.">ระเบียบ ก.พ.</option>
+            </select>
+          </div>
+        </div>
+        <div style="margin-top:8px; font-size:11.5px; color:#5b21b6;">
+          💡 รองรับคอลัมน์หัวตาราง: <code>เลขประจำตัวประชาชน 13 หลัก</code> / <code>13หลัก</code> / <code>cid</code>, <code>ชื่อ-สกุล</code> / <code>fullname</code> (สำรองหากไม่พบเลข 13 หลัก), และ <code>ประเภทการถ่ายโอน</code> / <code>transfer_type</code>
+        </div>
+      </div>
+
+      <div id="bulkTransferTypeStatus" style="display:none; margin-bottom:10px; padding:10px 12px; border-radius:6px; font-size:13px; background:#eff6ff; border:1px solid #93c5fd; color:#1e3a8a;"></div>
+
+      <div style="display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:8px; margin-bottom:10px;">
+        <div style="display:flex; gap:8px; flex-wrap:wrap;">
+          <button type="button" id="btnBulkTtDryRun" onclick="runBulkTransferTypeBatch(true)" disabled style="background:#0284c7; color:#fff; border:none; padding:8px 14px; border-radius:6px; font-weight:bold; font-size:13px; cursor:pointer; opacity:0.6;">
+            🔍 ตรวจสอบจับคู่ฐานข้อมูลก่อนบันทึก (Dry-Run)
+          </button>
+          <button type="button" id="btnBulkTtCommit" onclick="runBulkTransferTypeBatch(false)" disabled style="background:#15803d; color:#fff; border:none; padding:8px 16px; border-radius:6px; font-weight:bold; font-size:13px; cursor:pointer; opacity:0.6;">
+            ✅ ยืนยันอัปเดตประเภทการถ่ายโอนลงฐานข้อมูล
+          </button>
+        </div>
+        <button type="button" onclick="closeBulkTransferTypeModal()" style="background:#e2e8f0; color:#334155; border:none; padding:8px 14px; border-radius:6px; font-weight:bold; font-size:13px; cursor:pointer;">ปิดหน้าต่าง</button>
+      </div>
+
+      <div id="bulkTransferTypeResultWrap" style="max-height:420px; overflow:auto; border:1px solid #cbd5e1; border-radius:6px; padding:10px; background:#f8fafc; font-size:12.5px; color:#334155;">
+        กรุณาเลือกไฟล์ CSV หรือ Excel ที่มีคอลัมน์เลขประจำตัวประชาชน 13 หลัก เพื่อเริ่มตรวจสอบและอัปเดตประเภทการถ่ายโอน
+      </div>
+    </div>
+  </div>
+
   <script src="app.js?v=20261230a"></script>
   <script src="chospital_sisaket.js?v=20261225b"></script>
   <script src="manpower_plan2570.js?v=20261225b"></script>
-  <script src="data70.js?v=20261231c"></script>
+  <script src="data70.js?v=20261231d"></script>
 </BODY>
 </HTML>

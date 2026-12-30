@@ -304,7 +304,7 @@ function normalizeData70TransferType(rawVal) {
   if (DATA70_TRANSFER_TYPES.includes(s)) return s;
   if (/กระจายอำนาจ|พรบ\.?\s*กระจาย|พ\.?ร\.?บ\.?\s*กระจาย|ภารกิจ/i.test(s)) return 'พรบ.กระจายอำนาจฯ ฉบับที่ 2';
   if (/ระเบียบ\s*ก\.?พ\.?|ก\.?พ\.?/i.test(s)) return 'ระเบียบ ก.พ.';
-  if (/สอบคัดเลือก|สรรหา|สอบแข่งขัน/i.test(s)) return 'สอบคัดเลือก';
+  if (/สอบคัดเลือก|สอบบรรจุ|สอบแข่งขัน|คัดเลือก|สรรหา/i.test(s)) return 'สอบคัดเลือก';
   return '';
 }
 
@@ -23486,3 +23486,351 @@ function exportSmlSurvey21Excel(overridePersonGroup) {
   const fileName = `${groupBaseFileMap[personGroup]}${scopeFileSuffixMap[scope] || ''}.xlsx`;
   XLSX.writeFile(wb, fileName);
 }
+
+// ============================================================================
+// เครื่องมืออัปเดตเฉพาะ "ประเภทการถ่ายโอน (transfer_type)" แบบกลุ่มจาก CSV/Excel (#089)
+// - จับคู่จากเลขประจำตัวประชาชน 13 หลัก (สำรองด้วยชื่อ-สกุลหากไม่พบ CID)
+// - แปลง "สอบบรรจุ" / "สอบแข่งขัน" / "คัดเลือก" -> "สอบคัดเลือก" อัตโนมัติ
+// - อัปเดตเฉพาะคอลัมน์ transfer_type (แบ่งชุด Batch <= 35 รายการ/รอบ + Auto-Retry)
+// ============================================================================
+let bulkTransferTypeRawRows = [];
+let bulkTransferTypeParsedItems = [];
+let bulkTransferTypeFileName = '';
+
+function openBulkTransferTypeModal() {
+  if (!hasData70AdminPermission()) {
+    alert('⛔ เฉพาะผู้ดูแลระบบเท่านั้นที่มีสิทธิ์อัปเดตประเภทการถ่ายโอนแบบกลุ่ม');
+    return;
+  }
+  const modal = document.getElementById('bulkTransferTypeModal');
+  if (modal) modal.style.display = 'flex';
+}
+window.openBulkTransferTypeModal = openBulkTransferTypeModal;
+
+function closeBulkTransferTypeModal() {
+  const modal = document.getElementById('bulkTransferTypeModal');
+  if (modal) modal.style.display = 'none';
+}
+window.closeBulkTransferTypeModal = closeBulkTransferTypeModal;
+
+function parseBulkTransferTypeRows(rows, defaultType) {
+  const out = [];
+  if (!Array.isArray(rows) || rows.length === 0) return out;
+
+  const cleanCell = (v) => (typeof cleanExcelTextValue === 'function' ? cleanExcelTextValue(v) : String(v == null ? '' : v).trim());
+  const normHdr = (v) => cleanCell(v).replace(/\s+/g, '').toLowerCase();
+
+  let headerRowIdx = -1;
+  let cidCol = -1;
+  let nameCol = -1;
+  let typeCol = -1;
+
+  for (let r = 0; r < Math.min(rows.length, 6); r++) {
+    const row = Array.isArray(rows[r]) ? rows[r] : [];
+    let foundCid = -1;
+    let foundName = -1;
+    let foundType = -1;
+    for (let c = 0; c < row.length; c++) {
+      const h = normHdr(row[c]);
+      if (!h) continue;
+      if (foundCid < 0 && (h === 'cid' || h === '13หลัก' || h.includes('เลขประจำตัวประชาชน') || h.includes('เลขบัตร') || h.includes('เลข13หลัก'))) {
+        foundCid = c;
+      } else if (foundName < 0 && (h === 'fullname' || h.includes('ชื่อ-สกุล') || h.includes('ชื่อสกุล') || h === 'ชื่อ')) {
+        foundName = c;
+      } else if (foundType < 0 && (h === 'transfer_type' || h.includes('ประเภทการถ่ายโอน') || h.includes('ประเภทโอน') || h.includes('ประเภทการบรรจุ') || h.includes('ที่มา'))) {
+        foundType = c;
+      }
+    }
+    if (foundCid >= 0 || foundType >= 0) {
+      headerRowIdx = r;
+      cidCol = foundCid;
+      nameCol = foundName;
+      typeCol = foundType;
+      break;
+    }
+  }
+
+  const startRow = headerRowIdx >= 0 ? headerRowIdx + 1 : 0;
+  const fallbackTt = normalizeData70TransferType(defaultType || 'สอบคัดเลือก') || 'สอบคัดเลือก';
+  const seenKeys = new Set();
+
+  for (let r = startRow; r < rows.length; r++) {
+    const row = Array.isArray(rows[r]) ? rows[r] : [];
+    if (row.length === 0) continue;
+
+    let rawCid = cidCol >= 0 ? cleanCell(row[cidCol]) : '';
+    let rawName = nameCol >= 0 ? cleanCell(row[nameCol]) : '';
+    let rawTt = typeCol >= 0 ? cleanCell(row[typeCol]) : '';
+
+    // กรณีไฟล์ไม่มีแถวหัวตาราง: ค้นหาเซลล์ที่เป็นเลข 13 หลักอัตโนมัติ
+    if (cidCol < 0) {
+      for (let c = 0; c < row.length; c++) {
+        const digits = cleanCell(row[c]).replace(/[^0-9]/g, '');
+        if (digits.length === 13) {
+          rawCid = digits;
+          if (!rawName && c + 1 < row.length) rawName = cleanCell(row[c + 1]);
+          if (!rawTt && c + 2 < row.length) rawTt = cleanCell(row[c + 2]);
+          break;
+        }
+      }
+    }
+
+    const cid13 = rawCid.replace(/[^0-9]/g, '').trim();
+    const fullname = normalizeFullnameSpaces(rawName);
+    if (!cid13 && !fullname) continue;
+    if (cid13.length !== 13 && !fullname) continue;
+
+    const normTt = normalizeData70TransferType(rawTt) || fallbackTt;
+    const dedupKey = cid13 || fullname;
+    if (seenKeys.has(dedupKey)) continue;
+    seenKeys.add(dedupKey);
+
+    out.push({
+      cid: cid13,
+      fullname,
+      raw_transfer_type: rawTt,
+      transfer_type: normTt
+    });
+  }
+  return out;
+}
+
+function reparseBulkTransferTypeRows() {
+  const defaultSel = document.getElementById('bulkTransferTypeDefaultSelect');
+  const defaultTt = defaultSel ? defaultSel.value : 'สอบคัดเลือก';
+  bulkTransferTypeParsedItems = parseBulkTransferTypeRows(bulkTransferTypeRawRows, defaultTt);
+  renderBulkTransferTypeLoadedSummary();
+}
+window.reparseBulkTransferTypeRows = reparseBulkTransferTypeRows;
+
+function renderBulkTransferTypeLoadedSummary() {
+  const stEl = document.getElementById('bulkTransferTypeStatus');
+  const resEl = document.getElementById('bulkTransferTypeResultWrap');
+  const btnDry = document.getElementById('btnBulkTtDryRun');
+  const btnCommit = document.getElementById('btnBulkTtCommit');
+  const cnt = bulkTransferTypeParsedItems.length;
+
+  if (btnDry) {
+    btnDry.disabled = cnt === 0;
+    btnDry.style.opacity = cnt === 0 ? '0.6' : '1';
+  }
+  if (btnCommit) {
+    btnCommit.disabled = cnt === 0;
+    btnCommit.style.opacity = cnt === 0 ? '0.6' : '1';
+  }
+  if (stEl) {
+    stEl.style.display = 'block';
+    if (cnt === 0) {
+      stEl.style.background = '#fef2f2';
+      stEl.style.borderColor = '#fca5a5';
+      stEl.style.color = '#991b1b';
+      stEl.innerHTML = `❌ ไม่พบรายการที่มีเลขประจำตัวประชาชน 13 หลักในไฟล์ <b>${escapeHtml(bulkTransferTypeFileName || '')}</b>`;
+    } else {
+      stEl.style.background = '#eff6ff';
+      stEl.style.borderColor = '#93c5fd';
+      stEl.style.color = '#1e3a8a';
+      stEl.innerHTML = `✅ อ่านไฟล์ <b>${escapeHtml(bulkTransferTypeFileName)}</b> สำเร็จ: พบข้อมูลพร้อมตรวจสอบ/อัปเดต <b>${cnt.toLocaleString('th-TH')}</b> รายการ (กด "ตรวจสอบจับคู่ฐานข้อมูล" หรือ "ยืนยันอัปเดต" ได้ทันที)`;
+    }
+  }
+  if (resEl && cnt > 0) {
+    const previewRows = bulkTransferTypeParsedItems.slice(0, 30).map((it, i) => `
+      <tr>
+        <td align="center" style="border:1px solid #cbd5e1; padding:4px 6px;">${i + 1}</td>
+        <td align="center" style="border:1px solid #cbd5e1; padding:4px 6px; font-family:Consolas, monospace;">${escapeHtml(it.cid || '-')}</td>
+        <td style="border:1px solid #cbd5e1; padding:4px 6px;">${escapeHtml(it.fullname || '-')}</td>
+        <td style="border:1px solid #cbd5e1; padding:4px 6px; color:#5b21b6; font-weight:bold;">${escapeHtml(it.transfer_type)}</td>
+      </tr>
+    `).join('');
+    resEl.innerHTML = `
+      <div style="font-weight:bold; color:#334155; margin-bottom:6px;">ตัวอย่างข้อมูลที่อ่านได้ (${Math.min(30, cnt)} จาก ${cnt} รายการ):</div>
+      <table width="100%" cellspacing="0" cellpadding="4" style="border-collapse:collapse; background:#fff; font-size:12px;">
+        <thead>
+          <tr style="background:#ede9fe; color:#4c1d95;">
+            <th style="border:1px solid #cbd5e1; width:46px;">ลำดับ</th>
+            <th style="border:1px solid #cbd5e1; width:145px;">เลข 13 หลัก (CID)</th>
+            <th style="border:1px solid #cbd5e1; text-align:left;">ชื่อ-สกุล (สำรอง)</th>
+            <th style="border:1px solid #cbd5e1; text-align:left;">ประเภทการถ่ายโอนที่จะบันทึก</th>
+          </tr>
+        </thead>
+        <tbody>${previewRows}</tbody>
+      </table>
+    `;
+  }
+}
+
+function handleBulkTransferTypeFile(event) {
+  const file = event && event.target && event.target.files ? event.target.files[0] : null;
+  if (!file) return;
+  if (typeof XLSX === 'undefined') {
+    alert('ไม่พบไลบรารี SheetJS (XLSX) กรุณารีเฟรชหน้าเว็บแล้วลองใหม่');
+    return;
+  }
+  bulkTransferTypeFileName = file.name || '';
+  const reader = new FileReader();
+  reader.onload = function (e) {
+    try {
+      const data = new Uint8Array(e.target.result);
+      const wb = XLSX.read(data, { type: 'array', raw: false });
+      const firstSheet = wb.SheetNames[0];
+      const ws = wb.Sheets[firstSheet];
+      bulkTransferTypeRawRows = XLSX.utils.sheet_to_json(ws, { header: 1, defval: '' });
+      reparseBulkTransferTypeRows();
+    } catch (err) {
+      alert('❌ อ่านไฟล์ไม่สำเร็จ: ' + (err && err.message ? err.message : String(err)));
+    }
+  };
+  reader.readAsArrayBuffer(file);
+}
+window.handleBulkTransferTypeFile = handleBulkTransferTypeFile;
+
+async function runBulkTransferTypeBatch(dryRun) {
+  if (!hasData70AdminPermission()) {
+    alert('⛔ เฉพาะผู้ดูแลระบบเท่านั้น');
+    return;
+  }
+  if (!bulkTransferTypeParsedItems || bulkTransferTypeParsedItems.length === 0) {
+    alert('กรุณาเลือกไฟล์ CSV/Excel ก่อน');
+    return;
+  }
+  if (!dryRun) {
+    const ok = confirm(
+      `ยืนยันอัปเดตเฉพาะคอลัมน์ "ประเภทการถ่ายโอน (transfer_type)" จำนวน ${bulkTransferTypeParsedItems.length} รายการลงฐานข้อมูล personnel_data70 หรือไม่?\n` +
+      `(จะไม่แก้ไขเงินเดือน ตำแหน่ง หรือข้อมูลอื่นใด และข้าม พ.ก.ส./ลูกจ้างชั่วคราวโดยอัตโนมัติ)`
+    );
+    if (!ok) return;
+  }
+
+  const stEl = document.getElementById('bulkTransferTypeStatus');
+  const resEl = document.getElementById('bulkTransferTypeResultWrap');
+  const btnDry = document.getElementById('btnBulkTtDryRun');
+  const btnCommit = document.getElementById('btnBulkTtCommit');
+  if (btnDry) btnDry.disabled = true;
+  if (btnCommit) btnCommit.disabled = true;
+
+  const chunkSize = 35; // <= 40 คำสั่งต่อรอบตามกฎ Batch SQL
+  const totalChunks = Math.max(1, Math.ceil(bulkTransferTypeParsedItems.length / chunkSize));
+  const defaultTt = document.getElementById('bulkTransferTypeDefaultSelect')?.value || 'สอบคัดเลือก';
+
+  const aggMatched = [];
+  const aggSkipped34 = [];
+  const aggNotFound = [];
+  let aggByCid = 0;
+  let aggByName = 0;
+  let aggUpdated = 0;
+
+  try {
+    for (let idx = 0; idx < totalChunks; idx++) {
+      const slice = bulkTransferTypeParsedItems.slice(idx * chunkSize, (idx + 1) * chunkSize);
+      if (stEl) {
+        stEl.style.display = 'block';
+        stEl.style.background = '#eff6ff';
+        stEl.style.borderColor = '#93c5fd';
+        stEl.style.color = '#1e3a8a';
+        stEl.innerHTML = `⏳ กำลัง${dryRun ? 'ตรวจสอบจับคู่' : 'อัปเดตฐานข้อมูล'}ชุดที่ <b>${idx + 1} / ${totalChunks}</b> (${slice.length} รายการ)...`;
+      }
+
+      let res = null;
+      let lastErr = null;
+      for (let attempt = 1; attempt <= 3; attempt++) {
+        try {
+          res = await apiPost({
+            action: 'bulk_update_transfer_type',
+            admin_cid: getActiveActorCid(),
+            dry_run: Boolean(dryRun),
+            default_transfer_type: defaultTt,
+            file_name: bulkTransferTypeFileName || 'CSV/Excel Upload',
+            chunk_index: idx + 1,
+            total_chunks: totalChunks,
+            total_updated_so_far: aggUpdated,
+            total_not_found_so_far: aggNotFound.length,
+            items: slice
+          });
+          if (res && res.success) break;
+          lastErr = new Error((res && res.message) || 'เกิดข้อผิดพลาดจากเซิร์ฟเวอร์');
+        } catch (err) {
+          lastErr = err;
+          if (attempt < 3) await new Promise((r) => setTimeout(r, 1200));
+        }
+      }
+      if (!res || !res.success) throw (lastErr || new Error('ดำเนินการไม่สำเร็จ'));
+
+      aggUpdated += Number(res.updated_count || 0);
+      aggByCid += Number(res.matched_by_cid_count || 0);
+      aggByName += Number(res.matched_by_name_count || 0);
+      if (Array.isArray(res.matched_list)) aggMatched.push(...res.matched_list);
+      if (Array.isArray(res.skipped_type34_list)) aggSkipped34.push(...res.skipped_type34_list);
+      if (Array.isArray(res.not_found_list)) aggNotFound.push(...res.not_found_list);
+    }
+
+    if (stEl) {
+      stEl.style.background = dryRun ? '#fefce8' : '#dcfce7';
+      stEl.style.borderColor = dryRun ? '#fde047' : '#86efac';
+      stEl.style.color = dryRun ? '#854d0e' : '#166534';
+      stEl.innerHTML = `${dryRun ? '🔍 ผลการตรวจสอบ (Dry-Run ยังไม่บันทึก)' : '✅ อัปเดตประเภทการถ่ายโอนลงฐานข้อมูลเรียบร้อยแล้ว'}: ` +
+        `จับคู่สำเร็จ <b>${aggMatched.length}</b> คน (เลข 13 หลัก ${aggByCid} คน / ชื่อ-สกุลสำรอง ${aggByName} คน) | ` +
+        `ข้าม พ.ก.ส./ลูกจ้างฯ <b>${aggSkipped34.length}</b> คน | ` +
+        `ไม่พบในฐานข้อมูล <b>${aggNotFound.length}</b> คน`;
+    }
+
+    if (resEl) {
+      let html = '';
+      if (aggNotFound.length > 0) {
+        html += `<div style="margin-bottom:10px; padding:8px 10px; background:#fef2f2; border:1px solid #fca5a5; border-radius:6px; color:#991b1b;">
+          <b>⚠️ ไม่พบเลข 13 หลัก/ชื่อในฐานข้อมูล personnel_data70 (${aggNotFound.length} รายการ):</b>
+          <div style="margin-top:4px; max-height:140px; overflow:auto; font-size:12px;">
+            ${aggNotFound.map((nf, i) => `<div>${i + 1}. <code>${escapeHtml(nf.cid || '-')}</code> | ${escapeHtml(nf.fullname || '-')}</div>`).join('')}
+          </div>
+        </div>`;
+      }
+      if (aggSkipped34.length > 0) {
+        html += `<div style="margin-bottom:10px; padding:8px 10px; background:#fffbeb; border:1px solid #fcd34d; border-radius:6px; color:#92400e;">
+          <b>⏭️ ข้ามกลุ่ม พ.ก.ส./ลูกจ้างชั่วคราว (${aggSkipped34.length} รายการ ตามกฎข้อ 37):</b>
+          <div style="margin-top:4px; max-height:120px; overflow:auto; font-size:12px;">
+            ${aggSkipped34.map((sk, i) => `<div>${i + 1}. <code>${escapeHtml(sk.db_cid || sk.input_cid)}</code> | ${escapeHtml(sk.fullname)} (${escapeHtml(sk.personnel_type)})</div>`).join('')}
+          </div>
+        </div>`;
+      }
+      if (aggMatched.length > 0) {
+        html += `<div style="font-weight:bold; color:#166534; margin-bottom:6px;">✅ รายการที่จับคู่สำเร็จ (${aggMatched.length} รายการ):</div>
+          <table width="100%" cellspacing="0" cellpadding="4" style="border-collapse:collapse; background:#fff; font-size:12px;">
+            <thead>
+              <tr style="background:#dcfce7; color:#14532d;">
+                <th style="border:1px solid #cbd5e1; width:40px;">#</th>
+                <th style="border:1px solid #cbd5e1; width:130px;">เลข 13 หลัก</th>
+                <th style="border:1px solid #cbd5e1; text-align:left;">ชื่อ-สกุล / รพ.สต.</th>
+                <th style="border:1px solid #cbd5e1; width:90px;">จับคู่ด้วย</th>
+                <th style="border:1px solid #cbd5e1; text-align:left;">ค่าเดิม → ค่าใหม่</th>
+              </tr>
+            </thead>
+            <tbody>
+              ${aggMatched.map((m, i) => `
+                <tr>
+                  <td align="center" style="border:1px solid #cbd5e1;">${i + 1}</td>
+                  <td align="center" style="border:1px solid #cbd5e1; font-family:Consolas, monospace;">${escapeHtml(m.db_cid)}</td>
+                  <td style="border:1px solid #cbd5e1;"><b>${escapeHtml(m.fullname)}</b><div style="font-size:11px; color:#64748b;">${escapeHtml(m.hname || '-')}</div></td>
+                  <td align="center" style="border:1px solid #cbd5e1;">${m.matched_by === 'cid' ? 'เลข 13 หลัก' : 'ชื่อ-สกุล'}</td>
+                  <td style="border:1px solid #cbd5e1;">${escapeHtml(m.old_transfer_type || '(ว่าง)')} → <b style="color:#15803d;">${escapeHtml(m.new_transfer_type)}</b></td>
+                </tr>
+              `).join('')}
+            </tbody>
+          </table>`;
+      }
+      resEl.innerHTML = html || '<div style="color:#64748b;">ไม่มีรายการแสดงผล</div>';
+    }
+
+    if (!dryRun && aggUpdated > 0 && typeof loadAdminData70List === 'function') {
+      loadAdminData70List();
+    }
+  } catch (err) {
+    if (stEl) {
+      stEl.style.background = '#fef2f2';
+      stEl.style.borderColor = '#fca5a5';
+      stEl.style.color = '#991b1b';
+      stEl.innerHTML = `❌ เกิดข้อผิดพลาด: ${escapeHtml(err && err.message ? err.message : String(err))}`;
+    }
+  } finally {
+    if (btnDry) btnDry.disabled = false;
+    if (btnCommit) btnCommit.disabled = false;
+  }
+}
+window.runBulkTransferTypeBatch = runBulkTransferTypeBatch;
