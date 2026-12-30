@@ -1636,3 +1636,21 @@
   - `.antigravityrules`: เพิ่มข้อย้ำกฎคุ้มครองเมนูส่งออก 3 แบบในกฎข้อ 36
 - **ผลการตรวจสอบ (Verification):**
   - ผ่าน V8 Syntax & Global Load Check ครบ 5 ไฟล์ (`V8_ALL_5_OK=True`), Public IP Scan = `0` และ Unit Test `verify_090.py` ครบทั้ง 3 ไฟล์ Excel + สูตร `=SUM`, Auto Left/Right Dropdown Positioning, Window Bindings และการคงฟีเจอร์ `transfer_type` / `bulkTransferTypeModal`
+
+
+---
+
+## #091 — ระบบปรับเปลี่ยนขนาดหน่วยบริการถาวร (`S ↔ M ↔ L` ใน `facility_config`) และเพิ่ม-ลดกรอบอัตรากำลังรายช่อง (`is_custom_slot = 1` / `manual_parked_slot`) ซิงค์ครบทุกเมนู + กฎข้อ 38
+- **วันที่/เวลา:** 2026-12-31 02:42 (+07:00)
+- **สรุปคำสั่ง/วัตถุประสงค์:**
+  1. เพิ่ม Dropdown เปลี่ยนขนาดหน่วยบริการ (`ขนาด S (7 อัตรา)`, `ขนาด M (12 อัตรา)`, `ขนาด L (14 อัตรา)`) ข้าง Dropdown เลือก รพ.สต. ในเมนู `Manpower Framework (145 รพ.สต.)` บันทึกถาวรลงตาราง `facility_config` (+ ซิงก์ `personnel_data70.sml_size/facility_size`) และซิงค์ไปยังหน้า Org Chart, ปุ่มตรวจสอบมาตรฐาน S/M/L, ไฟล์ส่งออก Microsoft Word (`.docx`) และรายงาน 21 คอลัมน์อัตโนมัติ (ขยายขนาด → เติมช่องว่างมาตรฐานอัตโนมัติ; ลดขนาด → บล็อกพร้อมรายชื่อหากคนครองเกินโควตาใหม่ หรือย้ายอัตราว่างส่วนเกินลงกล่องพักอัตโนมัติ)
+  2. เพิ่มระบบ **`➕ เพิ่มตำแหน่งในกรอบ`** (`is_custom_slot = 1` แท็ก `[กรอบอนุมัติเพิ่ม]`) รายกลุ่มงานทั้งหน้าตารางและหน้า Org Chart ซึ่งระบบตรวจสอบมาตรฐาน S/M/L จะเคารพและไม่ลบช่องนี้ทิ้ง และเพิ่มปุ่ม **`📦 พัก/ลดกรอบ`** บนช่องว่าง (ย้ายลง `manpower_replaced_positions` `source_file = 'manual_parked_slot'` ลดกรอบรวมตามจริง) พร้อมปุ่ม **`♻️ กู้คืนกลับขึ้นผัง`** ในกล่องพักด้านล่างสุด
+  3. ปรับการแสดงผลยอดกรอบรวมแบบ Dynamic (`กรอบมาตรฐาน M 12 อัตรา` หรือ `กรอบปรับปรุง 13 อัตรา (มาตรฐาน M 12 + เพิ่มพิเศษ 1)`) ทั้งบนหน้าเว็บและไฟล์ส่งออก Word (`.docx`)
+  4. เพิ่ม **กฎข้อที่ 38 (`Dynamic Facility Size Override & Custom Slot Adjustment Rule`)** ใน `.antigravityrules`, อัปเดต Cache Busting `data70.js?v=20261231f` และบันทึกประวัติ
+- **ไฟล์ที่แก้ไข:**
+  - `functions/api/slip.js`: เพิ่มตาราง `facility_config` (`ensureFacilityConfigTable`, `loadFacilitySizeOverridesMap`), เพิ่มคอลัมน์ `is_custom_slot TINYINT(1)` บน `manpower_framework`, อัปเกรด `buildWebFirstSlotsForHospital`, `alignHospitalToStandardStructure`, `validateManpowerFrameworkSlotsStandard2570`, `get_manpower_framework`, `align_manpower_standard`, `get_sml_survey_21col_chunk`, `get_manpower_org_chart_docx_batch`, `save_manpower_framework` และเพิ่ม 4 Admin Endpoints (`update_facility_size`, `add_custom_manpower_slot`, `park_manpower_slot`, `restore_parked_manpower_slot`)
+  - `index.html`: เพิ่ม `#mfFacilitySizeSelect` + ปุ่ม `💾 เปลี่ยนขนาด`, `#mfStatTotalSub`, หน้าต่าง `#mfAddCustomSlotModal` และอัปเดต Cache Busting เป็น `data70.js?v=20261231f`
+  - `data70.js`: เพิ่ม `isCustomMfSlotClient`, `formatDynamicFrameworkSummaryLabel`, `applyManpowerFacilitySizeChange`, `openAddCustomSlotModal`, `submitAddCustomManpowerSlot`, `parkManpowerVacantSlot`, `restoreParkedManpowerSlot` และอัปเกรด `loadManpowerFramework`, `renderManpowerSummaryCards`, `renderManpowerEditor`, `renderManpowerOrgChart`, `buildReplacedPositionsArchiveHtml`, `buildSingleHospitalOrgChartDocxBodyXml`, `validateManpowerFrameworkSlotsClient`
+  - `.antigravityrules`: เพิ่ม **กฎข้อที่ 38**
+- **ผลการตรวจสอบ (Verification):**
+  - ผ่าน V8 Syntax & Global Load Check ครบ 5 ไฟล์ (`V8_ALL_5_OK=True`), Public IP Scan = `0` และ Unit Test `verify_091.py` ทั้งฝั่ง Frontend (Dynamic Label, Custom Slot Validation, DOCX XML) และฝั่ง Backend (`overrideSize: 'M'` + preserve `is_custom_slot=1` = 13 slots, `manualParkedByGroup` ลดกรอบ S 7→6) ผ่าน 100%

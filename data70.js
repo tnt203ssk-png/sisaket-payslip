@@ -8675,6 +8675,11 @@ const MF_SIZE_TEMPLATES = {
 
 let mfState = {
   currentSmlSeq: 1,
+  facilitySize: 'S',
+  isSizeOverridden: false,
+  standardQuota: 7,
+  customSlotsCount: 0,
+  manualParkedCount: 0,
   viewMode: 'table', // 'table' | 'org'
   isSavedInDb: false,
   slots: [],
@@ -8683,6 +8688,30 @@ let mfState = {
   personnelMap: new Map(),
   allAssignedMap: new Map() // cid -> { sml_seq, hname, work_group, slot_order, new_position_no, framework_position }
 };
+
+function isCustomMfSlotClient(slot) {
+  if (!slot) return false;
+  return Number(slot.is_custom_slot || 0) === 1 || slot.is_custom_slot === true || String(slot.remark || '').includes('[กรอบอนุมัติเพิ่ม]');
+}
+
+function formatDynamicFrameworkSummaryLabel(smlSize, totalSlots, customCount, manualParkedCount) {
+  const sz = String(smlSize || 'S').trim().toUpperCase();
+  const stdQuota = sz === 'L' ? 14 : (sz === 'M' ? 12 : 7);
+  const tot = Number(totalSlots || 0);
+  const cust = Number(customCount || 0);
+  const parked = Number(manualParkedCount || 0);
+  if (tot === stdQuota && cust === 0 && parked === 0) {
+    return `กรอบมาตรฐาน ${sz} ${stdQuota} อัตรา`;
+  }
+  const parts = [`มาตรฐาน ${sz} ${stdQuota}`];
+  if (cust > 0) parts.push(`+ เพิ่มพิเศษ ${cust}`);
+  if (parked > 0) parts.push(`- พัก/ลดกรอบ ${parked}`);
+  if (cust === 0 && parked === 0 && tot !== stdQuota) {
+    const diff = tot - stdQuota;
+    parts.push(diff > 0 ? `+ เพิ่มพิเศษ ${diff}` : `- ลดกรอบ ${Math.abs(diff)}`);
+  }
+  return `กรอบปรับปรุง ${tot} อัตรา (${parts.join(' ')})`;
+}
 
 function getMfHospitalBySmlSeq(smlSeq) {
   const n = Number(smlSeq || 1);
@@ -8932,6 +8961,23 @@ async function loadManpowerFramework(smlSeq, includePersonnel = false) {
     }
     mfState.localStaff = res.local_staff || [];
     mfState.replacedPositions = Array.isArray(res.replaced_positions) ? res.replaced_positions : [];
+    const effectiveSize = ['S', 'M', 'L'].includes(String(res.facility_size || '').trim().toUpperCase())
+      ? String(res.facility_size).trim().toUpperCase()
+      : String(hosp.sml_size || 'S').trim().toUpperCase();
+    hosp.sml_size = effectiveSize;
+    mfState.facilitySize = effectiveSize;
+    mfState.isSizeOverridden = Boolean(res.is_size_overridden);
+    mfState.standardQuota = Number(res.standard_quota || (effectiveSize === 'L' ? 14 : (effectiveSize === 'M' ? 12 : 7)));
+    mfState.manualParkedCount = Number(res.manual_parked_count || 0);
+
+    // ซิงก์ Dropdown ขนาดหน่วยบริการและป้ายขนาดใน Dropdown รายชื่อ รพ.สต. ทันที (#091)
+    const sizeSelEl = document.getElementById('mfFacilitySizeSelect');
+    if (sizeSelEl) sizeSelEl.value = effectiveSize;
+    if (sel) {
+      const optEl = Array.from(sel.options).find((o) => Number(o.value) === hosp.sml_seq);
+      if (optEl) optEl.textContent = `${hosp.sml_seq}. ${hosp.hname} [ขนาด ${effectiveSize}]`;
+    }
+
     mfState.allAssignedMap = new Map();
     for (const a of (res.all_assigned || [])) {
       if (a.cid) mfState.allAssignedMap.set(a.cid, a);
@@ -8940,6 +8986,7 @@ async function loadManpowerFramework(smlSeq, includePersonnel = false) {
     mfState.isSavedInDb = Boolean(res.is_saved && Array.isArray(res.slots) && res.slots.length > 0);
     if (mfState.isSavedInDb) {
       mfState.slots = res.slots.map((s) => ({
+        id: Number(s.id || 0),
         sml_seq: hosp.sml_seq,
         hname: hosp.hname,
         work_group: normalizeMfWorkGroupClient(s.work_group),
@@ -8950,20 +8997,23 @@ async function loadManpowerFramework(smlSeq, includePersonnel = false) {
         framework_level: s.framework_level || '',
         assigned_cid: s.assigned_cid || '',
         acting_note: s.acting_note || '',
-        remark: s.remark || ''
+        remark: s.remark || '',
+        is_custom_slot: isCustomMfSlotClient(s) ? 1 : 0
       }));
       resequenceMfSlots(mfState.slots);
     } else {
       mfState.slots = buildStandardDraftSlotsForHospital(hosp, mfState.localStaff);
     }
+    mfState.customSlotsCount = mfState.slots.filter((s) => isCustomMfSlotClient(s)).length;
 
     if (badge) {
+      const dynLabel = formatDynamicFrameworkSummaryLabel(effectiveSize, mfState.slots.length, mfState.customSlotsCount, mfState.manualParkedCount);
       if (mfState.isSavedInDb) {
-        badge.textContent = `✅ บันทึกในฐานข้อมูลแล้ว (ขนาด ${hosp.sml_size})`;
+        badge.textContent = `✅ บันทึกในฐานข้อมูลแล้ว (${dynLabel})`;
         badge.style.background = '#dcfce7';
         badge.style.color = '#166534';
       } else {
-        badge.textContent = `📝 ร่างอัตโนมัติขนาด ${hosp.sml_size} (ยังไม่บันทึก)`;
+        badge.textContent = `📝 ร่างอัตโนมัติ (${dynLabel})`;
         badge.style.background = '#fef3c7';
         badge.style.color = '#92400e';
       }
@@ -8997,12 +9047,19 @@ function renderManpowerSummaryCards() {
   const occupied = mfState.slots.filter((s) => s.assigned_cid && s.assigned_cid.length === 13).length;
   const vacant = total - occupied;
   const acting = mfState.slots.filter((s) => String(s.acting_note || '').trim() !== '').length;
+  const customCount = mfState.slots.filter((s) => isCustomMfSlotClient(s)).length;
+  mfState.customSlotsCount = customCount;
+  const hosp = getMfHospitalBySmlSeq(mfState.currentSmlSeq);
+  const sz = mfState.facilitySize || (hosp ? hosp.sml_size : 'S');
+  const dynSub = formatDynamicFrameworkSummaryLabel(sz, total, customCount, mfState.manualParkedCount || 0);
 
   const elT = document.getElementById('mfStatTotal');
+  const elTSub = document.getElementById('mfStatTotalSub');
   const elO = document.getElementById('mfStatOccupied');
   const elV = document.getElementById('mfStatVacant');
   const elA = document.getElementById('mfStatActing');
   if (elT) elT.textContent = `${total} อัตรา`;
+  if (elTSub) elTSub.textContent = dynSub;
   if (elO) elO.textContent = `${occupied} คน`;
   if (elV) elV.textContent = `${vacant} อัตรา`;
   if (elA) elA.textContent = `${acting} คน`;
@@ -9103,9 +9160,15 @@ function renderManpowerEditor() {
           }
 
           const slotErrText = mfErrByOrder.get(idx) || '';
+          const isCust = isCustomMfSlotClient(slot);
+          const isVacRow = !(slot.assigned_cid && slot.assigned_cid.length === 13);
+          const canParkRow = isVacRow && slot.work_group !== 'ผอ.รพ.สต.';
           return `
-            <tr style="border-bottom:1px solid #e2e8f0; vertical-align:top; background:${slotErrText ? '#fef2f2' : '#ffffff'};">
-              <td align="center" style="font-weight:bold; color:${slotErrText ? '#dc2626' : '#1e3a8a'}; padding-top:10px;">${slot.slot_order}</td>
+            <tr style="border-bottom:1px solid #e2e8f0; vertical-align:top; background:${slotErrText ? '#fef2f2' : (isCust ? '#faf5ff' : '#ffffff')};">
+              <td align="center" style="font-weight:bold; color:${slotErrText ? '#dc2626' : (isCust ? '#6b21a8' : '#1e3a8a')}; padding-top:10px;">
+                ${slot.slot_order}
+                ${isCust ? '<div style="font-size:9.5px; background:#ede9fe; color:#6b21a8; border:1px solid #c4b5fd; border-radius:4px; padding:1px 3px; margin-top:3px;">⭐ เพิ่ม</div>' : ''}
+              </td>
               <td>
                 <div style="font-size:10.5px; color:#64748b; margin-bottom:2px;">เดิม:</div>
                 <input type="text" value="${escAdminHtml(slot.old_position_no)}" onchange="updateMfSlotField(${idx}, 'old_position_no', this.value)" placeholder="เลขตำแหน่งจริง เช่น 55-1-06-3601-001(ถ)" style="width:100%; box-sizing:border-box; padding:4px 6px; font-size:11.5px; font-family:Consolas, monospace; border:1px solid #cbd5e1; border-radius:4px; margin-bottom:4px;">
@@ -9113,6 +9176,7 @@ function renderManpowerEditor() {
                 <input type="text" value="${escAdminHtml(slot.new_position_no)}" onchange="updateMfSlotField(${idx}, 'new_position_no', this.value)" placeholder="เลขตำแหน่งจริง เช่น 55-1-06-3601-001(ถ)" style="width:100%; box-sizing:border-box; padding:4px 6px; font-size:11.5px; font-family:Consolas, monospace; border:1px solid #2563eb; border-radius:4px; background:#eff6ff; font-weight:bold;">
               </td>
               <td>
+                ${isCust ? '<div style="margin-bottom:4px;"><span style="display:inline-block; background:#f3e8ff; color:#6b21a8; border:1px solid #c084fc; border-radius:4px; padding:1px 6px; font-size:10.5px; font-weight:bold;">⭐ กรอบอนุมัติเพิ่ม (is_custom_slot)</span></div>' : ''}
                 <input type="text" value="${escAdminHtml(slot.framework_position)}" onchange="updateMfSlotField(${idx}, 'framework_position', this.value)" placeholder="ชื่อตำแหน่งตามกรอบใหม่..." style="width:100%; box-sizing:border-box; padding:5px 6px; font-size:12px; border:1px solid ${slotErrText ? '#dc2626' : '#94a3b8'}; border-radius:4px; margin-bottom:5px; font-weight:bold;">
                 <select onchange="updateMfSlotField(${idx}, 'framework_level', this.value)" style="width:100%; padding:4px 6px; font-size:12px; border:1px solid #94a3b8; border-radius:4px; background:#f8fafc;">
                   ${levelOptionsHtml}
@@ -9125,7 +9189,10 @@ function renderManpowerEditor() {
                 <input type="text" value="${escAdminHtml(slot.remark)}" onchange="updateMfSlotField(${idx}, 'remark', this.value)" placeholder="หมายเหตุ เช่น ปรับปรุงตำแหน่ง..." style="width:100%; box-sizing:border-box; padding:4px 6px; font-size:11.5px; border:1px solid #cbd5e1; border-radius:4px;">
               </td>
               <td align="center" style="padding-top:8px;">
-                <button type="button" onclick="removeMfSlot(${idx})" title="ลบตำแหน่งนี้ออกจากกรอบ" style="background:#fee2e2; color:#b91c1c; border:1px solid #fca5a5; padding:4px 7px; border-radius:4px; font-size:12px; cursor:pointer;">🗑️</button>
+                <div style="display:flex; flex-direction:column; gap:4px; align-items:center;">
+                  ${canParkRow ? `<button type="button" onclick="parkManpowerVacantSlot(${idx})" title="ย้ายตำแหน่งว่างนี้ลงกล่องพักและลดกรอบรวมลง 1 อัตรา (กู้คืนได้ตลอดเวลา)" style="background:#fef3c7; color:#92400e; border:1px solid #f59e0b; padding:3px 6px; border-radius:4px; font-size:11px; font-weight:bold; cursor:pointer; white-space:nowrap;">📦 พัก/ลดกรอบ</button>` : ''}
+                  <button type="button" onclick="removeMfSlot(${idx})" title="ลบตำแหน่งนี้ออกจากร่าง" style="background:#fee2e2; color:#b91c1c; border:1px solid #fca5a5; padding:3px 7px; border-radius:4px; font-size:11.5px; cursor:pointer;">🗑️</button>
+                </div>
               </td>
             </tr>
           `;
@@ -9140,9 +9207,12 @@ function renderManpowerEditor() {
               (กรอบ <b>${groupSlots.length}</b> | ครอง <b style="color:#15803d;">${grpOcc}</b> | ว่าง <b style="color:#dc2626;">${grpVac}</b>)
             </span>
           </div>
-          <button type="button" onclick="addMfSlot('${escAdminHtml(grp.key)}')" style="background:#fff; color:${grp.color}; border:1px solid ${grp.border}; padding:4px 10px; border-radius:4px; font-size:11.5px; font-weight:bold; cursor:pointer;">
-            ➕ เพิ่มตำแหน่งในกลุ่มนี้
-          </button>
+          <div style="display:flex; gap:6px; flex-wrap:wrap;">
+            ${grp.key !== 'ผอ.รพ.สต.' ? `<button type="button" onclick="openAddCustomSlotModal('${escAdminHtml(grp.key)}')" style="background:#7c3aed; color:#fff; border:none; padding:4px 10px; border-radius:4px; font-size:11.5px; font-weight:bold; cursor:pointer;" title="เพิ่มกรอบตำแหน่งอนุมัติพิเศษ (is_custom_slot = 1) ลงฐานข้อมูลถาวร">➕ เพิ่มตำแหน่งในกรอบ</button>` : ''}
+            <button type="button" onclick="addMfSlot('${escAdminHtml(grp.key)}')" style="background:#fff; color:${grp.color}; border:1px solid ${grp.border}; padding:4px 10px; border-radius:4px; font-size:11.5px; font-weight:bold; cursor:pointer;">
+              ➕ เพิ่มแถวร่าง
+            </button>
+          </div>
         </div>
         <div style="overflow:visible;">
           <table width="100%" border="1" cellpadding="6" cellspacing="0" style="border-collapse:collapse; font-size:12px; background:#fff;">
@@ -9204,7 +9274,10 @@ function buildReplacedPositionsArchiveHtml(replacedList) {
         <b>${escAdminHtml(rp.replaced_by_position || '-')}</b>${rp.replaced_by_slot_order > 0 ? ` <span style="background:${isPermTempPark ? '#ede9fe' : '#fef3c7'}; color:${isPermTempPark ? '#6b21a8' : '#92400e'}; padding:1px 6px; border-radius:4px; font-size:10.5px; font-weight:bold;">ลำดับที่ ${rp.replaced_by_slot_order}</span>` : ''}
         ${rp.replaced_by_fullname ? `<div style="font-size:11px; color:#166534;">${isPermTempPark ? 'ลูกจ้างประจำครองอัตราแทน' : 'ผู้ครองตำแหน่งปัจจุบัน'}: <b>${escAdminHtml(rp.replaced_by_fullname)}</b>${rp.replaced_by_position_no ? ` (${escAdminHtml(rp.replaced_by_position_no)})` : ''}</div>` : ''}
       </td>
-      <td style="font-size:11.5px; color:#475569; line-height:1.45;">${reasonCellHtml}</td>
+      <td style="font-size:11.5px; color:#475569; line-height:1.45;">
+        ${reasonCellHtml}
+        ${Number(rp.id || 0) > 0 && !isPermTempPark ? `<div style="margin-top:5px;"><button type="button" onclick="restoreParkedManpowerSlot(${Number(rp.id)})" style="background:#15803d; color:#fff; border:none; padding:3px 9px; border-radius:4px; font-size:11px; font-weight:bold; cursor:pointer;">♻️ กู้คืนกลับขึ้นผัง</button></div>` : ''}
+      </td>
     </tr>
   `;
   }).join('');
@@ -9255,17 +9328,22 @@ function renderManpowerOrgChart() {
   const colsHtml = subGroups.map((grp) => {
     // เรียงลำดับการ์ดตำแหน่งตามเลขลำดับข้อจากไฟล์ Word 2570 (slot_order ASC) เสมอ (#060)
     const items = mfState.slots
-      .filter((s) => s.work_group === grp.key)
-      .slice()
-      .sort((a, b) => Number(a.slot_order || 0) - Number(b.slot_order || 0));
-    const itemsHtml = items.map((s) => {
+      .map((s, origIdx) => ({ slot: s, origIdx }))
+      .filter((it) => it.slot.work_group === grp.key)
+      .sort((a, b) => Number(a.slot.slot_order || 0) - Number(b.slot.slot_order || 0));
+    const itemsHtml = items.map(({ slot: s, origIdx }) => {
       runningNum++;
       const p = s.assigned_cid ? mfState.personnelMap.get(s.assigned_cid) : null;
       const pName = s.assigned_cid ? (p ? p.fullname : s.assigned_cid) : '';
       const posNo = s.new_position_no || s.old_position_no || '-';
+      const isCust = isCustomMfSlotClient(s);
       return `
-        <div style="margin-bottom:10px; padding:7px 9px; border-radius:6px; border:1px solid ${pName ? '#bbf7d0' : '#fecaca'}; background:${pName ? '#f0fdf4' : '#fef2f2'}; font-size:12px; line-height:1.45;">
-          <div style="font-weight:bold; color:#0f172a;">${runningNum}. ${escAdminHtml(s.framework_position || '-')} ${escAdminHtml(s.framework_level || '')}</div>
+        <div style="margin-bottom:10px; padding:7px 9px; border-radius:6px; border:1px solid ${pName ? '#bbf7d0' : (isCust ? '#c084fc' : '#fecaca')}; background:${pName ? '#f0fdf4' : (isCust ? '#faf5ff' : '#fef2f2')}; font-size:12px; line-height:1.45;">
+          <div style="display:flex; justify-content:space-between; align-items:flex-start; gap:4px;">
+            <div style="font-weight:bold; color:#0f172a;">${runningNum}. ${escAdminHtml(s.framework_position || '-')} ${escAdminHtml(s.framework_level || '')}</div>
+            ${!pName ? `<button type="button" onclick="parkManpowerVacantSlot(${origIdx})" title="พัก/ลดกรอบตำแหน่งว่างนี้ลงกล่องพักด้านล่าง (กู้คืนได้ตลอดเวลา)" style="background:#fef3c7; color:#92400e; border:1px solid #f59e0b; padding:1px 6px; border-radius:4px; font-size:10.5px; font-weight:bold; cursor:pointer; white-space:nowrap;">📦 พัก/ลดกรอบ</button>` : ''}
+          </div>
+          ${isCust ? '<div style="margin-top:2px;"><span style="display:inline-block; background:#ede9fe; color:#6b21a8; border:1px solid #c4b5fd; border-radius:4px; padding:0 5px; font-size:10px; font-weight:bold;">⭐ กรอบอนุมัติเพิ่ม</span></div>' : ''}
           <div style="color:${pName ? '#166534' : '#dc2626'}; font-weight:bold; margin-top:2px;">
             ${pName ? escAdminHtml(pName) : '[ อัตราว่าง ]'}
           </div>
@@ -9277,14 +9355,18 @@ function renderManpowerOrgChart() {
 
     return `
       <div style="border:1px solid #94a3b8; border-radius:6px; overflow:hidden; background:#fff;">
-        <div style="display:flex; border-bottom:1px solid #94a3b8; background:${grp.bg};">
-          <div style="flex:1; padding:8px 10px; font-weight:bold; color:${grp.color}; text-align:center; font-size:13px;">${escAdminHtml(grp.title)}</div>
-          <div style="width:42px; padding:8px 6px; font-weight:bold; color:${grp.color}; text-align:center; border-left:1px solid #94a3b8; font-size:14px;">${items.length}</div>
+        <div style="display:flex; border-bottom:1px solid #94a3b8; background:${grp.bg}; align-items:center;">
+          <div style="flex:1; padding:8px 8px; font-weight:bold; color:${grp.color}; text-align:center; font-size:12.5px;">${escAdminHtml(grp.title)}</div>
+          <button type="button" onclick="openAddCustomSlotModal('${escAdminHtml(grp.key)}')" title="เพิ่มกรอบตำแหน่งพิเศษในกลุ่มนี้" style="background:#7c3aed; color:#fff; border:none; padding:3px 7px; margin-right:5px; border-radius:4px; font-size:10.5px; font-weight:bold; cursor:pointer; white-space:nowrap;">➕ เพิ่มกรอบ</button>
+          <div style="width:38px; padding:8px 4px; font-weight:bold; color:${grp.color}; text-align:center; border-left:1px solid #94a3b8; font-size:14px;">${items.length}</div>
         </div>
         <div style="padding:10px;">${itemsHtml}</div>
       </div>
     `;
   }).join('');
+
+  const effSize = mfState.facilitySize || hosp.sml_size || 'S';
+  const dynOrgLabel = formatDynamicFrameworkSummaryLabel(effSize, totalSlots, mfState.slots.filter((s) => isCustomMfSlotClient(s)).length, mfState.manualParkedCount || 0);
 
   orgEl.innerHTML = `
     <div style="display:flex; justify-content:flex-end; gap:8px; flex-wrap:wrap; margin-bottom:10px; padding-bottom:8px; border-bottom:1px dashed #cbd5e1;">
@@ -9299,7 +9381,7 @@ function renderManpowerOrgChart() {
       </button>
     </div>
     <div style="text-align:center; font-weight:bold; font-size:15px; color:#0f172a; margin-bottom:10px;">
-      ${hosp.sml_seq}. ${escAdminHtml(hosp.hname)} (ขนาด ${hosp.sml_size} — รวมกรอบทั้งหมด ${totalSlots} อัตรา)
+      ${hosp.sml_seq}. ${escAdminHtml(hosp.hname)} (${escAdminHtml(dynOrgLabel)})
     </div>
     <div style="max-width:560px; margin:0 auto 14px auto; border:2px solid #1e3a8a; border-radius:6px; display:flex; background:#fffbeb;">
       <div style="flex:1; padding:12px 14px; text-align:center; line-height:1.55;">
@@ -9507,10 +9589,17 @@ function buildSingleHospitalOrgChartDocxBodyXml(hospData) {
   const slotGapAfter = isDense ? 50 : (isMedium ? 75 : 100);
   const signTopGap = isDense ? 480 : (isMedium ? 580 : 620); // เว้นระยะเหนือ "ลงชื่อ" ใต้ช่องสุดท้ายของกลุ่มบริหารสาธารณสุข
 
-  // ส่วนหัวกระดาษ (กึ่งกลาง ขีดเส้นใต้บรรทัดแรก ตามแบบฟอร์มบ้านหนองคู)
+  // ส่วนหัวกระดาษ (กึ่งกลาง ขีดเส้นใต้บรรทัดแรก ตามแบบฟอร์มบ้านหนองคู + แสดงกรอบรวมแบบ Dynamic หากมีกรอบปรับปรุงพิเศษ #091)
+  const docxSize = String(hospData.sml_size || '').trim().toUpperCase() || (totalSlots > 12 ? 'L' : (totalSlots > 7 ? 'M' : 'S'));
+  const docxCustomCnt = Number(hospData.custom_slots_count || slots.filter((s) => isCustomMfSlotClient(s)).length || 0);
+  const docxStdQuota = docxSize === 'L' ? 14 : (docxSize === 'M' ? 12 : 7);
+  const docxDynamicSubtitle = (docxCustomCnt > 0 || totalSlots !== docxStdQuota)
+    ? formatDynamicFrameworkSummaryLabel(docxSize, totalSlots, docxCustomCnt, Math.max(0, docxStdQuota + docxCustomCnt - totalSlots))
+    : '';
   const headerXml = [
     buildDocxParagraphXml(buildDocxRunXml('กรอบโครงสร้างอัตรากำลังใหม่ 2570', { sz: szTitle, bold: true, underline: true }), { align: 'center', before: 0, after: 20, line: 230 }),
-    buildDocxParagraphXml(buildDocxRunXml(`${seq}.  ${fullHospName}`, { sz: szSubTitle, bold: true }), { align: 'center', before: 0, after: isDense ? 70 : 100, line: 230 })
+    buildDocxParagraphXml(buildDocxRunXml(`${seq}.  ${fullHospName}`, { sz: szSubTitle, bold: true }), { align: 'center', before: 0, after: docxDynamicSubtitle ? 10 : (isDense ? 70 : 100), line: 230 }),
+    docxDynamicSubtitle ? buildDocxParagraphXml(buildDocxRunXml(`(${docxDynamicSubtitle})`, { sz: szAct, italic: true }), { align: 'center', before: 0, after: isDense ? 50 : 80, line: 210 }) : ''
   ].join('');
 
   // กล่องส่วนหัว (ผอ.รพ.สต. + ช่องกรอบรวมด้านขวา ความกว้าง 7800 dxa กึ่งกลางกระดาษแนวนอน)
@@ -11473,6 +11562,7 @@ function validateManpowerFrameworkSlotsClient(slots, smlSizeRaw, personnelMapOrL
 
   for (let i = 0; i < list.length; i++) {
     const s = list[i] || {};
+    const isCustSlot = isCustomMfSlotClient(s);
     const wg = typeof normalizeMfWorkGroupClient === 'function' ? normalizeMfWorkGroupClient(s.work_group || '') : String(s.work_group || '').trim();
     const slotOrder = Number(s.slot_order || (i + 1)) || (i + 1);
     const fwPos = String(s.framework_position || '').replace(/\s+/g, ' ').trim();
@@ -11482,7 +11572,10 @@ function validateManpowerFrameworkSlotsClient(slots, smlSizeRaw, personnelMapOrL
     const slotPType = String(s.personnel_type || pInfo?.personnel_type || '').trim() || 'ข้าราชการ';
     const slotPosNo = String(s.new_position_no || s.old_position_no || '').trim();
     const isOutOfFw = isOutOfFrameworkOrPermanentPositionClient(fwPos || pInfo?.current_position || '', slotPType, slotPosNo);
-    if (isOutOfFw) hasOutOfFrameworkSlot = true;
+    if (isOutOfFw && !isCustSlot) hasOutOfFrameworkSlot = true;
+
+    // กรอบอนุมัติเพิ่มพิเศษ (is_custom_slot = 1): ยกเว้นเกณฑ์ลำดับช่องมาตรฐาน (#091)
+    if (isCustSlot && wg !== 'ผอ.รพ.สต.') continue;
 
     const wgCheck = validatePersonWorkgroupAndPositionClient({
       position: fwPos || pInfo?.current_position || '',
@@ -23866,3 +23959,223 @@ async function runBulkTransferTypeBatch(dryRun) {
   }
 }
 window.runBulkTransferTypeBatch = runBulkTransferTypeBatch;
+
+// ============================================================================
+// ระบบเปลี่ยนขนาดหน่วยบริการถาวร (S <-> M <-> L) + เพิ่ม/พัก/กู้คืนกรอบรายช่อง (#091)
+// ============================================================================
+async function applyManpowerFacilitySizeChange() {
+  if (!hasData70AdminPermission()) {
+    alert('⛔ เฉพาะผู้ดูแลระบบเท่านั้นที่มีสิทธิ์เปลี่ยนขนาดหน่วยบริการ');
+    return;
+  }
+  const hosp = getMfHospitalBySmlSeq(mfState.currentSmlSeq);
+  const sel = document.getElementById('mfFacilitySizeSelect');
+  const newSize = sel ? String(sel.value || '').trim().toUpperCase() : '';
+  const oldSize = mfState.facilitySize || hosp.sml_size || 'S';
+  if (!['S', 'M', 'L'].includes(newSize)) return;
+  if (newSize === oldSize) {
+    alert(`ℹ️ "${hosp.hname}" มีขนาดเป็น ${oldSize} อยู่แล้วครับ`);
+    return;
+  }
+  const newQuota = newSize === 'L' ? 14 : (newSize === 'M' ? 12 : 7);
+  const oldQuota = oldSize === 'L' ? 14 : (oldSize === 'M' ? 12 : 7);
+  const dirLabel = newQuota > oldQuota
+    ? `ขยายขนาด (เติมช่องอัตราว่างมาตรฐานเพิ่มอัตโนมัติ โดยคงคนครองเดิมทุกคน)`
+    : `ลดขนาด (ตรวจสอบจำนวนคนครองจริงก่อน และย้ายอัตราว่างส่วนเกินไปเก็บในกล่องพักด้านล่าง)`;
+
+  const ok = confirm(
+    `ยืนยันการเปลี่ยนขนาดหน่วยบริการ "${hosp.hname}"\n` +
+    `จาก ขนาด ${oldSize} (${oldQuota} อัตรา) → ขนาด ${newSize} (${newQuota} อัตรา) ถาวรหรือไม่?\n\n` +
+    `• ${dirLabel}\n` +
+    `• ซิงก์ขนาดใหม่ไปยัง Org Chart, ไฟล์ Word (.docx) และรายงาน 21 คอลัมน์อัตโนมัติ`
+  );
+  if (!ok) {
+    if (sel) sel.value = oldSize;
+    return;
+  }
+
+  const btn = document.getElementById('btnMfApplyFacilitySize');
+  if (btn) { btn.disabled = true; btn.textContent = '⏳ กำลังปรับขนาด...'; }
+  try {
+    const actorCid = getActiveActorCid();
+    const res = await apiPost({
+      action: 'update_facility_size',
+      requester_cid: actorCid,
+      admin_cid: actorCid,
+      sml_seq: hosp.sml_seq,
+      hname: hosp.hname,
+      new_size: newSize
+    });
+    if (!res || !res.success) {
+      if (res && res.code === 'OCCUPIED_EXCEEDS_NEW_SIZE' && Array.isArray(res.occupied_list)) {
+        const namesList = res.occupied_list.map((p, i) => `${i + 1}. ${p.fullname} (${p.current_position || '-'} | ${p.work_group || '-'})`).join('\n');
+        alert(`⛔ ${res.message}\n\nรายชื่อบุคลากรตัวจริงปัจจุบัน (${res.occupied_count} คน):\n${namesList}`);
+      } else {
+        alert('❌ ' + ((res && res.message) || 'เปลี่ยนขนาดไม่สำเร็จ'));
+      }
+      if (sel) sel.value = oldSize;
+      return;
+    }
+
+    hosp.sml_size = newSize;
+    mfState.facilitySize = newSize;
+    if (typeof smlSurvey21State !== 'undefined') smlSurvey21State.loadedScopeKey = '';
+    alert('✅ ' + res.message);
+    await loadManpowerFramework(hosp.sml_seq, false);
+  } catch (err) {
+    alert('❌ เกิดข้อผิดพลาดในการเปลี่ยนขนาด: ' + (err && err.message ? err.message : String(err)));
+    if (sel) sel.value = oldSize;
+  } finally {
+    if (btn) { btn.disabled = false; btn.textContent = '💾 เปลี่ยนขนาด'; }
+  }
+}
+window.applyManpowerFacilitySizeChange = applyManpowerFacilitySizeChange;
+
+function openAddCustomSlotModal(workGroup) {
+  if (!hasData70AdminPermission()) {
+    alert('⛔ เฉพาะผู้ดูแลระบบเท่านั้น');
+    return;
+  }
+  const hosp = getMfHospitalBySmlSeq(mfState.currentSmlSeq);
+  const modal = document.getElementById('mfAddCustomSlotModal');
+  const lbl = document.getElementById('mfAddCustomSlotHospLabel');
+  const wgSel = document.getElementById('mfCustomSlotWorkGroup');
+  const posNoEl = document.getElementById('mfCustomSlotPosNo');
+  const remEl = document.getElementById('mfCustomSlotRemark');
+  if (lbl) lbl.textContent = `${hosp.sml_seq}. ${hosp.hname} (ขนาด ${mfState.facilitySize || hosp.sml_size})`;
+  if (wgSel && workGroup && workGroup !== 'ผอ.รพ.สต.') wgSel.value = workGroup;
+  if (posNoEl) posNoEl.value = '';
+  if (remEl) remEl.value = '';
+  if (modal) modal.style.display = 'flex';
+}
+window.openAddCustomSlotModal = openAddCustomSlotModal;
+
+function closeAddCustomSlotModal() {
+  const modal = document.getElementById('mfAddCustomSlotModal');
+  if (modal) modal.style.display = 'none';
+}
+window.closeAddCustomSlotModal = closeAddCustomSlotModal;
+
+async function submitAddCustomManpowerSlot() {
+  if (!hasData70AdminPermission()) return;
+  const hosp = getMfHospitalBySmlSeq(mfState.currentSmlSeq);
+  const wg = document.getElementById('mfCustomSlotWorkGroup')?.value || 'กลุ่มเวชปฏิบัติครอบครัว';
+  const pos = document.getElementById('mfCustomSlotPosition')?.value || 'พยาบาลวิชาชีพ';
+  const lvl = document.getElementById('mfCustomSlotLevel')?.value || 'ปก./ชก.';
+  const posNo = document.getElementById('mfCustomSlotPosNo')?.value?.trim() || '';
+  const remark = document.getElementById('mfCustomSlotRemark')?.value?.trim() || '';
+  const btn = document.getElementById('btnSubmitAddCustomSlot');
+  if (btn) { btn.disabled = true; btn.textContent = '⏳ กำลังบันทึก...'; }
+  try {
+    const actorCid = getActiveActorCid();
+    const res = await apiPost({
+      action: 'add_custom_manpower_slot',
+      requester_cid: actorCid,
+      admin_cid: actorCid,
+      sml_seq: hosp.sml_seq,
+      hname: hosp.hname,
+      work_group: wg,
+      framework_position: pos,
+      framework_level: lvl,
+      new_position_no: posNo,
+      remark
+    });
+    if (!res || !res.success) {
+      alert('❌ ' + ((res && res.message) || 'เพิ่มตำแหน่งในกรอบไม่สำเร็จ'));
+      return;
+    }
+    closeAddCustomSlotModal();
+    if (typeof smlSurvey21State !== 'undefined') smlSurvey21State.loadedScopeKey = '';
+    alert('✅ ' + res.message);
+    await loadManpowerFramework(hosp.sml_seq, false);
+  } catch (err) {
+    alert('❌ เกิดข้อผิดพลาด: ' + (err && err.message ? err.message : String(err)));
+  } finally {
+    if (btn) { btn.disabled = false; btn.textContent = '✅ บันทึกเพิ่มกรอบตำแหน่งพิเศษ'; }
+  }
+}
+window.submitAddCustomManpowerSlot = submitAddCustomManpowerSlot;
+
+async function parkManpowerVacantSlot(slotIdx) {
+  if (!hasData70AdminPermission()) {
+    alert('⛔ เฉพาะผู้ดูแลระบบเท่านั้น');
+    return;
+  }
+  const slot = mfState.slots[slotIdx];
+  if (!slot) return;
+  if (slot.assigned_cid && slot.assigned_cid.length === 13) {
+    alert('⚠️ ไม่สามารถพัก/ลดกรอบตำแหน่งที่มีผู้ครองตัวจริงได้ กรุณาปลดผู้ครองตำแหน่งออกก่อน');
+    return;
+  }
+  const hosp = getMfHospitalBySmlSeq(mfState.currentSmlSeq);
+  const posNo = slot.new_position_no || slot.old_position_no || '';
+  const ok = confirm(
+    `ยืนยันการ "📦 พัก/ลดกรอบ" ตำแหน่งว่างนี้ลงกล่องพักด้านล่างสุดหรือไม่?\n\n` +
+    `• ตำแหน่ง: ${slot.framework_position || '-'} ${slot.framework_level || ''}\n` +
+    `• กลุ่มงาน: ${slot.work_group}\n` +
+    `• เลขที่ตำแหน่ง: ${posNo || '(รอเลขตำแหน่ง)'}\n\n` +
+    `ยอดกรอบรวมของ รพ.สต. นี้จะลดลง 1 อัตรา (สามารถกด "♻️ กู้คืนกลับขึ้นผัง" จากกล่องพักด้านล่างได้ตลอดเวลา)`
+  );
+  if (!ok) return;
+
+  try {
+    const actorCid = getActiveActorCid();
+    const res = await apiPost({
+      action: 'park_manpower_slot',
+      requester_cid: actorCid,
+      admin_cid: actorCid,
+      sml_seq: hosp.sml_seq,
+      hname: hosp.hname,
+      sml_size: mfState.facilitySize || hosp.sml_size || 'S',
+      slot_id: Number(slot.id || 0),
+      slot_order: Number(slot.slot_order || 0),
+      work_group: slot.work_group,
+      framework_position: slot.framework_position || '',
+      framework_level: slot.framework_level || '',
+      position_no: posNo,
+      is_custom_slot: isCustomMfSlotClient(slot) ? 1 : 0
+    });
+    if (!res || !res.success) {
+      alert('❌ ' + ((res && res.message) || 'พัก/ลดกรอบตำแหน่งไม่สำเร็จ'));
+      return;
+    }
+    if (typeof smlSurvey21State !== 'undefined') smlSurvey21State.loadedScopeKey = '';
+    alert('✅ ' + res.message);
+    await loadManpowerFramework(hosp.sml_seq, false);
+  } catch (err) {
+    alert('❌ เกิดข้อผิดพลาด: ' + (err && err.message ? err.message : String(err)));
+  }
+}
+window.parkManpowerVacantSlot = parkManpowerVacantSlot;
+
+async function restoreParkedManpowerSlot(parkedId) {
+  if (!hasData70AdminPermission()) {
+    alert('⛔ เฉพาะผู้ดูแลระบบเท่านั้น');
+    return;
+  }
+  const hosp = getMfHospitalBySmlSeq(mfState.currentSmlSeq);
+  const ok = confirm('ยืนยันกู้คืนตำแหน่งจากกล่องพักกลับขึ้นสู่ผังโครงสร้างของ รพ.สต. นี้หรือไม่?');
+  if (!ok) return;
+
+  try {
+    const actorCid = getActiveActorCid();
+    const res = await apiPost({
+      action: 'restore_parked_manpower_slot',
+      requester_cid: actorCid,
+      admin_cid: actorCid,
+      sml_seq: hosp.sml_seq,
+      parked_id: Number(parkedId || 0)
+    });
+    if (!res || !res.success) {
+      alert('❌ ' + ((res && res.message) || 'กู้คืนตำแหน่งไม่สำเร็จ'));
+      return;
+    }
+    if (typeof smlSurvey21State !== 'undefined') smlSurvey21State.loadedScopeKey = '';
+    alert('✅ ' + res.message);
+    await loadManpowerFramework(hosp.sml_seq, false);
+  } catch (err) {
+    alert('❌ เกิดข้อผิดพลาด: ' + (err && err.message ? err.message : String(err)));
+  }
+}
+window.restoreParkedManpowerSlot = restoreParkedManpowerSlot;
+window.formatDynamicFrameworkSummaryLabel = formatDynamicFrameworkSummaryLabel;

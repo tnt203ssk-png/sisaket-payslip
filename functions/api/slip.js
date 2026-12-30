@@ -14,6 +14,7 @@ const _ensuredTablesCache = {
   auditLog: false,
   manpower: false,
   manpowerReplaced: false,
+  facilityConfig: false,
   v42Proposals: false
 };
 
@@ -1730,13 +1731,62 @@ async function ensureManpowerFrameworkTable(db) {
       assigned_cid VARCHAR(13) DEFAULT '',
       acting_note VARCHAR(255) DEFAULT '',
       remark VARCHAR(255) DEFAULT '',
+      is_custom_slot TINYINT(1) NOT NULL DEFAULT 0,
       updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
       INDEX idx_mf_sml (sml_seq),
       INDEX idx_mf_hname (hname),
       INDEX idx_mf_cid (assigned_cid)
     ) ENGINE=InnoDB DEFAULT CHARSET=utf8 COLLATE=utf8_general_ci;
   `);
+  try {
+    const qCustomCol = await db.query("SHOW COLUMNS FROM manpower_framework LIKE 'is_custom_slot';");
+    if (!qCustomCol.rows || qCustomCol.rows.length === 0) {
+      await db.query("ALTER TABLE manpower_framework ADD COLUMN is_custom_slot TINYINT(1) NOT NULL DEFAULT 0 AFTER remark;");
+    }
+  } catch (_) {}
   _ensuredTablesCache.manpower = true;
+}
+
+// ตารางกำหนดขนาดหน่วยบริการถาวร (Dynamic Facility Size Override S/M/L #091)
+async function ensureFacilityConfigTable(db) {
+  if (_ensuredTablesCache.facilityConfig) return;
+  await db.query(`
+    CREATE TABLE IF NOT EXISTS facility_config (
+      sml_seq INT NOT NULL PRIMARY KEY,
+      hoscode VARCHAR(20) NOT NULL DEFAULT '',
+      hname VARCHAR(255) NOT NULL DEFAULT '',
+      sml_size VARCHAR(10) NOT NULL DEFAULT 'S',
+      updated_by VARCHAR(50) NOT NULL DEFAULT '',
+      updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
+      INDEX idx_fc_hoscode (hoscode)
+    ) ENGINE=InnoDB DEFAULT CHARSET=utf8 COLLATE=utf8_general_ci;
+  `);
+  _ensuredTablesCache.facilityConfig = true;
+}
+
+async function loadFacilitySizeOverridesMap(db, seqList) {
+  const map = new Map();
+  try {
+    const whereSql = Array.isArray(seqList) && seqList.length > 0
+      ? `WHERE sml_seq IN (${seqList.map((n) => Number(n || 0)).filter((n) => n >= 1 && n <= 999).join(',')})`
+      : '';
+    if (Array.isArray(seqList) && seqList.length > 0 && !whereSql.includes('(')) return map;
+    const q = await db.query(`SELECT sml_seq, hoscode, hname, sml_size FROM facility_config ${whereSql};`);
+    for (const r of (q.rows || [])) {
+      const s = Number(r.sml_seq || 0);
+      const sz = String(r.sml_size || '').trim().toUpperCase();
+      if (s >= 1 && ['S', 'M', 'L'].includes(sz)) {
+        map.set(s, { sml_seq: s, hoscode: String(r.hoscode || '').trim(), hname: normalizeSpaces(r.hname || ''), sml_size: sz });
+      }
+    }
+  } catch (_) {}
+  return map;
+}
+
+function isCustomManpowerSlotRow(row) {
+  if (!row) return false;
+  if (Number(row.is_custom_slot || 0) === 1 || row.is_custom_slot === true) return true;
+  return String(row.remark || '').includes('[กรอบอนุมัติเพิ่ม]');
 }
 
 // ตารางทะเบียนพักเลขตำแหน่งเดิมที่ถูกขอปรับเปลี่ยนตามกรอบ 2570 (แสดงด้านล่างสุดของผัง ไม่นับรวมในยอดกรอบ S=7, M=12, L=14 — #060)
@@ -3494,6 +3544,7 @@ function validateManpowerFrameworkSlotsStandard2570(slots, smlSizeRaw, personInf
 
   for (let i = 0; i < list.length; i++) {
     const s = list[i] || {};
+    const isCustomSlot = isCustomManpowerSlotRow(s);
     const wg = normalizeFrameworkWorkGroup(s.work_group || '');
     const slotOrder = Number(s.slot_order || (i + 1)) || (i + 1);
     const fwPos = normalizeSpaces(s.framework_position || '');
@@ -3503,7 +3554,24 @@ function validateManpowerFrameworkSlotsStandard2570(slots, smlSizeRaw, personInf
     const slotPType = normalizePersonnelType(s.personnel_type || pInfo?.personnel_type || '', fwPos || pInfo?.current_position || '');
     const slotPosNo = String(s.new_position_no || s.old_position_no || '').trim();
     const isOutOfFw = isOutOfFrameworkOrPermanentPosition2570(fwPos || pInfo?.current_position || '', slotPType, slotPosNo);
-    if (isOutOfFw) hasOutOfFrameworkSlot = true;
+    if (isOutOfFw && !isCustomSlot) hasOutOfFrameworkSlot = true;
+
+    // กรอบอนุมัติเพิ่มพิเศษ (is_custom_slot = 1): อนุญาตให้อยู่ในกลุ่มงานใดก็ได้ (ยกเว้น ผอ.รพ.สต. ที่ยังต้องตรง 4 สายงาน) โดยไม่ติดเกณฑ์ลำดับ/โควตาปกติ (#091)
+    if (isCustomSlot) {
+      if (wg === 'ผอ.รพ.สต.') {
+        const dirChk = validatePersonWorkgroupAndPosition2570({
+          position: fwPos || pInfo?.current_position || '',
+          work_group: wg,
+          sml_size: sz,
+          personnel_type: slotPType,
+          position_no: slotPosNo,
+          slot_order: 1,
+          is_vacant: isVacant
+        });
+        if (!dirChk.ok) errors.push(`ลำดับที่ ${slotOrder} (${wg}): ${dirChk.message}`);
+      }
+      continue;
+    }
 
     // 1. ตรวจ ผอ.รพ.สต. + ตำแหน่งนอกกรอบ/ลูกจ้างประจำ + กลุ่มงาน (Hard Block)
     const wgCheck = validatePersonWorkgroupAndPosition2570({
@@ -3546,9 +3614,10 @@ function validateManpowerFrameworkSlotsStandard2570(slots, smlSizeRaw, personInf
     }
   }
 
-  // เงื่อนไข 2 (#076): หากมีการจัดวางตำแหน่งนอกกรอบ / ลูกจ้างประจำ ยอดรวมของ รพ.สต. ห้ามเกินกรอบมาตรฐาน 12 (M) หรือ 14 (L)
-  if (hasOutOfFrameworkSlot && (sz === 'M' || sz === 'L') && list.length > expectedQuota) {
-    errors.push(`ไม่สามารถบันทึกได้: อัตรากำลังรวมของ รพ.สต. เต็มกรอบมาตรฐาน (12 อัตรา สำหรับ M / 14 อัตรา สำหรับ L) หรือไม่มีช่องว่างกลุ่มเจ้าพนักงานให้ลงแทน (ปัจจุบันมี ${list.length}/${expectedQuota} ช่อง — ต้องลงแทนที่ช่องว่างกลุ่มเจ้าพนักงานเดิมเท่านั้น)`);
+  // เงื่อนไข 2 (#076): หากมีการจัดวางตำแหน่งนอกกรอบ / ลูกจ้างประจำ ยอดรวมช่องมาตรฐานของ รพ.สต. ห้ามเกินกรอบมาตรฐาน 12 (M) หรือ 14 (L) (ไม่นับช่องกรอบอนุมัติเพิ่มพิเศษ #091)
+  const nonCustomCount = list.filter((s) => !isCustomManpowerSlotRow(s)).length;
+  if (hasOutOfFrameworkSlot && (sz === 'M' || sz === 'L') && nonCustomCount > expectedQuota) {
+    errors.push(`ไม่สามารถบันทึกได้: อัตรากำลังรวมของ รพ.สต. เต็มกรอบมาตรฐาน (12 อัตรา สำหรับ M / 14 อัตรา สำหรับ L) หรือไม่มีช่องว่างกลุ่มเจ้าพนักงานให้ลงแทน (ปัจจุบันมี ${nonCustomCount}/${expectedQuota} ช่อง — ต้องลงแทนที่ช่องว่างกลุ่มเจ้าพนักงานเดิมเท่านั้น)`);
   }
 
   return {
@@ -3561,9 +3630,67 @@ function validateManpowerFrameworkSlotsStandard2570(slots, smlSizeRaw, personInf
   };
 }
 
-// ตรวจสอบและจัดเรียงตำแหน่ง รพ.สต. ให้ตรงตามเกณฑ์มาตรฐานครบทั้ง 3 ขนาด (Size S = 7, Size M = 12, Size L = 14 + เกณฑ์ระดับ ปง./ชง. vs ปก./ชก. #070-#072)
-function alignHospitalToStandardStructure(dRows, mRows, fallbackHname, seq) {
-  const baseline = buildWebFirstSlotsForHospital(dRows, mRows, fallbackHname, seq, { enforceQuota: false });
+// ตรวจสอบและจัดเรียงตำแหน่ง รพ.สต. ให้ตรงตามเกณฑ์มาตรฐานครบทั้ง 3 ขนาด (Size S = 7, Size M = 12, Size L = 14 + เกณฑ์ระดับ ปง./ชง. vs ปก./ชก. #070-#072 + คงกรอบอนุมัติเพิ่ม is_custom_slot #091)
+function alignHospitalToStandardStructure(dRows, mRows, fallbackHname, seq, opts) {
+  const mListAll = Array.isArray(mRows) ? mRows : [];
+  // แยกช่องกรอบอนุมัติเพิ่มพิเศษ (is_custom_slot = 1) ออกมาก่อนเพื่อไม่ให้ถูกทับ/ลบตอนจัดเรียงมาตรฐาน (#091)
+  const customMfRows = mListAll.filter((mr) => isCustomManpowerSlotRow(mr));
+  const standardMfRows = mListAll.filter((mr) => !isCustomManpowerSlotRow(mr));
+  const customOccupiedCids = new Set(customMfRows.map((mr) => cleanCid13(mr.assigned_cid || '')).filter((c) => c.length === 13));
+  const customPosKeys = new Set(customMfRows.map((mr) => normalizePositionNoKey(mr.new_position_no || mr.old_position_no || '')).filter(Boolean));
+  const dListFiltered = (Array.isArray(dRows) ? dRows : []).filter((r) => {
+    const c13 = cleanCid13(r.cid || '');
+    if (c13.length === 13 && customOccupiedCids.has(c13)) return false;
+    const pk = normalizePositionNoKey(r.position_no || '');
+    if (pk && customPosKeys.has(pk) && isVacantPersonnelRow(r)) return false;
+    return true;
+  });
+  const dByCidAll = new Map();
+  for (const r of (Array.isArray(dRows) ? dRows : [])) {
+    const c13 = cleanCid13(r.cid || '');
+    if (c13.length === 13) dByCidAll.set(c13, r);
+  }
+  const buildPreservedCustomSlots = (hnameVal, startOrder) => customMfRows.map((cm, idx) => {
+    const c13 = cleanCid13(cm.assigned_cid || '');
+    const dr = c13.length === 13 ? dByCidAll.get(c13) : null;
+    const isVac = !(c13.length === 13 && dr);
+    const wg = normalizeFrameworkWorkGroup(cm.work_group || (dr ? dr.work_group : '') || 'กลุ่มเวชปฏิบัติครอบครัว');
+    const posTitle = normalizeSpaces((!isVac && dr && dr.current_position) ? dr.current_position : (cm.framework_position || 'นักวิชาการสาธารณสุข'));
+    const posLvl = normalizePositionLevelByTrackAndStatus(posTitle, (!isVac && dr && dr.current_level) ? dr.current_level : (cm.framework_level || ''), isVac);
+    return {
+      id: Number(cm.id || 0),
+      sml_seq: seq,
+      hname: hnameVal,
+      work_group: wg,
+      slot_order: startOrder + idx,
+      old_position_no: formatPositionNumber(cm.old_position_no || ''),
+      new_position_no: formatPositionNumber((!isVac && dr && dr.position_no) ? dr.position_no : (cm.new_position_no || cm.old_position_no || '')),
+      framework_position: posTitle,
+      framework_level: posLvl,
+      assigned_cid: isVac ? '' : c13,
+      acting_note: normalizeSpaces(cm.acting_note || ''),
+      remark: normalizeSpaces(cm.remark || '[กรอบอนุมัติเพิ่ม]'),
+      is_custom_slot: 1,
+      updated_at: cm.updated_at || '',
+      is_vacant: isVac,
+      d70_cid: isVac ? '' : c13,
+      d70_row: dr || null,
+      person_fullname: isVac ? '' : normalizeSpaces(dr.fullname || ''),
+      person_position: isVac ? '' : normalizeSpaces(dr.current_position || ''),
+      person_level: isVac ? '' : normalizeSpaces(dr.current_level || ''),
+      person_work_group: wg,
+      person_position_no: isVac ? '' : formatPositionNumber(dr.position_no || ''),
+      _level_changed: false,
+      _group_changed: false,
+      _order_changed: false,
+      _in_spec: true
+    };
+  });
+
+  const baseline = buildWebFirstSlotsForHospital(dListFiltered, standardMfRows, fallbackHname, seq, {
+    enforceQuota: false,
+    overrideSize: opts && opts.overrideSize ? opts.overrideSize : ''
+  });
   const smlSize = baseline.smlSize;
   const hname = baseline.hname;
   const warnings = [];
@@ -3857,11 +3984,18 @@ function alignHospitalToStandardStructure(dRows, mRows, fallbackHname, seq) {
       ...ov,
       slot_order: finalSlots.length + 1,
       framework_level: normLvl,
+      is_custom_slot: Number(ov.is_custom_slot || 0),
       _level_changed: false,
       _group_changed: false,
       _order_changed: false,
       _in_spec: false
     });
+  }
+
+  // คงช่องกรอบอนุมัติเพิ่มพิเศษ (is_custom_slot = 1) ต่อท้ายเสมอ ห้ามลบทิ้งตอนกดตรวจสอบมาตรฐาน (#091)
+  const preservedCustoms = buildPreservedCustomSlots(hname, finalSlots.length + 1);
+  for (const cs of preservedCustoms) {
+    finalSlots.push(cs);
   }
 
   return {
@@ -3938,6 +4072,8 @@ function pickDefaultVacantTemplateForGroup(wg, existingInGroup, allSlotsInHospit
 // 4. เติมช่องว่างมาตรฐาน (เลขตำแหน่งว่าง ไม่สร้างเลขหลอก 55-1-06-xxxx-xxx) เฉพาะใน manpower_framework เมื่อกลุ่มงานยังไม่ครบเกณฑ์ S/M/L
 function buildWebFirstSlotsForHospital(dRows, mRows, fallbackHname, seq, opts) {
   const enforceQuota = !(opts && opts.enforceQuota === false);
+  const overrideSize = String((opts && opts.overrideSize) || '').trim().toUpperCase();
+  const manualParkedByGroup = (opts && opts.manualParkedByGroup) || {};
   const groupOrder = ['ผอ.รพ.สต.', 'กลุ่มบริหารสาธารณสุข', 'กลุ่มส่งเสริมป้องกันควบคุมโรค', 'กลุ่มเวชปฏิบัติครอบครัว'];
   const subGroupOrder = ['กลุ่มบริหารสาธารณสุข', 'กลุ่มส่งเสริมป้องกันควบคุมโรค', 'กลุ่มเวชปฏิบัติครอบครัว'];
   const dList = Array.isArray(dRows) ? dRows : [];
@@ -3946,7 +4082,7 @@ function buildWebFirstSlotsForHospital(dRows, mRows, fallbackHname, seq, opts) {
   const firstWithName = dList.find((r) => normalizeSpaces(r.hname || '')) || mList.find((r) => normalizeSpaces(r.hname || ''));
   const hname = normalizeHospitalShortPrefix(fallbackHname || (firstWithName ? firstWithName.hname : `รพ.สต.ลำดับที่ ${seq}`));
 
-  let detectedSize = '';
+  let detectedSize = ['S', 'M', 'L'].includes(overrideSize) ? overrideSize : '';
   const activePeople = [];
   const realVacantRows = [];
   const dummyVacantRows = [];
@@ -4082,6 +4218,7 @@ function buildWebFirstSlotsForHospital(dRows, mRows, fallbackHname, seq, opts) {
       assigned_cid: p.cid13,
       acting_note: normalizeSpaces(mf ? mf.acting_note : ''),
       remark: normalizeSpaces(mf ? mf.remark : ''),
+      is_custom_slot: isCustomManpowerSlotRow(mf) ? 1 : 0,
       updated_at: mf ? (mf.updated_at || '') : '',
       is_vacant: false,
       d70_cid: p.cid13,
@@ -4128,6 +4265,7 @@ function buildWebFirstSlotsForHospital(dRows, mRows, fallbackHname, seq, opts) {
       assigned_cid: '',
       acting_note: normalizeSpaces(mf ? mf.acting_note : ''),
       remark: normalizeSpaces(vr.employment_status_note || (mf ? mf.remark : '') || ''),
+      is_custom_slot: isCustomManpowerSlotRow(mf) ? 1 : 0,
       updated_at: mf ? (mf.updated_at || '') : '',
       is_vacant: true,
       d70_cid: vr.raw_cid,
@@ -4385,25 +4523,77 @@ function buildWebFirstSlotsForHospital(dRows, mRows, fallbackHname, seq, opts) {
       );
     }
 
-    // Pass E (#064): เติมช่องว่างมาตรฐานให้ครบโครงสร้าง S=7 (1+2+2+2), M=12 (1+3+3+5), L=14 (1+3+4+6)
-    // (แสดงในผัง manpower_framework เท่านั้น โดยไม่สร้างเลขหลอก 55-1-06-xxxx-xxx และไม่เพิ่มแถวปลอมลง personnel_data70)
+    // Pass E (#064 + #091): เติมช่องว่างมาตรฐานให้ครบโครงสร้าง S=7, M=12, L=14 (หักลบจำนวนช่องที่แอดมินสั่งพัก/ลดกรอบ manual_parked_slot และรักษาช่องกรอบอนุมัติเพิ่มพิเศษ is_custom_slot = 1)
     const savedPlaceholderByWg = {
       'ผอ.รพ.สต.': [],
       'กลุ่มบริหารสาธารณสุข': [],
       'กลุ่มส่งเสริมป้องกันควบคุมโรค': [],
       'กลุ่มเวชปฏิบัติครอบครัว': []
     };
+    const existingUsedMfIds = new Set(groupOrder.flatMap((g) => slotsByGroup[g].map((s) => Number(s.id || 0))).filter((id) => id > 0));
+    const existingUsedPosKeys = new Set(groupOrder.flatMap((g) => slotsByGroup[g].map((s) => normalizePositionNoKey(s.new_position_no || s.old_position_no || ''))).filter(Boolean));
+    const customExtraSlotsToAppend = [];
+
     for (const mr of mList) {
+      const mWg = normalizeFrameworkWorkGroup(mr.work_group || '');
+      if (isCustomManpowerSlotRow(mr)) {
+        const mid = Number(mr.id || 0);
+        const mPosKey = normalizePositionNoKey(mr.new_position_no || mr.old_position_no || '');
+        const mc = cleanCid13(mr.assigned_cid || '');
+        const alreadyIncluded = (mid > 0 && existingUsedMfIds.has(mid))
+          || (mc.length === 13 && seenActiveCids.has(mc))
+          || (mPosKey && existingUsedPosKeys.has(mPosKey));
+        if (!alreadyIncluded && slotsByGroup[mWg]) {
+          customExtraSlotsToAppend.push({
+            id: mid,
+            sml_seq: seq,
+            hname,
+            work_group: mWg,
+            _sort_hint: Number(mr.slot_order || 999),
+            old_position_no: formatPositionNumber(mr.old_position_no || ''),
+            new_position_no: formatPositionNumber(mr.new_position_no || mr.old_position_no || ''),
+            framework_position: normalizeSpaces(mr.framework_position || 'นักวิชาการสาธารณสุข'),
+            framework_level: normalizeSpaces(mr.framework_level || 'ปก./ชก.'),
+            assigned_cid: '',
+            acting_note: normalizeSpaces(mr.acting_note || ''),
+            remark: normalizeSpaces(mr.remark || '[กรอบอนุมัติเพิ่ม]'),
+            is_custom_slot: 1,
+            updated_at: mr.updated_at || '',
+            is_vacant: true,
+            d70_cid: '',
+            d70_row: null,
+            person_fullname: '',
+            person_position: '',
+            person_level: '',
+            person_edu_degree: '',
+            person_salary: 0,
+            person_position_allowance: 0,
+            person_allowance: 0,
+            person_pts_allowance: 0,
+            person_psr_allowance: 0,
+            person_ch11_allowance: 0,
+            person_total_income: 0,
+            person_hname: '',
+            person_work_group: mWg,
+            person_position_no: formatPositionNumber(mr.new_position_no || mr.old_position_no || ''),
+            person_employment_status: '',
+            person_employment_status_date: '',
+            person_employment_status_note: ''
+          });
+        }
+        continue;
+      }
       const mc = cleanCid13(mr.assigned_cid || '');
       const mPos = String(mr.new_position_no || mr.old_position_no || '').trim();
       if (mc.length === 13 || isValidOfficialPositionNo(mPos)) continue;
       if (/xx/i.test(mPos)) continue; // ข้ามเลขหลอกเก่า 55-1-06-xxxx-xxx
-      const mWg = normalizeFrameworkWorkGroup(mr.work_group || '');
       if (savedPlaceholderByWg[mWg]) savedPlaceholderByWg[mWg].push(mr);
     }
 
     for (const wg of groupOrder) {
-      while (slotsByGroup[wg].length < quotaSpec.groups[wg]) {
+      const parkedReduce = Math.max(0, Number(manualParkedByGroup[wg] || 0));
+      const targetWgQuota = Math.max(wg === 'ผอ.รพ.สต.' ? 1 : 0, quotaSpec.groups[wg] - parkedReduce);
+      while (slotsByGroup[wg].length < targetWgQuota) {
         const savedTpl = (savedPlaceholderByWg[wg] && savedPlaceholderByWg[wg].length > 0)
           ? savedPlaceholderByWg[wg].shift()
           : null;
@@ -4424,6 +4614,7 @@ function buildWebFirstSlotsForHospital(dRows, mRows, fallbackHname, seq, opts) {
           assigned_cid: '',
           acting_note: normalizeSpaces(savedTpl ? savedTpl.acting_note : ''),
           remark: normalizeSpaces((savedTpl && savedTpl.remark) || `อัตราว่างตามกรอบมาตรฐานขนาด ${quotaSpec.size} (${quotaSpec.total} อัตรา)`),
+          is_custom_slot: 0,
           updated_at: savedTpl ? (savedTpl.updated_at || '') : '',
           is_vacant: true,
           is_quota_placeholder: true,
@@ -4449,6 +4640,11 @@ function buildWebFirstSlotsForHospital(dRows, mRows, fallbackHname, seq, opts) {
         });
         filledQuotaSlotsCount++;
       }
+    }
+
+    // แนบช่องกรอบอนุมัติเพิ่มพิเศษ (is_custom_slot = 1) เข้ากลุ่มงานของตนเองโดยไม่ถูกตัดทิ้ง (#091)
+    for (const cs of customExtraSlotsToAppend) {
+      if (slotsByGroup[cs.work_group]) slotsByGroup[cs.work_group].push(cs);
     }
   }
 
@@ -11732,7 +11928,7 @@ export async function onRequest(context) {
       const qSlots = await db.query(`
         SELECT f.id, f.sml_seq, f.hname, f.work_group, f.slot_order,
                f.old_position_no, f.new_position_no, f.framework_position, f.framework_level,
-               f.assigned_cid, f.acting_note, f.remark,
+               f.assigned_cid, f.acting_note, f.remark, COALESCE(f.is_custom_slot, 0) AS is_custom_slot,
                DATE_FORMAT(f.updated_at, '%Y-%m-%d %H:%i:%s') AS updated_at,
                COALESCE(d.fullname, '') AS person_fullname,
                COALESCE(d.current_position, '') AS person_position,
@@ -11829,33 +12025,9 @@ export async function onRequest(context) {
         total_income: Number(p.total_income || 0)
       }));
 
-      const rawMfRows = qSlots.rows || [];
-      const webFirst = buildWebFirstSlotsForHospital(qLocalStaff.rows || [], rawMfRows, hnameParam, smlSeq);
-      const slots = webFirst.slots.map((sl) => {
-        const out = { ...sl };
-        delete out.d70_row;
-        return out;
-      });
-
-      const d70ActiveCount = webFirst.activePeople.length;
-      const d70VacantCount = Math.max(0, webFirst.realVacantRows.length - (webFirst.excessVacCidsToDelete || []).length);
-      const mfOccupiedCount = slots.filter((s) => s.assigned_cid && s.assigned_cid.length === 13).length;
-      const mfVacantCount = slots.length - mfOccupiedCount;
-      const dbMfHasDummy = rawMfRows.some((r) => {
-        if (cleanCid13(r.assigned_cid || '')) return false;
-        const pno = String(r.new_position_no || r.old_position_no || '').trim();
-        return pno !== '' && isDummyOrPendingPositionNo(pno);
-      });
-      const isSyncedWithData70 = (
-        webFirst.dummyVacantRows.length === 0 &&
-        (webFirst.excessVacCidsToDelete || []).length === 0 &&
-        !dbMfHasDummy &&
-        rawMfRows.length === slots.length &&
-        slots.length === webFirst.expectedQuota &&
-        mfOccupiedCount === d70ActiveCount
-      );
-
-      // ดึงทะเบียนเลขตำแหน่งเดิมที่ถูกปรับเปลี่ยน / พักไว้รอขอใช้ในอนาคต (กล่องพักข้อมูลด้านล่างสุดของผัง — #060/#064)
+      // ดึงขนาดหน่วยบริการที่กำหนดถาวรใน facility_config และจำนวนช่องที่แอดมินสั่งพัก/ลดกรอบ (manual_parked_slot) (#091)
+      const fcMap = await loadFacilitySizeOverridesMap(db, [smlSeq]);
+      const fcOverride = fcMap.get(smlSeq) || null;
       const qReplaced = await db.query(`
         SELECT id, sml_seq, hname, sml_size, work_group,
                old_position_no, old_position_name, old_level,
@@ -11866,6 +12038,46 @@ export async function onRequest(context) {
         WHERE sml_seq = ${smlSeq}
         ORDER BY replaced_by_slot_order ASC, id ASC;
       `);
+      const manualParkedByGroup = {};
+      let manualParkedTotal = 0;
+      for (const rp of (qReplaced.rows || [])) {
+        if (String(rp.source_file || '').trim() === 'manual_parked_slot') {
+          const rWg = normalizeFrameworkWorkGroup(rp.work_group || '');
+          manualParkedByGroup[rWg] = (manualParkedByGroup[rWg] || 0) + 1;
+          manualParkedTotal++;
+        }
+      }
+
+      const rawMfRows = qSlots.rows || [];
+      const webFirst = buildWebFirstSlotsForHospital(qLocalStaff.rows || [], rawMfRows, hnameParam, smlSeq, {
+        overrideSize: fcOverride ? fcOverride.sml_size : '',
+        manualParkedByGroup
+      });
+      const slots = webFirst.slots.map((sl) => {
+        const out = { ...sl };
+        delete out.d70_row;
+        return out;
+      });
+      const customSlotsCount = slots.filter((s) => isCustomManpowerSlotRow(s)).length;
+
+      const d70ActiveCount = webFirst.activePeople.length;
+      const d70VacantCount = Math.max(0, webFirst.realVacantRows.length - (webFirst.excessVacCidsToDelete || []).length);
+      const mfOccupiedCount = slots.filter((s) => s.assigned_cid && s.assigned_cid.length === 13).length;
+      const mfVacantCount = slots.length - mfOccupiedCount;
+      const dbMfHasDummy = rawMfRows.some((r) => {
+        if (cleanCid13(r.assigned_cid || '') || isCustomManpowerSlotRow(r)) return false;
+        const pno = String(r.new_position_no || r.old_position_no || '').trim();
+        return pno !== '' && isDummyOrPendingPositionNo(pno);
+      });
+      const isSyncedWithData70 = (
+        webFirst.dummyVacantRows.length === 0 &&
+        (webFirst.excessVacCidsToDelete || []).length === 0 &&
+        !dbMfHasDummy &&
+        rawMfRows.length === slots.length &&
+        mfOccupiedCount === d70ActiveCount
+      );
+
+      // ดึงทะเบียนเลขตำแหน่งเดิมที่ถูกปรับเปลี่ยน / พักไว้รอขอใช้ในอนาคต (กล่องพักข้อมูลด้านล่างสุดของผัง — #060/#064/#091)
       const replacedList = (qReplaced.rows || []).map((rp) => ({
         ...rp,
         id: Number(rp.id || 0),
@@ -11885,6 +12097,11 @@ export async function onRequest(context) {
       return new Response(JSON.stringify({
         success: true,
         sml_seq: smlSeq,
+        facility_size: webFirst.smlSize,
+        is_size_overridden: Boolean(fcOverride),
+        standard_quota: webFirst.expectedQuota,
+        custom_slots_count: customSlotsCount,
+        manual_parked_count: manualParkedTotal,
         web_first: true,
         is_saved: slots.length > 0,
         slots,
@@ -12002,14 +12219,27 @@ export async function onRequest(context) {
         WHERE sml_seq IN (${seqInSql})
         ORDER BY sml_seq ASC, seq_no ASC, fullname ASC;
       `);
-      const qMf = await db.query(`
+      let qMf;
+      const mfSelectSql = `
         SELECT id, sml_seq, hname, work_group, slot_order,
                old_position_no, new_position_no, framework_position, framework_level,
-               assigned_cid, acting_note, remark
+               assigned_cid, acting_note, remark, COALESCE(is_custom_slot, 0) AS is_custom_slot
         FROM manpower_framework
         WHERE sml_seq IN (${seqInSql})
         ORDER BY sml_seq ASC, slot_order ASC, id ASC;
-      `);
+      `;
+      try {
+        qMf = await db.query(mfSelectSql);
+      } catch (mfErr) {
+        if (/Unknown column.*is_custom_slot/i.test(String(mfErr && mfErr.message || ''))) {
+          _ensuredTablesCache.manpower = false;
+          await ensureManpowerFrameworkTable(db);
+          qMf = await db.query(mfSelectSql);
+        } else {
+          throw mfErr;
+        }
+      }
+      const fcAlignMap = await loadFacilitySizeOverridesMap(db, targetSeqs);
 
       const d70BySeq = new Map();
       const mfBySeq = new Map();
@@ -12035,11 +12265,13 @@ export async function onRequest(context) {
       };
 
       for (const seq of targetSeqs) {
+        const fcOv = fcAlignMap.get(seq) || null;
         const plan = alignHospitalToStandardStructure(
           d70BySeq.get(seq) || [],
           mfBySeq.get(seq) || [],
           seq === singleSeq ? String(body.hname || '') : '',
-          seq
+          seq,
+          { overrideSize: fcOv ? fcOv.sml_size : '' }
         );
         if (targetSizeFilter.length > 0 && !targetSizeFilter.includes(plan.sml_size)) continue;
         plans.push(plan);
@@ -12083,7 +12315,8 @@ export async function onRequest(context) {
                 ${plan.sml_seq}, ${sqlEsc(plan.hname)}, ${sqlEsc(sl.work_group)}, ${sl.slot_order},
                 ${sqlEsc(sl.old_position_no || '')}, ${sqlEsc(sl.new_position_no || '')},
                 ${sqlEsc(sl.framework_position)}, ${sqlEsc(sl.framework_level)},
-                ${sqlEsc(sl.assigned_cid || '')}, ${sqlEsc(sl.acting_note || '')}, ${sqlEsc(sl.remark || '')}
+                ${sqlEsc(sl.assigned_cid || '')}, ${sqlEsc(sl.acting_note || '')}, ${sqlEsc(sl.remark || '')},
+                ${isCustomManpowerSlotRow(sl) ? 1 : 0}
               )`);
               if (sl.d70_row && sl.d70_row.cid) {
                 const rowCid = String(sl.d70_row.cid).trim();
@@ -12105,7 +12338,7 @@ export async function onRequest(context) {
               INSERT INTO manpower_framework (
                 sml_seq, hname, work_group, slot_order,
                 old_position_no, new_position_no, framework_position, framework_level,
-                assigned_cid, acting_note, remark
+                assigned_cid, acting_note, remark, is_custom_slot
               ) VALUES ${valChunk.join(',')};
             `);
           }
@@ -12301,31 +12534,50 @@ export async function onRequest(context) {
         }
       }
       let mfRows = [];
+      const surveyMfSql = `
+        SELECT id, sml_seq, hname, work_group, slot_order,
+               old_position_no, new_position_no, framework_position, framework_level,
+               assigned_cid, acting_note, remark, COALESCE(is_custom_slot, 0) AS is_custom_slot
+        FROM manpower_framework
+        WHERE ${whereSeqSql}
+        ORDER BY sml_seq ASC, slot_order ASC, id ASC;
+      `;
       try {
-        const qMf = await db.query(`
-          SELECT id, sml_seq, hname, work_group, slot_order,
-                 old_position_no, new_position_no, framework_position, framework_level,
-                 assigned_cid, acting_note, remark
-          FROM manpower_framework
-          WHERE ${whereSeqSql}
-          ORDER BY sml_seq ASC, slot_order ASC, id ASC;
-        `);
+        const qMf = await db.query(surveyMfSql);
         mfRows = qMf.rows || [];
-      } catch (_) {}
+      } catch (mfErr) {
+        if (/Unknown column.*is_custom_slot/i.test(String(mfErr && mfErr.message || ''))) {
+          try {
+            _ensuredTablesCache.manpower = false;
+            await ensureManpowerFrameworkTable(db);
+            const qMfRetry = await db.query(surveyMfSql);
+            mfRows = qMfRetry.rows || [];
+          } catch (_) {}
+        }
+      }
+      const fcSurveyMap = await loadFacilitySizeOverridesMap(db, explicitSeqs.length > 0 ? explicitSeqs : []);
 
       const parkedKeysBySeq = new Map();
+      const manualParkedBySeqGroup = new Map();
       try {
         const qParked = await db.query(`
-          SELECT sml_seq, old_position_no
+          SELECT sml_seq, work_group, old_position_no, source_file
           FROM manpower_replaced_positions
           WHERE ${whereSeqSql};
         `);
         for (const pr of (qParked.rows || [])) {
           const s = Number(pr.sml_seq || 0);
+          if (!s) continue;
           const pk = normalizePositionNoKey(pr.old_position_no || '');
-          if (!s || !pk) continue;
-          if (!parkedKeysBySeq.has(s)) parkedKeysBySeq.set(s, new Set());
-          parkedKeysBySeq.get(s).add(pk);
+          if (pk) {
+            if (!parkedKeysBySeq.has(s)) parkedKeysBySeq.set(s, new Set());
+            parkedKeysBySeq.get(s).add(pk);
+          }
+          if (String(pr.source_file || '').trim() === 'manual_parked_slot') {
+            if (!manualParkedBySeqGroup.has(s)) manualParkedBySeqGroup.set(s, {});
+            const wgP = normalizeFrameworkWorkGroup(pr.work_group || '');
+            manualParkedBySeqGroup.get(s)[wgP] = (manualParkedBySeqGroup.get(s)[wgP] || 0) + 1;
+          }
         }
       } catch (_) {}
 
@@ -12380,7 +12632,11 @@ export async function onRequest(context) {
           }
         }
 
-        const wf = buildWebFirstSlotsForHospital(dList, mList, '', seq);
+        const fcSurvey = fcSurveyMap.get(seq) || null;
+        const wf = buildWebFirstSlotsForHospital(dList, mList, '', seq, {
+          overrideSize: fcSurvey ? fcSurvey.sml_size : '',
+          manualParkedByGroup: manualParkedBySeqGroup.get(seq) || {}
+        });
         const parkedSet = parkedKeysBySeq.get(seq) || new Set();
         const filteredSlots = (wf.slots || []).filter((sl) => {
           const isVac = !(sl.assigned_cid && cleanCid13(sl.assigned_cid).length === 13);
@@ -12460,11 +12716,12 @@ export async function onRequest(context) {
       const qMfRange = await db.query(`
         SELECT id, sml_seq, hname, work_group, slot_order,
                old_position_no, new_position_no, framework_position, framework_level,
-               assigned_cid, acting_note, remark
+               assigned_cid, acting_note, remark, COALESCE(is_custom_slot, 0) AS is_custom_slot
         FROM manpower_framework
         WHERE sml_seq BETWEEN ${seqFrom} AND ${seqTo}
         ORDER BY sml_seq ASC, slot_order ASC, id ASC;
       `);
+      const fcDocxMap = await loadFacilitySizeOverridesMap(db, []);
 
       const d70BySeq = new Map();
       const mfBySeq = new Map();
@@ -12488,33 +12745,48 @@ export async function onRequest(context) {
       // ดึงเลขตำแหน่งที่ถูกพักไว้ในกล่องพักด้านล่าง เพื่อยืนยันว่าจะไม่นำไปแสดงซ้อนในผังหลักของไฟล์ Word (.docx) (#077)
       await ensureManpowerReplacedPositionsTable(db);
       const qParkedRange = await db.query(`
-        SELECT sml_seq, old_position_no
+        SELECT sml_seq, work_group, old_position_no, source_file
         FROM manpower_replaced_positions
         WHERE sml_seq BETWEEN ${seqFrom} AND ${seqTo};
       `);
       const parkedKeysBySeq = new Map();
+      const manualParkedDocxBySeq = new Map();
       for (const pr of (qParkedRange.rows || [])) {
         const s = Number(pr.sml_seq || 0);
+        if (!s) continue;
         const pk = normalizePositionNoKey(pr.old_position_no || '');
-        if (!s || !pk) continue;
-        if (!parkedKeysBySeq.has(s)) parkedKeysBySeq.set(s, new Set());
-        parkedKeysBySeq.get(s).add(pk);
+        if (pk) {
+          if (!parkedKeysBySeq.has(s)) parkedKeysBySeq.set(s, new Set());
+          parkedKeysBySeq.get(s).add(pk);
+        }
+        if (String(pr.source_file || '').trim() === 'manual_parked_slot') {
+          if (!manualParkedDocxBySeq.has(s)) manualParkedDocxBySeq.set(s, {});
+          const wgP = normalizeFrameworkWorkGroup(pr.work_group || '');
+          manualParkedDocxBySeq.get(s)[wgP] = (manualParkedDocxBySeq.get(s)[wgP] || 0) + 1;
+        }
       }
 
       const hospitalsOut = [];
       for (const seq of sortedSeqs) {
-        const wf = buildWebFirstSlotsForHospital(d70BySeq.get(seq) || [], mfBySeq.get(seq) || [], '', seq);
+        const fcDocx = fcDocxMap.get(seq) || null;
+        const wf = buildWebFirstSlotsForHospital(d70BySeq.get(seq) || [], mfBySeq.get(seq) || [], '', seq, {
+          overrideSize: fcDocx ? fcDocx.sml_size : '',
+          manualParkedByGroup: manualParkedDocxBySeq.get(seq) || {}
+        });
         const parkedSet = parkedKeysBySeq.get(seq) || new Set();
         const filteredSlots = (wf.slots || []).filter((sl) => {
           const isVac = !(sl.assigned_cid && cleanCid13(sl.assigned_cid).length === 13);
-          if (!isVac) return true;
+          if (!isVac || isCustomManpowerSlotRow(sl)) return true;
           const pk = normalizePositionNoKey(sl.new_position_no || sl.old_position_no || '');
           return !(pk && parkedSet.has(pk));
         });
+        const customCnt = filteredSlots.filter((sl) => isCustomManpowerSlotRow(sl)).length;
         hospitalsOut.push({
           sml_seq: seq,
           hname: wf.hname,
           sml_size: wf.smlSize,
+          standard_quota: wf.expectedQuota,
+          custom_slots_count: customCnt,
           total_slots: filteredSlots.length,
           slots: filteredSlots.map((sl) => ({
             slot_order: sl.slot_order,
@@ -12526,7 +12798,8 @@ export async function onRequest(context) {
             assigned_cid: sl.assigned_cid,
             person_fullname: sl.person_fullname,
             acting_note: sl.acting_note,
-            remark: sl.remark
+            remark: sl.remark,
+            is_custom_slot: isCustomManpowerSlotRow(sl) ? 1 : 0
           }))
         });
       }
@@ -12868,9 +13141,10 @@ export async function onRequest(context) {
         const fwPos = normalizeSpaces(s.framework_position || '');
         const fwLvl = normalizeSpaces(s.framework_level || '');
         const actingNote = normalizeSpaces(s.acting_note || '');
-        const remark = normalizeSpaces(s.remark || '');
-        // ป้องกันการบันทึกแถวอัตราว่างจำลองที่ไม่มีเลขตำแหน่งจริงและไม่มีผู้ครอง (#057)
-        if (cid.length !== 13 && !newPosNo && !oldPosNo) {
+        const isCustomSlot = isCustomManpowerSlotRow(s) ? 1 : 0;
+        const remark = normalizeSpaces(s.remark || (isCustomSlot ? '[กรอบอนุมัติเพิ่ม]' : ''));
+        // ป้องกันการบันทึกแถวอัตราว่างจำลองที่ไม่มีเลขตำแหน่งจริงและไม่มีผู้ครอง (ยกเว้นช่องกรอบอนุมัติเพิ่มพิเศษ is_custom_slot = 1 #057/#091)
+        if (!isCustomSlot && cid.length !== 13 && !newPosNo && !oldPosNo) {
           continue;
         }
 
@@ -12899,6 +13173,7 @@ export async function onRequest(context) {
           assigned_cid: cid.length === 13 ? cid : '',
           acting_note: actingNote,
           remark,
+          is_custom_slot: isCustomSlot,
           _displaced_civil_slot: s._displaced_civil_slot || s.displaced_civil_slot || null
         });
       }
@@ -13050,7 +13325,7 @@ export async function onRequest(context) {
           INSERT INTO manpower_framework (
             sml_seq, hname, work_group, slot_order,
             old_position_no, new_position_no, framework_position, framework_level,
-            assigned_cid, acting_note, remark
+            assigned_cid, acting_note, remark, is_custom_slot
           ) VALUES (
             ${sl.sml_seq},
             ${sqlEsc(sl.hname)},
@@ -13062,7 +13337,8 @@ export async function onRequest(context) {
             ${sqlEsc(sl.framework_level)},
             ${sqlEsc(sl.assigned_cid)},
             ${sqlEsc(sl.acting_note)},
-            ${sqlEsc(sl.remark)}
+            ${sqlEsc(sl.remark)},
+            ${sl.is_custom_slot ? 1 : 0}
           );
         `);
       }
@@ -13282,6 +13558,451 @@ export async function onRequest(context) {
           ? `บันทึกกรอบอัตรากำลัง รพ.สต.ลำดับ ${smlSeq} (${normalizedSlots.length} อัตรา) และอัปเดตข้อมูลบุคลากรลง personnel_data70 + tbmain เรียบร้อยแล้ว จำนวน ${syncedCount} คน!`
           : `บันทึกแผนกรอบอัตรากำลัง รพ.สต.ลำดับ ${smlSeq} (${normalizedSlots.length} อัตรา) เรียบร้อยแล้ว!`) + extraNoteSuffix
       }), { headers: corsHeaders });
+    }
+
+    // Admin Action (#091): เปลี่ยนขนาดหน่วยบริการถาวร (S <-> M <-> L) ลงตาราง facility_config + ปรับกรอบอัตรากำลังอัตโนมัติ
+    if (action === 'update_facility_size') {
+      await ensureAdminUsersTable(db);
+      await ensureData70Table(db);
+      await ensureManpowerFrameworkTable(db);
+      await ensureManpowerReplacedPositionsTable(db);
+      await ensureFacilityConfigTable(db);
+      await ensureAdminAuditLogTable(db);
+      const auth = await requireAdminAuth(db, body, url, corsHeaders);
+      if (!auth.ok) {
+        db.close();
+        return auth.response;
+      }
+
+      const smlSeq = Number(body.sml_seq || 0);
+      const hname = normalizeSpaces(body.hname || '');
+      const newSize = String(body.new_size || '').trim().toUpperCase();
+      if (!smlSeq || smlSeq < 1 || smlSeq > 999 || !['S', 'M', 'L'].includes(newSize)) {
+        db.close();
+        return new Response(JSON.stringify({ success: false, message: 'กรุณาระบุ รพ.สต. และขนาดใหม่ (S, M หรือ L) ให้ถูกต้อง' }), { status: 400, headers: corsHeaders });
+      }
+
+      const newQuota = newSize === 'L' ? 14 : (newSize === 'M' ? 12 : 7);
+      const qD70 = await db.query(`
+        SELECT cid, seq_no, sml_seq, sml_size, facility_size, hname, fullname,
+               current_position, current_level, work_group, position_no, personnel_type,
+               COALESCE(employment_status, '') AS employment_status,
+               COALESCE(employment_status_note, '') AS employment_status_note
+        FROM personnel_data70
+        WHERE sml_seq = ${smlSeq}
+        ORDER BY seq_no ASC, fullname ASC;
+      `);
+      const qMf = await db.query(`
+        SELECT id, sml_seq, hname, work_group, slot_order,
+               old_position_no, new_position_no, framework_position, framework_level,
+               assigned_cid, acting_note, remark, COALESCE(is_custom_slot, 0) AS is_custom_slot
+        FROM manpower_framework
+        WHERE sml_seq = ${smlSeq}
+        ORDER BY slot_order ASC, id ASC;
+      `);
+
+      const dRows = qD70.rows || [];
+      const mRows = qMf.rows || [];
+      const fcBeforeMap = await loadFacilitySizeOverridesMap(db, [smlSeq]);
+      const oldSize = (fcBeforeMap.get(smlSeq)?.sml_size)
+        || (dRows.find((r) => ['S', 'M', 'L'].includes(String(r.facility_size || r.sml_size || '').trim().toUpperCase()))?.facility_size)
+        || (dRows.find((r) => ['S', 'M', 'L'].includes(String(r.sml_size || '').trim().toUpperCase()))?.sml_size)
+        || 'S';
+
+      // ตรวจสอบจำนวนบุคลากรตัวจริงที่ครองตำแหน่ง (ประเภท 1 และ 2 ที่ยังไม่พ้นสภาพ) กรณีลดขนาด
+      const activeOccupied = [];
+      const seenActive = new Set();
+      for (const r of dRows) {
+        if (isSeparatedStatusValue(r.employment_status) || isTempMaintenanceType(r.personnel_type || '')) continue;
+        const c13 = cleanCid13(r.cid || '');
+        if (isVacantPersonnelRow(r) || c13.length !== 13 || seenActive.has(c13)) continue;
+        seenActive.add(c13);
+        activeOccupied.push({
+          cid: c13,
+          fullname: normalizeSpaces(r.fullname || ''),
+          current_position: normalizeSpaces(r.current_position || ''),
+          work_group: normalizeFrameworkWorkGroup(r.work_group || ''),
+          position_no: formatPositionNumber(r.position_no || '')
+        });
+      }
+
+      const customActiveCount = mRows.filter((mr) => isCustomManpowerSlotRow(mr) && cleanCid13(mr.assigned_cid || '').length === 13).length;
+      const effectiveMaxAllowed = newQuota + customActiveCount;
+      if (activeOccupied.length > effectiveMaxAllowed) {
+        db.close();
+        return new Response(JSON.stringify({
+          success: false,
+          code: 'OCCUPIED_EXCEEDS_NEW_SIZE',
+          old_size: oldSize,
+          new_size: newSize,
+          new_quota: newQuota,
+          occupied_count: activeOccupied.length,
+          excess_count: activeOccupied.length - effectiveMaxAllowed,
+          occupied_list: activeOccupied,
+          message: `ไม่สามารถลดขนาดเป็น ${newSize} (${newQuota} อัตรา) ได้ เนื่องจากปัจจุบันมีบุคลากรตัวจริงครองตำแหน่งอยู่ ${activeOccupied.length} คน (เกินโควตา ${activeOccupied.length - effectiveMaxAllowed} คน) กรุณาย้ายบุคลากรส่วนเกินออกก่อน`
+        }), { status: 400, headers: corsHeaders });
+      }
+
+      const hcObj = resolveHoscodeFromChospital({ hname });
+      const hoscode = (hcObj && hcObj.matched && hcObj.hoscode) ? hcObj.hoscode : '';
+      const plan = alignHospitalToStandardStructure(dRows, mRows, hname, smlSeq, { overrideSize: newSize });
+
+      await db.query('START TRANSACTION;');
+      try {
+        await db.query(`
+          INSERT INTO facility_config (sml_seq, hoscode, hname, sml_size, updated_by)
+          VALUES (${smlSeq}, ${sqlEsc(hoscode)}, ${sqlEsc(plan.hname)}, ${sqlEsc(newSize)}, ${sqlEsc(auth.adminCid)})
+          ON DUPLICATE KEY UPDATE
+            hoscode = VALUES(hoscode),
+            hname = VALUES(hname),
+            sml_size = VALUES(sml_size),
+            updated_by = VALUES(updated_by);
+        `);
+        await db.query(`
+          UPDATE personnel_data70
+          SET sml_size = ${sqlEsc(newSize)}, facility_size = ${sqlEsc(newSize)}
+          WHERE sml_seq = ${smlSeq};
+        `);
+
+        // ล้างรายการ manual_parked_slot เดิมเมื่อเปลี่ยนขนาดเพื่อให้โครงสร้างใหม่สอดคล้องกับขนาดที่เลือก
+        await db.query(`DELETE FROM manpower_framework WHERE sml_seq = ${smlSeq};`);
+        if (plan.slots.length > 0) {
+          const vals = plan.slots.map((sl) => `(
+            ${smlSeq}, ${sqlEsc(plan.hname)}, ${sqlEsc(sl.work_group)}, ${sl.slot_order},
+            ${sqlEsc(sl.old_position_no || '')}, ${sqlEsc(sl.new_position_no || '')},
+            ${sqlEsc(sl.framework_position)}, ${sqlEsc(sl.framework_level)},
+            ${sqlEsc(sl.assigned_cid || '')}, ${sqlEsc(sl.acting_note || '')}, ${sqlEsc(sl.remark || '')},
+            ${isCustomManpowerSlotRow(sl) ? 1 : 0}
+          )`);
+          await db.query(`
+            INSERT INTO manpower_framework (
+              sml_seq, hname, work_group, slot_order,
+              old_position_no, new_position_no, framework_position, framework_level,
+              assigned_cid, acting_note, remark, is_custom_slot
+            ) VALUES ${vals.join(',')};
+          `);
+        }
+
+        // อัปเดต work_group ของคนจริงตามผังใหม่
+        for (const sl of plan.slots) {
+          if (sl.d70_row && sl.d70_row.cid && !sl.is_vacant) {
+            const origWg = normalizeSpaces(sl.d70_row.work_group || '');
+            if (origWg !== sl.work_group) {
+              await db.query(`UPDATE personnel_data70 SET work_group = ${sqlEsc(sl.work_group)} WHERE cid = ${sqlEsc(sl.d70_row.cid)};`);
+            }
+          }
+        }
+
+        // ลบ VAC ส่วนเกินที่ถูกย้ายเข้ากล่องพัก
+        const safeVacDels = (plan.vac_cids_to_delete || []).filter((c) => String(c).toUpperCase().startsWith('VAC'));
+        if (safeVacDels.length > 0) {
+          await db.query(`DELETE FROM personnel_data70 WHERE sml_seq = ${smlSeq} AND cid IN (${safeVacDels.map((c) => sqlEsc(c)).join(',')});`);
+        }
+
+        // บันทึกอัตราว่างส่วนเกินจากการลดขนาดลงกล่องพัก manpower_replaced_positions
+        let archivedCount = 0;
+        if (plan.archived_vacants && plan.archived_vacants.length > 0) {
+          const qExRp = await db.query(`SELECT old_position_no FROM manpower_replaced_positions WHERE sml_seq = ${smlSeq};`);
+          const exKeys = new Set((qExRp.rows || []).map((r) => normalizePositionNoKey(r.old_position_no || '')));
+          for (const av of plan.archived_vacants) {
+            const pk = normalizePositionNoKey(av.old_position_no || '');
+            if (pk && exKeys.has(pk)) continue;
+            if (pk) exKeys.add(pk);
+            await db.query(`
+              INSERT INTO manpower_replaced_positions (
+                sml_seq, hname, sml_size, work_group, old_position_no, old_position_name, old_level,
+                replaced_by_position, replaced_by_slot_order, replaced_by_position_no, replaced_by_fullname,
+                reason, source_file
+              ) VALUES (
+                ${smlSeq}, ${sqlEsc(plan.hname)}, ${sqlEsc(newSize)}, ${sqlEsc(av.work_group || '')},
+                ${sqlEsc(av.old_position_no || '')}, ${sqlEsc(av.old_position_name || '')}, ${sqlEsc(av.old_level || '')},
+                ${sqlEsc(`ปรับลดขนาดเป็น ${newSize} (${newQuota} อัตรา)`)}, 0, '', '',
+                ${sqlEsc(`ปรับเปลี่ยนขนาด รพ.สต. จาก ${oldSize} เป็น ${newSize} — ย้ายอัตราว่างส่วนเกิน (${av.old_position_name || '-'} ${av.old_position_no || '-'}) มาพักไว้รอขอใช้ในอนาคต`)},
+                'size_change_shrink'
+              );
+            `);
+            archivedCount++;
+          }
+        }
+
+        await db.query('COMMIT;');
+        const actorName = auth.status?.fullname || await resolvePersonNameByCid(db, auth.adminCid, auth.adminCid);
+        await writeAuditLog(db, {
+          actorCid: auth.adminCid,
+          actorName,
+          actorRole: auth.status?.role || 'admin',
+          actionType: 'UPDATE_FACILITY_SIZE',
+          targetCid: `HOSP_${smlSeq}`,
+          targetName: `${smlSeq}. ${plan.hname}`,
+          changedFields: `เปลี่ยนขนาดหน่วยบริการ ${oldSize} → ${newSize} (${newQuota} อัตรา) | hoscode=${hoscode || '-'} | ช่องทั้งหมดหลังปรับ=${plan.slots.length} | พักอัตราว่างส่วนเกิน=${archivedCount}`,
+          ipAddress: clientIp
+        });
+
+        db.close();
+        return new Response(JSON.stringify({
+          success: true,
+          sml_seq: smlSeq,
+          hoscode,
+          old_size: oldSize,
+          new_size: newSize,
+          expected_quota: newQuota,
+          slots_count: plan.slots.length,
+          archived_count: archivedCount,
+          message: `เปลี่ยนขนาด "${plan.hname}" จาก ${oldSize} เป็นขนาด ${newSize} (${newQuota} อัตรา) ลงฐานข้อมูลถาวรเรียบร้อยแล้ว!` +
+            (archivedCount > 0 ? `\n📦 ย้ายอัตราว่างส่วนเกินจำนวน ${archivedCount} ช่องไปเก็บในกล่องพักทะเบียนเลขตำแหน่งเดิมด้านล่างสุดแล้ว` : '')
+        }), { headers: corsHeaders });
+      } catch (txErr) {
+        try { await db.query('ROLLBACK;'); } catch (_) {}
+        throw txErr;
+      }
+    }
+
+    // Admin Action (#091): เพิ่มกรอบตำแหน่งพิเศษรายกลุ่มงาน (is_custom_slot = 1)
+    if (action === 'add_custom_manpower_slot') {
+      await ensureAdminUsersTable(db);
+      await ensureManpowerFrameworkTable(db);
+      await ensureAdminAuditLogTable(db);
+      const auth = await requireAdminAuth(db, body, url, corsHeaders);
+      if (!auth.ok) {
+        db.close();
+        return auth.response;
+      }
+
+      const smlSeq = Number(body.sml_seq || 0);
+      const hname = normalizeSpaces(body.hname || '');
+      const workGroup = normalizeFrameworkWorkGroup(body.work_group || '');
+      const fwPos = normalizeSpaces(body.framework_position || '');
+      const fwLvl = normalizeSpaces(body.framework_level || 'ปก./ชก.');
+      const rawPosNo = normalizeSpaces(body.new_position_no || '');
+      const posNo = isDummyOrPendingPositionNo(rawPosNo) ? '' : formatPositionNumber(rawPosNo);
+      const rawRemark = normalizeSpaces(body.remark || '');
+      const remark = rawRemark.includes('[กรอบอนุมัติเพิ่ม]') ? rawRemark : `[กรอบอนุมัติเพิ่ม]${rawRemark ? ' ' + rawRemark : ' ขยายกรอบพิเศษเฉพาะรายแห่ง'}`;
+
+      if (!smlSeq || !hname || !fwPos || workGroup === 'ผอ.รพ.สต.') {
+        db.close();
+        return new Response(JSON.stringify({ success: false, message: 'กรุณาระบุ รพ.สต., กลุ่มงาน (บริหารฯ/ส่งเสริมฯ/เวชปฏิบัติฯ) และชื่อตำแหน่งให้ครบถ้วน' }), { status: 400, headers: corsHeaders });
+      }
+
+      const qMaxOrd = await db.query(`SELECT COALESCE(MAX(slot_order), 0) AS max_ord FROM manpower_framework WHERE sml_seq = ${smlSeq};`);
+      const nextOrd = Number(qMaxOrd.rows?.[0]?.max_ord || 0) + 1;
+
+      await db.query(`
+        INSERT INTO manpower_framework (
+          sml_seq, hname, work_group, slot_order,
+          old_position_no, new_position_no, framework_position, framework_level,
+          assigned_cid, acting_note, remark, is_custom_slot
+        ) VALUES (
+          ${smlSeq}, ${sqlEsc(hname)}, ${sqlEsc(workGroup)}, ${nextOrd},
+          ${sqlEsc(posNo)}, ${sqlEsc(posNo)}, ${sqlEsc(fwPos)}, ${sqlEsc(fwLvl)},
+          '', '', ${sqlEsc(remark)}, 1
+        );
+      `);
+
+      const actorName = auth.status?.fullname || await resolvePersonNameByCid(db, auth.adminCid, auth.adminCid);
+      await writeAuditLog(db, {
+        actorCid: auth.adminCid,
+        actorName,
+        actorRole: auth.status?.role || 'admin',
+        actionType: 'ADD_CUSTOM_MANPOWER_SLOT',
+        targetCid: `HOSP_${smlSeq}`,
+        targetName: `${smlSeq}. ${hname}`,
+        changedFields: `เพิ่มกรอบอนุมัติพิเศษ (is_custom_slot=1): ${fwPos} (${fwLvl}) ใน${workGroup} | เลขตำแหน่ง: ${posNo || 'รอเลขตำแหน่ง'}`,
+        ipAddress: clientIp
+      });
+
+      db.close();
+      return new Response(JSON.stringify({
+        success: true,
+        sml_seq: smlSeq,
+        slot_order: nextOrd,
+        message: `เพิ่มกรอบตำแหน่งพิเศษ "${fwPos} ${fwLvl}" ใน${workGroup} เรียบร้อยแล้ว (ติดแท็กกรอบอนุมัติเพิ่ม — ปุ่มตรวจสอบมาตรฐาน S/M/L จะไม่ลบช่องนี้ทิ้ง)`
+      }), { headers: corsHeaders });
+    }
+
+    // Admin Action (#091): พัก/ลดกรอบตำแหน่งว่างรายช่องลงกล่องพัก manpower_replaced_positions (source_file = 'manual_parked_slot')
+    if (action === 'park_manpower_slot') {
+      await ensureAdminUsersTable(db);
+      await ensureData70Table(db);
+      await ensureManpowerFrameworkTable(db);
+      await ensureManpowerReplacedPositionsTable(db);
+      await ensureAdminAuditLogTable(db);
+      const auth = await requireAdminAuth(db, body, url, corsHeaders);
+      if (!auth.ok) {
+        db.close();
+        return auth.response;
+      }
+
+      const smlSeq = Number(body.sml_seq || 0);
+      const hname = normalizeSpaces(body.hname || '');
+      const smlSize = String(body.sml_size || 'S').trim().toUpperCase();
+      const slotId = Number(body.slot_id || 0);
+      const slotOrder = Number(body.slot_order || 0);
+      const workGroup = normalizeFrameworkWorkGroup(body.work_group || '');
+      const fwPos = normalizeSpaces(body.framework_position || 'ตำแหน่งเดิม');
+      const fwLvl = normalizeSpaces(body.framework_level || '');
+      const rawPosNo = normalizeSpaces(body.position_no || '');
+      const posNo = isDummyOrPendingPositionNo(rawPosNo) ? '' : formatPositionNumber(rawPosNo);
+      const isCustomSlot = Number(body.is_custom_slot || 0) === 1;
+      const reasonInput = normalizeSpaces(body.reason || '');
+
+      if (!smlSeq || !hname || !workGroup) {
+        db.close();
+        return new Response(JSON.stringify({ success: false, message: 'ข้อมูลช่องตำแหน่งไม่ครบถ้วน' }), { status: 400, headers: corsHeaders });
+      }
+      if (workGroup === 'ผอ.รพ.สต.') {
+        db.close();
+        return new Response(JSON.stringify({ success: false, message: 'ไม่สามารถพัก/ลดกรอบตำแหน่ง ผอ.รพ.สต. ได้' }), { status: 400, headers: corsHeaders });
+      }
+
+      // ตรวจสอบหากช่องมี id ใน manpower_framework ว่าไม่มีผู้ครองตำแหน่งตัวจริง
+      if (slotId > 0) {
+        const qChk = await db.query(`SELECT id, assigned_cid FROM manpower_framework WHERE id = ${slotId} AND sml_seq = ${smlSeq} LIMIT 1;`);
+        const row = qChk.rows && qChk.rows[0];
+        if (row && cleanCid13(row.assigned_cid || '').length === 13) {
+          db.close();
+          return new Response(JSON.stringify({ success: false, message: 'ไม่สามารถพัก/ลดกรอบตำแหน่งที่มีผู้ครองตัวจริงอยู่ได้ กรุณาปลดผู้ครองตำแหน่งออกก่อน' }), { status: 400, headers: corsHeaders });
+        }
+      }
+
+      await db.query('START TRANSACTION;');
+      try {
+        if (slotId > 0) {
+          await db.query(`DELETE FROM manpower_framework WHERE id = ${slotId} AND sml_seq = ${smlSeq};`);
+        } else if (posNo) {
+          await db.query(`DELETE FROM manpower_framework WHERE sml_seq = ${smlSeq} AND (TRIM(new_position_no) = ${sqlEsc(posNo)} OR TRIM(old_position_no) = ${sqlEsc(posNo)}) AND TRIM(COALESCE(assigned_cid, '')) = '' LIMIT 1;`);
+        } else if (slotOrder > 0) {
+          await db.query(`DELETE FROM manpower_framework WHERE sml_seq = ${smlSeq} AND slot_order = ${slotOrder} AND TRIM(COALESCE(assigned_cid, '')) = '' LIMIT 1;`);
+        }
+
+        // หากมีแถว VAC ใน personnel_data70 ที่ตรงกับเลขตำแหน่งนี้ ให้ลบออกเพื่อไม่ให้กลับมาแสดงซ้ำในผังหลัก (เก็บเลขไว้ในกล่องพักด้านล่างแทน)
+        if (posNo) {
+          await db.query(`
+            DELETE FROM personnel_data70
+            WHERE sml_seq = ${smlSeq}
+              AND UPPER(TRIM(cid)) LIKE 'VAC%'
+              AND REPLACE(TRIM(COALESCE(position_no, '')), '-', '') = ${sqlEsc(posNo.replace(/[-\s]/g, ''))};
+          `);
+        }
+
+        const parkSource = isCustomSlot ? 'manual_parked_custom_slot' : 'manual_parked_slot';
+        const parkReason = reasonInput || (isCustomSlot
+          ? `พัก/ลดกรอบตำแหน่งอนุมัติเพิ่มพิเศษ (${fwPos}) ลงกล่องพักโดยแอดมิน (สามารถกดกู้คืนกลับขึ้นผังได้ตลอดเวลา)`
+          : `พัก/ลดกรอบตำแหน่งว่าง (${fwPos}) ลงกล่องพักโดยแอดมิน (ลดกรอบรวมลง 1 อัตรา — สามารถกดกู้คืนกลับขึ้นผังได้ตลอดเวลา)`);
+
+        await db.query(`
+          INSERT INTO manpower_replaced_positions (
+            sml_seq, hname, sml_size, work_group, old_position_no, old_position_name, old_level,
+            replaced_by_position, replaced_by_slot_order, replaced_by_position_no, replaced_by_fullname,
+            reason, source_file
+          ) VALUES (
+            ${smlSeq}, ${sqlEsc(hname)}, ${sqlEsc(smlSize)}, ${sqlEsc(workGroup)},
+            ${sqlEsc(posNo || '(รอเลขตำแหน่ง)')}, ${sqlEsc(fwPos)}, ${sqlEsc(fwLvl)},
+            ${sqlEsc(isCustomSlot ? 'พักกรอบอนุมัติเพิ่ม' : 'พัก/ลดกรอบรายช่อง')}, ${slotOrder}, '', '',
+            ${sqlEsc(parkReason)}, ${sqlEsc(parkSource)}
+          );
+        `);
+
+        await db.query('COMMIT;');
+        const actorName = auth.status?.fullname || await resolvePersonNameByCid(db, auth.adminCid, auth.adminCid);
+        await writeAuditLog(db, {
+          actorCid: auth.adminCid,
+          actorName,
+          actorRole: auth.status?.role || 'admin',
+          actionType: 'PARK_MANPOWER_SLOT',
+          targetCid: `HOSP_${smlSeq}`,
+          targetName: `${smlSeq}. ${hname}`,
+          changedFields: `พัก/ลดกรอบ: ${fwPos} (${fwLvl}) ใน${workGroup} | เลขตำแหน่ง: ${posNo || '(รอเลขตำแหน่ง)'}`,
+          ipAddress: clientIp
+        });
+
+        db.close();
+        return new Response(JSON.stringify({
+          success: true,
+          message: `พัก/ลดกรอบตำแหน่ง "${fwPos}" (${posNo || 'รอเลขตำแหน่ง'}) ลงกล่องพักด้านล่างสุดเรียบร้อยแล้ว (สามารถกดกู้คืนกลับขึ้นผังได้ตลอดเวลา)`
+        }), { headers: corsHeaders });
+      } catch (txErr) {
+        try { await db.query('ROLLBACK;'); } catch (_) {}
+        throw txErr;
+      }
+    }
+
+    // Admin Action (#091): กู้คืนตำแหน่งจากกล่องพัก manpower_replaced_positions กลับขึ้นผังโครงสร้าง
+    if (action === 'restore_parked_manpower_slot') {
+      await ensureAdminUsersTable(db);
+      await ensureManpowerFrameworkTable(db);
+      await ensureManpowerReplacedPositionsTable(db);
+      await ensureAdminAuditLogTable(db);
+      const auth = await requireAdminAuth(db, body, url, corsHeaders);
+      if (!auth.ok) {
+        db.close();
+        return auth.response;
+      }
+
+      const smlSeq = Number(body.sml_seq || 0);
+      const parkedId = Number(body.parked_id || 0);
+      if (!smlSeq || !parkedId) {
+        db.close();
+        return new Response(JSON.stringify({ success: false, message: 'ไม่พบรหัสรายการพักตำแหน่งที่ต้องการกู้คืน' }), { status: 400, headers: corsHeaders });
+      }
+
+      const qRp = await db.query(`SELECT * FROM manpower_replaced_positions WHERE id = ${parkedId} AND sml_seq = ${smlSeq} LIMIT 1;`);
+      const rp = qRp.rows && qRp.rows[0];
+      if (!rp) {
+        db.close();
+        return new Response(JSON.stringify({ success: false, message: 'ไม่พบรายการพักตำแหน่งนี้ในฐานข้อมูล (อาจถูกกู้คืนไปแล้ว)' }), { status: 404, headers: corsHeaders });
+      }
+
+      const wg = normalizeFrameworkWorkGroup(rp.work_group || 'กลุ่มเวชปฏิบัติครอบครัว');
+      const posName = normalizeSpaces(rp.old_position_name || 'นักวิชาการสาธารณสุข');
+      const posLvl = normalizeSpaces(rp.old_level || 'ปก./ชก.');
+      const rawOldNo = normalizeSpaces(rp.old_position_no || '');
+      const posNo = isDummyOrPendingPositionNo(rawOldNo) || rawOldNo === '(รอเลขตำแหน่ง)' ? '' : formatPositionNumber(rawOldNo);
+      const wasManualStdPark = String(rp.source_file || '').trim() === 'manual_parked_slot';
+      const restoreAsCustom = wasManualStdPark ? 0 : 1;
+
+      await db.query('START TRANSACTION;');
+      try {
+        await db.query(`DELETE FROM manpower_replaced_positions WHERE id = ${parkedId};`);
+        const qMaxOrd = await db.query(`SELECT COALESCE(MAX(slot_order), 0) AS max_ord FROM manpower_framework WHERE sml_seq = ${smlSeq};`);
+        const nextOrd = Number(qMaxOrd.rows?.[0]?.max_ord || 0) + 1;
+        const remarkStr = restoreAsCustom
+          ? `[กรอบอนุมัติเพิ่ม] กู้คืนจากกล่องพัก (${posNo || 'รอเลขตำแหน่ง'})`
+          : `กู้คืนอัตราว่างจากกล่องพัก (${posNo || 'รอเลขตำแหน่ง'})`;
+
+        await db.query(`
+          INSERT INTO manpower_framework (
+            sml_seq, hname, work_group, slot_order,
+            old_position_no, new_position_no, framework_position, framework_level,
+            assigned_cid, acting_note, remark, is_custom_slot
+          ) VALUES (
+            ${smlSeq}, ${sqlEsc(rp.hname || '')}, ${sqlEsc(wg)}, ${nextOrd},
+            ${sqlEsc(posNo)}, ${sqlEsc(posNo)}, ${sqlEsc(posName)}, ${sqlEsc(posLvl)},
+            '', '', ${sqlEsc(remarkStr)}, ${restoreAsCustom}
+          );
+        `);
+
+        await db.query('COMMIT;');
+        const actorName = auth.status?.fullname || await resolvePersonNameByCid(db, auth.adminCid, auth.adminCid);
+        await writeAuditLog(db, {
+          actorCid: auth.adminCid,
+          actorName,
+          actorRole: auth.status?.role || 'admin',
+          actionType: 'RESTORE_PARKED_MANPOWER_SLOT',
+          targetCid: `HOSP_${smlSeq}`,
+          targetName: `${smlSeq}. ${rp.hname || ''}`,
+          changedFields: `กู้คืนตำแหน่งจากกล่องพักกลับขึ้นผัง: ${posName} (${posLvl}) ใน${wg} | เลขตำแหน่ง: ${posNo || '-'} | custom=${restoreAsCustom}`,
+          ipAddress: clientIp
+        });
+
+        db.close();
+        return new Response(JSON.stringify({
+          success: true,
+          message: `กู้คืนตำแหน่ง "${posName}" (${posNo || 'รอเลขตำแหน่ง'}) กลับขึ้นผังโครงสร้างใน${wg} เรียบร้อยแล้ว!`
+        }), { headers: corsHeaders });
+      } catch (txErr) {
+        try { await db.query('ROLLBACK;'); } catch (_) {}
+        throw txErr;
+      }
     }
 
     if (action === 'process_manpower_unassign') {

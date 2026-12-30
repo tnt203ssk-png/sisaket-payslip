@@ -2297,6 +2297,17 @@
             ◀ รพ.สต. ก่อนหน้า
           </button>
           <select id="mfHospitalSelect" onchange="onManpowerHospitalSelectChange()" style="flex:1; min-width:260px; padding:7px 10px; font-size:13.5px; font-weight:bold; color:#1e3a8a; border:1px solid #2563eb; border-radius:5px; background:#fff;"></select>
+          <div style="display:inline-flex; align-items:center; gap:5px; background:#fff; border:1.5px solid #7c3aed; padding:3px 7px; border-radius:6px;">
+            <label for="mfFacilitySizeSelect" style="font-size:12px; font-weight:bold; color:#5b21b6; white-space:nowrap;">ขนาด:</label>
+            <select id="mfFacilitySizeSelect" style="padding:4px 7px; font-size:12.5px; font-weight:bold; color:#4c1d95; border:1px solid #c4b5fd; border-radius:4px; background:#f5f3ff;">
+              <option value="S">ขนาด S (7 อัตรา)</option>
+              <option value="M">ขนาด M (12 อัตรา)</option>
+              <option value="L">ขนาด L (14 อัตรา)</option>
+            </select>
+            <button type="button" id="btnMfApplyFacilitySize" onclick="applyManpowerFacilitySizeChange()" style="background:#7c3aed; color:#fff; border:none; padding:5px 10px; border-radius:4px; font-weight:bold; font-size:12px; cursor:pointer; white-space:nowrap;" title="บันทึกการเปลี่ยนขนาด S / M / L ลงฐานข้อมูลถาวร (facility_config) พร้อมขยาย/ลดกรอบอัตโนมัติ">
+              💾 เปลี่ยนขนาด
+            </button>
+          </div>
           <button type="button" id="btnMfNextHosp" onclick="navigateManpowerHospital(1)" style="background:#fff; color:#1e3a8a; border:1px solid #93c5fd; padding:7px 11px; border-radius:5px; font-weight:bold; font-size:12.5px; cursor:pointer; white-space:nowrap;">
             รพ.สต. ถัดไป ▶
           </button>
@@ -2403,6 +2414,7 @@
         <div style="background:#f8fafc; border:1px solid #cbd5e1; border-left:4px solid #1e40af; border-radius:6px; padding:8px 12px;">
           <div style="font-size:11.5px; color:#475569; font-weight:bold;">🏛️ กรอบทั้งหมด</div>
           <div id="mfStatTotal" style="font-size:21px; font-weight:bold; color:#1e3a8a;">0 อัตรา</div>
+          <div id="mfStatTotalSub" style="font-size:11px; color:#475569; margin-top:2px;"></div>
         </div>
         <div style="background:#f0fdf4; border:1px solid #bbf7d0; border-left:4px solid #16a34a; border-radius:6px; padding:8px 12px;">
           <div style="font-size:11.5px; color:#166534; font-weight:bold;">✅ มีคนครองตำแหน่ง</div>
@@ -4333,9 +4345,81 @@
     </div>
   </div>
 
+  <!-- ================================================================== -->
+  <!-- MODAL: ➕ เพิ่มกรอบตำแหน่งพิเศษรายกลุ่มงาน (is_custom_slot = 1 #091) -->
+  <!-- ================================================================== -->
+  <div id="mfAddCustomSlotModal" style="display:none; position:fixed; inset:0; background:rgba(15,23,42,0.72); z-index:10120; justify-content:center; align-items:center; padding:14px;">
+    <div style="background:#fff; width:100%; max-width:560px; border-radius:10px; box-shadow:0 20px 50px rgba(0,0,0,0.35); padding:18px 20px; font-family:Tahoma, sans-serif; border:2px solid #7c3aed;">
+      <div style="display:flex; justify-content:space-between; align-items:center; border-bottom:2px solid #7c3aed; padding-bottom:8px; margin-bottom:12px;">
+        <div>
+          <h3 style="margin:0; color:#5b21b6; font-size:16px;">➕ เพิ่มตำแหน่งในกรอบ (กรอบอนุมัติเพิ่มพิเศษ)</h3>
+          <div id="mfAddCustomSlotHospLabel" style="font-size:12px; color:#475569; margin-top:2px;"></div>
+        </div>
+        <button type="button" onclick="closeAddCustomSlotModal()" style="border:none; background:#f1f5f9; padding:5px 10px; border-radius:4px; cursor:pointer; font-weight:bold;">✕</button>
+      </div>
+      <div style="display:grid; gap:10px; font-size:13px;">
+        <div>
+          <label for="mfCustomSlotWorkGroup" style="display:block; font-weight:bold; color:#334155; margin-bottom:3px;">กลุ่มงาน:</label>
+          <select id="mfCustomSlotWorkGroup" style="width:100%; padding:7px; border:1px solid #94a3b8; border-radius:5px; font-size:13px;">
+            <option value="กลุ่มบริหารสาธารณสุข">กลุ่มบริหารสาธารณสุข</option>
+            <option value="กลุ่มส่งเสริมป้องกันควบคุมโรค">กลุ่มส่งเสริมป้องกันควบคุมโรค</option>
+            <option value="กลุ่มเวชปฏิบัติครอบครัว">กลุ่มเวชปฏิบัติครอบครัว</option>
+          </select>
+        </div>
+        <div>
+          <label for="mfCustomSlotPosition" style="display:block; font-weight:bold; color:#334155; margin-bottom:3px;">ชื่อตำแหน่ง:</label>
+          <select id="mfCustomSlotPosition" style="width:100%; padding:7px; border:1px solid #94a3b8; border-radius:5px; font-size:13px;">
+            <option value="พยาบาลวิชาชีพ">พยาบาลวิชาชีพ</option>
+            <option value="นักวิชาการสาธารณสุข">นักวิชาการสาธารณสุข</option>
+            <option value="นักสาธารณสุข">นักสาธารณสุข</option>
+            <option value="เจ้าพนักงานสาธารณสุข">เจ้าพนักงานสาธารณสุข</option>
+            <option value="แพทย์แผนไทย">แพทย์แผนไทย</option>
+            <option value="นักกายภาพบำบัด">นักกายภาพบำบัด</option>
+            <option value="เจ้าพนักงานทันตสาธารณสุข">เจ้าพนักงานทันตสาธารณสุข</option>
+            <option value="เจ้าพนักงานเภสัชกรรม">เจ้าพนักงานเภสัชกรรม</option>
+            <option value="เภสัชกร">เภสัชกร</option>
+            <option value="เจ้าพนักงานการเงินและบัญชี">เจ้าพนักงานการเงินและบัญชี</option>
+            <option value="เจ้าพนักงานธุรการ">เจ้าพนักงานธุรการ</option>
+            <option value="นายแพทย์">นายแพทย์</option>
+            <option value="ทันตแพทย์">ทันตแพทย์</option>
+          </select>
+        </div>
+        <div style="display:grid; grid-template-columns:1fr 1fr; gap:10px;">
+          <div>
+            <label for="mfCustomSlotLevel" style="display:block; font-weight:bold; color:#334155; margin-bottom:3px;">ระดับ:</label>
+            <select id="mfCustomSlotLevel" style="width:100%; padding:7px; border:1px solid #94a3b8; border-radius:5px; font-size:13px;">
+              <option value="ปก./ชก.">ปก./ชก. (สายวิชาการ)</option>
+              <option value="ปง./ชง.">ปง./ชง. (สายทั่วไป)</option>
+              <option value="ปฏิบัติการ">ปฏิบัติการ</option>
+              <option value="ชำนาญการ">ชำนาญการ</option>
+              <option value="ชำนาญการพิเศษ">ชำนาญการพิเศษ</option>
+              <option value="ปฏิบัติงาน">ปฏิบัติงาน</option>
+              <option value="ชำนาญงาน">ชำนาญงาน</option>
+            </select>
+          </div>
+          <div>
+            <label for="mfCustomSlotPosNo" style="display:block; font-weight:bold; color:#334155; margin-bottom:3px;">เลขที่ตำแหน่ง (เว้นว่างได้):</label>
+            <input type="text" id="mfCustomSlotPosNo" placeholder="เช่น 55-1-06-3602-xxx(ถ)" style="width:100%; box-sizing:border-box; padding:7px; border:1px solid #94a3b8; border-radius:5px; font-size:12.5px; font-family:Consolas, monospace;">
+          </div>
+        </div>
+        <div>
+          <label for="mfCustomSlotRemark" style="display:block; font-weight:bold; color:#334155; margin-bottom:3px;">หมายเหตุ / เลขที่หนังสืออนุมัติ:</label>
+          <input type="text" id="mfCustomSlotRemark" placeholder="เช่น อนุมัติขยายกรอบเฉพาะรายแห่ง ตามมติ ก.จ.จ." style="width:100%; box-sizing:border-box; padding:7px; border:1px solid #94a3b8; border-radius:5px; font-size:12.5px;">
+        </div>
+        <div style="background:#f5f3ff; border:1px solid #c4b5fd; border-radius:6px; padding:8px 10px; font-size:11.5px; color:#5b21b6;">
+          ⭐ ช่องที่เพิ่มจากหน้าต่างนี้จะติดแท็ก <code>is_custom_slot = 1</code> (<b>กรอบอนุมัติเพิ่ม</b>) และบันทึกถาวรลงฐานข้อมูล — เมื่อกดปุ่ม "🔍 ตรวจสอบและจัดเรียงตามเกณฑ์มาตรฐาน (S/M/L)" ระบบจะเคารพและไม่ลบช่องนี้ทิ้ง
+        </div>
+      </div>
+      <div style="display:flex; justify-content:flex-end; gap:8px; margin-top:14px;">
+        <button type="button" onclick="closeAddCustomSlotModal()" style="background:#e2e8f0; color:#334155; border:none; padding:7px 14px; border-radius:5px; font-weight:bold; font-size:12.5px; cursor:pointer;">ยกเลิก</button>
+        <button type="button" id="btnSubmitAddCustomSlot" onclick="submitAddCustomManpowerSlot()" style="background:#7c3aed; color:#fff; border:none; padding:7px 16px; border-radius:5px; font-weight:bold; font-size:12.5px; cursor:pointer;">✅ บันทึกเพิ่มกรอบตำแหน่งพิเศษ</button>
+      </div>
+    </div>
+  </div>
+
   <script src="app.js?v=20261230a"></script>
   <script src="chospital_sisaket.js?v=20261225b"></script>
   <script src="manpower_plan2570.js?v=20261225b"></script>
-  <script src="data70.js?v=20261231e"></script>
+  <script src="data70.js?v=20261231f"></script>
 </BODY>
 </HTML>
