@@ -1601,3 +1601,21 @@
   - `.antigravityrules`: เพิ่ม **กฎข้อ 37 (`Transfer Type Field & 21-Column Sync Rule`)**
 - **ผลการตรวจสอบ (Verification):**
   - ผ่าน V8 Syntax & Global Load Check ครบทั้ง 5 ไฟล์ (`V8_ALL_5_OK=True`), Public IP Scan = `0`, และ Unit Test `verify_088.py` ครบทั้ง UI Type 1/2 vs Type 3/4, 21-Column Sync (`H`/`I`/`J` + Fallback + Excel `=SUM`), และ Template 84-col Dropdown + Import Compatibility
+
+
+---
+
+## #089 — ระบบอัปเดตเฉพาะ "ประเภทการถ่ายโอน (`transfer_type`)" แบบกลุ่มจับคู่เลข 13 หลัก (`bulk_update_transfer_type`) และอัปเดตชุดผู้สอบบรรจุ 77 รายการเป็น `"สอบคัดเลือก"` ลงฐานข้อมูลจริง
+- **วันที่/เวลา:** 2026-12-31 02:02 (+07:00)
+- **สรุปคำสั่ง/วัตถุประสงค์:**
+  1. สร้างปุ่มและหน้าต่าง **"🔄 อัปเดตเฉพาะ 'ประเภทการถ่ายโอน' จากไฟล์ CSV/Excel (จับคู่เลข 13 หลัก)"** (`#bulkTransferTypeModal`) ในเมนูนำเข้าหน้า `data70` พร้อม Backend Endpoint `action === 'bulk_update_transfer_type'` (Batch SQL ≤ 40 คำสั่ง/รอบ, แปลง `"สอบบรรจุ"` / `"สอบแข่งขัน"` / `"คัดเลือก"` → `"สอบคัดเลือก"` อัตโนมัติ, จับคู่เลข 13 หลักเป็นหลักพร้อมสำรองด้วยชื่อ-สกุล, อัปเดตเฉพาะคอลัมน์ `transfer_type` ไม่ทับเงินเดือน/ตำแหน่งเดิม และข้าม พ.ก.ส./ลูกจ้างชั่วคราวตามกฎข้อ 37)
+  2. รันอัปเดตข้อมูลชุดรายชื่อผู้สอบบรรจุจำนวน **77 รายการ** (`สอบบรรจุ` → `สอบคัดเลือก`) ลงฐานข้อมูลจริง `personnel_data70` ทันที (แบ่ง 3 ชุด: `30 + 30 + 17`)
+  3. ต่อยอดเงื่อนไขในกฎข้อที่ 37 (`.antigravityrules`), อัปเดต Cache Busting `data70.js?v=20261231d` และบันทึกประวัติ
+- **ไฟล์ที่แก้ไข:**
+  - `index.html`: เพิ่มปุ่ม `🔄 อัปเดตเฉพาะ 'ประเภทการถ่ายโอน' จากไฟล์ CSV/Excel (จับคู่เลข 13 หลัก)`, หน้าต่าง `#bulkTransferTypeModal` และอัปเดต Cache Busting เป็น `data70.js?v=20261231d`
+  - `functions/api/slip.js`: อัปเกรด `sanitizeData70TransferType` (รองรับ `"สอบบรรจุ"`, `"คัดเลือก"`) และเพิ่ม Admin Endpoint `action === 'bulk_update_transfer_type'` พร้อม Batch ≤ 40, จับคู่ CID + ชื่อ-สกุลสำรอง, Guardrail ประเภท 3/4 และ Audit Log `BULK_UPDATE_TRANSFER_TYPE`
+  - `data70.js`: อัปเกรด `normalizeData70TransferType` และเพิ่ม `openBulkTransferTypeModal`, `handleBulkTransferTypeFile`, `parseBulkTransferTypeRows`, `runBulkTransferTypeBatch` (Chunk 35 รายการ/รอบ + Auto-Retry 3 ครั้ง)
+  - `.antigravityrules`: ต่อยอดเงื่อนไข Bulk Transfer-Type Updater ในกฎข้อ 37
+- **ผลการตรวจสอบและรันอัปเดตฐานข้อมูลจริง:**
+  - ผ่าน V8 Syntax & Global Load Check ครบ 5 ไฟล์ (`V8_ALL_5_OK=True`), Public IP Scan = `0` และ Unit Test `verify_089.py` ผ่าน 100%
+  - รันอัปเดตฐานข้อมูลจริงครบทั้ง **77 / 77 รายการ** (`Chunk 1: 30`, `Chunk 2: 30`, `Chunk 3: 17`): **จับคู่เลข 13 หลักและบันทึก `transfer_type = 'สอบคัดเลือก'` สำเร็จครบ 77 คน (`100%`)**, ไม่พบในฐานข้อมูล `0` คน, ข้ามประเภท 3/4 `0` คน (สุ่มตรวจ Read-back `1103700164987`, `1331000152974`, `3331000879463` ยืนยัน `'สอบคัดเลือก'` ครบทุกจุด)
