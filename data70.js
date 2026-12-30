@@ -23961,27 +23961,48 @@ async function runBulkTransferTypeBatch(dryRun) {
 window.runBulkTransferTypeBatch = runBulkTransferTypeBatch;
 
 // ============================================================================
-// ระบบเปลี่ยนขนาดหน่วยบริการถาวร (S <-> M <-> L) + เพิ่ม/พัก/กู้คืนกรอบรายช่อง (#091)
+// ระบบเปลี่ยนขนาดหน่วยบริการถาวร (S <-> M <-> L) + เพิ่ม/พัก/กู้คืนกรอบรายช่อง (#091, #092)
 // ============================================================================
-async function applyManpowerFacilitySizeChange() {
+function normalizeFacilitySizeCodeClient(raw) {
+  const s = String(raw || '').trim().toUpperCase();
+  if (!s) return '';
+  if (s === 'S' || s === 'M' || s === 'L') return s;
+  const m = s.match(/(?:ขนาด\s*|SIZE\s*|^|\s|\()([SML])(?:\s|\)|$)/i);
+  return m && m[1] ? m[1].toUpperCase() : '';
+}
+
+async function applyManpowerFacilitySizeChange(overrideSizeRaw) {
+  const btn = document.getElementById('btnMfApplyFacilitySize');
+  const sel = document.getElementById('mfFacilitySizeSelect');
+  const hospSel = document.getElementById('mfHospitalSelect');
+  const targetSeq = Number((hospSel && hospSel.value) || mfState.currentSmlSeq || 1);
+  const hosp = getMfHospitalBySmlSeq(targetSeq);
+  const oldSize = normalizeFacilitySizeCodeClient(mfState.facilitySize || (hosp && hosp.sml_size) || 'S') || 'S';
+
   if (!hasData70AdminPermission()) {
     alert('⛔ เฉพาะผู้ดูแลระบบเท่านั้นที่มีสิทธิ์เปลี่ยนขนาดหน่วยบริการ');
     return;
   }
-  const hosp = getMfHospitalBySmlSeq(mfState.currentSmlSeq);
-  const sel = document.getElementById('mfFacilitySizeSelect');
-  const newSize = sel ? String(sel.value || '').trim().toUpperCase() : '';
-  const oldSize = mfState.facilitySize || hosp.sml_size || 'S';
-  if (!['S', 'M', 'L'].includes(newSize)) return;
+
+  const rawSelectedSize = overrideSizeRaw !== undefined && overrideSizeRaw !== null
+    ? overrideSizeRaw
+    : (sel ? sel.value : '');
+  const newSize = normalizeFacilitySizeCodeClient(rawSelectedSize);
+  if (!hosp || !hosp.sml_seq || !['S', 'M', 'L'].includes(newSize)) {
+    alert('❌ กรุณาระบุ รพ.สต. และขนาด (S / M / L) ให้ถูกต้อง');
+    if (sel) sel.value = oldSize;
+    return;
+  }
   if (newSize === oldSize) {
     alert(`ℹ️ "${hosp.hname}" มีขนาดเป็น ${oldSize} อยู่แล้วครับ`);
     return;
   }
+
   const newQuota = newSize === 'L' ? 14 : (newSize === 'M' ? 12 : 7);
   const oldQuota = oldSize === 'L' ? 14 : (oldSize === 'M' ? 12 : 7);
   const dirLabel = newQuota > oldQuota
     ? `ขยายขนาด (เติมช่องอัตราว่างมาตรฐานเพิ่มอัตโนมัติ โดยคงคนครองเดิมทุกคน)`
-    : `ลดขนาด (ตรวจสอบจำนวนคนครองจริงก่อน และย้ายอัตราว่างส่วนเกินไปเก็บในกล่องพักด้านล่าง)`;
+    : `ลดขนาด (ตรวจสอบจำนวนคนครองจริงก่อน และย้ายอัตราว่างส่วนเกิน ${Math.max(0, oldQuota - newQuota)} อัตราไปเก็บในกล่องพักด้านล่าง)`;
 
   const ok = confirm(
     `ยืนยันการเปลี่ยนขนาดหน่วยบริการ "${hosp.hname}"\n` +
@@ -23994,17 +24015,29 @@ async function applyManpowerFacilitySizeChange() {
     return;
   }
 
-  const btn = document.getElementById('btnMfApplyFacilitySize');
-  if (btn) { btn.disabled = true; btn.textContent = '⏳ กำลังปรับขนาด...'; }
+  const resolvedHoscode = String(
+    hosp.hoscode ||
+    (typeof resolveSurvey21HoscodeClient === 'function' ? resolveSurvey21HoscodeClient(hosp) : '') ||
+    ''
+  ).trim();
+
+  if (btn) {
+    btn.disabled = true;
+    btn.textContent = '⏳ กำลังปรับขนาด...';
+  }
   try {
     const actorCid = getActiveActorCid();
     const res = await apiPost({
       action: 'update_facility_size',
       requester_cid: actorCid,
       admin_cid: actorCid,
-      sml_seq: hosp.sml_seq,
+      sml_seq: Number(hosp.sml_seq),
+      hoscode: resolvedHoscode,
       hname: hosp.hname,
-      new_size: newSize
+      hospname: hosp.hname,
+      size: newSize,
+      new_size: newSize,
+      sml_size: newSize
     });
     if (!res || !res.success) {
       if (res && res.code === 'OCCUPIED_EXCEEDS_NEW_SIZE' && Array.isArray(res.occupied_list)) {
@@ -24017,19 +24050,34 @@ async function applyManpowerFacilitySizeChange() {
       return;
     }
 
+    // อัปเดตขนาดใหม่ใน State, Dropdown และรีเฟรชผังโครงสร้าง + กล่องพักข้อมูลทันที (#092)
     hosp.sml_size = newSize;
+    if (resolvedHoscode && !hosp.hoscode) hosp.hoscode = resolvedHoscode;
     mfState.facilitySize = newSize;
+    mfState.standardQuota = newQuota;
+    if (sel) sel.value = newSize;
+    if (hospSel) {
+      const opt = Array.from(hospSel.options).find((o) => Number(o.value) === Number(hosp.sml_seq));
+      if (opt) opt.textContent = `${hosp.sml_seq}. ${hosp.hname} [ขนาด ${newSize}]`;
+    }
     if (typeof smlSurvey21State !== 'undefined') smlSurvey21State.loadedScopeKey = '';
-    alert('✅ ' + res.message);
     await loadManpowerFramework(hosp.sml_seq, false);
+    if (mfState.viewMode === 'org') renderManpowerOrgChart();
+    alert('✅ ' + res.message);
   } catch (err) {
     alert('❌ เกิดข้อผิดพลาดในการเปลี่ยนขนาด: ' + (err && err.message ? err.message : String(err)));
     if (sel) sel.value = oldSize;
   } finally {
-    if (btn) { btn.disabled = false; btn.textContent = '💾 เปลี่ยนขนาด'; }
+    if (btn) {
+      btn.disabled = false;
+      btn.textContent = '💾 เปลี่ยนขนาด';
+    }
   }
 }
 window.applyManpowerFacilitySizeChange = applyManpowerFacilitySizeChange;
+window.changeFacilitySize = applyManpowerFacilitySizeChange;
+window.updateFacilitySize = applyManpowerFacilitySizeChange;
+window.normalizeFacilitySizeCodeClient = normalizeFacilitySizeCodeClient;
 
 function openAddCustomSlotModal(workGroup) {
   if (!hasData70AdminPermission()) {

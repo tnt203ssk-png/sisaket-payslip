@@ -1789,6 +1789,14 @@ function isCustomManpowerSlotRow(row) {
   return String(row.remark || '').includes('[กรอบอนุมัติเพิ่ม]');
 }
 
+function normalizeFacilitySizeCode(raw) {
+  const s = String(raw || '').trim().toUpperCase();
+  if (!s) return '';
+  if (s === 'S' || s === 'M' || s === 'L') return s;
+  const m = s.match(/(?:ขนาด\s*|SIZE\s*|^|\s|\()([SML])(?:\s|\)|$)/i);
+  return m && m[1] ? m[1].toUpperCase() : '';
+}
+
 // ตารางทะเบียนพักเลขตำแหน่งเดิมที่ถูกขอปรับเปลี่ยนตามกรอบ 2570 (แสดงด้านล่างสุดของผัง ไม่นับรวมในยอดกรอบ S=7, M=12, L=14 — #060)
 async function ensureManpowerReplacedPositionsTable(db) {
   if (_ensuredTablesCache.manpowerReplaced) return;
@@ -3860,8 +3868,12 @@ function alignHospitalToStandardStructure(dRows, mRows, fallbackHname, seq, opts
     const oldNo = formatPositionNumber(v.new_position_no || v.old_position_no || '');
     const pk = normalizePositionNoKey(oldNo);
     const isAutoGen = /ออกเลขตำแหน่งอัตโนมัติ/.test(v.remark || '');
-    if (isValidOfficialPositionNo(oldNo) && pk && !seenArchPk.has(pk) && !isAutoGen) {
-      seenArchPk.add(pk);
+    const allowShrinkArchive = Boolean(opts && opts.archiveAllExcessVacantsOnShrink);
+    const shouldArchiveThisVac = allowShrinkArchive
+      ? (!pk || !seenArchPk.has(pk))
+      : (isValidOfficialPositionNo(oldNo) && pk && !seenArchPk.has(pk) && !isAutoGen);
+    if (shouldArchiveThisVac) {
+      if (pk) seenArchPk.add(pk);
       // ตรวจสอบว่ามีลูกจ้างประจำ (ประเภท 2) ครองอัตราแทนอยู่ในกลุ่มงานเดียวกัน/ขนาด M-L หรือไม่ เพื่อติดป้ายพักเลขตำแหน่งข้าราชการชั่วคราว (#077)
       const permHolder = (smlSize === 'M' || smlSize === 'L') && isCivilServicePositionNo2570(oldNo)
         ? (Object.values(slotsByOrder).find((s) =>
@@ -3881,7 +3893,7 @@ function alignHospitalToStandardStructure(dRows, mRows, fallbackHname, seq, opts
         hname,
         sml_size: smlSize,
         work_group: v.work_group || inferDefaultWorkGroupFromPosition(v.framework_position || ''),
-        old_position_no: oldNo,
+        old_position_no: oldNo || '(รอเลขตำแหน่ง)',
         old_position_name: normalizeSpaces(v.framework_position || 'ตำแหน่งเดิม'),
         old_level: normalizePositionLevelByTrackAndStatus(v.framework_position, v.framework_level, true),
         replaced_by_position: permHolder ? normalizeSpaces(permHolder.framework_position || 'ลูกจ้างประจำ') : `(จัดเรียงมาตรฐาน Size ${smlSize} — ${totalQuota} อัตรา)`,
@@ -13560,8 +13572,8 @@ export async function onRequest(context) {
       }), { headers: corsHeaders });
     }
 
-    // Admin Action (#091): เปลี่ยนขนาดหน่วยบริการถาวร (S <-> M <-> L) ลงตาราง facility_config + ปรับกรอบอัตรากำลังอัตโนมัติ
-    if (action === 'update_facility_size') {
+    // Admin Action (#091, #092): เปลี่ยนขนาดหน่วยบริการถาวร (S <-> M <-> L) ลงตาราง facility_config + ปรับกรอบอัตรากำลังอัตโนมัติ
+    if (action === 'update_facility_size' || action === 'change_facility_size') {
       await ensureAdminUsersTable(db);
       await ensureData70Table(db);
       await ensureManpowerFrameworkTable(db);
@@ -13574,12 +13586,47 @@ export async function onRequest(context) {
         return auth.response;
       }
 
-      const smlSeq = Number(body.sml_seq || 0);
-      const hname = normalizeSpaces(body.hname || '');
-      const newSize = String(body.new_size || '').trim().toUpperCase();
+      // Normalize พารามิเตอร์ทุกชื่อ Key ที่เป็นไปได้ (hoscode / hname / sml_seq / size / new_size / "ขนาด M (12 อัตรา)" #092)
+      const rawHoscode = String(body.hoscode || body.hos_code || body.hospcode || url.searchParams.get('hoscode') || '').trim();
+      let hname = normalizeSpaces(body.hname || body.hospname || body.hospital_name || url.searchParams.get('hname') || '');
+      const rawSizeInput = body.size || body.new_size || body.sml_size || body.facility_size || url.searchParams.get('size') || url.searchParams.get('new_size') || '';
+      const newSize = normalizeFacilitySizeCode(rawSizeInput);
+      let smlSeq = Number(body.sml_seq || body.seq || url.searchParams.get('sml_seq') || 0) || 0;
+
+      // Fallback ค้นหา sml_seq จาก hoscode หรือชื่อ รพ.สต. ในฐานข้อมูลหากไม่ได้ส่ง sml_seq มาตรงๆ
+      if ((!smlSeq || smlSeq < 1 || smlSeq > 999) && rawHoscode) {
+        try {
+          const qFc = await db.query(`SELECT sml_seq, hname FROM facility_config WHERE TRIM(hoscode) = ${sqlEsc(rawHoscode)} LIMIT 1;`);
+          if (qFc.rows && qFc.rows[0]) {
+            smlSeq = Number(qFc.rows[0].sml_seq || 0);
+            if (!hname) hname = normalizeSpaces(qFc.rows[0].hname || '');
+          }
+        } catch (_) {}
+      }
+      if ((!smlSeq || smlSeq < 1 || smlSeq > 999) && hname) {
+        try {
+          const qByName = await db.query(`SELECT sml_seq, hname FROM personnel_data70 WHERE TRIM(hname) COLLATE utf8_general_ci = ${sqlEsc(hname)} COLLATE utf8_general_ci AND sml_seq > 0 LIMIT 1;`);
+          if (qByName.rows && qByName.rows[0]) {
+            smlSeq = Number(qByName.rows[0].sml_seq || 0);
+          }
+        } catch (_) {}
+      }
+      if ((!smlSeq || smlSeq < 1 || smlSeq > 999) && rawHoscode) {
+        const resolvedByCode = resolveHoscodeFromChospital({ hoscode: rawHoscode });
+        if (resolvedByCode && resolvedByCode.matched && resolvedByCode.hname) {
+          if (!hname) hname = normalizeSpaces(resolvedByCode.hname);
+          const qByCodeName = await db.query(`SELECT sml_seq FROM personnel_data70 WHERE hname LIKE ${sqlEsc(`%${resolvedByCode.hname.replace(/^รพ\.สต\./, '')}%`)} AND sml_seq > 0 LIMIT 1;`);
+          if (qByCodeName.rows && qByCodeName.rows[0]) smlSeq = Number(qByCodeName.rows[0].sml_seq || 0);
+        }
+      }
+
       if (!smlSeq || smlSeq < 1 || smlSeq > 999 || !['S', 'M', 'L'].includes(newSize)) {
         db.close();
-        return new Response(JSON.stringify({ success: false, message: 'กรุณาระบุ รพ.สต. และขนาดใหม่ (S, M หรือ L) ให้ถูกต้อง' }), { status: 400, headers: corsHeaders });
+        return new Response(JSON.stringify({
+          success: false,
+          message: 'กรุณาระบุ รพ.สต. และขนาดใหม่ (S / M / L) ให้ถูกต้อง',
+          debug_received: { sml_seq: smlSeq, hoscode: rawHoscode, hname, raw_size: String(rawSizeInput || ''), parsed_size: newSize }
+        }), { status: 400, headers: corsHeaders });
       }
 
       const newQuota = newSize === 'L' ? 14 : (newSize === 'M' ? 12 : 7);
@@ -13643,12 +13690,19 @@ export async function onRequest(context) {
         }), { status: 400, headers: corsHeaders });
       }
 
-      const hcObj = resolveHoscodeFromChospital({ hname });
-      const hoscode = (hcObj && hcObj.matched && hcObj.hoscode) ? hcObj.hoscode : '';
-      const plan = alignHospitalToStandardStructure(dRows, mRows, hname, smlSeq, { overrideSize: newSize });
+      const hcObj = resolveHoscodeFromChospital({ hname, hoscode: rawHoscode });
+      const hoscode = rawHoscode || ((hcObj && hcObj.matched && hcObj.hoscode) ? hcObj.hoscode : '');
+      const oldQuota = oldSize === 'L' ? 14 : (oldSize === 'M' ? 12 : 7);
+      const isShrinking = newQuota < oldQuota;
+      const plan = alignHospitalToStandardStructure(dRows, mRows, hname, smlSeq, {
+        overrideSize: newSize,
+        archiveAllExcessVacantsOnShrink: isShrinking
+      });
 
       await db.query('START TRANSACTION;');
       try {
+        // เคลียร์ manual_parked_slot เดิมเมื่อเปลี่ยนขนาด เพื่อให้กรอบใหม่เริ่มตามขนาดมาตรฐานที่เลือกอย่างถูกต้อง (#092)
+        await db.query(`DELETE FROM manpower_replaced_positions WHERE sml_seq = ${smlSeq} AND source_file = 'manual_parked_slot';`);
         await db.query(`
           INSERT INTO facility_config (sml_seq, hoscode, hname, sml_size, updated_by)
           VALUES (${smlSeq}, ${sqlEsc(hoscode)}, ${sqlEsc(plan.hname)}, ${sqlEsc(newSize)}, ${sqlEsc(auth.adminCid)})

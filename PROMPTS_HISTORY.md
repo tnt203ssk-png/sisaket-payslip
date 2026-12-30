@@ -1654,3 +1654,21 @@
   - `.antigravityrules`: เพิ่ม **กฎข้อที่ 38**
 - **ผลการตรวจสอบ (Verification):**
   - ผ่าน V8 Syntax & Global Load Check ครบ 5 ไฟล์ (`V8_ALL_5_OK=True`), Public IP Scan = `0` และ Unit Test `verify_091.py` ทั้งฝั่ง Frontend (Dynamic Label, Custom Slot Validation, DOCX XML) และฝั่ง Backend (`overrideSize: 'M'` + preserve `is_custom_slot=1` = 13 slots, `manualParkedByGroup` ลดกรอบ S 7→6) ผ่าน 100%
+
+
+---
+
+## #092 — แก้ไขข้อผิดพลาด `"กรุณาระบุ รพ.สต. และขนาด (S / M / L) ให้ถูกต้อง"`, ปุ่มค้าง `"⏳ กำลังปรับขนาด..."` และการย้ายอัตราว่างส่วนเกินลงกล่องพักตอนลดขนาด L→M / M→S
+- **วันที่/เวลา:** 2026-12-31 02:54 (+07:00)
+- **สรุปคำสั่ง/วัตถุประสงค์:**
+  1. Normalize พารามิเตอร์การเปลี่ยนขนาดหน่วยบริการให้ครบทุกชื่อ Key ทั้งฝั่ง Frontend (`sml_seq`, `hoscode`, `hname`, `hospname`, `size`, `new_size`, `sml_size` พร้อม Fallback หา `hoscode` จาก `chospital_sisaket.js`) และฝั่ง Backend (`update_facility_size` / `change_facility_size` รองรับ `hoscode`/`hos_code`/`hospcode`, `size`/`new_size`/`sml_size`/`facility_size` และสกัดตัวอักษร `S`/`M`/`L` จากข้อความเต็มเช่น `"ขนาด M (12 อัตรา)"` อัตโนมัติ)
+  2. ครอบการทำงานด้วย `try { ... } finally { ... }` เพื่อคืนสถานะปุ่ม `#btnMfApplyFacilitySize` กลับเป็นปกติเสมอไม่ให้ค้างอยู่ที่ `"⏳ กำลังปรับขนาด..."`
+  3. ปรับ `alignHospitalToStandardStructure` เพิ่ม `archiveAllExcessVacantsOnShrink: true` เพื่อย้ายช่องอัตราว่างส่วนเกินทั้งหมดจากการลดขนาด (`L→M` 2 อัตรา / `M→S` 5 อัตรา) ลงกล่องพักด้านล่างสุดพร้อมรีเฟรชผังโครงสร้างและยอดรวมทันที
+  4. ต่อยอดเงื่อนไขในกฎข้อที่ 38 (`.antigravityrules`), อัปเดต Cache Busting `data70.js?v=20261231g` และบันทึกประวัติ
+- **ไฟล์ที่แก้ไข:**
+  - `functions/api/slip.js`: เพิ่ม `normalizeFacilitySizeCode()`, เพิ่ม `archiveAllExcessVacantsOnShrink` ใน `alignHospitalToStandardStructure`, อัปเกรด `update_facility_size` (รองรับ alias `change_facility_size` + ทุกชื่อ Key + Fallback หา `sml_seq` จาก `hoscode`/`hname` + ล้าง `manual_parked_slot` เดิมตอนเปลี่ยนขนาด)
+  - `data70.js`: เพิ่ม `normalizeFacilitySizeCodeClient()`, อัปเกรด `applyManpowerFacilitySizeChange` (ส่งครบทุก Key + Fallback `hoscode` + `try...finally` คืนปุ่ม + รีเฟรชผังทันที + Alias `changeFacilitySize` / `updateFacilitySize`)
+  - `index.html`: อัปเดต Cache Busting เป็น `data70.js?v=20261231g`
+  - `.antigravityrules`: ต่อยอดกฎข้อที่ 38 (`#092`)
+- **ผลการตรวจสอบ (Verification):**
+  - ผ่าน V8 Syntax & Global Load Check ครบ 5 ไฟล์ (`V8_ALL_5_OK=True`), Public IP Scan = `0` และ Unit Test `verify_092.py` (Normalize `"ขนาด M (12 อัตรา)" → "M"`, L 14 → M 12 + เก็บ 2 อัตราว่างลงกล่องพัก) ผ่าน 100%
