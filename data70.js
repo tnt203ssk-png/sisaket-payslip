@@ -22271,3 +22271,818 @@ async function commitManpower2570Import() {
     sourceLabel: mf2570ImportState.sourceLabel || `batch_${toCommit.length}_hospitals`
   });
 }
+
+
+// ============================================================================
+// รายงานบัญชีรายชื่อบุคลากรและกรอบอัตรากำลัง สอน./รพ.สต. แยกรายหน่วยบริการตามขนาด S / M / L (แบบสำรวจ 21 คอลัมน์ A–U #084)
+// ============================================================================
+const SURVEY_21_STANDARD_POSITIONS = [
+  'นักวิชาการสาธารณสุข',
+  'พยาบาลวิชาชีพ',
+  'เภสัชกร',
+  'แพทย์แผนไทย',
+  'นักกายภาพบำบัด',
+  'นักสาธารณสุข',
+  'เจ้าพนักงานสาธารณสุข',
+  'เจ้าพนักงานทันตสาธารณสุข',
+  'เจ้าพนักงานเภสัชกรรม',
+  'เจ้าพนักงานการเงินและบัญชี',
+  'เจ้าพนักงานธุรการ'
+];
+
+const SURVEY_21_THAI_PREFIXES = [
+  'ว่าที่ร้อยตรีหญิง', 'ว่าที่ร้อยตรี', 'ว่าที่ร้อยโทหญิง', 'ว่าที่ร้อยโท', 'ว่าที่ร้อยเอกหญิง', 'ว่าที่ร้อยเอก',
+  'ว่าที่ ร.ต.หญิง', 'ว่าที่ ร.ต. หญิง', 'ว่าที่ ร.ต.', 'ว่าที่ ร.ท.หญิง', 'ว่าที่ ร.ท.', 'ว่าที่ ร.อ.หญิง', 'ว่าที่ ร.อ.',
+  'พ.ต.อ.หญิง', 'พ.ต.อ.', 'พ.ต.ท.หญิง', 'พ.ต.ท.', 'พ.ต.ต.หญิง', 'พ.ต.ต.',
+  'ร.ต.อ.หญิง', 'ร.ต.อ.', 'ร.ต.ท.หญิง', 'ร.ต.ท.', 'ร.ต.ต.หญิง', 'ร.ต.ต.',
+  'ผศ.ดร.', 'รศ.ดร.', 'ศ.ดร.', 'ดร.', 'ผศ.', 'รศ.', 'ศ.',
+  'นางสาว', 'น.ส.', 'นาย', 'นาง', 'คุณ'
+];
+
+const SURVEY_21_CHUNK_SIZE = 20;
+const SURVEY_21_FALLBACK_CHUNK = 5;
+
+const smlSurvey21State = {
+  hospitals: [],
+  loadedScopeKey: '',
+  busy: false,
+  failedSeqs: [],
+  lastBuilt: null
+};
+
+function splitThaiFullnameForSurvey21(rawFullname, isVacant) {
+  if (isVacant) {
+    return { prefix: '', firstName: '-ว่าง-', lastName: '' };
+  }
+  const clean = normalizeFullnameSpaces(rawFullname || '');
+  if (!clean || /^(-?ว่าง-?|อัตราว่าง|ตำแหน่งว่าง)$/i.test(clean)) {
+    return { prefix: '', firstName: '-ว่าง-', lastName: '' };
+  }
+  let prefix = '';
+  let rest = clean;
+  for (const pfx of SURVEY_21_THAI_PREFIXES) {
+    if (rest.startsWith(pfx)) {
+      prefix = pfx;
+      rest = rest.slice(pfx.length).trim();
+      break;
+    }
+  }
+  if (!rest) {
+    return { prefix, firstName: '', lastName: '' };
+  }
+  const parts = rest.split(/\s+/).filter(Boolean);
+  const firstName = parts[0] || '';
+  const lastName = parts.slice(1).join(' ');
+  return { prefix, firstName, lastName };
+}
+
+function computeThaiFiscalYearBE(dateStr) {
+  const iso = typeof formatThaiDateISO === 'function' ? formatThaiDateISO(dateStr || '') : String(dateStr || '').trim();
+  const m = iso.match(/^(\d{4})-(\d{1,2})-(\d{1,2})$/);
+  if (!m) return '';
+  let y = Number(m[1]);
+  const mo = Number(m[2]);
+  if (!Number.isFinite(y) || y < 1900) return '';
+  if (y < 2400) y += 543;
+  // ปีงบประมาณไทยเริ่ม 1 ตุลาคม (เดือน 10–12 นับเป็นปีงบประมาณถัดไป เช่น 2 ต.ค. 2565 = ปีงบ 2566)
+  return String(mo >= 10 ? (y + 1) : y);
+}
+
+function formatThaiSlashDateDMY(dateStr) {
+  const iso = typeof formatThaiDateISO === 'function' ? formatThaiDateISO(dateStr || '') : String(dateStr || '').trim();
+  const m = iso.match(/^(\d{4})-(\d{1,2})-(\d{1,2})$/);
+  if (!m) return '';
+  let y = Number(m[1]);
+  const mo = Number(m[2]);
+  const d = Number(m[3]);
+  if (!Number.isFinite(y) || y < 1900 || mo < 1 || mo > 12 || d < 1 || d > 31) return '';
+  if (y < 2400) y += 543;
+  return `${d}/${mo}/${y}`;
+}
+
+function classifySurvey21PersonnelCategory(personnelType, isVacant) {
+  if (isVacant) return '';
+  const t = String(personnelType || '').trim();
+  if (!t || t.includes('ข้าราชการ')) return 'D';
+  if (t.includes('ลูกจ้างประจำ')) return 'E';
+  if (t.includes('พ.ก.ส') || t.includes('พนักงานกระทรวง') || t.includes('พรก')) return 'F';
+  return 'G';
+}
+
+function classifySurvey21TransferType(rec, isVacant) {
+  if (isVacant) return '';
+  const pCat = classifySurvey21PersonnelCategory(rec.personnel_type, false);
+  const hist = `${rec.position_history || ''} ${rec.remark || ''} ${rec.employment_status_note || ''}`;
+  if (/ระเบียบ\s*ก\.?พ\.?|โอนตาม\s*ก\.?พ\.?/i.test(hist)) return 'I';
+  if (pCat === 'F' || pCat === 'G') return 'J';
+  if (/บรรจุใหม่|สรรหา|สอบคัดเลือก|บรรจุจาก\s*พ\.?ก\.?ส|ปรับเปลี่ยนสถานะเป็นข้าราชการ/i.test(hist)) return 'J';
+  const trIso = typeof formatThaiDateISO === 'function' ? formatThaiDateISO(rec.transfer_date || '') : String(rec.transfer_date || '');
+  const faIso = typeof formatThaiDateISO === 'function' ? formatThaiDateISO(rec.first_appoint_date || '') : String(rec.first_appoint_date || '');
+  if (trIso && faIso && trIso === faIso) {
+    const m = trIso.match(/^(\d{4})-(\d{1,2})-(\d{1,2})$/);
+    if (m) {
+      let y = Number(m[1]);
+      if (y < 2400) y += 543;
+      const mo = Number(m[2]);
+      const d = Number(m[3]);
+      // หากวันบรรจุครั้งแรกตรงกับวันเข้าสังกัด อบจ. ตั้งแต่ พ.ศ. 2566 เป็นต้นไป (ไม่ใช่รอบถ่ายโอน 1–2 ต.ค.) ถือเป็นสรรหาเอง/บรรจุใหม่โดย อบจ.
+      if (y >= 2566 && !(mo === 10 && (d === 1 || d === 2))) return 'J';
+    }
+  }
+  return 'H';
+}
+
+function classifySurvey21FundingSource(personnelType, isVacant) {
+  if (isVacant) return '';
+  const pCat = classifySurvey21PersonnelCategory(personnelType, false);
+  if (pCat === 'D' || pCat === 'E') return 'K';
+  if (pCat === 'F' || pCat === 'G') return 'L';
+  return 'K';
+}
+
+function mapSurvey21PositionAndRemark(rawPosition, rawLevel, opts) {
+  const isVacant = Boolean(opts && opts.isVacant);
+  const workGroup = String((opts && opts.workGroup) || '').trim();
+  const actingNote = String((opts && opts.actingNote) || '').trim();
+  const extraTag = String((opts && opts.extraTag) || '').trim();
+  const origPos = normalizeFullnameSpaces(rawPosition || '');
+  const isDirectorPos = workGroup === 'ผอ.รพ.สต.' || /ผอ\.|ผู้อำนวยการ/.test(origPos);
+
+  // สกัดชื่อตำแหน่งหลักจากรูปแบบ ผอ.รพ.สต.(นักวิชาการสาธารณสุข) หรือตำแหน่งที่ต่อท้ายระดับ
+  let corePos = origPos;
+  const parenMatch = origPos.match(/\(([^)]+)\)/);
+  if (isDirectorPos && parenMatch && parenMatch[1]) {
+    corePos = normalizeFullnameSpaces(parenMatch[1]);
+  } else {
+    corePos = corePos
+      .replace(/^ผู้อำนวยการ(?:โรงพยาบาลส่งเสริมสุขภาพตำบล|รพ\.สต\.)\s*/g, '')
+      .replace(/^ผอ\.รพ\.สต\.\s*/g, '')
+      .trim();
+  }
+  if (typeof cleanPositionBaseTitleClient === 'function') {
+    const cleaned = cleanPositionBaseTitleClient(corePos);
+    if (cleaned) corePos = cleaned;
+  }
+
+  // เทียบกับ 11 ตำแหน่งมาตรฐานของแบบสำรวจ (คอลัมน์ W ของต้นฉบับ)
+  let matchedStdPos = SURVEY_21_STANDARD_POSITIONS.find((sp) => corePos === sp) || '';
+  if (!matchedStdPos && corePos) {
+    matchedStdPos = SURVEY_21_STANDARD_POSITIONS.find((sp) => corePos.startsWith(sp)) || '';
+  }
+
+  const remarks = [];
+  let colP = matchedStdPos;
+  if (!colP) {
+    if (origPos) {
+      colP = 'อื่น ๆ';
+      remarks.push(origPos);
+    } else {
+      colP = '';
+    }
+  }
+  if (isDirectorPos) {
+    remarks.push('ผอ.รพ.สต.');
+  }
+  if (actingNote) {
+    remarks.push(actingNote.includes('รักษาการ') ? actingNote : `รักษาการในตำแหน่ง (${actingNote})`);
+  }
+  if (extraTag) {
+    remarks.push(extraTag);
+  }
+
+  let colQ = normalizeFullnameSpaces(rawLevel || '');
+  if (isVacant) {
+    colQ = typeof normalizeStdLevelClient === 'function'
+      ? normalizeStdLevelClient(colP || origPos, colQ, true)
+      : (/^เจ้าพนักงาน/.test(colP || origPos) ? 'ปง./ชง.' : 'ปก./ชก.');
+  } else if (!colQ && opts && opts.personnelType) {
+    const pt = String(opts.personnelType);
+    if (pt.includes('ลูกจ้างประจำ')) colQ = 'ลูกจ้างประจำ';
+    else if (pt.includes('พ.ก.ส')) colQ = opts.contractType ? `พ.ก.ส. (${opts.contractType})` : 'พ.ก.ส.';
+    else if (pt.includes('ลูกจ้าง')) colQ = opts.wagePayType ? `ลูกจ้างชั่วคราว (${opts.wagePayType})` : 'ลูกจ้างชั่วคราวเงินบำรุง';
+  }
+
+  return {
+    colP,
+    colQ,
+    colU: Array.from(new Set(remarks.filter(Boolean))).join(' | ')
+  };
+}
+
+function buildSmlSurvey21ReportRows(hospitalsList, filters) {
+  const scope = String((filters && filters.scope) || 'all');
+  const singleSeq = Number((filters && filters.smlSeq) || 0);
+  const query = String((filters && filters.search) || '').trim().toLowerCase();
+  const sizeRank = { S: 1, M: 2, L: 3 };
+
+  let filteredHosps = (Array.isArray(hospitalsList) ? hospitalsList : []).filter((h) => {
+    const sz = String(h.sml_size || 'S').trim().toUpperCase();
+    if (scope === 'single' && singleSeq > 0) return Number(h.sml_seq) === singleSeq;
+    if (scope === 'S' || scope === 'M' || scope === 'L') return sz === scope;
+    return true;
+  });
+
+  // เรียงตามขนาด S (7 แถว/แห่ง) -> M (12 แถว/แห่ง) -> L (14 แถว/แห่ง) แล้วเรียงตามลำดับ sml_seq
+  filteredHosps.sort((a, b) => {
+    const sa = sizeRank[String(a.sml_size || 'S').trim().toUpperCase()] || 9;
+    const sb = sizeRank[String(b.sml_size || 'S').trim().toUpperCase()] || 9;
+    if (sa !== sb) return sa - sb;
+    return Number(a.sml_seq || 0) - Number(b.sml_seq || 0);
+  });
+
+  const entries = [];
+  const counts = {
+    hospitals: 0,
+    totalSlots: 0,
+    vacantSlots: 0,
+    extraTempCount: 0,
+    D: 0, E: 0, F: 0, G: 0,
+    H: 0, I: 0, J: 0,
+    K: 0, L: 0
+  };
+
+  for (const h of filteredHosps) {
+    const sz = String(h.sml_size || 'S').trim().toUpperCase();
+    const quota = sz === 'L' ? 14 : (sz === 'M' ? 12 : 7);
+    const hName = normalizeFullnameSpaces(h.hname || `รพ.สต.ลำดับที่ ${h.sml_seq}`);
+    const slots = Array.isArray(h.slots) ? [...h.slots].sort((a, b) => Number(a.slot_order || 0) - Number(b.slot_order || 0)) : [];
+    const extras = Array.isArray(h.extra_temp_staff) ? h.extra_temp_staff : [];
+
+    // เติมแถวตำแหน่งมาตรฐานให้ครบโควตา S=7 / M=12 / L=14 (หากในฐานข้อมูลมีน้อยกว่าโควตา)
+    const rowItems = [];
+    for (let i = 0; i < Math.max(quota, slots.length); i++) {
+      const sl = slots[i] || {
+        slot_order: i + 1,
+        work_group: '',
+        is_vacant: true,
+        fullname: '',
+        personnel_type: '',
+        framework_position: '',
+        framework_level: '',
+        position_no: '',
+        transfer_date: '',
+        first_appoint_date: '',
+        position_history: '',
+        acting_note: '',
+        remark: ''
+      };
+      rowItems.push({ ...sl, _seqInHosp: i + 1, _isExtraTemp: false });
+    }
+    // แทรกบุคลากร พ.ก.ส. (ประเภท 3) / ลูกจ้างชั่วคราวเงินบำรุง (ประเภท 4) เกินกรอบต่อท้าย รพ.สต. นั้นอัตโนมัติ (หมายเหตุข้อ 1)
+    extras.forEach((ex) => {
+      rowItems.push({
+        slot_order: rowItems.length + 1,
+        work_group: ex.work_group || '',
+        is_vacant: false,
+        assigned_cid: ex.cid || '',
+        fullname: ex.fullname || '',
+        personnel_type: ex.personnel_type || '',
+        contract_type: ex.contract_type || '',
+        wage_pay_type: ex.wage_pay_type || '',
+        framework_position: ex.current_position || '',
+        framework_level: ex.current_level || '',
+        position_no: ex.position_no || '',
+        transfer_date: ex.transfer_date || '',
+        first_appoint_date: ex.first_appoint_date || '',
+        position_history: ex.position_history || '',
+        acting_note: '',
+        remark: ex.employment_status_note || '',
+        _seqInHosp: rowItems.length + 1,
+        _isExtraTemp: true
+      });
+    });
+
+    const mappedRows = [];
+    for (const item of rowItems) {
+      const isVac = Boolean(item.is_vacant);
+      const pCat = classifySurvey21PersonnelCategory(item.personnel_type, isVac);
+      const tCat = classifySurvey21TransferType(item, isVac);
+      const fCat = classifySurvey21FundingSource(item.personnel_type, isVac);
+      const nameParts = splitThaiFullnameForSurvey21(item.fullname, isVac);
+      const posMapped = mapSurvey21PositionAndRemark(item.framework_position, item.framework_level, {
+        isVacant: isVac,
+        workGroup: item.work_group,
+        actingNote: item.acting_note,
+        personnelType: item.personnel_type,
+        contractType: item.contract_type,
+        wagePayType: item.wage_pay_type,
+        extraTag: item._isExtraTemp ? 'จ้างเพิ่มเติมเกินกรอบ' : ''
+      });
+      const dateSource = item.transfer_date || item.first_appoint_date || '';
+      const fy = isVac ? '' : computeThaiFiscalYearBE(dateSource);
+      const slashDate = isVac ? '' : formatThaiSlashDateDMY(dateSource);
+      const posNo = item._isExtraTemp ? (item.position_no || '') : formatPositionNumber(item.position_no || '');
+
+      const rowObj = {
+        type: 'person',
+        sml_seq: Number(h.sml_seq || 0),
+        hname: hName,
+        sml_size: sz,
+        is_vacant: isVac,
+        is_extra_temp: Boolean(item._isExtraTemp),
+        A: item._seqInHosp,
+        B: '',
+        C: '',
+        D: pCat === 'D' ? '✓' : '',
+        E: pCat === 'E' ? '✓' : '',
+        F: pCat === 'F' ? '✓' : '',
+        G: pCat === 'G' ? '✓' : '',
+        H: tCat === 'H' ? '✓' : '',
+        I: tCat === 'I' ? '✓' : '',
+        J: tCat === 'J' ? '✓' : '',
+        K: fCat === 'K' ? '✓' : '',
+        L: fCat === 'L' ? '✓' : '',
+        M: nameParts.prefix,
+        N: nameParts.firstName,
+        O: nameParts.lastName,
+        P: posMapped.colP,
+        Q: posMapped.colQ,
+        R: fy,
+        S: slashDate,
+        T: posNo,
+        U: posMapped.colU
+      };
+      if (query) {
+        const hay = `${hName} ${sz} ${rowObj.M} ${rowObj.N} ${rowObj.O} ${rowObj.P} ${rowObj.Q} ${rowObj.T} ${rowObj.U}`.toLowerCase();
+        if (!hay.includes(query)) continue;
+      }
+      mappedRows.push(rowObj);
+    }
+
+    if (query && mappedRows.length === 0 && !hName.toLowerCase().includes(query)) {
+      continue;
+    }
+
+    counts.hospitals++;
+    entries.push({
+      type: 'hospital_header',
+      sml_seq: Number(h.sml_seq || 0),
+      hname: hName,
+      sml_size: sz,
+      quota,
+      extra_count: extras.length,
+      A: '',
+      B: hName,
+      C: sz
+    });
+
+    for (const r of mappedRows) {
+      counts.totalSlots++;
+      if (r.is_vacant) counts.vacantSlots++;
+      if (r.is_extra_temp) counts.extraTempCount++;
+      ['D', 'E', 'F', 'G', 'H', 'I', 'J', 'K', 'L'].forEach((col) => {
+        if (r[col] === '✓') counts[col]++;
+      });
+      entries.push(r);
+    }
+  }
+
+  return { entries, counts };
+}
+
+function setSmlSurvey21Progress(show, pct, text) {
+  const panel = document.getElementById('smlSurvey21ProgressPanel');
+  if (!panel) return;
+  panel.style.display = show ? 'block' : 'none';
+  if (!show) return;
+  const safePct = Math.max(0, Math.min(100, Math.round(Number(pct || 0))));
+  const bar = document.getElementById('smlSurvey21ProgressBar');
+  const txt = document.getElementById('smlSurvey21ProgressText');
+  const pEl = document.getElementById('smlSurvey21ProgressPct');
+  if (bar) bar.style.width = `${safePct}%`;
+  if (txt && text !== undefined) txt.textContent = text;
+  if (pEl) pEl.textContent = `${safePct}%`;
+}
+
+function populateSmlSurvey21HospitalDropdown(preferredSeq) {
+  const sel = document.getElementById('smlSurvey21HospSelect');
+  if (!sel) return;
+  const list = [...(DATA70_HOSPITALS || [])].sort((a, b) => Number(a.sml_seq || 0) - Number(b.sml_seq || 0));
+  sel.innerHTML = list.map((h) => `<option value="${Number(h.sml_seq)}">${h.sml_seq}. ${escAdminHtml(h.hname)} [${escAdminHtml(h.sml_size || 'S')}]</option>`).join('');
+  if (preferredSeq && Number(preferredSeq) > 0) {
+    sel.value = String(preferredSeq);
+  }
+}
+
+function closeSmlSurvey21ReportModal() {
+  const modal = document.getElementById('smlSurvey21Modal');
+  if (modal) modal.style.display = 'none';
+}
+
+function onSmlSurvey21FilterChange() {
+  const scopeSel = document.getElementById('smlSurvey21Scope');
+  const hospWrap = document.getElementById('smlSurvey21HospWrap');
+  const scope = scopeSel ? scopeSel.value : 'all';
+  if (hospWrap) hospWrap.style.display = scope === 'single' ? 'flex' : 'none';
+
+  // หากยังไม่มีข้อมูลของ รพ.สต. ที่เลือก (หรือยังไม่เคยโหลดทั้งจังหวัด) ให้โหลดอัตโนมัติ
+  const selSeq = Number(document.getElementById('smlSurvey21HospSelect')?.value || 0);
+  const hasSingleLoaded = scope === 'single' && smlSurvey21State.hospitals.some((h) => Number(h.sml_seq) === selSeq);
+  const hasAllLoaded = smlSurvey21State.loadedScopeKey === 'all' && smlSurvey21State.hospitals.length >= 100;
+  if ((scope === 'single' && !hasSingleLoaded) || (scope !== 'single' && !hasAllLoaded)) {
+    loadSmlSurvey21ReportData(false);
+  } else {
+    renderSmlSurvey21Preview();
+  }
+}
+
+async function openSmlSurvey21ReportModal(modeHint) {
+  if (!hasData70AdminPermission()) {
+    alert('⛔ เฉพาะผู้ดูแลระบบเท่านั้นที่มีสิทธิ์เปิดรายงานบัญชีบุคลากรแบบสำรวจ 21 คอลัมน์');
+    return;
+  }
+  const modal = document.getElementById('smlSurvey21Modal');
+  if (modal) modal.style.display = 'flex';
+
+  const curMfSeq = (typeof mfState !== 'undefined' && Number(mfState.currentSmlSeq || 0) > 0) ? Number(mfState.currentSmlSeq) : 1;
+  populateSmlSurvey21HospitalDropdown(curMfSeq);
+
+  const scopeSel = document.getElementById('smlSurvey21Scope');
+  const hospWrap = document.getElementById('smlSurvey21HospWrap');
+  if (modeHint === 'current_or_all' && curMfSeq > 0) {
+    if (scopeSel) scopeSel.value = 'all';
+    if (hospWrap) hospWrap.style.display = 'none';
+  } else if (scopeSel) {
+    scopeSel.value = 'all';
+    if (hospWrap) hospWrap.style.display = 'none';
+  }
+  const searchEl = document.getElementById('smlSurvey21Search');
+  if (searchEl) searchEl.value = '';
+
+  if (smlSurvey21State.hospitals.length === 0 || smlSurvey21State.loadedScopeKey !== 'all') {
+    await loadSmlSurvey21ReportData(false);
+  } else {
+    renderSmlSurvey21Preview();
+  }
+}
+
+async function loadSmlSurvey21ReportData(forceReload) {
+  if (!hasData70AdminPermission() || smlSurvey21State.busy) return;
+  const scopeSel = document.getElementById('smlSurvey21Scope');
+  const scope = scopeSel ? scopeSel.value : 'all';
+  const singleSeq = Number(document.getElementById('smlSurvey21HospSelect')?.value || 0);
+
+  let targetSeqs = [];
+  if (scope === 'single' && singleSeq > 0) {
+    targetSeqs = [singleSeq];
+  } else {
+    const maxSeq = Math.max(145, (DATA70_HOSPITALS || []).reduce((m, h) => Math.max(m, Number(h.sml_seq) || 0), 0));
+    for (let s = 1; s <= maxSeq; s++) targetSeqs.push(s);
+  }
+
+  smlSurvey21State.busy = true;
+  smlSurvey21State.failedSeqs = [];
+  if (forceReload || scope !== 'single') {
+    smlSurvey21State.hospitals = [];
+  }
+
+  const reloadBtn = document.getElementById('btnSmlSurvey21Reload');
+  const expBtn = document.getElementById('btnSmlSurvey21ExportXlsx');
+  if (reloadBtn) reloadBtn.disabled = true;
+  if (expBtn) expBtn.disabled = true;
+  const wrap = document.getElementById('smlSurvey21TableWrap');
+  if (wrap && smlSurvey21State.hospitals.length === 0) {
+    wrap.innerHTML = '<div style="text-align:center; padding:26px; color:#0f766e; font-weight:bold;">⏳ กำลังดึงข้อมูลแบบสำรวจ 21 คอลัมน์แบบแบ่งชุดเบา (Light Chunked Fetch)...</div>';
+  }
+
+  try {
+    const actorCid = getActiveActorCid();
+    const bySeq = new Map();
+    for (const h of smlSurvey21State.hospitals) bySeq.set(Number(h.sml_seq), h);
+
+    const totalTargets = targetSeqs.length;
+    let processed = 0;
+    const totalChunks = Math.max(1, Math.ceil(totalTargets / SURVEY_21_CHUNK_SIZE));
+
+    for (let i = 0; i < targetSeqs.length; i += SURVEY_21_CHUNK_SIZE) {
+      const chunkNo = Math.floor(i / SURVEY_21_CHUNK_SIZE) + 1;
+      const chunkSeqs = targetSeqs.slice(i, i + SURVEY_21_CHUNK_SIZE);
+      const pctBase = Math.max(5, Math.round((processed / Math.max(1, totalTargets)) * 100));
+      setSmlSurvey21Progress(true, pctBase, `🔍 กำลังโหลดข้อมูลแบบสำรวจ 21 คอลัมน์ (ชุดที่ ${chunkNo}/${totalChunks} | ลำดับ ${chunkSeqs[0]}–${chunkSeqs[chunkSeqs.length - 1]})...`);
+
+      try {
+        const res = await apiPostStdAlignWithRetry({
+          action: 'get_sml_survey_21col_chunk',
+          requester_cid: actorCid,
+          admin_cid: actorCid,
+          sml_seqs: chunkSeqs
+        }, (attempt, maxRetries) => {
+          setSmlSurvey21Progress(true, pctBase, `⏳ กำลังโหลดชุดที่ ${chunkNo}/${totalChunks}... (ลองเชื่อมต่อใหม่ครั้งที่ ${attempt}/${maxRetries})`);
+        });
+        for (const h of (res.hospitals || [])) bySeq.set(Number(h.sml_seq), h);
+        processed += chunkSeqs.length;
+      } catch (_) {
+        // Adaptive Fallback: แยกดึงชุดย่อยทีละ 5 รพ.สต. ไม่ให้เกิด HTTP 503
+        for (let j = 0; j < chunkSeqs.length; j += SURVEY_21_FALLBACK_CHUNK) {
+          const subSeqs = chunkSeqs.slice(j, j + SURVEY_21_FALLBACK_CHUNK);
+          try {
+            const subRes = await apiPostStdAlignWithRetry({
+              action: 'get_sml_survey_21col_chunk',
+              requester_cid: actorCid,
+              admin_cid: actorCid,
+              sml_seqs: subSeqs
+            }, (attempt, maxRetries) => {
+              setSmlSurvey21Progress(true, pctBase, `⏳ แยกดึงชุดย่อย (${subSeqs[0]}–${subSeqs[subSeqs.length - 1]})... (ครั้งที่ ${attempt}/${maxRetries})`);
+            });
+            for (const h of (subRes.hospitals || [])) bySeq.set(Number(h.sml_seq), h);
+          } catch (__) {
+            smlSurvey21State.failedSeqs.push(...subSeqs);
+          }
+          processed += subSeqs.length;
+        }
+      }
+
+      smlSurvey21State.hospitals = Array.from(bySeq.values());
+      setSmlSurvey21Progress(true, Math.round((processed / Math.max(1, totalTargets)) * 100), `✅ โหลดแล้ว ${processed}/${totalTargets} ลำดับ (พบ ${smlSurvey21State.hospitals.length} รพ.สต.)`);
+      renderSmlSurvey21Preview();
+    }
+
+    if (scope !== 'single') smlSurvey21State.loadedScopeKey = 'all';
+    setSmlSurvey21Progress(false);
+    renderSmlSurvey21Preview();
+  } catch (err) {
+    setSmlSurvey21Progress(false);
+    if (wrap && smlSurvey21State.hospitals.length === 0) {
+      wrap.innerHTML = `<div style="color:#dc2626; padding:18px; text-align:center; font-weight:bold;">❌ โหลดข้อมูลรายงานไม่สำเร็จ: ${escAdminHtml(err && err.message ? err.message : String(err))}</div>`;
+    }
+  } finally {
+    smlSurvey21State.busy = false;
+    if (reloadBtn) reloadBtn.disabled = false;
+    if (expBtn) expBtn.disabled = smlSurvey21State.hospitals.length === 0;
+  }
+}
+
+function renderSmlSurvey21Preview() {
+  const scope = document.getElementById('smlSurvey21Scope')?.value || 'all';
+  const smlSeq = Number(document.getElementById('smlSurvey21HospSelect')?.value || 0);
+  const search = document.getElementById('smlSurvey21Search')?.value || '';
+  const built = buildSmlSurvey21ReportRows(smlSurvey21State.hospitals, { scope, smlSeq, search });
+  smlSurvey21State.lastBuilt = built;
+  const c = built.counts;
+
+  const strip = document.getElementById('smlSurvey21SummaryStrip');
+  if (strip) {
+    const cards = [
+      { label: '🏛️ รพ.สต.', val: c.hospitals, bg: '#eff6ff', bd: '#93c5fd', fg: '#1e3a8a' },
+      { label: 'D ข้าราชการ ✓', val: c.D, bg: '#fdf2f8', bd: '#f9a8d4', fg: '#9d174d' },
+      { label: 'E ลูกจ้างประจำ ✓', val: c.E, bg: '#fdf2f8', bd: '#f9a8d4', fg: '#9d174d' },
+      { label: 'F พรก./พ.ก.ส. ✓', val: c.F, bg: '#fdf2f8', bd: '#f9a8d4', fg: '#9d174d' },
+      { label: 'G ลูกจ้างอื่นๆ ✓', val: c.G, bg: '#fdf2f8', bd: '#f9a8d4', fg: '#9d174d' },
+      { label: 'H โอนภารกิจฯ ✓', val: c.H, bg: '#fff7ed', bd: '#fdba74', fg: '#9a3412' },
+      { label: 'I โอน ก.พ. ✓', val: c.I, bg: '#fff7ed', bd: '#fdba74', fg: '#9a3412' },
+      { label: 'J สรรหาเอง ✓', val: c.J, bg: '#fff7ed', bd: '#fdba74', fg: '#9a3412' },
+      { label: 'K งบประมาณ ✓', val: c.K, bg: '#fefce8', bd: '#fde047', fg: '#854d0e' },
+      { label: 'L เงินรายได้ ✓', val: c.L, bg: '#fefce8', bd: '#fde047', fg: '#854d0e' },
+      { label: '⭕ อัตราว่าง', val: c.vacantSlots, bg: '#fef2f2', bd: '#fca5a5', fg: '#b91c1c' }
+    ];
+    strip.innerHTML = cards.map((k) => `
+      <div style="background:${k.bg}; border:1px solid ${k.bd}; border-radius:5px; padding:5px 6px; text-align:center;">
+        <div style="font-size:10.5px; color:${k.fg}; font-weight:bold; white-space:nowrap;">${k.label}</div>
+        <div style="font-size:16px; font-weight:bold; color:${k.fg};">${Number(k.val || 0).toLocaleString('th-TH')}</div>
+      </div>
+    `).join('');
+  }
+
+  const wrap = document.getElementById('smlSurvey21TableWrap');
+  if (!wrap) return;
+  if (built.entries.length === 0) {
+    wrap.innerHTML = '<div style="text-align:center; padding:24px; color:#64748b;">ไม่พบข้อมูลตามตัวกรองที่เลือกครับ</div>';
+    return;
+  }
+
+  // จำกัดการเรนเดอร์ DOM หน้าตัวอย่างสูงสุด 600 แถวเพื่อความลื่นไหล (แต่ไฟล์ Excel ส่งออกครบ 100% ทุกแถว!)
+  const maxPreviewRows = 600;
+  const shown = built.entries.slice(0, maxPreviewRows);
+  const bodyHtml = shown.map((row) => {
+    if (row.type === 'hospital_header') {
+      return `
+        <tr style="background:#e2f0d9; font-weight:bold; color:#14532d;">
+          <td align="center"></td>
+          <td colspan="1" style="white-space:nowrap;">${escAdminHtml(row.B)}</td>
+          <td align="center" style="background:#bbf7d0;">${escAdminHtml(row.C)}</td>
+          <td colspan="18" style="font-size:11px; color:#166534;">กรอบมาตรฐาน ${row.quota} อัตรา${row.extra_count > 0 ? ` + พ.ก.ส./ลูกจ้างเกินกรอบ ${row.extra_count} คน` : ''}</td>
+        </tr>
+      `;
+    }
+    const bg = row.is_vacant ? '#fff7ed' : (row.is_extra_temp ? '#f0fdfa' : '#ffffff');
+    const chkCell = (v) => v === '✓' ? '<span style="color:#0f766e; font-weight:bold; font-size:13px;">✓</span>' : '';
+    return `
+      <tr style="background:${bg};">
+        <td align="center">${row.A}</td>
+        <td></td>
+        <td></td>
+        <td align="center">${chkCell(row.D)}</td>
+        <td align="center">${chkCell(row.E)}</td>
+        <td align="center">${chkCell(row.F)}</td>
+        <td align="center">${chkCell(row.G)}</td>
+        <td align="center">${chkCell(row.H)}</td>
+        <td align="center">${chkCell(row.I)}</td>
+        <td align="center">${chkCell(row.J)}</td>
+        <td align="center">${chkCell(row.K)}</td>
+        <td align="center">${chkCell(row.L)}</td>
+        <td>${escAdminHtml(row.M)}</td>
+        <td style="${row.is_vacant ? 'color:#dc2626; font-weight:bold;' : ''}">${escAdminHtml(row.N)}</td>
+        <td>${escAdminHtml(row.O)}</td>
+        <td>${escAdminHtml(row.P)}</td>
+        <td>${escAdminHtml(row.Q)}</td>
+        <td align="center">${escAdminHtml(row.R)}</td>
+        <td align="center" style="white-space:nowrap;">${escAdminHtml(row.S)}</td>
+        <td align="center" style="font-family:Consolas,monospace; white-space:nowrap;">${escAdminHtml(row.T)}</td>
+        <td>${escAdminHtml(row.U)}</td>
+      </tr>
+    `;
+  }).join('');
+
+  const truncNote = built.entries.length > maxPreviewRows
+    ? `<div style="padding:7px 10px; background:#eff6ff; color:#1e40af; font-size:11.5px; font-weight:bold; border-top:1px solid #bfdbfe;">ℹ️ แสดงตัวอย่างบนหน้าจอ ${maxPreviewRows.toLocaleString('th-TH')} แถวแรก จากทั้งหมด ${built.entries.length.toLocaleString('th-TH')} แถว — เมื่อกดปุ่ม "📥 ส่งออกไฟล์ Excel (.xlsx)" ระบบจะส่งออกครบทั้ง ${c.hospitals.toLocaleString('th-TH')} รพ.สต. (${c.totalSlots.toLocaleString('th-TH')} แถวตำแหน่ง) พร้อมสูตร COUNTIF สมบูรณ์ 100%</div>`
+    : '';
+
+  wrap.innerHTML = `
+    <table border="1" cellpadding="4" cellspacing="0" style="border-collapse:collapse; width:100%; font-size:11px; min-width:1580px;">
+      <thead style="position:sticky; top:0; z-index:2;">
+        <tr>
+          <th colspan="3" style="background:#76b54b; color:#fff;">ข้อมูล (A–C)</th>
+          <th colspan="4" style="background:#ffcccc; color:#7f1d1d;">ประเภทบุคลากร (D–G)</th>
+          <th colspan="3" style="background:#ffcc99; color:#7c2d12;">ประเภทการถ่ายโอน (H–J)</th>
+          <th colspan="2" style="background:#fff2cc; color:#713f12;">แหล่งเงินที่ใช้ (K–L)</th>
+          <th colspan="8" style="background:#c9c9c9; color:#0f172a;">ข้อมูลส่วนบุคคล (M–T)</th>
+          <th rowspan="2" style="background:#ededed; color:#0f172a; min-width:130px;">หมายเหตุ (U)</th>
+        </tr>
+        <tr style="font-size:10.5px;">
+          <th style="background:#e2f0d9; width:38px;">ลำดับ</th>
+          <th style="background:#e2f0d9; min-width:190px;">ชื่อ สอน./รพ.สต.</th>
+          <th style="background:#e2f0d9; width:44px;">ขนาด</th>
+          <th style="background:#ffe1e1; width:48px;">ข้าราชการ</th>
+          <th style="background:#ffe1e1; width:48px;">ลูกจ้างประจำ</th>
+          <th style="background:#ffe1e1; width:48px;">พรก./พกส.</th>
+          <th style="background:#ffe1e1; width:48px;">ลูกจ้างอื่นๆ</th>
+          <th style="background:#ffe6cd; width:56px;">โอนภารกิจฯ</th>
+          <th style="background:#ffe6cd; width:50px;">ระเบียบ ก.พ.</th>
+          <th style="background:#ffe6cd; width:54px;">สรรหาเอง</th>
+          <th style="background:#ffffe7; width:52px;">งบประมาณ</th>
+          <th style="background:#ffffe7; width:52px;">เงินรายได้</th>
+          <th style="background:#ededed; width:64px;">คำนำหน้า</th>
+          <th style="background:#ededed; min-width:95px;">ชื่อ</th>
+          <th style="background:#ededed; min-width:105px;">นามสกุล</th>
+          <th style="background:#ededed; min-width:135px;">ตำแหน่ง</th>
+          <th style="background:#ededed; min-width:90px;">ประเภท/ระดับ</th>
+          <th style="background:#ededed; width:62px;">ปี งปม.</th>
+          <th style="background:#ededed; width:82px;">วันบรรจุ อบจ.</th>
+          <th style="background:#ededed; min-width:128px;">เลขที่ตำแหน่ง (ถ)</th>
+        </tr>
+        <tr style="background:#f8fafc; font-weight:bold; color:#0f172a;">
+          <td colspan="3" align="right" style="font-size:10.5px; color:#475569;">รวม (COUNTIF ✓):</td>
+          <td align="center" style="background:#ffe1e1;">${c.D}</td>
+          <td align="center" style="background:#ffe1e1;">${c.E}</td>
+          <td align="center" style="background:#ffe1e1;">${c.F}</td>
+          <td align="center" style="background:#ffe1e1;">${c.G}</td>
+          <td align="center" style="background:#ffe6cd;">${c.H}</td>
+          <td align="center" style="background:#ffe6cd;">${c.I}</td>
+          <td align="center" style="background:#ffe6cd;">${c.J}</td>
+          <td align="center" style="background:#ffffe7;">${c.K}</td>
+          <td align="center" style="background:#ffffe7;">${c.L}</td>
+          <td colspan="9" style="font-size:10.5px; color:#475569;">รวม ${c.hospitals} รพ.สต. | ทั้งหมด ${c.totalSlots} แถวตำแหน่ง (อัตราว่าง ${c.vacantSlots} | พ.ก.ส./ลูกจ้างเกินกรอบ ${c.extraTempCount})</td>
+        </tr>
+      </thead>
+      <tbody>${bodyHtml}</tbody>
+    </table>
+    ${truncNote}
+  `;
+}
+
+function buildSmlSurvey21ExcelWorkbook(built, scopeLabel) {
+  const entries = (built && built.entries) || [];
+  const counts = (built && built.counts) || {};
+  const lastDataRow = Math.max(13, 12 + entries.length);
+
+  // สร้างหัวตาราง 12 แถวให้ตรงตามไฟล์ต้นฉบับ "บุคลากรถ่ายโอน" 100%
+  const aoa = [
+    [`บัญชีรายชื่อบุคลากรและกรอบอัตรากำลัง สอน./รพ.สต. สังกัด อบจ.ศรีสะเกษ (${scopeLabel || 'ภาพรวม S → M → L'})`],
+    [],
+    ['', 'Copy เครื่องหมายไปวางช่องที่ต้องการ', '', '✓'],
+    ['', 'เลือกวางได้ 1 ช่อง ของแต่ละประเภทเท่านั้น'],
+    ['', 'หมายเหตุ  1. หาก รพ.สต. ให้มีการจ้างบุคลากรเกินกรอบอัตรากำลัง สามารถแทรกบรรทัดเพิ่มใน รพ.สต. นั้น'],
+    ['', '              2. ชื่อ รพ.สต. ผิด/ไม่ถูกต้อง สามารถแก้ไขให้ถูกต้องได้ แต่ไม่สามารถเปลี่ยนขนาดของ รพ.สต. ได้'],
+    [],
+    ['', '', '', '', '', '', '', '', '', '', '', '', '', '', '', 'dropdown list', 'dropdown list', 'โปรดระบุข้อมูลให้ครบถ้วน', '', '', ''],
+    ['', 'ข้อมูล', '', 'ประเภทบุคลากร\n(โปรดระบุ 1 ประเภท/คน)', '', '', '', 'ประเภทการถ่ายโอน\n(โปรดระบุ 1 ประเภท/คน)', '', '', 'แหล่งเงินที่ใช้\n(โปรดระบุ 1 ประเภท/คน)', '', 'ข้อมูลส่วนบุคคล', '', '', '', '', '', '', '', 'หมายเหตุ'],
+    ['', '', '', '', '', '', '', 'รับโอนตามภารกิจฯ', 'รับโอนตาม', 'สรรหาเอง', '', '', '', '', '', '', '', '', 'วัน/เดือน/ปี', '', ''],
+    [
+      'ลำดับ', 'ชื่อ สอน./รพ.สต.', 'ขนาด รพ.สต.',
+      'ข้าราชการ', 'ลูกจ้างประจำ', 'พรก. / พกส.', 'ลูกจ้างอื่น ๆ',
+      'พรบ.กระจายอำนาจฯ\nฉบับที่ 2', 'ระเบียบ ก.พ.', 'สอบคัดเลือก',
+      'งบประมาณ', 'เงินรายได้',
+      'คำนำหน้า\n(นาย/นาง/นางสาว)', 'ชื่อ', 'นามสกุล',
+      'ตำแหน่ง\nหากระบุเป็น "อื่น ๆ"', 'ประเภท/ระดับ',
+      'ปี งปม. ที่ถ่ายโอน\n(Ex. 2566)', 'ที่บรรจุ (สังกัด อบจ.)\n(รูปแบบ 1/10/2565)', 'เลขที่ตำแหน่ง (ถ)', ''
+    ],
+    ['', '', '', 0, 0, 0, 0, 0, 0, 0, 0, 0, '', '', '', 'ให้ใส่ตำแหน่งที่ช่อง "หมายเหตุ"', '', '', '', '', '']
+  ];
+
+  for (const r of entries) {
+    if (r.type === 'hospital_header') {
+      aoa.push(['', r.B, r.C, '', '', '', '', '', '', '', '', '', '', '', '', '', '', '', '', '', '']);
+    } else {
+      aoa.push([
+        r.A, '', '',
+        r.D, r.E, r.F, r.G,
+        r.H, r.I, r.J,
+        r.K, r.L,
+        r.M, r.N, r.O,
+        r.P, r.Q,
+        r.R ? Number(r.R) : '',
+        r.S, r.T, r.U
+      ]);
+    }
+  }
+
+  const ws = XLSX.utils.aoa_to_sheet(aoa);
+
+  // ผสานเซลล์หัวตาราง (Merged Headers) เหมือนต้นฉบับ 100%
+  ws['!merges'] = [
+    { s: { r: 0, c: 0 }, e: { r: 0, c: 20 } },   // A1:U1
+    { s: { r: 7, c: 17 }, e: { r: 7, c: 19 } },  // R8:T8
+    { s: { r: 8, c: 3 }, e: { r: 8, c: 6 } },    // D9:G9
+    { s: { r: 8, c: 7 }, e: { r: 8, c: 9 } },    // H9:J9
+    { s: { r: 8, c: 10 }, e: { r: 8, c: 11 } },  // K9:L9
+    { s: { r: 8, c: 12 }, e: { r: 8, c: 19 } },  // M9:T9
+    { s: { r: 8, c: 20 }, e: { r: 10, c: 20 } }  // U9:U11
+  ];
+
+  // ใส่สูตร COUNTIF นับเครื่องหมาย ✓ แถวที่ 12 (D12:L12) พร้อมค่าที่คำนวณไว้แล้ว
+  ['D', 'E', 'F', 'G', 'H', 'I', 'J', 'K', 'L'].forEach((colLetter) => {
+    ws[`${colLetter}12`] = {
+      t: 'n',
+      v: Number(counts[colLetter] || 0),
+      f: `COUNTIF(${colLetter}13:${colLetter}${lastDataRow},"✓")`,
+      z: '#,##0'
+    };
+  });
+
+  // บังคับคอลัมน์ S (วันบรรจุ) และ T (เลขที่ตำแหน่ง) เป็น Text ป้องกัน Excel แปลงเพี้ยน
+  for (let rIdx = 12; rIdx < aoa.length; rIdx++) {
+    [18, 19].forEach((cIdx) => {
+      const ref = XLSX.utils.encode_cell({ r: rIdx, c: cIdx });
+      if (ws[ref] && ws[ref].v !== '') {
+        ws[ref].t = 's';
+        ws[ref].v = String(ws[ref].v);
+        ws[ref].z = '@';
+      }
+    });
+  }
+
+  ws['!cols'] = [
+    { wch: 7 },  // A ลำดับ
+    { wch: 36 }, // B ชื่อ รพ.สต.
+    { wch: 9 },  // C ขนาด
+    { wch: 10 }, { wch: 11 }, { wch: 11 }, { wch: 11 }, // D-G
+    { wch: 13 }, { wch: 11 }, { wch: 11 },              // H-J
+    { wch: 11 }, { wch: 11 },                           // K-L
+    { wch: 12 }, { wch: 18 }, { wch: 20 },              // M-O
+    { wch: 24 }, { wch: 16 },                           // P-Q
+    { wch: 12 }, { wch: 15 }, { wch: 22 }, { wch: 28 }  // R-U
+  ];
+
+  const wb = XLSX.utils.book_new();
+  XLSX.utils.book_append_sheet(wb, ws, 'บุคลากรถ่ายโอน');
+  return wb;
+}
+
+function exportSmlSurvey21Excel() {
+  if (!hasData70AdminPermission()) {
+    alert('⛔ เฉพาะผู้ดูแลระบบเท่านั้นที่มีสิทธิ์ส่งออกรายงาน');
+    return;
+  }
+  if (typeof XLSX === 'undefined') {
+    alert('ไม่พบไลบรารี SheetJS (XLSX) กรุณารีเฟรชหน้าเว็บแล้วลองใหม่');
+    return;
+  }
+  const built = smlSurvey21State.lastBuilt || buildSmlSurvey21ReportRows(smlSurvey21State.hospitals, {
+    scope: document.getElementById('smlSurvey21Scope')?.value || 'all',
+    smlSeq: Number(document.getElementById('smlSurvey21HospSelect')?.value || 0),
+    search: document.getElementById('smlSurvey21Search')?.value || ''
+  });
+  if (!built || !built.entries || built.entries.length === 0) {
+    alert('ยังไม่มีข้อมูลสำหรับส่งออก กรุณากดปุ่ม "🔄 โหลดข้อมูลล่าสุด" ก่อน');
+    return;
+  }
+
+  const scope = document.getElementById('smlSurvey21Scope')?.value || 'all';
+  const scopeTagMap = {
+    all: 'ภาพรวมทั้งหมด_S_M_L',
+    S: 'ขนาดS',
+    M: 'ขนาดM',
+    L: 'ขนาดL',
+    single: `รพสต_${Number(document.getElementById('smlSurvey21HospSelect')?.value || 0)}`
+  };
+  const scopeLabelMap = {
+    all: 'ภาพรวมทั้งหมด 145+ รพ.สต. เรียง S → M → L',
+    S: 'เฉพาะขนาด S (7 อัตรา/แห่ง)',
+    M: 'เฉพาะขนาด M (12 อัตรา/แห่ง)',
+    L: 'เฉพาะขนาด L (14 อัตรา/แห่ง)',
+    single: 'เฉพาะ รพ.สต. ที่เลือก'
+  };
+  const wb = buildSmlSurvey21ExcelWorkbook(built, scopeLabelMap[scope] || scopeLabelMap.all);
+  const today = new Date().toISOString().slice(0, 10);
+  XLSX.writeFile(wb, `รายงานบัญชีบุคลากรตามขนาดSML_21คอลัมน์_${scopeTagMap[scope] || 'all'}_${today}.xlsx`);
+}

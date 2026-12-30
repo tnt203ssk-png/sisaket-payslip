@@ -12013,6 +12013,166 @@ export async function onRequest(context) {
       }), { headers: corsHeaders });
     }
 
+    // Pure Read-Only Light Chunked Endpoint สำหรับรายงาน "บัญชีรายชื่อบุคลากรและกรอบอัตรากำลัง สอน./รพ.สต. แยกรายหน่วยบริการตามขนาด S / M / L (แบบสำรวจ 21 คอลัมน์)" (#084)
+    // - ห้ามรัน DDL / ensure*Table / Write ใน Endpoint อ่านข้อมูลนี้ และดึงเฉพาะคอลัมน์จำเป็น (~19 คอลัมน์) ผ่าน sml_seqs แบบแบ่งชุด
+    if (action === 'get_sml_survey_21col_chunk') {
+      const auth = await requireAdminAuth(db, body, url, corsHeaders);
+      if (!auth.ok) {
+        db.close();
+        return auth.response;
+      }
+
+      const explicitSeqs = Array.isArray(body.sml_seqs)
+        ? Array.from(new Set(body.sml_seqs.map((n) => Number(n || 0)).filter((n) => n >= 1 && n <= 999))).sort((a, b) => a - b)
+        : [];
+      const seqFrom = Number(body.seq_from || 1) || 1;
+      const seqTo = Number(body.seq_to || 999) || 999;
+      const whereSeqSql = explicitSeqs.length > 0
+        ? `sml_seq IN (${explicitSeqs.join(',')})`
+        : `sml_seq BETWEEN ${seqFrom} AND ${seqTo}`;
+
+      // Pure Read-Only Light SELECT (Zero DDL, Zero SELECT * 83 คอลัมน์)
+      const qD70 = await db.query(`
+        SELECT cid, seq_no, sml_seq, sml_size, facility_size, hname, fullname,
+               current_position, current_level, work_group, position_no, position_history,
+               personnel_type, contract_type, wage_pay_type, transfer_date, first_appoint_date,
+               COALESCE(employment_status, '') AS employment_status,
+               COALESCE(employment_status_note, '') AS employment_status_note
+        FROM personnel_data70
+        WHERE ${whereSeqSql}
+        ORDER BY sml_seq ASC, seq_no ASC, fullname ASC;
+      `);
+      let mfRows = [];
+      try {
+        const qMf = await db.query(`
+          SELECT id, sml_seq, hname, work_group, slot_order,
+                 old_position_no, new_position_no, framework_position, framework_level,
+                 assigned_cid, acting_note, remark
+          FROM manpower_framework
+          WHERE ${whereSeqSql}
+          ORDER BY sml_seq ASC, slot_order ASC, id ASC;
+        `);
+        mfRows = qMf.rows || [];
+      } catch (_) {}
+
+      const parkedKeysBySeq = new Map();
+      try {
+        const qParked = await db.query(`
+          SELECT sml_seq, old_position_no
+          FROM manpower_replaced_positions
+          WHERE ${whereSeqSql};
+        `);
+        for (const pr of (qParked.rows || [])) {
+          const s = Number(pr.sml_seq || 0);
+          const pk = normalizePositionNoKey(pr.old_position_no || '');
+          if (!s || !pk) continue;
+          if (!parkedKeysBySeq.has(s)) parkedKeysBySeq.set(s, new Set());
+          parkedKeysBySeq.get(s).add(pk);
+        }
+      } catch (_) {}
+
+      const d70BySeq = new Map();
+      const mfBySeq = new Map();
+      const seqSet = new Set(explicitSeqs);
+      for (const r of (qD70.rows || [])) {
+        const s = Number(r.sml_seq || 0);
+        if (s < 1 || s > 999) continue;
+        seqSet.add(s);
+        if (!d70BySeq.has(s)) d70BySeq.set(s, []);
+        d70BySeq.get(s).push(r);
+      }
+      for (const r of mfRows) {
+        const s = Number(r.sml_seq || 0);
+        if (s < 1 || s > 999) continue;
+        seqSet.add(s);
+        if (!mfBySeq.has(s)) mfBySeq.set(s, []);
+        mfBySeq.get(s).push(r);
+      }
+
+      const sortedSeqs = Array.from(seqSet).sort((a, b) => a - b);
+      const hospitalsOut = [];
+
+      for (const seq of sortedSeqs) {
+        const dList = d70BySeq.get(seq) || [];
+        const mList = mfBySeq.get(seq) || [];
+        if (dList.length === 0 && mList.length === 0) continue;
+
+        const dByCid = new Map();
+        const extraTempStaff = [];
+        for (const r of dList) {
+          const c13 = cleanCid13(r.cid || '');
+          if (c13.length === 13) dByCid.set(c13, r);
+          const pType = normalizePersonnelType(r.personnel_type, r.current_position);
+          if (isTempMaintenanceType(pType) && !isSeparatedStatusValue(r.employment_status) && !isVacantPersonnelRow(r)) {
+            extraTempStaff.push({
+              cid: c13,
+              fullname: normalizeSpaces(r.fullname || ''),
+              personnel_type: pType,
+              contract_type: normalizeSpaces(r.contract_type || ''),
+              wage_pay_type: normalizeSpaces(r.wage_pay_type || ''),
+              current_position: normalizeSpaces(r.current_position || ''),
+              current_level: normalizeSpaces(r.current_level || ''),
+              work_group: normalizeWorkGroupNullable(r.work_group) || '',
+              position_no: formatPositionNumber(r.position_no || ''),
+              transfer_date: formatThaiDateIso(r.transfer_date || ''),
+              first_appoint_date: formatThaiDateIso(r.first_appoint_date || ''),
+              position_history: String(r.position_history || ''),
+              employment_status_note: normalizeSpaces(r.employment_status_note || '')
+            });
+          }
+        }
+
+        const wf = buildWebFirstSlotsForHospital(dList, mList, '', seq);
+        const parkedSet = parkedKeysBySeq.get(seq) || new Set();
+        const filteredSlots = (wf.slots || []).filter((sl) => {
+          const isVac = !(sl.assigned_cid && cleanCid13(sl.assigned_cid).length === 13);
+          if (!isVac) return true;
+          const pk = normalizePositionNoKey(sl.new_position_no || sl.old_position_no || '');
+          return !(pk && parkedSet.has(pk));
+        });
+
+        const enrichedSlots = filteredSlots.map((sl, idx) => {
+          const c13 = cleanCid13(sl.assigned_cid || '');
+          const isVac = c13.length !== 13;
+          const dr = (!isVac && dByCid.has(c13)) ? dByCid.get(c13) : (sl.d70_row || null);
+          const pType = isVac ? '' : normalizePersonnelType(dr ? dr.personnel_type : '', sl.framework_position);
+          return {
+            slot_order: Number(sl.slot_order || (idx + 1)),
+            work_group: normalizeWorkGroupNullable(sl.work_group) || sl.work_group || '',
+            is_vacant: isVac,
+            assigned_cid: isVac ? '' : c13,
+            fullname: isVac ? '' : normalizeSpaces((dr && dr.fullname) || sl.person_fullname || ''),
+            personnel_type: pType,
+            framework_position: normalizeSpaces((!isVac && dr && dr.current_position) ? dr.current_position : (sl.framework_position || '')),
+            framework_level: normalizeSpaces((!isVac && dr && dr.current_level) ? dr.current_level : (sl.framework_level || '')),
+            position_no: formatPositionNumber(sl.new_position_no || sl.old_position_no || (dr ? dr.position_no : '') || ''),
+            transfer_date: isVac ? '' : formatThaiDateIso((dr && dr.transfer_date) || ''),
+            first_appoint_date: isVac ? '' : formatThaiDateIso((dr && dr.first_appoint_date) || ''),
+            position_history: isVac ? '' : String((dr && dr.position_history) || ''),
+            acting_note: normalizeSpaces(sl.acting_note || ''),
+            remark: normalizeSpaces(sl.remark || (dr && dr.employment_status_note) || '')
+          };
+        });
+
+        hospitalsOut.push({
+          sml_seq: seq,
+          hname: wf.hname,
+          sml_size: wf.smlSize,
+          expected_quota: wf.expectedQuota || (wf.smlSize === 'L' ? 14 : (wf.smlSize === 'M' ? 12 : 7)),
+          slots: enrichedSlots,
+          extra_temp_staff: extraTempStaff
+        });
+      }
+
+      db.close();
+      return new Response(JSON.stringify({
+        success: true,
+        read_only_light_scan: true,
+        hospitals_count: hospitalsOut.length,
+        hospitals: hospitalsOut
+      }), { headers: corsHeaders });
+    }
+
     // ดึงข้อมูลผังโครงสร้างองค์กรแบบแบ่งช่วงสำหรับส่งออกไฟล์ Microsoft Word (.docx) ภาพรวมทุก รพ.สต. (#062)
     // ใช้ buildWebFirstSlotsForHospital ให้ได้ลำดับ 1..6 / 1..11 / 1..13 ตรงตามหน้าเว็บ 100% (ไม่รวมรายการในกล่องพักทะเบียนเลขเดิม)
     if (action === 'get_all_manpower_org_charts') {

@@ -1517,3 +1517,20 @@
   - `.antigravityrules`: เพิ่ม **กฎข้อที่ 35**
 - **ผลการตรวจสอบ (Verification):**
   - ผ่าน V8 Syntax & Global Load Check ครบทั้ง 5 ไฟล์ (`V8_ALL_5_OK=True`), ผ่าน Unit Test `verify_083.py` (Zero-DDL Login + Transient HTTP 500 Auto-Retry กู้คืนสำเร็จในครั้งที่ 2 และไม่ Retry ซ้ำกรณีรหัสผ่านผิด), Public IP Scan = `0`, และ Push ขึ้น GitHub (`origin/main`) เรียบร้อยแล้ว
+
+## #084 — สร้างระบบรายงาน "บัญชีรายชื่อบุคลากรและกรอบอัตรากำลัง สอน./รพ.สต. แยกรายหน่วยบริการตามขนาด S / M / L (แบบสำรวจ 21 คอลัมน์ A–U)" + ส่งออก Excel พร้อม Merged Headers และสูตร COUNTIF + เพิ่มกฎข้อที่ 36
+- **วันที่/เวลา:** 2026-12-30 19:05 (+07:00)
+- **สรุปคำสั่ง/วัตถุประสงค์:**
+  1. เพิ่มปุ่ม **"📋 รายงานบัญชีบุคลากรตามขนาด S/M/L (แบบสำรวจ 21 คอลัมน์)"** ครบทั้ง 2 จุด: เมนูรายงานบุคลากรในหน้า `data70` (รายการที่ 6) และหน้าผังโครงสร้างองค์กร (`#manpowerFrameworkModal`) พร้อมหน้าต่าง Modal แสดงตาราง 21 คอลัมน์ (A–U), แถบตัวกรอง (ภาพรวมเรียง S → M → L / เฉพาะขนาด S, M, L / เฉพาะ รพ.สต. / ช่องค้นหา), แถบสรุปยอดรวมเครื่องหมาย `✓` ด้านบน, และปุ่มส่งออกไฟล์ Excel (`.xlsx`)
+  2. จัดเรียงหน่วยบริการตามกลุ่มขนาด **S (7 แถว/แห่ง) → M (12 แถว/แห่ง) → L (14 แถว/แห่ง)** ขึ้นต้นด้วยแถวหัวข้อหน่วยบริการ (คอลัมน์ B ชื่อ รพ.สต., คอลัมน์ C ขนาด) ตามด้วยแถวตำแหน่งตามแผนผัง 2570 และแทรกแถวบุคลากรกลุ่ม พ.ก.ส. (ประเภท 3) / ลูกจ้างชั่วคราวเงินบำรุง (ประเภท 4) ที่จ้างเกินกรอบต่อท้ายใน รพ.สต. นั้นอัตโนมัติ
+  3. แมปข้อมูลจาก `personnel_data70` + `manpower_framework` ลงครบ 21 คอลัมน์ (A–U): เครื่องหมาย `✓` ใน D–G / H–J / K–L (ตำแหน่งว่างเว้นช่องติ๊กถูกและแสดง `-ว่าง-` ในคอลัมน์ N), แยกคำนำหน้า/ชื่อ/นามสกุลอัตโนมัติ (`splitThaiFullnameForSurvey21`), แมปตำแหน่ง 11 ตำแหน่งมาตรฐานหรือระบุ `"อื่น ๆ"` พร้อมชื่อตำแหน่งจริง/สถานะ ผอ./รักษาการในคอลัมน์ U `หมายเหตุ`, แปลงปีงบประมาณไทย (คอลัมน์ R), วันบรรจุ `ว/ด/ปปปป` พ.ศ. (คอลัมน์ S), และเลขที่ตำแหน่ง `(ถ)` (คอลัมน์ T)
+  4. ส่งออกไฟล์ Excel (`.xlsx`) ชื่อชีต `"บุคลากรถ่ายโอน"` พร้อมผสานเซลล์หัวตาราง (`A1:U1`, `R8:T8`, `D9:G9`, `H9:J9`, `K9:L9`, `M9:T9`, `U9:U11`) และสูตร `=COUNTIF(D13:D<lastRow>,"✓")` ครบทุกช่อง D12–L12
+  5. ฝั่ง Backend (`functions/api/slip.js`): สร้าง Pure Read-Only Light Chunked Endpoint `action === 'get_sml_survey_21col_chunk'` (Zero DDL, ดึงเฉพาะ 19 คอลัมน์จำเป็น, ฝั่งหน้าเว็บดึงชุดละ 20 รพ.สต. พร้อม Auto-Retry 3 ครั้ง + Fallback 5 แห่ง ป้องกัน HTTP 503)
+  6. เพิ่ม **กฎข้อที่ 36 (`21-Column SML Personnel Survey Report Rule`)** ใน `.antigravityrules`, อัปเดต Cache Busting `data70.js?v=20261230b` ใน `index.html`, และบันทึกประวัติลง `PROMPTS_HISTORY.md` และ `CHAT_LOG.md`
+- **ไฟล์ที่แก้ไข:**
+  - `functions/api/slip.js`: เพิ่ม `action === 'get_sml_survey_21col_chunk'` (Pure Read-Only Light SELECT + ผสาน `buildWebFirstSlotsForHospital` + แนบ `extra_temp_staff` Type 3/4 + กรองเลขพักออก)
+  - `data70.js`: เพิ่ม `splitThaiFullnameForSurvey21`, `computeThaiFiscalYearBE`, `formatThaiSlashDateDMY`, `classifySurvey21PersonnelCategory`, `classifySurvey21TransferType`, `classifySurvey21FundingSource`, `mapSurvey21PositionAndRemark`, `buildSmlSurvey21ReportRows`, `openSmlSurvey21ReportModal`, `loadSmlSurvey21ReportData`, `renderSmlSurvey21Preview`, `buildSmlSurvey21ExcelWorkbook`, `exportSmlSurvey21Excel`
+  - `index.html`: เพิ่มปุ่มใน `#reportDropdownMenu` และ `#manpowerFrameworkModal`, เพิ่ม `#smlSurvey21Modal`, และอัปเดต `data70.js?v=20261230b`
+  - `.antigravityrules`: เพิ่ม **กฎข้อที่ 36 (`21-Column SML Personnel Survey Report Rule`)**
+- **ผลการตรวจสอบ (Verification):**
+  - ผ่าน V8 Syntax & Global Load Check ครบทั้ง 5 ไฟล์ (`V8_ALL_5_OK=True`), ผ่าน Unit Test `verify_084.py` ครบทุกฟังก์ชัน (แยกคำนำหน้า/ชื่อ/นามสกุล, ปีงบไทย, วันที่ `ว/ด/ปปปป`, เรียง S→M→L, แทรก พ.ก.ส./ลูกจ้างเกินกรอบ, `"อื่น ๆ"` + หมายเหตุ, ผสานเซลล์หัวตาราง 7 จุด, สูตร `COUNTIF` ใน D12–L12), Public IP Scan = `0`, และ Push ขึ้น GitHub (`origin/main`) เรียบร้อยแล้ว
