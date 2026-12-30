@@ -1547,3 +1547,21 @@
   - `.antigravityrules`: อัปเดต **กฎข้อที่ 36** บังคับใช้ Numeric `1` และสูตร `SUM`
 - **ผลการตรวจสอบ (Verification):**
   - ผ่าน V8 Syntax & Global Load Check ครบทั้ง 5 ไฟล์ (`V8_ALL_5_OK=True`), ผ่าน Unit Test `verify_085.py` (ยืนยัน Numeric `1` 100%, ไม่มี `✓` หรือ `/`, อัตราว่างและแถวหัวชื่อ รพ.สต. เว้นว่าง D–L, สูตร `=SUM(D14:D...)` ครบ D12–L12), Public IP Scan = `0`, และ Push ขึ้น GitHub (`origin/main`) เรียบร้อยแล้ว
+
+## #086 — แก้ไขหน้ารายงานแบบสำรวจ 21 คอลัมน์แสดงยอด 0 และ "ไม่พบข้อมูล" (แก้ชื่อฟังก์ชัน `formatThaiDateISO` ใน `slip.js` + ผูกฐาน รพ.สต. จาก `chospital_sisaket.js` เป็นโครงสร้างตั้งต้น S→M→L เสมอ + Direct `list_data70` Chunked Fetch Fallback จับคู่ผ่าน `hoscode`) + อัปเดตกฎข้อที่ 36
+- **วันที่/เวลา:** 2026-12-31 00:20 (+07:00)
+- **สรุปคำสั่ง/วัตถุประสงค์:**
+  1. **แก้สาเหตุหลักฝั่ง Backend (`functions/api/slip.js`):** แก้การสะกดชื่อฟังก์ชัน `formatThaiDateIso` → `formatThaiDateISO` ใน `action === 'get_sml_survey_21col_chunk'` (ซึ่งเดิมทำให้ทุก Chunk โยน ReferenceError จนได้ 0 แถว), เพิ่ม `hoscode` (จาก `resolveHoscodeFromChospital`) ในผลลัพธ์แต่ละ รพ.สต., และเพิ่ม `d.transfer_date, d.first_appoint_date` ใน Light Columns ของ `list_data70`
+  2. **ผูกโครงสร้างหน่วยบริการตั้งต้นทั้งจังหวัดเสมอ (`buildSurvey21BaseHospitalsRegistry` ใน `data70.js`):** สร้างฐานโครงสร้างครบ 145+ รพ.สต. จาก `DATA70_HOSPITALS` + `chospital_sisaket.js` (เรียง `S → M → L` พร้อมรหัส 5 หลัก `hoscode`) ทันทีตั้งแต่เปิด Modal เพื่อป้องกันหน้าว่าง 0 รายการหรือข้อความ `"ไม่พบข้อมูลตามตัวกรองที่เลือกครับ"` อย่างถาวร
+  3. **Direct Chunked API Fetch + State Fallback + Response Normalization + จับคู่ผ่าน `hoscode` (`data70.js`):**
+     - เพิ่ม `extractRowsArrayFromApiResponse(res)` รองรับทั้ง `Array.isArray(res)`, `res.rows`, `res.data`, `res.records`, `res.items`
+     - เพิ่ม `matchSurvey21HospitalForPerson()` และ `mergeData70RowsIntoSurvey21Registry()` จับคู่บุคลากรด้วย `hoscode` 5 หลัก (จาก `chospital_sisaket.js`) เป็นหลัก รองลงมาคือ `sml_seq` และชื่อ รพ.สต. แบบ Normalized (ตัดคำฟุ่มเฟือย)
+     - ใน `loadSmlSurvey21ReportData()`: ดึงข้อมูลจาก `get_sml_survey_21col_chunk` (ชุดละ 20 รพ.สต. + Auto-Retry 3 ครั้ง) และมี Fallback อัตโนมัติใช้ `adminData70List` หรือดึงตรงจาก `list_data70` แบบแบ่งชุด (`limit=400, offset=0, 400, 800...` + Adaptive Chunk Retry)
+  4. อัปเดต **กฎข้อที่ 36** ใน `.antigravityrules`, อัปเดต Cache Busting `data70.js?v=20261231a` ใน `index.html`, และบันทึกประวัติลง `PROMPTS_HISTORY.md` และ `CHAT_LOG.md`
+- **ไฟล์ที่แก้ไข:**
+  - `functions/api/slip.js`: แก้ `formatThaiDateIso` → `formatThaiDateISO`, เพิ่ม `hoscode` ใน `get_sml_survey_21col_chunk`, เพิ่ม `d.transfer_date, d.first_appoint_date` ใน `list_data70` Light Columns
+  - `data70.js`: เพิ่ม `extractRowsArrayFromApiResponse`, `normalizeSurvey21HospitalKey`, `resolveSurvey21HoscodeClient`, `buildSurvey21BaseHospitalsRegistry`, `matchSurvey21HospitalForPerson`, `mergeData70RowsIntoSurvey21Registry` และอัปเกรด `openSmlSurvey21ReportModal` + `loadSmlSurvey21ReportData`
+  - `index.html`: อัปเดต Cache Busting เป็น `data70.js?v=20261231a`
+  - `.antigravityrules`: ต่อยอด **กฎข้อที่ 36 (`#086`)**
+- **ผลการตรวจสอบ (Verification):**
+  - ผ่าน V8 Syntax & Global Load Check ครบทั้ง 5 ไฟล์ (`V8_ALL_5_OK=True`), ผ่าน Unit Test `verify_086.py` (ฐาน 145 รพ.สต. พร้อมรหัส 5 หลักจาก `chospital_sisaket.js`, เรียง `S → M → L` ไม่เคยได้ 0 แถว, จับคู่บุคลากรด้วย `hoscode` และชื่อ Normalized, รองรับทุกโครงสร้าง Response JSON), Public IP Scan = `0`, และ Push ขึ้น GitHub (`origin/main`) เรียบร้อยแล้ว

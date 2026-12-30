@@ -9664,6 +9664,7 @@ export async function onRequest(context) {
         ? `d.seq_no, d.sml_seq, d.sml_size, d.facility_size, d.hname,
            d.cid, d.fullname, d.current_position, d.current_level, d.work_group,
            d.position_no, d.position_history, d.salary, d.total_income, d.phone,
+           d.transfer_date, d.first_appoint_date,
            d.personnel_type, d.contract_type, d.wage_pay_type,
            d.employment_status, d.employment_status_date, d.employment_status_note`
         : 'd.*';
@@ -12114,8 +12115,8 @@ export async function onRequest(context) {
               current_level: normalizeSpaces(r.current_level || ''),
               work_group: normalizeWorkGroupNullable(r.work_group) || '',
               position_no: formatPositionNumber(r.position_no || ''),
-              transfer_date: formatThaiDateIso(r.transfer_date || ''),
-              first_appoint_date: formatThaiDateIso(r.first_appoint_date || ''),
+              transfer_date: formatThaiDateISO(r.transfer_date || ''),
+              first_appoint_date: formatThaiDateISO(r.first_appoint_date || ''),
               position_history: String(r.position_history || ''),
               employment_status_note: normalizeSpaces(r.employment_status_note || '')
             });
@@ -12146,16 +12147,18 @@ export async function onRequest(context) {
             framework_position: normalizeSpaces((!isVac && dr && dr.current_position) ? dr.current_position : (sl.framework_position || '')),
             framework_level: normalizeSpaces((!isVac && dr && dr.current_level) ? dr.current_level : (sl.framework_level || '')),
             position_no: formatPositionNumber(sl.new_position_no || sl.old_position_no || (dr ? dr.position_no : '') || ''),
-            transfer_date: isVac ? '' : formatThaiDateIso((dr && dr.transfer_date) || ''),
-            first_appoint_date: isVac ? '' : formatThaiDateIso((dr && dr.first_appoint_date) || ''),
+            transfer_date: isVac ? '' : formatThaiDateISO((dr && dr.transfer_date) || ''),
+            first_appoint_date: isVac ? '' : formatThaiDateISO((dr && dr.first_appoint_date) || ''),
             position_history: isVac ? '' : String((dr && dr.position_history) || ''),
             acting_note: normalizeSpaces(sl.acting_note || ''),
             remark: normalizeSpaces(sl.remark || (dr && dr.employment_status_note) || '')
           };
         });
 
+        const hcResolved = resolveHoscodeFromChospital({ hname: wf.hname });
         hospitalsOut.push({
           sml_seq: seq,
+          hoscode: (hcResolved && hcResolved.matched && hcResolved.hoscode) ? hcResolved.hoscode : '',
           hname: wf.hname,
           sml_size: wf.smlSize,
           expected_quota: wf.expectedQuota || (wf.smlSize === 'L' ? 14 : (wf.smlSize === 'M' ? 12 : 7)),

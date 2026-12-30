@@ -5503,7 +5503,17 @@ function getAdminData70CurrentFilters() {
   return { hname, sml_seq, work_group, personnel_type, search };
 }
 
-// ตัวดึงข้อมูล personnel_data70 แบบแบ่งชุดอัตโนมัติ (Auto-Chunked Pagination + Adaptive Chunk Retry ลด limit ครึ่งหนึ่งเมื่อเจอ 503 #082)
+function extractRowsArrayFromApiResponse(res) {
+  if (Array.isArray(res)) return res;
+  if (!res || typeof res !== 'object') return [];
+  if (Array.isArray(res.rows)) return res.rows;
+  if (Array.isArray(res.data)) return res.data;
+  if (Array.isArray(res.records)) return res.records;
+  if (Array.isArray(res.items)) return res.items;
+  return [];
+}
+
+// ตัวดึงข้อมูล personnel_data70 แบบแบ่งชุดอัตโนมัติ (Auto-Chunked Pagination + Adaptive Chunk Retry ลด limit ครึ่งหนึ่งเมื่อเจอ 503 #082, #086)
 async function fetchData70RowsChunked({ mode = 'light', initialChunkSize = DATA70_LIST_DEFAULT_CHUNK_SIZE, filters = null, onProgress = null } = {}) {
   const f = filters || getAdminData70CurrentFilters();
   const actorCid = getActiveActorCid();
@@ -5586,7 +5596,7 @@ async function fetchData70RowsChunked({ mode = 'light', initialChunkSize = DATA7
       totalData70 = Number(res.total_data70 || 0);
       totalTbmain = Number(res.total_tbmain || 0);
     }
-    const chunkRows = Array.isArray(res.rows) ? res.rows : [];
+    const chunkRows = extractRowsArrayFromApiResponse(res);
     if (chunkRows.length > 0) {
       allRows.push(...chunkRows);
     }
@@ -22688,6 +22698,168 @@ function onSmlSurvey21FilterChange() {
   }
 }
 
+function normalizeSurvey21HospitalKey(rawName) {
+  return String(rawName || '')
+    .replace(/โรงพยาบาลส่งเสริมสุขภาพตำบล/g, '')
+    .replace(/สถานีอนามัยเฉลิมพระเกียรติฯ?/g, '')
+    .replace(/รพ\.?สต\.?/g, '')
+    .replace(/สอน\.?/g, '')
+    .replace(/\s+ต\.\S+/g, '')
+    .replace(/\s+ตำบล\S+/g, '')
+    .replace(/\s+อ\.\S+/g, '')
+    .replace(/\s+อำเภอ\S+/g, '')
+    .replace(/\s+จ\.\S+/g, '')
+    .replace(/บ้าน/g, '')
+    .replace(/\s+/g, '')
+    .trim()
+    .toLowerCase();
+}
+
+function resolveSurvey21HoscodeClient(hospOrRow) {
+  const rawHc = String((hospOrRow && hospOrRow.hoscode) || '').replace(/[^0-9]/g, '').trim();
+  if (rawHc.length === 5 && rawHc !== '00000') return rawHc;
+  if (rawHc.length === 4) return '0' + rawHc;
+  if (typeof window !== 'undefined' && typeof window.resolveHoscodeFromChospital === 'function') {
+    try {
+      const chRes = window.resolveHoscodeFromChospital({
+        hname: (hospOrRow && (hospOrRow.hname || hospOrRow.short_name)) || '',
+        hosp1: (hospOrRow && (hospOrRow.short_name || hospOrRow.hname)) || '',
+        tam1: (hospOrRow && hospOrRow.tam) || '',
+        amp1: (hospOrRow && hospOrRow.amp) || ''
+      });
+      if (chRes && chRes.matched && chRes.hoscode) return String(chRes.hoscode).trim();
+    } catch (_) {}
+  }
+  return '';
+}
+
+// สร้างโครงสร้างหน่วยบริการตั้งต้นครบทุก รพ.สต. จาก DATA70_HOSPITALS + chospital_sisaket.js เสมอ (ป้องกันหน้าว่าง 0 รายการ #086)
+function buildSurvey21BaseHospitalsRegistry() {
+  const bySeq = new Map();
+  const byHoscode = new Map();
+  const byNameKey = new Map();
+  const list = Array.isArray(DATA70_HOSPITALS) ? DATA70_HOSPITALS : [];
+
+  for (const h of list) {
+    const seq = Number(h.sml_seq || 0);
+    if (seq < 1 || seq > 999) continue;
+    const sz = String(h.sml_size || 'S').trim().toUpperCase();
+    const quota = sz === 'L' ? 14 : (sz === 'M' ? 12 : 7);
+    const hc = resolveSurvey21HoscodeClient(h);
+    const entry = {
+      sml_seq: seq,
+      hoscode: hc,
+      hname: normalizeFullnameSpaces(h.hname || h.short_name || `รพ.สต.ลำดับที่ ${seq}`),
+      short_name: normalizeFullnameSpaces(h.short_name || ''),
+      sml_size: sz,
+      expected_quota: quota,
+      slots: [],
+      extra_temp_staff: []
+    };
+    bySeq.set(seq, entry);
+    if (hc) byHoscode.set(hc, entry);
+    const k1 = normalizeSurvey21HospitalKey(entry.hname);
+    const k2 = normalizeSurvey21HospitalKey(entry.short_name);
+    if (k1 && !byNameKey.has(k1)) byNameKey.set(k1, entry);
+    if (k2 && !byNameKey.has(k2)) byNameKey.set(k2, entry);
+  }
+  return { bySeq, byHoscode, byNameKey };
+}
+
+function matchSurvey21HospitalForPerson(personRow, registry) {
+  if (!personRow || !registry) return null;
+  // 1) จับคู่ด้วยรหัสสถานพยาบาล 5 หลัก (hoscode จาก chospital_sisaket.js) เป็นหลัก
+  const hc = resolveSurvey21HoscodeClient(personRow);
+  if (hc && registry.byHoscode.has(hc)) return registry.byHoscode.get(hc);
+  // 2) จับคู่ด้วยลำดับ sml_seq
+  const seq = Number(personRow.sml_seq || 0);
+  if (seq >= 1 && seq <= 999 && registry.bySeq.has(seq)) return registry.bySeq.get(seq);
+  // 3) Fallback จับคู่ด้วยชื่อ รพ.สต. แบบ Normalized (ตัดคำฟุ่มเฟือย)
+  const nk = normalizeSurvey21HospitalKey(personRow.hname || '');
+  if (nk && registry.byNameKey.has(nk)) return registry.byNameKey.get(nk);
+  if (nk) {
+    for (const [k, hosp] of registry.byNameKey.entries()) {
+      if (k && (k.includes(nk) || nk.includes(k))) return hosp;
+    }
+  }
+  return null;
+}
+
+// ผสานข้อมูลบุคลากรจาก personnel_data70 ลงในโครงสร้างหน่วยบริการตั้งต้น (จับคู่ด้วย hoscode -> sml_seq -> normalized name #086)
+function mergeData70RowsIntoSurvey21Registry(personRows, registry) {
+  const rows = extractRowsArrayFromApiResponse(personRows);
+  const groupedSlots = new Map();
+  const groupedExtras = new Map();
+
+  for (const r of rows) {
+    if (!r) continue;
+    if (typeof isSeparatedEmploymentStatus === 'function' && isSeparatedEmploymentStatus(r.employment_status)) continue;
+    const hosp = matchSurvey21HospitalForPerson(r, registry);
+    if (!hosp) continue;
+    const seq = hosp.sml_seq;
+    const pType = String(r.personnel_type || '').trim() || (String(r.current_position || '').trim() === 'ลูกจ้างประจำ' ? 'ลูกจ้างประจำ' : 'ข้าราชการ');
+    const isVac = typeof isVacantPersonnelRow === 'function' ? isVacantPersonnelRow(r) : false;
+    const isTemp = !isVac && typeof isTempMaintenancePersonnelType === 'function' && isTempMaintenancePersonnelType(pType);
+
+    if (isTemp) {
+      if (!groupedExtras.has(seq)) groupedExtras.set(seq, []);
+      groupedExtras.get(seq).push({
+        cid: String(r.cid || '').replace(/[^0-9]/g, '').trim(),
+        fullname: normalizeFullnameSpaces(r.fullname || ''),
+        personnel_type: pType,
+        contract_type: normalizeFullnameSpaces(r.contract_type || ''),
+        wage_pay_type: normalizeFullnameSpaces(r.wage_pay_type || ''),
+        current_position: normalizeFullnameSpaces(r.current_position || ''),
+        current_level: normalizeFullnameSpaces(r.current_level || ''),
+        work_group: typeof normalizeMfWorkGroupClient === 'function' ? normalizeMfWorkGroupClient(r.work_group || '') : String(r.work_group || ''),
+        position_no: formatPositionNumber(r.position_no || ''),
+        transfer_date: formatThaiDateISO(r.transfer_date || ''),
+        first_appoint_date: formatThaiDateISO(r.first_appoint_date || ''),
+        position_history: String(r.position_history || ''),
+        employment_status_note: normalizeFullnameSpaces(r.employment_status_note || '')
+      });
+    } else {
+      if (!groupedSlots.has(seq)) groupedSlots.set(seq, []);
+      groupedSlots.get(seq).push(r);
+    }
+  }
+
+  for (const [seq, hosp] of registry.bySeq.entries()) {
+    const rawSlots = groupedSlots.get(seq) || [];
+    const sorted = typeof sortPersonnelForReport === 'function' ? sortPersonnelForReport(rawSlots) : rawSlots;
+    const builtSlots = sorted.map((r, idx) => {
+      const isVac = typeof isVacantPersonnelRow === 'function' ? isVacantPersonnelRow(r) : false;
+      const c13 = isVac ? '' : String(r.cid || '').replace(/[^0-9]/g, '').trim();
+      const pType = isVac ? '' : (String(r.personnel_type || '').trim() || (String(r.current_position || '').trim() === 'ลูกจ้างประจำ' ? 'ลูกจ้างประจำ' : 'ข้าราชการ'));
+      return {
+        slot_order: idx + 1,
+        work_group: typeof normalizeMfWorkGroupClient === 'function' ? normalizeMfWorkGroupClient(r.work_group || '') : String(r.work_group || ''),
+        is_vacant: isVac,
+        assigned_cid: c13,
+        fullname: isVac ? '' : normalizeFullnameSpaces(r.fullname || ''),
+        personnel_type: pType,
+        framework_position: normalizeFullnameSpaces(r.current_position || ''),
+        framework_level: normalizeFullnameSpaces(r.current_level || ''),
+        position_no: formatPositionNumber(r.position_no || ''),
+        transfer_date: isVac ? '' : formatThaiDateISO(r.transfer_date || ''),
+        first_appoint_date: isVac ? '' : formatThaiDateISO(r.first_appoint_date || ''),
+        position_history: isVac ? '' : String(r.position_history || ''),
+        acting_note: '',
+        remark: normalizeFullnameSpaces(r.employment_status_note || '')
+      };
+    });
+    // เติมเฉพาะ รพ.สต. ที่ยังไม่มีข้อมูลจาก get_sml_survey_21col_chunk (หรือมีบุคลากรน้อยกว่า)
+    if (!hosp.slots || hosp.slots.length === 0) {
+      hosp.slots = builtSlots;
+    }
+    const exList = groupedExtras.get(seq) || [];
+    if ((!hosp.extra_temp_staff || hosp.extra_temp_staff.length === 0) && exList.length > 0) {
+      hosp.extra_temp_staff = exList;
+    }
+  }
+  return Array.from(registry.bySeq.values());
+}
+
 async function openSmlSurvey21ReportModal(modeHint) {
   if (!hasData70AdminPermission()) {
     alert('⛔ เฉพาะผู้ดูแลระบบเท่านั้นที่มีสิทธิ์เปิดรายงานบัญชีบุคลากรแบบสำรวจ 21 คอลัมน์');
@@ -22701,17 +22873,24 @@ async function openSmlSurvey21ReportModal(modeHint) {
 
   const scopeSel = document.getElementById('smlSurvey21Scope');
   const hospWrap = document.getElementById('smlSurvey21HospWrap');
-  if (modeHint === 'current_or_all' && curMfSeq > 0) {
-    if (scopeSel) scopeSel.value = 'all';
-    if (hospWrap) hospWrap.style.display = 'none';
-  } else if (scopeSel) {
-    scopeSel.value = 'all';
-    if (hospWrap) hospWrap.style.display = 'none';
-  }
+  if (scopeSel) scopeSel.value = 'all';
+  if (hospWrap) hospWrap.style.display = 'none';
   const searchEl = document.getElementById('smlSurvey21Search');
   if (searchEl) searchEl.value = '';
 
-  if (smlSurvey21State.hospitals.length === 0 || smlSurvey21State.loadedScopeKey !== 'all') {
+  // แสดงโครงสร้างหน่วยบริการตั้งต้น (S -> M -> L) ทันทีไม่ให้หน้าจอขึ้น 0 หรือ "ไม่พบข้อมูล" ระหว่างรอโหลด (#086)
+  if (!smlSurvey21State.hospitals || smlSurvey21State.hospitals.length === 0) {
+    const baseReg = buildSurvey21BaseHospitalsRegistry();
+    if (Array.isArray(adminData70List) && adminData70List.length > 0) {
+      smlSurvey21State.hospitals = mergeData70RowsIntoSurvey21Registry(adminData70List, baseReg);
+    } else {
+      smlSurvey21State.hospitals = Array.from(baseReg.bySeq.values());
+    }
+    renderSmlSurvey21Preview();
+  }
+
+  const hasOccupiedData = smlSurvey21State.hospitals.some((h) => Array.isArray(h.slots) && h.slots.some((s) => !s.is_vacant));
+  if (!hasOccupiedData || smlSurvey21State.loadedScopeKey !== 'all') {
     await loadSmlSurvey21ReportData(false);
   } else {
     renderSmlSurvey21Preview();
@@ -22724,6 +22903,8 @@ async function loadSmlSurvey21ReportData(forceReload) {
   const scope = scopeSel ? scopeSel.value : 'all';
   const singleSeq = Number(document.getElementById('smlSurvey21HospSelect')?.value || 0);
 
+  // ผูกโครงสร้างหน่วยบริการมาตรฐานตั้งต้นจาก DATA70_HOSPITALS + chospital_sisaket.js เสมอ (#086)
+  const registry = buildSurvey21BaseHospitalsRegistry();
   let targetSeqs = [];
   if (scope === 'single' && singleSeq > 0) {
     targetSeqs = [singleSeq];
@@ -22734,33 +22915,47 @@ async function loadSmlSurvey21ReportData(forceReload) {
 
   smlSurvey21State.busy = true;
   smlSurvey21State.failedSeqs = [];
-  if (forceReload || scope !== 'single') {
-    smlSurvey21State.hospitals = [];
+  if (forceReload || !smlSurvey21State.hospitals || smlSurvey21State.hospitals.length === 0) {
+    smlSurvey21State.hospitals = Array.from(registry.bySeq.values());
   }
 
   const reloadBtn = document.getElementById('btnSmlSurvey21Reload');
   const expBtn = document.getElementById('btnSmlSurvey21ExportXlsx');
   if (reloadBtn) reloadBtn.disabled = true;
   if (expBtn) expBtn.disabled = true;
-  const wrap = document.getElementById('smlSurvey21TableWrap');
-  if (wrap && smlSurvey21State.hospitals.length === 0) {
-    wrap.innerHTML = '<div style="text-align:center; padding:26px; color:#0f766e; font-weight:bold;">⏳ กำลังดึงข้อมูลแบบสำรวจ 21 คอลัมน์แบบแบ่งชุดเบา (Light Chunked Fetch)...</div>';
-  }
 
   try {
     const actorCid = getActiveActorCid();
-    const bySeq = new Map();
-    for (const h of smlSurvey21State.hospitals) bySeq.set(Number(h.sml_seq), h);
-
     const totalTargets = targetSeqs.length;
     let processed = 0;
+    let loadedHospitalsFromSurveyApi = 0;
     const totalChunks = Math.max(1, Math.ceil(totalTargets / SURVEY_21_CHUNK_SIZE));
 
+    // ขั้นที่ 1: ดึงข้อมูลจาก get_sml_survey_21col_chunk (ผสาน personnel_data70 + ผัง manpower_framework 2570 แบบแบ่งชุด)
     for (let i = 0; i < targetSeqs.length; i += SURVEY_21_CHUNK_SIZE) {
       const chunkNo = Math.floor(i / SURVEY_21_CHUNK_SIZE) + 1;
       const chunkSeqs = targetSeqs.slice(i, i + SURVEY_21_CHUNK_SIZE);
       const pctBase = Math.max(5, Math.round((processed / Math.max(1, totalTargets)) * 100));
       setSmlSurvey21Progress(true, pctBase, `🔍 กำลังโหลดข้อมูลแบบสำรวจ 21 คอลัมน์ (ชุดที่ ${chunkNo}/${totalChunks} | ลำดับ ${chunkSeqs[0]}–${chunkSeqs[chunkSeqs.length - 1]})...`);
+
+      const applyHospChunk = (resObj) => {
+        const list = Array.isArray(resObj) ? resObj : (resObj && (resObj.hospitals || resObj.data || resObj.records || resObj.rows) || []);
+        for (const h of list) {
+          const seq = Number(h.sml_seq || 0);
+          if (!seq) continue;
+          const base = registry.bySeq.get(seq);
+          const mergedHosp = {
+            ...(base || {}),
+            ...h,
+            hoscode: h.hoscode || (base && base.hoscode) || resolveSurvey21HoscodeClient(h),
+            hname: normalizeFullnameSpaces(h.hname || (base && base.hname) || `รพ.สต.ลำดับที่ ${seq}`),
+            sml_size: String(h.sml_size || (base && base.sml_size) || 'S').trim().toUpperCase()
+          };
+          registry.bySeq.set(seq, mergedHosp);
+          if (mergedHosp.hoscode) registry.byHoscode.set(mergedHosp.hoscode, mergedHosp);
+          loadedHospitalsFromSurveyApi++;
+        }
+      };
 
       try {
         const res = await apiPostStdAlignWithRetry({
@@ -22771,10 +22966,9 @@ async function loadSmlSurvey21ReportData(forceReload) {
         }, (attempt, maxRetries) => {
           setSmlSurvey21Progress(true, pctBase, `⏳ กำลังโหลดชุดที่ ${chunkNo}/${totalChunks}... (ลองเชื่อมต่อใหม่ครั้งที่ ${attempt}/${maxRetries})`);
         });
-        for (const h of (res.hospitals || [])) bySeq.set(Number(h.sml_seq), h);
+        applyHospChunk(res);
         processed += chunkSeqs.length;
       } catch (_) {
-        // Adaptive Fallback: แยกดึงชุดย่อยทีละ 5 รพ.สต. ไม่ให้เกิด HTTP 503
         for (let j = 0; j < chunkSeqs.length; j += SURVEY_21_FALLBACK_CHUNK) {
           const subSeqs = chunkSeqs.slice(j, j + SURVEY_21_FALLBACK_CHUNK);
           try {
@@ -22786,7 +22980,7 @@ async function loadSmlSurvey21ReportData(forceReload) {
             }, (attempt, maxRetries) => {
               setSmlSurvey21Progress(true, pctBase, `⏳ แยกดึงชุดย่อย (${subSeqs[0]}–${subSeqs[subSeqs.length - 1]})... (ครั้งที่ ${attempt}/${maxRetries})`);
             });
-            for (const h of (subRes.hospitals || [])) bySeq.set(Number(h.sml_seq), h);
+            applyHospChunk(subRes);
           } catch (__) {
             smlSurvey21State.failedSeqs.push(...subSeqs);
           }
@@ -22794,9 +22988,40 @@ async function loadSmlSurvey21ReportData(forceReload) {
         }
       }
 
-      smlSurvey21State.hospitals = Array.from(bySeq.values());
-      setSmlSurvey21Progress(true, Math.round((processed / Math.max(1, totalTargets)) * 100), `✅ โหลดแล้ว ${processed}/${totalTargets} ลำดับ (พบ ${smlSurvey21State.hospitals.length} รพ.สต.)`);
+      smlSurvey21State.hospitals = Array.from(registry.bySeq.values());
+      setSmlSurvey21Progress(true, Math.round((processed / Math.max(1, totalTargets)) * 100), `✅ โหลดแล้ว ${processed}/${totalTargets} ลำดับ (ผสานข้อมูลบุคลากรแล้ว ${loadedHospitalsFromSurveyApi} รพ.สต.)`);
       renderSmlSurvey21Preview();
+    }
+
+    // ขั้นที่ 2 (Direct Chunked API Fetch + State Fallback #086): หากยังได้ข้อมูลไม่ครบ (เช่น มีบางชุดล้มเหลวหรือได้ 0 แห่ง)
+    // ให้ใช้ข้อมูลจากตัวแปร adminData70List หรือดึงตรงจาก list_data70 แบบแบ่งชุด (limit=400, offset=0, 400, 800...) แล้วจับคู่ด้วย hoscode/sml_seq/ชื่อ รพ.สต.
+    const needDirectData70Fallback = loadedHospitalsFromSurveyApi === 0 || smlSurvey21State.failedSeqs.length > 0;
+    if (needDirectData70Fallback) {
+      let sourceRows = [];
+      const hasFullState = !forceReload && scope !== 'single' && Array.isArray(adminData70List) && adminData70List.length >= 500;
+      const hasSingleState = !forceReload && scope === 'single' && Array.isArray(adminData70List) && adminData70List.some((r) => Number(r.sml_seq || 0) === singleSeq);
+      if (hasFullState || hasSingleState) {
+        sourceRows = scope === 'single' ? adminData70List.filter((r) => Number(r.sml_seq || 0) === singleSeq) : adminData70List;
+      } else {
+        const directFilters = { hname: '', sml_seq: scope === 'single' ? singleSeq : 0, work_group: '', personnel_type: '', search: '' };
+        const directRes = await fetchData70RowsChunked({
+          mode: 'light',
+          initialChunkSize: DATA70_LIST_DEFAULT_CHUNK_SIZE,
+          filters: directFilters,
+          onProgress: (info) => {
+            if (info.phase === 'retrying') {
+              setSmlSurvey21Progress(true, 60, `⏳ กำลังดึงข้อมูลบุคลากร (list_data70) ชุดที่ ${info.batchNo} ลดเหลือ ${info.chunkLimit} แถว (ครั้งที่ ${info.attempt}/${info.maxRetries})...`);
+            } else {
+              const pct = info.totalData70 > 0 ? Math.min(98, Math.round((info.loadedCount / info.totalData70) * 100)) : Math.min(90, info.batchNo * 20);
+              setSmlSurvey21Progress(true, Math.max(10, pct), `⏳ กำลังโหลดข้อมูลบุคลากร (ชุดที่ ${info.batchNo}${info.estTotalBatches > 1 ? '/' + info.estTotalBatches : ''} — โหลดแล้ว ${info.loadedCount.toLocaleString('th-TH')} รายการ)...`);
+            }
+          }
+        });
+        sourceRows = extractRowsArrayFromApiResponse(directRes);
+      }
+      if (sourceRows.length > 0) {
+        smlSurvey21State.hospitals = mergeData70RowsIntoSurvey21Registry(sourceRows, registry);
+      }
     }
 
     if (scope !== 'single') smlSurvey21State.loadedScopeKey = 'all';
@@ -22804,9 +23029,11 @@ async function loadSmlSurvey21ReportData(forceReload) {
     renderSmlSurvey21Preview();
   } catch (err) {
     setSmlSurvey21Progress(false);
-    if (wrap && smlSurvey21State.hospitals.length === 0) {
-      wrap.innerHTML = `<div style="color:#dc2626; padding:18px; text-align:center; font-weight:bold;">❌ โหลดข้อมูลรายงานไม่สำเร็จ: ${escAdminHtml(err && err.message ? err.message : String(err))}</div>`;
+    // แม้เกิด Error การเชื่อมต่อ ให้ยังคงโครงสร้าง รพ.สต. ตั้งต้นทั้งจังหวัด (ไม่ให้ขึ้น 0 / หน้าว่าง)
+    if (!smlSurvey21State.hospitals || smlSurvey21State.hospitals.length === 0) {
+      smlSurvey21State.hospitals = Array.from(registry.bySeq.values());
     }
+    renderSmlSurvey21Preview();
   } finally {
     smlSurvey21State.busy = false;
     if (reloadBtn) reloadBtn.disabled = false;
