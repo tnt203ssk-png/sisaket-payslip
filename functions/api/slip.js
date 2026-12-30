@@ -11233,15 +11233,10 @@ export async function onRequest(context) {
         return new Response(JSON.stringify({ success: true, reverted_count: reverted.length, reverted }), { headers: corsHeaders });
       }
 
-      const chgSelectCols = [];
-      for (let i = 1; i <= 14; i++) {
-        chgSelectCols.push(`change_date_${i}`, `change_pos_${i}`, `change_level_${i}`);
-      }
+      // Phase 1: ดึงเฉพาะคอลัมน์น้ำหนักเบา (7 คอลัมน์) เพื่อลด CPU Decoding บน Cloudflare Worker (ป้องกัน HTTP 503 / Error 1102)
       const qAllActive = await db.query(`
-        SELECT cid, sml_seq, hname, fullname, current_position, current_level, work_group,
-               position_no, position_history, salary, total_income, personnel_type,
-               COALESCE(employment_status, '') AS employment_status,
-               ${chgSelectCols.join(', ')}
+        SELECT cid, sml_seq, hname, fullname, position_no, personnel_type,
+               COALESCE(employment_status, '') AS employment_status
         FROM personnel_data70
         WHERE UPPER(TRIM(cid)) NOT LIKE 'VAC%';
       `);
@@ -11249,7 +11244,6 @@ export async function onRequest(context) {
       const allActiveList = [];
       const byPosKey = new Map();
       const byCoreName = new Map();
-      const bySurname = new Map();
       const activePosKeyToCid = new Map();
 
       for (const r of (qAllActive.rows || [])) {
@@ -11267,11 +11261,6 @@ export async function onRequest(context) {
           if (!byCoreName.has(cn)) byCoreName.set(cn, []);
           byCoreName.get(cn).push(r);
         }
-        const sn = extractSurname(r.fullname || '');
-        if (sn) {
-          if (!bySurname.has(sn)) bySurname.set(sn, []);
-          bySurname.get(sn).push(r);
-        }
       }
 
       const matchedList = [];
@@ -11282,7 +11271,11 @@ export async function onRequest(context) {
       let updatedCount = 0;
       let salaryUpgradedCount = 0;
       let posNoChangedCount = 0;
+      let downgradePreventedCount = 0;
 
+      // จับคู่รายการทั้งหมดกับดัชนีน้ำหนักเบาก่อน
+      const resolvedPairs = [];
+      const matchedCidSet = new Set();
       for (const it of items) {
         const inputName = normalizeSpaces(it?.fullname || '');
         const inputHname = normalizeSpaces(it?.hname || '');
@@ -11297,7 +11290,7 @@ export async function onRequest(context) {
         const effectiveDate = formatThaiDateISO(it?.effective_date || '') || orderDate;
         const orderSalary = Number(String(it?.new_salary || 0).replace(/,/g, '')) || 0;
 
-        let targetRow = null;
+        let lightRow = null;
         let matchedBy = '';
 
         // 1) จับคู่ด้วยชื่อ-สกุลตรงกันก่อนเสมอ (Name-First Matching ป้องกันเลขตำแหน่งเก่าที่ย้ายไปเป็นของคนอื่นแล้ว!)
@@ -11305,7 +11298,7 @@ export async function onRequest(context) {
           const cn = stripTitleAndSpaces(inputName);
           const hits = cn ? (byCoreName.get(cn) || []) : [];
           if (hits.length === 1) {
-            targetRow = hits[0];
+            lightRow = hits[0];
             matchedBy = 'fullname';
           } else if (hits.length > 1) {
             const posHit = hits.find((h) => {
@@ -11314,33 +11307,33 @@ export async function onRequest(context) {
             });
             const hospHint = inputHname.replace(/^รพ\.สต\.(?:บ้าน)?/, '').split(' ')[0];
             const hHit = hospHint ? hits.find((h) => String(h.hname || '').includes(hospHint)) : null;
-            targetRow = posHit || hHit || hits[0];
+            lightRow = posHit || hHit || hits[0];
             matchedBy = 'fullname';
           }
         }
         // 2) จับคู่ด้วยเลขที่ตำแหน่งเดิม/ใหม่ (ต้องผ่านการยืนยันความคล้ายคลึงชื่อ-สกุล ห้ามจับคู่ข้ามบุคคลเด็ดขาด!)
-        if (!targetRow && newPk && byPosKey.has(newPk)) {
+        if (!lightRow && newPk && byPosKey.has(newPk)) {
           const hit = byPosKey.get(newPk).find((h) => !inputName || isSimilarThaiPersonName(inputName, h.fullname));
-          if (hit) { targetRow = hit; matchedBy = 'new_position_no'; }
+          if (hit) { lightRow = hit; matchedBy = 'new_position_no'; }
         }
-        if (!targetRow && oldPk && byPosKey.has(oldPk)) {
+        if (!lightRow && oldPk && byPosKey.has(oldPk)) {
           const hit = byPosKey.get(oldPk).find((h) => !inputName || isSimilarThaiPersonName(inputName, h.fullname));
-          if (hit) { targetRow = hit; matchedBy = 'old_position_no'; }
+          if (hit) { lightRow = hit; matchedBy = 'old_position_no'; }
         }
         // 3) สำรอง: จับคู่ชื่อ-สกุลคล้ายกัน (สะกดเพี้ยน 1–2 ตัวอักษร เช่น ธนิดา/ธนิถา, สุมนา/สมุนา, คำภู่/คำกู่)
-        if (!targetRow && inputName) {
+        if (!lightRow && inputName) {
           const simHits = allActiveList.filter((h) => isSimilarThaiPersonName(inputName, h.fullname));
           if (simHits.length === 1) {
-            targetRow = simHits[0];
+            lightRow = simHits[0];
             matchedBy = 'fullname_fuzzy';
           } else if (simHits.length > 1 && inputHname) {
             const hospHint = inputHname.replace(/^รพ\.สต\.(?:บ้าน)?/, '').split(' ')[0];
             const hHit = hospHint ? simHits.find((h) => String(h.hname || '').includes(hospHint)) : null;
-            if (hHit) { targetRow = hHit; matchedBy = 'fullname_fuzzy'; }
+            if (hHit) { lightRow = hHit; matchedBy = 'fullname_fuzzy'; }
           }
         }
 
-        if (!targetRow) {
+        if (!lightRow) {
           notFoundList.push({
             fullname: inputName,
             hname: inputHname,
@@ -11351,14 +11344,67 @@ export async function onRequest(context) {
           });
           continue;
         }
+        matchedCidSet.add(lightRow.cid);
+        resolvedPairs.push({
+          cid: lightRow.cid,
+          matchedBy,
+          inputName,
+          inputHname,
+          fmtOldPos,
+          fmtNewPos,
+          oldPk,
+          newPk,
+          targetPos,
+          targetLevel,
+          effectiveDate,
+          orderSalary
+        });
+      }
+
+      // Phase 2: ดึงข้อมูลเต็ม (รวมคอลัมน์ประวัติ change_date_1..14) เฉพาะ CID ที่จับคู่สำเร็จเท่านั้น
+      const fullRowByCid = new Map();
+      if (matchedCidSet.size > 0) {
+        const chgSelectCols = [];
+        for (let i = 1; i <= 14; i++) {
+          chgSelectCols.push(`change_date_${i}`, `change_pos_${i}`, `change_level_${i}`);
+        }
+        const cidInSql = Array.from(matchedCidSet).map((c) => sqlEsc(c)).join(', ');
+        const qFull = await db.query(`
+          SELECT cid, sml_seq, hname, fullname, current_position, current_level, work_group,
+                 position_no, position_history, salary, total_income,
+                 ${chgSelectCols.join(', ')}
+          FROM personnel_data70
+          WHERE cid IN (${cidInSql});
+        `);
+        for (const r of (qFull.rows || [])) {
+          fullRowByCid.set(r.cid, r);
+        }
+      }
+
+      for (const pair of resolvedPairs) {
+        const targetRow = fullRowByCid.get(pair.cid);
+        if (!targetRow) continue;
+        const {
+          matchedBy, inputName, fmtNewPos, oldPk, newPk,
+          targetPos, targetLevel, effectiveDate, orderSalary
+        } = pair;
 
         const prevPosNo = formatPositionNumber(targetRow.position_no || '');
         const prevPosKey = normalizePositionNoKey(prevPosNo);
         const prevLevel = normalizeSpaces(targetRow.current_level || '');
         const prevPos = normalizeSpaces(targetRow.current_position || '');
-        const finalTargetPos = (prevPos.startsWith('ผอ.รพ.สต.') && prevPos.includes(targetPos)) ? prevPos : targetPos;
+        const finalTargetPos = (prevPos.startsWith('ผอ.รพ.สต.') || prevPos.includes('ผู้อำนวยการ')) ? prevPos : targetPos;
         const oldSalary = Number(targetRow.salary || 0);
         const oldTotalIncome = Number(targetRow.total_income || 0);
+
+        // Non-Downgrade Level Rule (#046): ห้ามลดระดับปัจจุบันที่สูงกว่า (เช่น ชำนาญการพิเศษ -> ชำนาญการ)
+        const lvlCmp = comparePositionLevels(prevLevel, targetLevel);
+        const levelDowngradePrevented = (lvlCmp.result === 'web_higher');
+        const finalLevel = levelDowngradePrevented ? prevLevel : targetLevel;
+        if (levelDowngradePrevented) {
+          downgradePreventedCount++;
+          warnings.push(`${targetRow.fullname}: คงระดับเดิม "${prevLevel}" (สูงกว่าระดับ "${targetLevel}" ในคำสั่ง — Non-Downgrade Rule)`);
+        }
 
         // เปลี่ยนเลขตำแหน่งเฉพาะกรณีในคำสั่งระบุการเปลี่ยนเลขตำแหน่งจริง (oldPk != newPk) หรือในระบบยังไม่มีเลขตำแหน่ง
         // ห้ามเขียนทับเลขตำแหน่งใหม่กว่าในฐานข้อมูล (เช่น เลขตำแหน่งกรอบ 2570 ของ ผอ.รพ.สต.) กลับเป็นเลขเก่าในคำสั่ง!
@@ -11411,7 +11457,7 @@ export async function onRequest(context) {
         if (!dryRun) {
           const setClauses = [
             `current_position = ${sqlEsc(finalTargetPos)}`,
-            `current_level = ${sqlEsc(targetLevel)}`,
+            `current_level = ${sqlEsc(finalLevel)}`,
             `position_no = ${sqlEsc(finalPosNo)}`,
             `position_history = ${sqlEsc(nextHistText)}`
           ];
@@ -11441,11 +11487,11 @@ export async function onRequest(context) {
             } catch (_) {}
           }
 
-          // ซิงค์ไปยัง manpower_framework ทันทีเพื่อให้ Org Chart และไฟล์ Word แสดงระดับ ชำนาญการพิเศษ และเลขตำแหน่งใหม่ตรงกัน 100%
+          // ซิงค์ไปยัง manpower_framework ทันทีเพื่อให้ Org Chart และไฟล์ Word แสดงระดับและเลขตำแหน่งตรงกัน 100%
           await db.query(`
             UPDATE manpower_framework
             SET framework_position = ${sqlEsc(finalTargetPos)},
-                framework_level = ${sqlEsc(targetLevel)},
+                framework_level = ${sqlEsc(finalLevel)},
                 new_position_no = ${sqlEsc(finalPosNo)},
                 old_position_no = CASE WHEN TRIM(COALESCE(old_position_no, '')) = '' THEN ${sqlEsc(prevPosNo || finalPosNo)} ELSE old_position_no END
             WHERE TRIM(assigned_cid) COLLATE utf8_general_ci = ${sqlEsc(targetRow.cid)} COLLATE utf8_general_ci;
@@ -11465,7 +11511,7 @@ export async function onRequest(context) {
           try {
             await db.query(`
               UPDATE tbmain
-              SET nposit = ${sqlEsc(`${finalTargetPos}${targetLevel}`)}
+              SET nposit = ${sqlEsc(`${finalTargetPos}${finalLevel}`)}
               WHERE TRIM(idno) COLLATE utf8_general_ci = ${sqlEsc(targetRow.cid)} COLLATE utf8_general_ci;
             `);
           } catch (_) {}
@@ -11486,9 +11532,10 @@ export async function onRequest(context) {
           db_fullname: normalizeSpaces(targetRow.fullname || ''),
           matched_by: matchedBy,
           old_position: prevPos,
-          new_position: targetPos,
+          new_position: finalTargetPos,
           old_level: prevLevel,
-          new_level: targetLevel,
+          new_level: finalLevel,
+          level_downgrade_prevented: levelDowngradePrevented,
           old_position_no: prevPosNo,
           new_position_no: finalPosNo,
           pos_no_changed: didPosNoChange,
@@ -11510,7 +11557,7 @@ export async function onRequest(context) {
           actionType: 'BULK_UPDATE_PROMOTION_ORDER',
           targetCid: 'BATCH_PROMOTION',
           targetName: `คำสั่งเลื่อนระดับ ที่ ${orderNo} ลว. ${orderDate} (${totalUpdLog} ราย)`,
-          changedFields: `คำสั่งที่ ${orderNo} ลว. ${orderDate} | ปรับเป็น ${defaultPos}${defaultLevel} สำเร็จ: ${totalUpdLog} ราย | เปลี่ยนเลขตำแหน่ง: ${posNoChangedCount} ราย | ปรับเงินเดือนขึ้น: ${salaryUpgradedCount} ราย | ไม่พบในฐานข้อมูล รพ.สต.: ${totalNfLog} ราย`,
+          changedFields: `คำสั่งที่ ${orderNo} ลว. ${orderDate} | ปรับระดับ ${defaultLevel} สำเร็จ: ${totalUpdLog} ราย | คงระดับสูงกว่า (Non-Downgrade): ${downgradePreventedCount} ราย | เปลี่ยนเลขตำแหน่ง: ${posNoChangedCount} ราย | ปรับเงินเดือนขึ้น: ${salaryUpgradedCount} ราย | ไม่พบในฐานข้อมูล รพ.สต.: ${totalNfLog} ราย`,
           ipAddress: clientIp
         });
       }
@@ -11528,6 +11575,7 @@ export async function onRequest(context) {
         matched_by_name_count: matchedByNameCount,
         posno_changed_count: posNoChangedCount,
         salary_upgraded_count: salaryUpgradedCount,
+        downgrade_prevented_count: downgradePreventedCount,
         not_found_count: notFoundList.length,
         matched_list: matchedList,
         not_found_list: notFoundList,

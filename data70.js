@@ -24316,13 +24316,67 @@ function parseBulkPromotionOrderRows(rows, defaults) {
 }
 
 function handleBulkPromotionOrderFile(event) {
-  const file = event && event.target && event.target.files ? event.target.files[0] : null;
+  const inputEl = event && event.target ? event.target : null;
+  const file = inputEl && inputEl.files ? inputEl.files[0] : null;
   if (!file) return;
+
+  const rawFileName = String(file.name || '').trim();
+  const rawMime = String(file.type || '').toLowerCase();
+  const isPdfFile = /\.pdf$/i.test(rawFileName) || rawMime === 'application/pdf';
+  const isAllowedExt = /\.(xlsx|xls|csv)$/i.test(rawFileName);
+
+  const stEl = document.getElementById('bulkPromoStatus');
+  const resEl = document.getElementById('bulkPromoResultWrap');
+  const btnDry = document.getElementById('btnBulkPromoDryRun');
+  const btnCommit = document.getElementById('btnBulkPromoCommit');
+
+  // บล็อกการอัปโหลดไฟล์ .pdf และไฟล์ที่ไม่ใช่ Excel/CSV ทันทีที่เลือกไฟล์ (ป้องกันตัวอักษรต่างดาวและ HTTP 503)
+  if (isPdfFile || !isAllowedExt) {
+    if (inputEl) inputEl.value = '';
+    bulkPromoParsedItems = [];
+    bulkPromoFileName = '';
+    if (btnDry) { btnDry.disabled = true; btnDry.style.opacity = '0.6'; }
+    if (btnCommit) { btnCommit.disabled = true; btnCommit.style.opacity = '0.6'; }
+    const blockMsg = isPdfFile
+      ? `⛔ ไม่อนุญาตให้อัปโหลดไฟล์ .pdf (${rawFileName}) ในหน้าต่างนี้ เพื่อป้องกันปัญหาตัวอักษรต่างดาวและเซิร์ฟเวอร์ HTTP 503 — กรุณาใช้ไฟล์ Excel (.xlsx, .xls) หรือ CSV (.csv) ตามปุ่มไฟล์ตัวอย่างด้านบนแทน`
+      : `⛔ รองรับเฉพาะไฟล์ Excel (.xlsx, .xls) หรือ CSV (.csv) เท่านั้น ไม่รองรับไฟล์ "${rawFileName}"`;
+    if (stEl) {
+      stEl.style.display = 'block';
+      stEl.style.background = '#fef2f2';
+      stEl.style.borderColor = '#f87171';
+      stEl.style.color = '#991b1b';
+      stEl.innerHTML = `<b>${escapeHtml(blockMsg)}</b>`;
+    }
+    if (resEl) {
+      resEl.innerHTML = `<div style="color:#991b1b; padding:8px; background:#fef2f2; border-radius:6px;">${escapeHtml(blockMsg)}</div>`;
+    }
+    alert(blockMsg);
+    return;
+  }
+
   if (typeof XLSX === 'undefined') {
     alert('ไม่พบไลบรารี SheetJS (XLSX) กรุณารีเฟรชหน้าเว็บแล้วลองใหม่');
     return;
   }
-  bulkPromoFileName = file.name || '';
+
+  // เติมเลขที่คำสั่ง/วันที่/ระดับอัตโนมัติหากชื่อไฟล์ตรงกับคำสั่งมาตรฐาน 2540/2569 หรือ 2614/2569
+  if (/2540/.test(rawFileName)) {
+    const noEl = document.getElementById('bulkPromoOrderNo');
+    const dtEl = document.getElementById('bulkPromoOrderDate');
+    const lvEl = document.getElementById('bulkPromoDefaultLevel');
+    if (noEl) noEl.value = '2540/2569';
+    if (dtEl) dtEl.value = '2569-11-06';
+    if (lvEl) lvEl.value = 'ชำนาญการ';
+  } else if (/2614/.test(rawFileName)) {
+    const noEl = document.getElementById('bulkPromoOrderNo');
+    const dtEl = document.getElementById('bulkPromoOrderDate');
+    const lvEl = document.getElementById('bulkPromoDefaultLevel');
+    if (noEl) noEl.value = '2614/2569';
+    if (dtEl) dtEl.value = '2569-11-26';
+    if (lvEl) lvEl.value = 'ชำนาญการพิเศษ';
+  }
+
+  bulkPromoFileName = rawFileName;
   const reader = new FileReader();
   reader.onload = function (e) {
     try {
@@ -24334,10 +24388,6 @@ function handleBulkPromotionOrderFile(event) {
       const defLvl = document.getElementById('bulkPromoDefaultLevel')?.value || 'ชำนาญการพิเศษ';
       bulkPromoParsedItems = parseBulkPromotionOrderRows(rows, { default_position: defPos, default_level: defLvl });
 
-      const stEl = document.getElementById('bulkPromoStatus');
-      const resEl = document.getElementById('bulkPromoResultWrap');
-      const btnDry = document.getElementById('btnBulkPromoDryRun');
-      const btnCommit = document.getElementById('btnBulkPromoCommit');
       const cnt = bulkPromoParsedItems.length;
       if (btnDry) { btnDry.disabled = cnt === 0; btnDry.style.opacity = cnt === 0 ? '0.6' : '1'; }
       if (btnCommit) { btnCommit.disabled = cnt === 0; btnCommit.style.opacity = cnt === 0 ? '0.6' : '1'; }
@@ -24480,6 +24530,12 @@ async function runBulkPromotionOrderBatch(dryRun) {
           ${aggNotFound.map((nf, i) => `<div style="font-size:12px;">${i + 1}. ${escapeHtml(nf.fullname)} | ${escapeHtml(nf.hname || '-')} | ${escapeHtml(nf.new_position_no || nf.old_position_no || '-')}</div>`).join('')}
         </div>`;
       }
+      if (aggWarnings.length > 0) {
+        html += `<div style="margin-bottom:10px; padding:8px 10px; background:#fffbeb; border:1px solid #fcd34d; border-radius:6px; color:#92400e;">
+          <b>🛡️ คำเตือน / กฎป้องกันข้อมูล (${aggWarnings.length} รายการ):</b>
+          ${aggWarnings.map((w, i) => `<div style="font-size:12px;">${i + 1}. ${escapeHtml(w)}</div>`).join('')}
+        </div>`;
+      }
       if (aggMatched.length > 0) {
         html += `<table width="100%" cellspacing="0" cellpadding="4" style="border-collapse:collapse; background:#fff; font-size:12px;">
           <thead>
@@ -24496,7 +24552,7 @@ async function runBulkPromotionOrderBatch(dryRun) {
               <tr>
                 <td align="center" style="border:1px solid #cbd5e1;">${i + 1}</td>
                 <td style="border:1px solid #cbd5e1;"><b>${escapeHtml(m.db_fullname)}</b><div style="font-size:11px; color:#64748b;">${escapeHtml(m.hname)}</div></td>
-                <td align="center" style="border:1px solid #cbd5e1;">${escapeHtml(m.old_level || '-')} → <b style="color:#15803d;">${escapeHtml(m.new_level)}</b></td>
+                <td align="center" style="border:1px solid #cbd5e1;">${escapeHtml(m.old_level || '-')} → <b style="color:${m.level_downgrade_prevented ? '#b45309' : '#15803d'};">${escapeHtml(m.new_level)}</b>${m.level_downgrade_prevented ? '<div style="font-size:10.5px; color:#b45309;">🛡️ คงระดับเดิม</div>' : ''}</td>
                 <td align="center" style="border:1px solid #cbd5e1; font-family:Consolas, monospace;">${escapeHtml(m.pos_no_changed ? `${m.old_position_no} → ${m.new_position_no}` : m.new_position_no)}</td>
                 <td align="right" style="border:1px solid #cbd5e1;">${m.salary_upgraded ? `<span style="color:#15803d; font-weight:bold;">${m.old_salary.toLocaleString('th-TH')} → ${m.new_salary.toLocaleString('th-TH')}</span>` : `${m.old_salary.toLocaleString('th-TH')} (คงเดิม)`}</td>
               </tr>

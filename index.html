@@ -4460,11 +4460,23 @@
             </select>
           </div>
         </div>
+        <div style="margin-bottom:10px; display:flex; flex-wrap:wrap; align-items:center; gap:8px; padding:8px 10px; background:#fef3c7; border:1px dashed #d97706; border-radius:6px;">
+          <span style="font-size:12px; font-weight:bold; color:#78350f;">📥 ดาวน์โหลดไฟล์ตัวอย่าง (.xlsx):</span>
+          <a href="templates/Template_Promotion_Order_2540_2569.xlsx" download="คำสั่ง_2540_2569_(31ราย).xlsx" style="display:inline-flex; align-items:center; gap:4px; background:#dcfce7; color:#166534; border:1px solid #86efac; padding:5px 10px; border-radius:5px; font-weight:bold; font-size:12px; text-decoration:none; cursor:pointer;" title="ดาวน์โหลดไฟล์ตัวอย่างบัญชีแนบท้ายคำสั่ง อบจ.ศรีสะเกษ ที่ 2540/2569 (ระดับชำนาญการ 31 ราย)">
+            📊 คำสั่ง 2540/2569 (31 ราย).xlsx
+          </a>
+          <a href="templates/Template_Promotion_Order_2614_2569.xlsx" download="คำสั่ง_2614_2569_(45ราย).xlsx" style="display:inline-flex; align-items:center; gap:4px; background:#e0e7ff; color:#312e81; border:1px solid #a5b4fc; padding:5px 10px; border-radius:5px; font-weight:bold; font-size:12px; text-decoration:none; cursor:pointer;" title="ดาวน์โหลดไฟล์ตัวอย่างบัญชีแนบท้ายคำสั่ง อบจ.ศรีสะเกษ ที่ 2614/2569 (ระดับชำนาญการพิเศษ 45 ราย)">
+            📊 คำสั่ง 2614/2569 (45 ราย).xlsx
+          </a>
+        </div>
         <div>
-          <label for="bulkPromoFileInput" style="display:block; font-size:12.5px; font-weight:bold; color:#78350f; margin-bottom:4px;">📂 เลือกไฟล์บัญชีแนบท้ายคำสั่งเลื่อนระดับ (CSV / Excel .xlsx, .xls, .csv):</label>
+          <label for="bulkPromoFileInput" style="display:block; font-size:12.5px; font-weight:bold; color:#78350f; margin-bottom:4px;">📂 เลือกไฟล์บัญชีแนบท้ายคำสั่งเลื่อนระดับ (เฉพาะ Excel .xlsx, .xls หรือ .csv เท่านั้น):</label>
           <input type="file" id="bulkPromoFileInput" accept=".xlsx,.xls,.csv" onchange="handleBulkPromotionOrderFile(event)" style="width:100%; background:#fff; border:1px solid #d97706; padding:6px; border-radius:5px; font-size:12.5px; box-sizing:border-box;">
           <div style="margin-top:5px; font-size:11.5px; color:#92400e;">
             💡 รองรับคอลัมน์หัวตาราง: <code>ชื่อ-สกุล</code>, <code>รพ.สต./สังกัด</code>, <code>เลขที่ตำแหน่งเดิม</code>, <code>เลขที่ตำแหน่งใหม่</code> (หรือ <code>เลขที่ตำแหน่ง</code>), <code>ตำแหน่ง</code>, <code>ระดับใหม่</code>, <code>เงินเดือน</code>, <code>วันที่มีผล</code>
+          </div>
+          <div style="margin-top:4px; font-size:11.5px; color:#b91c1c; font-weight:bold;">
+            🚫 ห้ามอัปโหลดไฟล์ <code>.pdf</code> ในหน้าต่างนี้ (ระบบจะบล็อกทันทีเพื่อป้องกันตัวอักษรต่างดาวและ HTTP 503 — กรุณาใช้ไฟล์ <code>.xlsx</code> / <code>.xls</code> / <code>.csv</code> ตามตัวอย่างด้านบน)
           </div>
         </div>
       </div>
@@ -4492,6 +4504,6 @@
   <script src="app.js?v=20261230a"></script>
   <script src="chospital_sisaket.js?v=20261225b"></script>
   <script src="manpower_plan2570.js?v=20261225b"></script>
-  <script src="data70.js?v=20261231k"></script>
+  <script src="data70.js?v=20261231l"></script>
 </BODY>
 </HTML>
