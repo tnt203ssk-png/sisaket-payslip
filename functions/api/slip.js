@@ -11175,24 +11175,42 @@ export async function onRequest(context) {
         for (const rv of body.revert_rows) {
           const rCid = cleanCid13(rv.cid || '');
           if (rCid.length !== 13) continue;
-          const qCur = await db.query(`SELECT cid, salary, total_income, position_history FROM personnel_data70 WHERE cid = ${sqlEsc(rCid)} LIMIT 1;`);
+          const qCur = await db.query(`SELECT cid, salary, total_income, position_no, current_position, current_level, position_history FROM personnel_data70 WHERE cid = ${sqlEsc(rCid)} LIMIT 1;`);
           const cur = qCur.rows && qCur.rows[0];
           if (!cur) continue;
           const oldSal = Number(rv.old_salary || 0);
           const curSal = Number(cur.salary || 0);
           const curTot = Number(cur.total_income || 0);
           const fixedTot = oldSal > 0 && curSal !== oldSal ? Math.max(0, curTot - (curSal - oldSal)) : curTot;
-          const oldLvl = normalizeSpaces(rv.old_level || '');
-          const oldPos = normalizeSpaces(rv.old_position || 'พยาบาลวิชาชีพ');
-          const cleanHist = String(cur.position_history || '')
+          const oldLvl = rv.old_level !== undefined ? normalizeSpaces(rv.old_level || '') : normalizeSpaces(cur.current_level || '');
+          const oldPos = rv.old_position !== undefined ? normalizeSpaces(rv.old_position || 'พยาบาลวิชาชีพ') : normalizeSpaces(cur.current_position || 'พยาบาลวิชาชีพ');
+          const restorePosNo = rv.restore_position_no ? formatPositionNumber(rv.restore_position_no) : '';
+          const rawParts = String(cur.position_history || '')
             .split('|')
             .map((p) => p.trim())
-            .filter((p) => p && !p.includes(`ที่ ${orderNo}`))
-            .join(' | ');
+            .filter(Boolean);
+          const cleanParts = [];
+          let keptOrderOnce = false;
+          for (const p of rawParts) {
+            if (/^เงินเดือน\s+[\d,]+\s*บ\.?$/.test(p)) continue;
+            if (/^เปลี่ยนเลขตำแหน่ง\s+/.test(p)) continue;
+            if (p.includes(`ที่ ${orderNo}`)) {
+              if (rv.keep_order_once && !keptOrderOnce) {
+                keptOrderOnce = true;
+                cleanParts.push(p);
+              }
+              continue;
+            }
+            cleanParts.push(p);
+          }
+          const cleanHist = cleanParts.join(' | ');
           const sets = [
             `current_level = ${sqlEsc(oldLvl)}`,
             `position_history = ${sqlEsc(cleanHist)}`
           ];
+          if (restorePosNo) {
+            sets.push(`position_no = ${sqlEsc(restorePosNo)}`);
+          }
           if (oldSal > 0) {
             sets.push(`salary = ${sqlNum(oldSal)}`, `total_income = ${sqlNum(fixedTot)}`);
           }
@@ -11201,11 +11219,15 @@ export async function onRequest(context) {
             sets.push(`change_date_${hSlot} = ''`, `change_pos_${hSlot} = 'ยังไม่ได้ปรับเปลี่ยนตำแหน่ง'`, `change_level_${hSlot} = 'ยังไม่ได้ปรับระดับ'`);
           }
           await db.query(`UPDATE personnel_data70 SET ${sets.join(', ')} WHERE cid = ${sqlEsc(rCid)};`);
-          await db.query(`UPDATE manpower_framework SET framework_level = ${sqlEsc(oldLvl)} WHERE TRIM(assigned_cid) COLLATE utf8_general_ci = ${sqlEsc(rCid)} COLLATE utf8_general_ci;`);
+          if (restorePosNo) {
+            await db.query(`UPDATE manpower_framework SET framework_level = ${sqlEsc(oldLvl)}, new_position_no = ${sqlEsc(restorePosNo)} WHERE TRIM(assigned_cid) COLLATE utf8_general_ci = ${sqlEsc(rCid)} COLLATE utf8_general_ci;`);
+          } else {
+            await db.query(`UPDATE manpower_framework SET framework_level = ${sqlEsc(oldLvl)} WHERE TRIM(assigned_cid) COLLATE utf8_general_ci = ${sqlEsc(rCid)} COLLATE utf8_general_ci;`);
+          }
           try {
             await db.query(`UPDATE tbmain SET nposit = ${sqlEsc(`${oldPos}${oldLvl}`)} WHERE TRIM(idno) COLLATE utf8_general_ci = ${sqlEsc(rCid)} COLLATE utf8_general_ci;`);
           } catch (_) {}
-          reverted.push({ cid: rCid, restored_level: oldLvl, restored_salary: oldSal });
+          reverted.push({ cid: rCid, restored_level: oldLvl, restored_salary: oldSal || curSal, restored_pos_no: restorePosNo || cur.position_no });
         }
         db.close();
         return new Response(JSON.stringify({ success: true, reverted_count: reverted.length, reverted }), { headers: corsHeaders });
@@ -11334,12 +11356,16 @@ export async function onRequest(context) {
         const prevPosKey = normalizePositionNoKey(prevPosNo);
         const prevLevel = normalizeSpaces(targetRow.current_level || '');
         const prevPos = normalizeSpaces(targetRow.current_position || '');
+        const finalTargetPos = (prevPos.startsWith('ผอ.รพ.สต.') && prevPos.includes(targetPos)) ? prevPos : targetPos;
         const oldSalary = Number(targetRow.salary || 0);
         const oldTotalIncome = Number(targetRow.total_income || 0);
 
+        // เปลี่ยนเลขตำแหน่งเฉพาะกรณีในคำสั่งระบุการเปลี่ยนเลขตำแหน่งจริง (oldPk != newPk) หรือในระบบยังไม่มีเลขตำแหน่ง
+        // ห้ามเขียนทับเลขตำแหน่งใหม่กว่าในฐานข้อมูล (เช่น เลขตำแหน่งกรอบ 2570 ของ ผอ.รพ.สต.) กลับเป็นเลขเก่าในคำสั่ง!
+        const orderChangedPosNo = Boolean(oldPk && newPk && oldPk !== newPk);
         let finalPosNo = prevPosNo;
         let didPosNoChange = false;
-        if (fmtNewPos && newPk && newPk !== prevPosKey) {
+        if (orderChangedPosNo && fmtNewPos && newPk !== prevPosKey) {
           const existingOwnerCid = activePosKeyToCid.get(newPk);
           if (existingOwnerCid && existingOwnerCid !== targetRow.cid) {
             warnings.push(`${targetRow.fullname}: เลขตำแหน่งใหม่ ${fmtNewPos} ซ้ำกับผู้ครองอื่น (${existingOwnerCid}) — คงเลขเดิม ${prevPosNo}`);
@@ -11374,17 +11400,17 @@ export async function onRequest(context) {
         }
 
         const prevHistText = String(targetRow.position_history || '').trim();
-        const histTag = `คำสั่ง ${orderNo}`;
-        const histEntry = `[${orderDate}] เลื่อนระดับตามคำสั่ง อบจ.ศรีสะเกษ ที่ ${orderNo} ลว. ${orderDate} (มีผล ${effectiveDate}): ${targetPos}${targetLevel}` +
-          (didPosNoChange ? ` | เปลี่ยนเลขตำแหน่ง ${prevPosNo || '-'} → ${finalPosNo}` : '') +
-          (shouldUpgradeSalary ? ` | เงินเดือน ${orderSalary.toLocaleString('en-US')} บ.` : '');
+        const histTag = `ที่ ${orderNo}`;
+        const histEntry = `[${orderDate}] เลื่อนระดับตามคำสั่ง อบจ.ศรีสะเกษ ที่ ${orderNo} ลว. ${orderDate} (มีผล ${effectiveDate}): ${finalTargetPos}${targetLevel}` +
+          (didPosNoChange ? `, เปลี่ยนเลขตำแหน่ง ${prevPosNo || '-'} → ${finalPosNo}` : '') +
+          (shouldUpgradeSalary ? `, เงินเดือน ${orderSalary.toLocaleString('en-US')} บ.` : '');
         const nextHistText = prevHistText.includes(histTag)
           ? prevHistText
           : (prevHistText ? `${prevHistText} | ${histEntry}` : histEntry);
 
         if (!dryRun) {
           const setClauses = [
-            `current_position = ${sqlEsc(targetPos)}`,
+            `current_position = ${sqlEsc(finalTargetPos)}`,
             `current_level = ${sqlEsc(targetLevel)}`,
             `position_no = ${sqlEsc(finalPosNo)}`,
             `position_history = ${sqlEsc(nextHistText)}`
@@ -11418,7 +11444,7 @@ export async function onRequest(context) {
           // ซิงค์ไปยัง manpower_framework ทันทีเพื่อให้ Org Chart และไฟล์ Word แสดงระดับ ชำนาญการพิเศษ และเลขตำแหน่งใหม่ตรงกัน 100%
           await db.query(`
             UPDATE manpower_framework
-            SET framework_position = ${sqlEsc(targetPos)},
+            SET framework_position = ${sqlEsc(finalTargetPos)},
                 framework_level = ${sqlEsc(targetLevel)},
                 new_position_no = ${sqlEsc(finalPosNo)},
                 old_position_no = CASE WHEN TRIM(COALESCE(old_position_no, '')) = '' THEN ${sqlEsc(prevPosNo || finalPosNo)} ELSE old_position_no END
@@ -11439,7 +11465,7 @@ export async function onRequest(context) {
           try {
             await db.query(`
               UPDATE tbmain
-              SET nposit = ${sqlEsc(`${targetPos}${targetLevel}`)}
+              SET nposit = ${sqlEsc(`${finalTargetPos}${targetLevel}`)}
               WHERE TRIM(idno) COLLATE utf8_general_ci = ${sqlEsc(targetRow.cid)} COLLATE utf8_general_ci;
             `);
           } catch (_) {}
