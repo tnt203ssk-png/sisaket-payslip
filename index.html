@@ -2348,7 +2348,7 @@
             <button type="button" id="btnMfExportTempOnly" onclick="exportManpowerTempStaffExcel('all')" style="background:#0f766e; color:#fff; border:none; padding:6px 11px; border-radius:5px; font-weight:bold; font-size:12px; cursor:pointer;" title="ส่งออกเฉพาะไฟล์ที่ 2: บัญชีรายชื่อ พ.ก.ส. และลูกจ้างชั่วคราวเงินบำรุง แยกตาม 145 รพ.สต. (.xlsx)">
               🩺 บัญชี พ.ก.ส./ลูกจ้าง (145 รพ.สต.)
             </button>
-            <button type="button" id="btnMfOpenSurvey21" onclick="openSmlSurvey21ReportModal('current_or_all')" style="background:#be185d; color:#fff; border:none; padding:6px 11px; border-radius:5px; font-weight:bold; font-size:12px; cursor:pointer;" title="ดูตัวอย่างและส่งออกไฟล์ Excel (.xlsx) บัญชีรายชื่อบุคลากรและกรอบอัตรากำลัง สอน./รพ.สต. แยกรายหน่วยบริการตามขนาด S / M / L แบบสำรวจ 21 คอลัมน์ (A–U พร้อมสูตร COUNTIF)">
+            <button type="button" id="btnMfOpenSurvey21" onclick="openSmlSurvey21ReportModal('current_or_all')" style="background:#be185d; color:#fff; border:none; padding:6px 11px; border-radius:5px; font-weight:bold; font-size:12px; cursor:pointer;" title="ดูตัวอย่างและส่งออกไฟล์ Excel (.xlsx) บัญชีรายชื่อบุคลากรและกรอบอัตรากำลัง สอน./รพ.สต. แยกรายหน่วยบริการตามขนาด S / M / L แบบสำรวจ 21 คอลัมน์ (A–U ระบุเลข 1 พร้อมสูตร SUM)">
               📋 รายงานบัญชีบุคลากรตามขนาด S/M/L (แบบสำรวจ 21 คอลัมน์)
             </button>
             <div style="display:inline-flex; align-items:center; gap:5px; background:#eff6ff; border:1px solid #93c5fd; padding:2px 5px; border-radius:6px; flex-wrap:wrap;">
@@ -2533,7 +2533,7 @@
       <div style="display:flex; justify-content:space-between; align-items:center; border-bottom:2px solid #0f766e; padding-bottom:9px; margin-bottom:10px; gap:8px; flex-wrap:wrap;">
         <div>
           <strong style="color:#0f766e; font-size:16px;">📋 รายงานบัญชีรายชื่อบุคลากรและกรอบอัตรากำลัง สอน./รพ.สต. แยกรายหน่วยบริการตามขนาด S / M / L (แบบสำรวจ 21 คอลัมน์ A–U)</strong>
-          <div style="font-size:11.5px; color:#475569; margin-top:2px;">ดึงข้อมูลจริงจาก <code>personnel_data70</code> + ผังโครงสร้าง <code>manpower_framework</code> เรียงลำดับขนาด <b>S (7 อัตรา) → M (12 อัตรา) → L (14 อัตรา)</b> + แทรกแถว พ.ก.ส./ลูกจ้างเกินกรอบอัตโนมัติ พร้อมสูตร <code>COUNTIF</code> ในไฟล์ Excel</div>
+          <div style="font-size:11.5px; color:#475569; margin-top:2px;">ดึงข้อมูลจริงจาก <code>personnel_data70</code> + ผังโครงสร้าง <code>manpower_framework</code> เรียงลำดับขนาด <b>S (7 อัตรา) → M (12 อัตรา) → L (14 อัตรา)</b> + แทรกแถว พ.ก.ส./ลูกจ้างเกินกรอบอัตโนมัติ ระบุตัวเลข <b>1</b> (Numeric 1) ในคอลัมน์ D–L พร้อมสูตร <code>SUM</code> ในไฟล์ Excel</div>
         </div>
         <button type="button" onclick="closeSmlSurvey21ReportModal()" style="border:none; background:#f1f5f9; padding:5px 12px; border-radius:4px; cursor:pointer; font-weight:bold; font-size:14px;">✕</button>
       </div>
@@ -2574,14 +2574,14 @@
         </div>
       </div>
 
-      <!-- แถบสรุปยอดรวม COUNTIF แยกตามคอลัมน์เครื่องหมาย ✓ (D–L) -->
+      <!-- แถบสรุปยอดรวม SUM แยกตามคอลัมน์ตัวเลข 1 (D–L) -->
       <div id="smlSurvey21SummaryStrip" style="display:grid; grid-template-columns:repeat(auto-fit, minmax(112px, 1fr)); gap:6px; margin-bottom:10px;"></div>
 
       <!-- ตารางแสดงผลแบบสำรวจ 21 คอลัมน์ (A–U) -->
       <div id="smlSurvey21TableWrap" style="max-height:56vh; overflow:auto; border:1px solid #cbd5e1; border-radius:6px; background:#fff;"></div>
 
       <div style="display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:8px; margin-top:10px; font-size:11.5px; color:#475569;">
-        <span id="smlSurvey21FooterNote">📌 หมายเหตุ: ตำแหน่งว่างเว้นช่องเครื่องหมาย ✓ และแสดง "-ว่าง-" ในคอลัมน์ N | บุคลากร พ.ก.ส./ลูกจ้างชั่วคราวเงินบำรุงแทรกต่อท้ายใน รพ.สต. นั้นอัตโนมัติ</span>
+        <span id="smlSurvey21FooterNote">📌 หมายเหตุ: คอลัมน์ D–L ระบุเป็นตัวเลข 1 (Numeric 1) เฉพาะแถวที่มีชื่อบุคลากรครองตำแหน่งจริง | ตำแหน่งว่างและแถวชื่อ รพ.สต. เว้นว่าง D–L และแสดง "-ว่าง-" ในคอลัมน์ N | พ.ก.ส./ลูกจ้างชั่วคราวเงินบำรุงแทรกต่อท้ายอัตโนมัติ</span>
         <button type="button" onclick="closeSmlSurvey21ReportModal()" style="background:#f1f5f9; color:#334155; border:1px solid #cbd5e1; padding:6px 14px; border-radius:5px; font-weight:bold; font-size:12.5px; cursor:pointer;">ปิดหน้าต่าง</button>
       </div>
     </div>
@@ -4238,6 +4238,6 @@
   <script src="app.js?v=20261230a"></script>
   <script src="chospital_sisaket.js?v=20261225b"></script>
   <script src="manpower_plan2570.js?v=20261225b"></script>
-  <script src="data70.js?v=20261230b"></script>
+  <script src="data70.js?v=20261230c"></script>
 </BODY>
 </HTML>

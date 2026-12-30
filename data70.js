@@ -22554,11 +22554,12 @@ function buildSmlSurvey21ReportRows(hospitalsList, filters) {
 
     const mappedRows = [];
     for (const item of rowItems) {
-      const isVac = Boolean(item.is_vacant);
+      const nameParts = splitThaiFullnameForSurvey21(item.fullname, Boolean(item.is_vacant));
+      const hasRealPerson = !Boolean(item.is_vacant) && Boolean(nameParts.firstName) && nameParts.firstName !== '-ว่าง-';
+      const isVac = !hasRealPerson;
       const pCat = classifySurvey21PersonnelCategory(item.personnel_type, isVac);
       const tCat = classifySurvey21TransferType(item, isVac);
       const fCat = classifySurvey21FundingSource(item.personnel_type, isVac);
-      const nameParts = splitThaiFullnameForSurvey21(item.fullname, isVac);
       const posMapped = mapSurvey21PositionAndRemark(item.framework_position, item.framework_level, {
         isVacant: isVac,
         workGroup: item.work_group,
@@ -22573,6 +22574,7 @@ function buildSmlSurvey21ReportRows(hospitalsList, filters) {
       const slashDate = isVac ? '' : formatThaiSlashDateDMY(dateSource);
       const posNo = item._isExtraTemp ? (item.position_no || '') : formatPositionNumber(item.position_no || '');
 
+      // คอลัมน์ D–L: ใส่ตัวเลข 1 (Numeric 1) เฉพาะแถวที่มีชื่อบุคลากรครองตำแหน่งจริง ห้ามใส่ ✓ หรือ / และอัตราว่างให้เว้นว่าง (#085)
       const rowObj = {
         type: 'person',
         sml_seq: Number(h.sml_seq || 0),
@@ -22583,15 +22585,15 @@ function buildSmlSurvey21ReportRows(hospitalsList, filters) {
         A: item._seqInHosp,
         B: '',
         C: '',
-        D: pCat === 'D' ? '✓' : '',
-        E: pCat === 'E' ? '✓' : '',
-        F: pCat === 'F' ? '✓' : '',
-        G: pCat === 'G' ? '✓' : '',
-        H: tCat === 'H' ? '✓' : '',
-        I: tCat === 'I' ? '✓' : '',
-        J: tCat === 'J' ? '✓' : '',
-        K: fCat === 'K' ? '✓' : '',
-        L: fCat === 'L' ? '✓' : '',
+        D: (!isVac && pCat === 'D') ? 1 : '',
+        E: (!isVac && pCat === 'E') ? 1 : '',
+        F: (!isVac && pCat === 'F') ? 1 : '',
+        G: (!isVac && pCat === 'G') ? 1 : '',
+        H: (!isVac && tCat === 'H') ? 1 : '',
+        I: (!isVac && tCat === 'I') ? 1 : '',
+        J: (!isVac && tCat === 'J') ? 1 : '',
+        K: (!isVac && fCat === 'K') ? 1 : '',
+        L: (!isVac && fCat === 'L') ? 1 : '',
         M: nameParts.prefix,
         N: nameParts.firstName,
         O: nameParts.lastName,
@@ -22631,7 +22633,7 @@ function buildSmlSurvey21ReportRows(hospitalsList, filters) {
       if (r.is_vacant) counts.vacantSlots++;
       if (r.is_extra_temp) counts.extraTempCount++;
       ['D', 'E', 'F', 'G', 'H', 'I', 'J', 'K', 'L'].forEach((col) => {
-        if (r[col] === '✓') counts[col]++;
+        if (r[col] === 1) counts[col]++;
       });
       entries.push(r);
     }
@@ -22824,15 +22826,15 @@ function renderSmlSurvey21Preview() {
   if (strip) {
     const cards = [
       { label: '🏛️ รพ.สต.', val: c.hospitals, bg: '#eff6ff', bd: '#93c5fd', fg: '#1e3a8a' },
-      { label: 'D ข้าราชการ ✓', val: c.D, bg: '#fdf2f8', bd: '#f9a8d4', fg: '#9d174d' },
-      { label: 'E ลูกจ้างประจำ ✓', val: c.E, bg: '#fdf2f8', bd: '#f9a8d4', fg: '#9d174d' },
-      { label: 'F พรก./พ.ก.ส. ✓', val: c.F, bg: '#fdf2f8', bd: '#f9a8d4', fg: '#9d174d' },
-      { label: 'G ลูกจ้างอื่นๆ ✓', val: c.G, bg: '#fdf2f8', bd: '#f9a8d4', fg: '#9d174d' },
-      { label: 'H โอนภารกิจฯ ✓', val: c.H, bg: '#fff7ed', bd: '#fdba74', fg: '#9a3412' },
-      { label: 'I โอน ก.พ. ✓', val: c.I, bg: '#fff7ed', bd: '#fdba74', fg: '#9a3412' },
-      { label: 'J สรรหาเอง ✓', val: c.J, bg: '#fff7ed', bd: '#fdba74', fg: '#9a3412' },
-      { label: 'K งบประมาณ ✓', val: c.K, bg: '#fefce8', bd: '#fde047', fg: '#854d0e' },
-      { label: 'L เงินรายได้ ✓', val: c.L, bg: '#fefce8', bd: '#fde047', fg: '#854d0e' },
+      { label: 'D ข้าราชการ', val: c.D, bg: '#fdf2f8', bd: '#f9a8d4', fg: '#9d174d' },
+      { label: 'E ลูกจ้างประจำ', val: c.E, bg: '#fdf2f8', bd: '#f9a8d4', fg: '#9d174d' },
+      { label: 'F พรก./พ.ก.ส.', val: c.F, bg: '#fdf2f8', bd: '#f9a8d4', fg: '#9d174d' },
+      { label: 'G ลูกจ้างอื่นๆ', val: c.G, bg: '#fdf2f8', bd: '#f9a8d4', fg: '#9d174d' },
+      { label: 'H โอนภารกิจฯ', val: c.H, bg: '#fff7ed', bd: '#fdba74', fg: '#9a3412' },
+      { label: 'I โอน ก.พ.', val: c.I, bg: '#fff7ed', bd: '#fdba74', fg: '#9a3412' },
+      { label: 'J สรรหาเอง', val: c.J, bg: '#fff7ed', bd: '#fdba74', fg: '#9a3412' },
+      { label: 'K งบประมาณ', val: c.K, bg: '#fefce8', bd: '#fde047', fg: '#854d0e' },
+      { label: 'L เงินรายได้', val: c.L, bg: '#fefce8', bd: '#fde047', fg: '#854d0e' },
       { label: '⭕ อัตราว่าง', val: c.vacantSlots, bg: '#fef2f2', bd: '#fca5a5', fg: '#b91c1c' }
     ];
     strip.innerHTML = cards.map((k) => `
@@ -22865,21 +22867,21 @@ function renderSmlSurvey21Preview() {
       `;
     }
     const bg = row.is_vacant ? '#fff7ed' : (row.is_extra_temp ? '#f0fdfa' : '#ffffff');
-    const chkCell = (v) => v === '✓' ? '<span style="color:#0f766e; font-weight:bold; font-size:13px;">✓</span>' : '';
+    const numOneCell = (v) => v === 1 ? '<span style="color:#0f766e; font-weight:bold; font-size:12.5px;">1</span>' : '';
     return `
       <tr style="background:${bg};">
         <td align="center">${row.A}</td>
         <td></td>
         <td></td>
-        <td align="center">${chkCell(row.D)}</td>
-        <td align="center">${chkCell(row.E)}</td>
-        <td align="center">${chkCell(row.F)}</td>
-        <td align="center">${chkCell(row.G)}</td>
-        <td align="center">${chkCell(row.H)}</td>
-        <td align="center">${chkCell(row.I)}</td>
-        <td align="center">${chkCell(row.J)}</td>
-        <td align="center">${chkCell(row.K)}</td>
-        <td align="center">${chkCell(row.L)}</td>
+        <td align="center">${numOneCell(row.D)}</td>
+        <td align="center">${numOneCell(row.E)}</td>
+        <td align="center">${numOneCell(row.F)}</td>
+        <td align="center">${numOneCell(row.G)}</td>
+        <td align="center">${numOneCell(row.H)}</td>
+        <td align="center">${numOneCell(row.I)}</td>
+        <td align="center">${numOneCell(row.J)}</td>
+        <td align="center">${numOneCell(row.K)}</td>
+        <td align="center">${numOneCell(row.L)}</td>
         <td>${escAdminHtml(row.M)}</td>
         <td style="${row.is_vacant ? 'color:#dc2626; font-weight:bold;' : ''}">${escAdminHtml(row.N)}</td>
         <td>${escAdminHtml(row.O)}</td>
@@ -22894,7 +22896,7 @@ function renderSmlSurvey21Preview() {
   }).join('');
 
   const truncNote = built.entries.length > maxPreviewRows
-    ? `<div style="padding:7px 10px; background:#eff6ff; color:#1e40af; font-size:11.5px; font-weight:bold; border-top:1px solid #bfdbfe;">ℹ️ แสดงตัวอย่างบนหน้าจอ ${maxPreviewRows.toLocaleString('th-TH')} แถวแรก จากทั้งหมด ${built.entries.length.toLocaleString('th-TH')} แถว — เมื่อกดปุ่ม "📥 ส่งออกไฟล์ Excel (.xlsx)" ระบบจะส่งออกครบทั้ง ${c.hospitals.toLocaleString('th-TH')} รพ.สต. (${c.totalSlots.toLocaleString('th-TH')} แถวตำแหน่ง) พร้อมสูตร COUNTIF สมบูรณ์ 100%</div>`
+    ? `<div style="padding:7px 10px; background:#eff6ff; color:#1e40af; font-size:11.5px; font-weight:bold; border-top:1px solid #bfdbfe;">ℹ️ แสดงตัวอย่างบนหน้าจอ ${maxPreviewRows.toLocaleString('th-TH')} แถวแรก จากทั้งหมด ${built.entries.length.toLocaleString('th-TH')} แถว — เมื่อกดปุ่ม "📥 ส่งออกไฟล์ Excel (.xlsx)" ระบบจะส่งออกครบทั้ง ${c.hospitals.toLocaleString('th-TH')} รพ.สต. (${c.totalSlots.toLocaleString('th-TH')} แถวตำแหน่ง) พร้อมตัวเลข 1 และสูตร SUM สมบูรณ์ 100%</div>`
     : '';
 
   wrap.innerHTML = `
@@ -22931,7 +22933,7 @@ function renderSmlSurvey21Preview() {
           <th style="background:#ededed; min-width:128px;">เลขที่ตำแหน่ง (ถ)</th>
         </tr>
         <tr style="background:#f8fafc; font-weight:bold; color:#0f172a;">
-          <td colspan="3" align="right" style="font-size:10.5px; color:#475569;">รวม (COUNTIF ✓):</td>
+          <td colspan="3" align="right" style="font-size:10.5px; color:#475569;">รวม (SUM เลข 1):</td>
           <td align="center" style="background:#ffe1e1;">${c.D}</td>
           <td align="center" style="background:#ffe1e1;">${c.E}</td>
           <td align="center" style="background:#ffe1e1;">${c.F}</td>
@@ -22953,19 +22955,19 @@ function renderSmlSurvey21Preview() {
 function buildSmlSurvey21ExcelWorkbook(built, scopeLabel) {
   const entries = (built && built.entries) || [];
   const counts = (built && built.counts) || {};
-  const lastDataRow = Math.max(13, 12 + entries.length);
+  const lastDataRow = Math.max(14, 12 + entries.length);
 
-  // สร้างหัวตาราง 12 แถวให้ตรงตามไฟล์ต้นฉบับ "บุคลากรถ่ายโอน" 100%
+  // สร้างหัวตาราง 12 แถวให้ตรงตามไฟล์ต้นฉบับ "บุคลากรถ่ายโอน" (คอลัมน์ D–L ใช้เลข 1 เฉพาะแถวมีคนครองจริง + สูตร SUM แถวที่ 12 #085)
   const aoa = [
     [`บัญชีรายชื่อบุคลากรและกรอบอัตรากำลัง สอน./รพ.สต. สังกัด อบจ.ศรีสะเกษ (${scopeLabel || 'ภาพรวม S → M → L'})`],
     [],
-    ['', 'Copy เครื่องหมายไปวางช่องที่ต้องการ', '', '✓'],
-    ['', 'เลือกวางได้ 1 ช่อง ของแต่ละประเภทเท่านั้น'],
+    ['', 'ใส่ตัวเลข 1 ในช่องที่ตรงกับบุคลากร (เฉพาะแถวที่มีชื่อบุคลากรครองตำแหน่งจริง)', '', 1],
+    ['', 'ใส่เลข 1 ได้เพียง 1 ช่อง ของแต่ละหมวดเท่านั้น (อัตราว่างและแถวชื่อ รพ.สต. ให้เว้นว่าง)'],
     ['', 'หมายเหตุ  1. หาก รพ.สต. ให้มีการจ้างบุคลากรเกินกรอบอัตรากำลัง สามารถแทรกบรรทัดเพิ่มใน รพ.สต. นั้น'],
     ['', '              2. ชื่อ รพ.สต. ผิด/ไม่ถูกต้อง สามารถแก้ไขให้ถูกต้องได้ แต่ไม่สามารถเปลี่ยนขนาดของ รพ.สต. ได้'],
     [],
     ['', '', '', '', '', '', '', '', '', '', '', '', '', '', '', 'dropdown list', 'dropdown list', 'โปรดระบุข้อมูลให้ครบถ้วน', '', '', ''],
-    ['', 'ข้อมูล', '', 'ประเภทบุคลากร\n(โปรดระบุ 1 ประเภท/คน)', '', '', '', 'ประเภทการถ่ายโอน\n(โปรดระบุ 1 ประเภท/คน)', '', '', 'แหล่งเงินที่ใช้\n(โปรดระบุ 1 ประเภท/คน)', '', 'ข้อมูลส่วนบุคคล', '', '', '', '', '', '', '', 'หมายเหตุ'],
+    ['', 'ข้อมูล', '', 'ประเภทบุคลากร\n(โปรดระบุเลข 1 เพียง 1 ช่อง/คน)', '', '', '', 'ประเภทการถ่ายโอน\n(โปรดระบุเลข 1 เพียง 1 ช่อง/คน)', '', '', 'แหล่งเงินที่ใช้\n(โปรดระบุเลข 1 เพียง 1 ช่อง/คน)', '', 'ข้อมูลส่วนบุคคล', '', '', '', '', '', '', '', 'หมายเหตุ'],
     ['', '', '', '', '', '', '', 'รับโอนตามภารกิจฯ', 'รับโอนตาม', 'สรรหาเอง', '', '', '', '', '', '', '', '', 'วัน/เดือน/ปี', '', ''],
     [
       'ลำดับ', 'ชื่อ สอน./รพ.สต.', 'ขนาด รพ.สต.',
@@ -22985,9 +22987,9 @@ function buildSmlSurvey21ExcelWorkbook(built, scopeLabel) {
     } else {
       aoa.push([
         r.A, '', '',
-        r.D, r.E, r.F, r.G,
-        r.H, r.I, r.J,
-        r.K, r.L,
+        r.D === 1 ? 1 : '', r.E === 1 ? 1 : '', r.F === 1 ? 1 : '', r.G === 1 ? 1 : '',
+        r.H === 1 ? 1 : '', r.I === 1 ? 1 : '', r.J === 1 ? 1 : '',
+        r.K === 1 ? 1 : '', r.L === 1 ? 1 : '',
         r.M, r.N, r.O,
         r.P, r.Q,
         r.R ? Number(r.R) : '',
@@ -23009,18 +23011,26 @@ function buildSmlSurvey21ExcelWorkbook(built, scopeLabel) {
     { s: { r: 8, c: 20 }, e: { r: 10, c: 20 } }  // U9:U11
   ];
 
-  // ใส่สูตร COUNTIF นับเครื่องหมาย ✓ แถวที่ 12 (D12:L12) พร้อมค่าที่คำนวณไว้แล้ว
+  // ใส่สูตร SUM รวมยอดตัวเลข 1 ในแถวที่ 12 (D12:L12) แทน COUNTIF พร้อมค่าที่คำนวณไว้แล้ว (#085)
   ['D', 'E', 'F', 'G', 'H', 'I', 'J', 'K', 'L'].forEach((colLetter) => {
     ws[`${colLetter}12`] = {
       t: 'n',
       v: Number(counts[colLetter] || 0),
-      f: `COUNTIF(${colLetter}13:${colLetter}${lastDataRow},"✓")`,
+      f: `SUM(${colLetter}14:${colLetter}${lastDataRow})`,
       z: '#,##0'
     };
   });
 
-  // บังคับคอลัมน์ S (วันบรรจุ) และ T (เลขที่ตำแหน่ง) เป็น Text ป้องกัน Excel แปลงเพี้ยน
+  // บังคับคอลัมน์ D–L ที่มีเลข 1 เป็น Numeric ('n') เสมอ (ช่องว่างให้ลบออกไม่ใส่ 0) และบังคับ S/T เป็น Text
   for (let rIdx = 12; rIdx < aoa.length; rIdx++) {
+    for (let cIdx = 3; cIdx <= 11; cIdx++) {
+      const ref = XLSX.utils.encode_cell({ r: rIdx, c: cIdx });
+      if (aoa[rIdx][cIdx] === 1) {
+        ws[ref] = { t: 'n', v: 1, z: '#,##0' };
+      } else if (ws[ref]) {
+        delete ws[ref];
+      }
+    }
     [18, 19].forEach((cIdx) => {
       const ref = XLSX.utils.encode_cell({ r: rIdx, c: cIdx });
       if (ws[ref] && ws[ref].v !== '') {
