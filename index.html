@@ -2569,9 +2569,9 @@
         <div style="display:flex; align-items:center; gap:5px; flex-wrap:wrap;">
           <label for="smlSurvey21PersonGroup" style="font-size:12px; font-weight:bold; color:#115e59;">ประเภทบุคลากร:</label>
           <select id="smlSurvey21PersonGroup" onchange="onSmlSurvey21PersonGroupChange()" style="padding:5px 8px; font-size:12px; font-weight:bold; border:1px solid #f472b6; border-radius:4px; background:#fff; color:#9d174d;">
-            <option value="all" selected>3. ทุกประเภท (ภาพรวมทั้งหมด)</option>
             <option value="gov_perm">1. เฉพาะข้าราชการและลูกจ้างประจำ (ประเภท 1–2)</option>
             <option value="temp_pks">2. เฉพาะลูกจ้างชั่วคราวและ พ.ก.ส. (ประเภท 3–4)</option>
+            <option value="all" selected>3. ทุกประเภท (ภาพรวมทั้งหมด)</option>
           </select>
           <label id="smlSurvey21ShowEmptyHospWrap" style="display:none; align-items:center; gap:4px; font-size:11.5px; color:#0f766e; cursor:pointer; background:#fff; border:1px solid #99f6e4; padding:4px 7px; border-radius:4px;">
             <input type="checkbox" id="smlSurvey21ShowEmptyHospForTemp" onchange="renderSmlSurvey21Preview()">
@@ -2586,20 +2586,20 @@
           <button type="button" id="btnSmlSurvey21ExportXlsx" onclick="toggleSmlSurvey21ExportMenu(event)" style="background:#15803d; color:#fff; border:none; padding:6px 14px; border-radius:5px; font-weight:bold; font-size:12.5px; cursor:pointer; white-space:nowrap; box-shadow:0 2px 5px rgba(21,128,61,0.28);">
             📥 ส่งออกไฟล์ Excel (.xlsx) ▼
           </button>
-          <div id="smlSurvey21ExportMenu" style="display:none; position:absolute; right:0; top:calc(100% + 4px); min-width:345px; background:#fff; border:1.5px solid #15803d; border-radius:6px; box-shadow:0 8px 22px rgba(15,23,42,0.18); z-index:10210; overflow:hidden;">
+          <div id="smlSurvey21ExportMenu" style="display:none; position:absolute; right:0; top:calc(100% + 4px); min-width:355px; max-width:92vw; background:#fff; border:1.5px solid #15803d; border-radius:6px; box-shadow:0 10px 26px rgba(15,23,42,0.24); z-index:10250; overflow:hidden;">
             <div style="padding:6px 11px; font-size:11px; font-weight:bold; color:#166534; background:#f0fdf4; border-bottom:1px solid #bbf7d0;">
               📥 เลือกส่งออกไฟล์ Excel แบบสำรวจ 21 คอลัมน์ (3 แบบ — พร้อมสูตร SUM)
             </div>
-            <button type="button" onclick="exportSmlSurvey21Excel('gov_perm')" style="display:block; width:100%; text-align:left; padding:8px 12px; border:none; border-bottom:1px solid #f1f5f9; background:#fff; color:#1e3a8a; font-size:12px; font-weight:bold; cursor:pointer;">
-              🏛️ 1. เฉพาะข้าราชการและลูกจ้างประจำ (.xlsx)
+            <button type="button" onclick="exportSmlSurvey21Excel('gov_perm')" onmouseover="this.style.background='#eff6ff'" onmouseout="this.style.background='#fff'" style="display:block; width:100%; text-align:left; padding:8px 12px; border:none; border-bottom:1px solid #f1f5f9; background:#fff; color:#1e3a8a; font-size:12px; font-weight:bold; cursor:pointer;">
+              📄 แบบที่ 1: เฉพาะข้าราชการและลูกจ้างประจำ (.xlsx)
               <div style="font-size:10.5px; font-weight:normal; color:#475569; margin-top:2px;">รายงาน21คอลัมน์_ข้าราชการและลูกจ้างประจำ.xlsx (กรอบ S/M/L + อัตราว่าง)</div>
             </button>
-            <button type="button" onclick="exportSmlSurvey21Excel('temp_pks')" style="display:block; width:100%; text-align:left; padding:8px 12px; border:none; border-bottom:1px solid #f1f5f9; background:#fff; color:#0f766e; font-size:12px; font-weight:bold; cursor:pointer;">
-              🩺 2. เฉพาะลูกจ้างชั่วคราวและ พ.ก.ส. (.xlsx)
+            <button type="button" onclick="exportSmlSurvey21Excel('temp_pks')" onmouseover="this.style.background='#f0fdfa'" onmouseout="this.style.background='#fff'" style="display:block; width:100%; text-align:left; padding:8px 12px; border:none; border-bottom:1px solid #f1f5f9; background:#fff; color:#0f766e; font-size:12px; font-weight:bold; cursor:pointer;">
+              📄 แบบที่ 2: เฉพาะลูกจ้างชั่วคราวและ พ.ก.ส. (.xlsx)
               <div style="font-size:10.5px; font-weight:normal; color:#475569; margin-top:2px;">รายงาน21คอลัมน์_ลูกจ้างชั่วคราวและพกส.xlsx (เฉพาะประเภท 3–4 ไม่มีแถวว่าง)</div>
             </button>
-            <button type="button" onclick="exportSmlSurvey21Excel('all')" style="display:block; width:100%; text-align:left; padding:8px 12px; border:none; background:#fff; color:#15803d; font-size:12px; font-weight:bold; cursor:pointer;">
-              📚 3. ทุกประเภท — ภาพรวมทั้งหมด (.xlsx)
+            <button type="button" onclick="exportSmlSurvey21Excel('all')" onmouseover="this.style.background='#f0fdf4'" onmouseout="this.style.background='#fff'" style="display:block; width:100%; text-align:left; padding:8px 12px; border:none; background:#fff; color:#15803d; font-size:12px; font-weight:bold; cursor:pointer;">
+              📄 แบบที่ 3: ทุกประเภท (ภาพรวมทั้งหมด .xlsx)
               <div style="font-size:10.5px; font-weight:normal; color:#475569; margin-top:2px;">รายงาน21คอลัมน์_ทุกประเภท.xlsx (กรอบ S/M/L + แทรก พ.ก.ส./ลูกจ้างต่อท้าย)</div>
             </button>
           </div>
@@ -4336,6 +4336,6 @@
   <script src="app.js?v=20261230a"></script>
   <script src="chospital_sisaket.js?v=20261225b"></script>
   <script src="manpower_plan2570.js?v=20261225b"></script>
-  <script src="data70.js?v=20261231d"></script>
+  <script src="data70.js?v=20261231e"></script>
 </BODY>
 </HTML>

@@ -22576,8 +22576,12 @@ function buildSmlSurvey21ReportRows(hospitalsList, filters) {
       // แบบที่ 2: เฉพาะลูกจ้างชั่วคราวและ พ.ก.ส. (ประเภท 3–4) เรียง 1, 2, 3... ราย รพ.สต. (ไม่มีแถวข้าราชการและไม่มีแถวอัตราว่าง #087)
       const seenTempKeys = new Set();
       const pushTempRec = (ex) => {
-        if (!ex) return;
-        const k = String(ex.cid || ex.assigned_cid || ex.fullname || '').trim();
+        if (!ex || Boolean(ex.is_vacant)) return;
+        const cleanFullname = normalizeFullnameSpaces(ex.fullname || '');
+        if (!cleanFullname || cleanFullname === '-ว่าง-' || cleanFullname === 'ว่าง' || cleanFullname === 'อัตราว่าง') return;
+        const catCheck = classifySurvey21PersonnelCategory(ex.personnel_type, false);
+        if (catCheck !== 'F' && catCheck !== 'G') return;
+        const k = String(ex.cid || ex.assigned_cid || cleanFullname).trim();
         if (k && seenTempKeys.has(k)) return;
         if (k) seenTempKeys.add(k);
         rowItems.push({
@@ -22585,7 +22589,7 @@ function buildSmlSurvey21ReportRows(hospitalsList, filters) {
           work_group: ex.work_group || '',
           is_vacant: false,
           assigned_cid: ex.cid || ex.assigned_cid || '',
-          fullname: ex.fullname || '',
+          fullname: cleanFullname,
           personnel_type: ex.personnel_type || '',
           contract_type: ex.contract_type || '',
           wage_pay_type: ex.wage_pay_type || '',
@@ -22782,24 +22786,40 @@ function closeSmlSurvey21ExportMenu() {
   const menu = document.getElementById('smlSurvey21ExportMenu');
   if (menu) menu.style.display = 'none';
 }
+window.closeSmlSurvey21ExportMenu = closeSmlSurvey21ExportMenu;
 
 function toggleSmlSurvey21ExportMenu(ev) {
   if (ev && typeof ev.stopPropagation === 'function') ev.stopPropagation();
   const menu = document.getElementById('smlSurvey21ExportMenu');
+  const wrap = document.getElementById('smlSurvey21ExportWrap');
   if (!menu) return;
   const isOpen = menu.style.display === 'block';
-  menu.style.display = isOpen ? 'none' : 'block';
-  if (!isOpen) {
-    const onDocClick = (e) => {
-      const wrap = document.getElementById('smlSurvey21ExportWrap');
-      if (wrap && !wrap.contains(e.target)) {
-        closeSmlSurvey21ExportMenu();
-        document.removeEventListener('click', onDocClick);
-      }
-    };
-    setTimeout(() => document.addEventListener('click', onDocClick), 0);
+  if (isOpen) {
+    menu.style.display = 'none';
+    return;
   }
+  // ปรับตำแหน่งซ้าย/ขวาอัตโนมัติป้องกันเมนูดรอปดาวน์โดนตัดขอบซ้ายเมื่อปุ่มขึ้นบรรทัดใหม่ (#090)
+  if (wrap && typeof wrap.getBoundingClientRect === 'function') {
+    const rect = wrap.getBoundingClientRect();
+    if (rect.right < 380) {
+      menu.style.left = '0';
+      menu.style.right = 'auto';
+    } else {
+      menu.style.right = '0';
+      menu.style.left = 'auto';
+    }
+  }
+  menu.style.display = 'block';
+  const onDocClick = (e) => {
+    const w = document.getElementById('smlSurvey21ExportWrap');
+    if (w && !w.contains(e.target)) {
+      closeSmlSurvey21ExportMenu();
+      document.removeEventListener('click', onDocClick);
+    }
+  };
+  setTimeout(() => document.addEventListener('click', onDocClick), 0);
 }
+window.toggleSmlSurvey21ExportMenu = toggleSmlSurvey21ExportMenu;
 
 function onSmlSurvey21PersonGroupChange() {
   const groupSel = document.getElementById('smlSurvey21PersonGroup');
@@ -22810,12 +22830,14 @@ function onSmlSurvey21PersonGroupChange() {
   }
   renderSmlSurvey21Preview();
 }
+window.onSmlSurvey21PersonGroupChange = onSmlSurvey21PersonGroupChange;
 
 function closeSmlSurvey21ReportModal() {
   closeSmlSurvey21ExportMenu();
   const modal = document.getElementById('smlSurvey21Modal');
   if (modal) modal.style.display = 'none';
 }
+window.closeSmlSurvey21ReportModal = closeSmlSurvey21ReportModal;
 
 function onSmlSurvey21FilterChange() {
   const scopeSel = document.getElementById('smlSurvey21Scope');
@@ -22833,6 +22855,7 @@ function onSmlSurvey21FilterChange() {
     renderSmlSurvey21Preview();
   }
 }
+window.onSmlSurvey21FilterChange = onSmlSurvey21FilterChange;
 
 function normalizeSurvey21HospitalKey(rawName) {
   return String(rawName || '')
@@ -23012,6 +23035,11 @@ async function openSmlSurvey21ReportModal(modeHint) {
   const hospWrap = document.getElementById('smlSurvey21HospWrap');
   if (scopeSel) scopeSel.value = 'all';
   if (hospWrap) hospWrap.style.display = 'none';
+  const groupSel = document.getElementById('smlSurvey21PersonGroup');
+  const showEmptyWrap = document.getElementById('smlSurvey21ShowEmptyHospWrap');
+  if (showEmptyWrap && groupSel) {
+    showEmptyWrap.style.display = groupSel.value === 'temp_pks' ? 'inline-flex' : 'none';
+  }
   const searchEl = document.getElementById('smlSurvey21Search');
   if (searchEl) searchEl.value = '';
 
@@ -23486,6 +23514,10 @@ function exportSmlSurvey21Excel(overridePersonGroup) {
   const fileName = `${groupBaseFileMap[personGroup]}${scopeFileSuffixMap[scope] || ''}.xlsx`;
   XLSX.writeFile(wb, fileName);
 }
+window.exportSmlSurvey21Excel = exportSmlSurvey21Excel;
+window.openSmlSurvey21ReportModal = openSmlSurvey21ReportModal;
+window.loadSmlSurvey21ReportData = loadSmlSurvey21ReportData;
+window.renderSmlSurvey21Preview = renderSmlSurvey21Preview;
 
 // ============================================================================
 // เครื่องมืออัปเดตเฉพาะ "ประเภทการถ่ายโอน (transfer_type)" แบบกลุ่มจาก CSV/Excel (#089)
