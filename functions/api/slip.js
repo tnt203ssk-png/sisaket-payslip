@@ -11093,6 +11093,343 @@ export async function onRequest(context) {
       }), { headers: corsHeaders });
     }
 
+    // Admin Action (#094): นำเข้า/อัปเดตระดับจากคำสั่งเลื่อนระดับ (จับคู่เลขที่ตำแหน่ง / ชื่อ-สกุล) พร้อมซิงค์ manpower_framework & ประวัติการเลื่อนระดับ & tbmain
+    if (action === 'bulk_update_promotion_order') {
+      await ensureAdminUsersTable(db);
+      await ensureData70Table(db);
+      await ensureManpowerFrameworkTable(db);
+      await ensureAdminAuditLogTable(db);
+      const auth = await requireAdminAuth(db, body, url, corsHeaders);
+      if (!auth.ok) {
+        db.close();
+        return auth.response;
+      }
+
+      const items = Array.isArray(body.items) ? body.items : [];
+      if (items.length === 0) {
+        db.close();
+        return new Response(JSON.stringify({ success: false, message: 'ไม่พบรายการบุคลากรสำหรับอัปเดตคำสั่งเลื่อนระดับ' }), { status: 400, headers: corsHeaders });
+      }
+      if (items.length > 40) {
+        db.close();
+        return new Response(JSON.stringify({ success: false, message: 'กรุณาแบ่งส่งข้อมูลไม่เกิน 40 รายการต่อรอบเพื่อป้องกัน Timeout' }), { status: 400, headers: corsHeaders });
+      }
+
+      const dryRun = Boolean(body.dry_run);
+      const orderNo = normalizeSpaces(body.order_no || '2614/2569');
+      const orderDate = formatThaiDateISO(body.order_date || '2569-11-26') || '2569-11-26';
+      const defaultPos = normalizeSpaces(body.default_position || 'พยาบาลวิชาชีพ');
+      const defaultLevel = normalizeSpaces(body.default_level || 'ชำนาญการพิเศษ');
+
+      const stripTitleAndSpaces = (rawName) => {
+        let s = normalizeSpaces(rawName || '');
+        if (!s) return '';
+        s = s
+          .replace(/^ว่าที่\s*(?:ร้อยตรีหญิง|ร้อยตรี|ร\.?ต\.?หญิง|ร\.?ต\.?|รต\.?หญิง|รต\.?)\s*/i, '')
+          .replace(/^(?:นางสาว|น\.ส\.|นาง|นาย|ดร\.|ทพ\.|ทพญ\.|ภก\.|ภญ\.|นพ\.|พญ\.)\s*/i, '')
+          .replace(/\s+/g, '');
+        return s;
+      };
+      const extractSurname = (rawName) => {
+        const s = normalizeSpaces(rawName || '');
+        const parts = s.split(' ').filter(Boolean);
+        return parts.length >= 2 ? parts[parts.length - 1] : '';
+      };
+
+      const chgSelectCols = [];
+      for (let i = 1; i <= 14; i++) {
+        chgSelectCols.push(`change_date_${i}`, `change_pos_${i}`, `change_level_${i}`);
+      }
+      const qAllActive = await db.query(`
+        SELECT cid, sml_seq, hname, fullname, current_position, current_level, work_group,
+               position_no, position_history, salary, total_income, personnel_type,
+               COALESCE(employment_status, '') AS employment_status,
+               ${chgSelectCols.join(', ')}
+        FROM personnel_data70
+        WHERE UPPER(TRIM(cid)) NOT LIKE 'VAC%';
+      `);
+
+      const byPosKey = new Map();
+      const byCoreName = new Map();
+      const bySurname = new Map();
+      const activePosKeyToCid = new Map();
+
+      for (const r of (qAllActive.rows || [])) {
+        const c13 = cleanCid13(r.cid || '');
+        if (c13.length !== 13 || isVacantPersonnelRow(r)) continue;
+        const pk = normalizePositionNoKey(r.position_no || '');
+        if (pk) {
+          if (!byPosKey.has(pk)) byPosKey.set(pk, []);
+          byPosKey.get(pk).push(r);
+          activePosKeyToCid.set(pk, r.cid);
+        }
+        const cn = stripTitleAndSpaces(r.fullname || '');
+        if (cn) {
+          if (!byCoreName.has(cn)) byCoreName.set(cn, []);
+          byCoreName.get(cn).push(r);
+        }
+        const sn = extractSurname(r.fullname || '');
+        if (sn) {
+          if (!bySurname.has(sn)) bySurname.set(sn, []);
+          bySurname.get(sn).push(r);
+        }
+      }
+
+      const matchedList = [];
+      const notFoundList = [];
+      const warnings = [];
+      let matchedByPosNoCount = 0;
+      let matchedByNameCount = 0;
+      let updatedCount = 0;
+      let salaryUpgradedCount = 0;
+      let posNoChangedCount = 0;
+
+      for (const it of items) {
+        const inputName = normalizeSpaces(it?.fullname || '');
+        const inputHname = normalizeSpaces(it?.hname || '');
+        const rawOldPos = normalizeSpaces(it?.old_position_no || '');
+        const rawNewPos = normalizeSpaces(it?.new_position_no || it?.position_no || rawOldPos);
+        const fmtOldPos = rawOldPos ? formatPositionNumber(rawOldPos) : '';
+        const fmtNewPos = rawNewPos ? formatPositionNumber(rawNewPos) : '';
+        const oldPk = normalizePositionNoKey(fmtOldPos);
+        const newPk = normalizePositionNoKey(fmtNewPos);
+        const targetPos = normalizeSpaces(it?.target_position || defaultPos) || 'พยาบาลวิชาชีพ';
+        const targetLevel = normalizeSpaces(it?.target_level || defaultLevel) || 'ชำนาญการพิเศษ';
+        const effectiveDate = formatThaiDateISO(it?.effective_date || '') || orderDate;
+        const orderSalary = Number(String(it?.new_salary || 0).replace(/,/g, '')) || 0;
+
+        let targetRow = null;
+        let matchedBy = '';
+
+        // 1) จับคู่ด้วยเลขที่ตำแหน่งเดิม
+        if (oldPk && byPosKey.has(oldPk)) {
+          const hits = byPosKey.get(oldPk);
+          targetRow = hits.length === 1 ? hits[0] : (hits.find((h) => stripTitleAndSpaces(h.fullname) === stripTitleAndSpaces(inputName)) || hits[0]);
+          matchedBy = 'old_position_no';
+        }
+        // 2) จับคู่ด้วยเลขที่ตำแหน่งใหม่
+        if (!targetRow && newPk && byPosKey.has(newPk)) {
+          const hits = byPosKey.get(newPk);
+          targetRow = hits.length === 1 ? hits[0] : (hits.find((h) => stripTitleAndSpaces(h.fullname) === stripTitleAndSpaces(inputName)) || hits[0]);
+          matchedBy = 'new_position_no';
+        }
+        // 3) จับคู่ด้วยชื่อ-สกุล (ตัดคำนำหน้าและช่องว่างเกิน)
+        if (!targetRow && inputName) {
+          const cn = stripTitleAndSpaces(inputName);
+          const hits = cn ? (byCoreName.get(cn) || []) : [];
+          if (hits.length === 1) {
+            targetRow = hits[0];
+            matchedBy = 'fullname';
+          } else if (hits.length > 1 && inputHname) {
+            const hospHint = inputHname.replace(/^รพ\.สต\.(?:บ้าน)?/, '').split(' ')[0];
+            const hHit = hits.find((h) => String(h.hname || '').includes(hospHint));
+            if (hHit) { targetRow = hHit; matchedBy = 'fullname'; }
+          }
+        }
+        // 4) สำรอง: จับคู่ด้วยนามสกุล + ชื่อ รพ.สต. (เฉพาะเมื่อพบเพียง 1 คน)
+        if (!targetRow && inputName && inputHname) {
+          const sn = extractSurname(inputName);
+          const hospHint = inputHname.replace(/^รพ\.สต\.(?:บ้าน)?/, '').split(' ')[0];
+          if (sn && hospHint) {
+            const sHits = (bySurname.get(sn) || []).filter((h) => String(h.hname || '').includes(hospHint));
+            if (sHits.length === 1) {
+              targetRow = sHits[0];
+              matchedBy = 'surname_hosp';
+            }
+          }
+        }
+
+        if (!targetRow) {
+          notFoundList.push({
+            fullname: inputName,
+            hname: inputHname,
+            old_position_no: fmtOldPos,
+            new_position_no: fmtNewPos,
+            effective_date: effectiveDate,
+            new_salary: orderSalary
+          });
+          continue;
+        }
+
+        const prevPosNo = formatPositionNumber(targetRow.position_no || '');
+        const prevPosKey = normalizePositionNoKey(prevPosNo);
+        const prevLevel = normalizeSpaces(targetRow.current_level || '');
+        const prevPos = normalizeSpaces(targetRow.current_position || '');
+        const oldSalary = Number(targetRow.salary || 0);
+        const oldTotalIncome = Number(targetRow.total_income || 0);
+
+        let finalPosNo = prevPosNo;
+        let didPosNoChange = false;
+        if (fmtNewPos && newPk && newPk !== prevPosKey) {
+          const existingOwnerCid = activePosKeyToCid.get(newPk);
+          if (existingOwnerCid && existingOwnerCid !== targetRow.cid) {
+            warnings.push(`${targetRow.fullname}: เลขตำแหน่งใหม่ ${fmtNewPos} ซ้ำกับผู้ครองอื่น (${existingOwnerCid}) — คงเลขเดิม ${prevPosNo}`);
+          } else {
+            finalPosNo = fmtNewPos;
+            didPosNoChange = true;
+          }
+        } else if (!prevPosNo && fmtNewPos) {
+          finalPosNo = fmtNewPos;
+          didPosNoChange = true;
+        }
+
+        // Non-Downgrade Salary: อัปเดตเงินเดือนเฉพาะเมื่อสูงกว่าเงินเดือนเดิมในระบบ
+        const shouldUpgradeSalary = orderSalary > oldSalary;
+        const nextSalary = shouldUpgradeSalary ? orderSalary : oldSalary;
+        const nextTotalIncome = shouldUpgradeSalary ? (oldTotalIncome + (orderSalary - oldSalary)) : oldTotalIncome;
+
+        // หาช่องประวัติการเปลี่ยนตำแหน่ง/ระดับครั้งที่ 1..14 ที่ว่าง (ป้องกันซ้ำหากบันทึกไว้แล้ว)
+        let histAlreadyExists = false;
+        let histSlotIdx = 0;
+        for (let i = 1; i <= 14; i++) {
+          const cd = formatThaiDateISO(targetRow[`change_date_${i}`] || '');
+          const cp = normalizeSpaces(targetRow[`change_pos_${i}`] || '');
+          const cl = normalizeSpaces(targetRow[`change_level_${i}`] || '');
+          if (cd === effectiveDate && cl === targetLevel && (cp === targetPos || cp.includes(targetPos))) {
+            histAlreadyExists = true;
+            break;
+          }
+          if (!histSlotIdx && (!cd || !cp || cp === 'ยังไม่ได้ปรับเปลี่ยนตำแหน่ง')) {
+            histSlotIdx = i;
+          }
+        }
+
+        const prevHistText = String(targetRow.position_history || '').trim();
+        const histTag = `คำสั่ง ${orderNo}`;
+        const histEntry = `[${orderDate}] เลื่อนระดับตามคำสั่ง อบจ.ศรีสะเกษ ที่ ${orderNo} ลว. ${orderDate} (มีผล ${effectiveDate}): ${targetPos}${targetLevel}` +
+          (didPosNoChange ? ` | เปลี่ยนเลขตำแหน่ง ${prevPosNo || '-'} → ${finalPosNo}` : '') +
+          (shouldUpgradeSalary ? ` | เงินเดือน ${orderSalary.toLocaleString('en-US')} บ.` : '');
+        const nextHistText = prevHistText.includes(histTag)
+          ? prevHistText
+          : (prevHistText ? `${prevHistText} | ${histEntry}` : histEntry);
+
+        if (!dryRun) {
+          const setClauses = [
+            `current_position = ${sqlEsc(targetPos)}`,
+            `current_level = ${sqlEsc(targetLevel)}`,
+            `position_no = ${sqlEsc(finalPosNo)}`,
+            `position_history = ${sqlEsc(nextHistText)}`
+          ];
+          if (shouldUpgradeSalary) {
+            setClauses.push(`salary = ${sqlNum(nextSalary)}`, `total_income = ${sqlNum(nextTotalIncome)}`);
+          }
+          if (!histAlreadyExists && histSlotIdx >= 1 && histSlotIdx <= 14) {
+            setClauses.push(
+              `change_date_${histSlotIdx} = ${sqlEsc(effectiveDate)}`,
+              `change_pos_${histSlotIdx} = ${sqlEsc(targetPos)}`,
+              `change_level_${histSlotIdx} = ${sqlEsc(targetLevel)}`
+            );
+          }
+
+          await db.query(`UPDATE personnel_data70 SET ${setClauses.join(', ')} WHERE cid = ${sqlEsc(targetRow.cid)};`);
+
+          // หากเลขตำแหน่งใหม่เดิมมีแถว VAC ค้างอยู่ใน รพ.สต. เดียวกัน ให้ลบ VAC นั้นออกเพื่อไม่ให้เลขตำแหน่งซ้ำ
+          if (didPosNoChange && finalPosNo) {
+            const cleanFinalKey = finalPosNo.replace(/[-\s]/g, '');
+            try {
+              await db.query(`
+                DELETE FROM personnel_data70
+                WHERE sml_seq = ${Number(targetRow.sml_seq || 0)}
+                  AND UPPER(TRIM(cid)) LIKE 'VAC%'
+                  AND REPLACE(TRIM(COALESCE(position_no, '')), '-', '') = ${sqlEsc(cleanFinalKey)};
+              `);
+            } catch (_) {}
+          }
+
+          // ซิงค์ไปยัง manpower_framework ทันทีเพื่อให้ Org Chart และไฟล์ Word แสดงระดับ ชำนาญการพิเศษ และเลขตำแหน่งใหม่ตรงกัน 100%
+          await db.query(`
+            UPDATE manpower_framework
+            SET framework_position = ${sqlEsc(targetPos)},
+                framework_level = ${sqlEsc(targetLevel)},
+                new_position_no = ${sqlEsc(finalPosNo)},
+                old_position_no = CASE WHEN TRIM(COALESCE(old_position_no, '')) = '' THEN ${sqlEsc(prevPosNo || finalPosNo)} ELSE old_position_no END
+            WHERE TRIM(assigned_cid) COLLATE utf8_general_ci = ${sqlEsc(targetRow.cid)} COLLATE utf8_general_ci;
+          `);
+          if (didPosNoChange && finalPosNo) {
+            try {
+              await db.query(`
+                DELETE FROM manpower_framework
+                WHERE sml_seq = ${Number(targetRow.sml_seq || 0)}
+                  AND TRIM(COALESCE(assigned_cid, '')) = ''
+                  AND REPLACE(TRIM(COALESCE(new_position_no, '')), '-', '') = ${sqlEsc(finalPosNo.replace(/[-\s]/g, ''))};
+              `);
+            } catch (_) {}
+          }
+
+          // ซิงค์ตำแหน่งเต็มลง tbmain (non-fatal)
+          try {
+            await db.query(`
+              UPDATE tbmain
+              SET nposit = ${sqlEsc(`${targetPos}${targetLevel}`)}
+              WHERE TRIM(idno) COLLATE utf8_general_ci = ${sqlEsc(targetRow.cid)} COLLATE utf8_general_ci;
+            `);
+          } catch (_) {}
+
+          updatedCount++;
+        }
+
+        if (matchedBy === 'old_position_no' || matchedBy === 'new_position_no') matchedByPosNoCount++;
+        else matchedByNameCount++;
+        if (shouldUpgradeSalary) salaryUpgradedCount++;
+        if (didPosNoChange) posNoChangedCount++;
+
+        matchedList.push({
+          cid: targetRow.cid,
+          sml_seq: Number(targetRow.sml_seq || 0),
+          hname: normalizeSpaces(targetRow.hname || ''),
+          input_fullname: inputName,
+          db_fullname: normalizeSpaces(targetRow.fullname || ''),
+          matched_by: matchedBy,
+          old_position: prevPos,
+          new_position: targetPos,
+          old_level: prevLevel,
+          new_level: targetLevel,
+          old_position_no: prevPosNo,
+          new_position_no: finalPosNo,
+          pos_no_changed: didPosNoChange,
+          old_salary: oldSalary,
+          new_salary: nextSalary,
+          salary_upgraded: shouldUpgradeSalary,
+          effective_date: effectiveDate,
+          history_slot: histAlreadyExists ? 'exists' : (histSlotIdx || 'full')
+        });
+      }
+
+      if (!dryRun && (Number(body.total_chunks || 1) <= 1 || Number(body.chunk_index || 1) >= Number(body.total_chunks || 1))) {
+        const totalUpdLog = Number(body.total_updated_so_far || 0) + updatedCount;
+        const totalNfLog = Number(body.total_not_found_so_far || 0) + notFoundList.length;
+        await writeAuditLog(db, {
+          actorCid: auth.adminCid,
+          actorName: auth.status?.fullname || '',
+          actorRole: auth.status?.role || 'admin',
+          actionType: 'BULK_UPDATE_PROMOTION_ORDER',
+          targetCid: 'BATCH_PROMOTION',
+          targetName: `คำสั่งเลื่อนระดับ ที่ ${orderNo} ลว. ${orderDate} (${totalUpdLog} ราย)`,
+          changedFields: `คำสั่งที่ ${orderNo} ลว. ${orderDate} | ปรับเป็น ${defaultPos}${defaultLevel} สำเร็จ: ${totalUpdLog} ราย | เปลี่ยนเลขตำแหน่ง: ${posNoChangedCount} ราย | ปรับเงินเดือนขึ้น: ${salaryUpgradedCount} ราย | ไม่พบในฐานข้อมูล รพ.สต.: ${totalNfLog} ราย`,
+          ipAddress: clientIp
+        });
+      }
+
+      db.close();
+      return new Response(JSON.stringify({
+        success: true,
+        dry_run: dryRun,
+        order_no: orderNo,
+        order_date: orderDate,
+        total_input: items.length,
+        matched_count: matchedList.length,
+        updated_count: dryRun ? matchedList.length : updatedCount,
+        matched_by_posno_count: matchedByPosNoCount,
+        matched_by_name_count: matchedByNameCount,
+        posno_changed_count: posNoChangedCount,
+        salary_upgraded_count: salaryUpgradedCount,
+        not_found_count: notFoundList.length,
+        matched_list: matchedList,
+        not_found_list: notFoundList,
+        warnings
+      }), { headers: corsHeaders });
+    }
+
     if (action === 'sync_all_data70_to_tbmain') {
       await ensureAdminUsersTable(db);
       const auth = await requireAdminAuth(db, body, url, corsHeaders);

@@ -1915,6 +1915,9 @@
             <button type="button" onclick="openBulkTransferTypeModal()" style="background:#7c3aed; color:#fff; border:none; padding:5px 11px; border-radius:5px; font-weight:bold; font-size:12px; cursor:pointer; white-space:nowrap;" title="อัปเดตเฉพาะคอลัมน์ transfer_type จากไฟล์ CSV/Excel โดยจับคู่เลข 13 หลัก (ไม่กระทบเงินเดือน/ตำแหน่งเดิม)">
               🔄 อัปเดตเฉพาะ 'ประเภทการถ่ายโอน' จากไฟล์ CSV/Excel (จับคู่เลข 13 หลัก)
             </button>
+            <button type="button" onclick="openBulkPromotionOrderModal()" style="background:#b45309; color:#fff; border:none; padding:5px 11px; border-radius:5px; font-weight:bold; font-size:12px; cursor:pointer; white-space:nowrap;" title="อัปโหลดบัญชีแนบท้ายคำสั่งเลื่อนระดับ (CSV/Excel) เพื่อปรับระดับปัจจุบัน, เลขตำแหน่ง, ประวัติการเลื่อนระดับ และซิงค์ไปยังผังโครงสร้างองค์กรอัตโนมัติ">
+              📜 นำเข้า/อัปเดตระดับจากคำสั่งเลื่อนระดับ (จับคู่เลขตำแหน่ง / ชื่อ-สกุล)
+            </button>
             <button type="button" id="btnConfirmImportD70" onclick="confirmImportData70Batch()" style="display:none; background:#15803d; color:#fff; border:none; padding:6px 14px; border-radius:5px; font-weight:bold; font-size:12.5px; cursor:pointer;">
               🚀 ยืนยันนำเข้าข้อมูลลงฐานข้อมูล personnel_data70
             </button>
@@ -4417,9 +4420,78 @@
     </div>
   </div>
 
+  <!-- ================================================================== -->
+  <!-- MODAL: 📜 นำเข้า/อัปเดตระดับจากคำสั่งเลื่อนระดับ (#094) -->
+  <!-- ================================================================== -->
+  <div id="bulkPromotionOrderModal" style="display:none; position:fixed; inset:0; background:rgba(15,23,42,0.72); z-index:10068; justify-content:center; align-items:center; padding:14px;">
+    <div style="background:#fff; width:100%; max-width:980px; max-height:92vh; overflow:auto; border-radius:10px; box-shadow:0 20px 50px rgba(0,0,0,0.35); padding:18px 20px; font-family:Tahoma, sans-serif; border:2px solid #b45309;">
+      <div style="display:flex; justify-content:space-between; align-items:center; border-bottom:2px solid #b45309; padding-bottom:10px; margin-bottom:12px;">
+        <div>
+          <h3 style="margin:0; color:#92400e; font-size:17px;">📜 นำเข้า/อัปเดตระดับจากคำสั่งเลื่อนระดับ (จับคู่เลขที่ตำแหน่ง / ชื่อ-สกุล)</h3>
+          <div style="font-size:12px; color:#475569; margin-top:3px;">
+            ปรับระดับปัจจุบัน (<code>current_level</code>), เลขที่ตำแหน่ง, เงินเดือน (เฉพาะกรณีสูงกว่าเดิม), บันทึกประวัติการเลื่อนระดับ และซิงค์ไปยังผังโครงสร้างองค์กร (<code>manpower_framework</code>) + ไฟล์ Word อัตโนมัติ
+          </div>
+        </div>
+        <button type="button" onclick="closeBulkPromotionOrderModal()" style="border:none; background:#f1f5f9; padding:6px 12px; border-radius:5px; cursor:pointer; font-weight:bold;">✕</button>
+      </div>
+
+      <div style="background:#fffbeb; border:1px solid #fcd34d; border-radius:8px; padding:12px; margin-bottom:12px;">
+        <div style="display:grid; grid-template-columns:repeat(auto-fit, minmax(190px, 1fr)); gap:10px; margin-bottom:10px;">
+          <div>
+            <label for="bulkPromoOrderNo" style="display:block; font-size:12px; font-weight:bold; color:#78350f; margin-bottom:3px;">เลขที่คำสั่ง:</label>
+            <input type="text" id="bulkPromoOrderNo" value="2614/2569" placeholder="เช่น 2614/2569" style="width:100%; box-sizing:border-box; padding:6px 8px; border:1px solid #f59e0b; border-radius:5px; font-size:13px;">
+          </div>
+          <div>
+            <label for="bulkPromoOrderDate" style="display:block; font-size:12px; font-weight:bold; color:#78350f; margin-bottom:3px;">ลงวันที่ (พ.ศ. YYYY-MM-DD):</label>
+            <input type="text" id="bulkPromoOrderDate" value="2569-11-26" placeholder="เช่น 2569-11-26" style="width:100%; box-sizing:border-box; padding:6px 8px; border:1px solid #f59e0b; border-radius:5px; font-size:13px;">
+          </div>
+          <div>
+            <label for="bulkPromoDefaultPos" style="display:block; font-size:12px; font-weight:bold; color:#78350f; margin-bottom:3px;">ตำแหน่งเริ่มต้น:</label>
+            <input type="text" id="bulkPromoDefaultPos" value="พยาบาลวิชาชีพ" style="width:100%; box-sizing:border-box; padding:6px 8px; border:1px solid #f59e0b; border-radius:5px; font-size:13px;">
+          </div>
+          <div>
+            <label for="bulkPromoDefaultLevel" style="display:block; font-size:12px; font-weight:bold; color:#78350f; margin-bottom:3px;">ระดับใหม่ที่แต่งตั้ง:</label>
+            <select id="bulkPromoDefaultLevel" style="width:100%; padding:6px 8px; border:1px solid #f59e0b; border-radius:5px; font-size:13px; background:#fff;">
+              <option value="ชำนาญการพิเศษ" selected>ชำนาญการพิเศษ</option>
+              <option value="ชำนาญการ">ชำนาญการ</option>
+              <option value="เชี่ยวชาญ">เชี่ยวชาญ</option>
+              <option value="อาวุโส">อาวุโส</option>
+              <option value="ชำนาญงาน">ชำนาญงาน</option>
+            </select>
+          </div>
+        </div>
+        <div>
+          <label for="bulkPromoFileInput" style="display:block; font-size:12.5px; font-weight:bold; color:#78350f; margin-bottom:4px;">📂 เลือกไฟล์บัญชีแนบท้ายคำสั่งเลื่อนระดับ (CSV / Excel .xlsx, .xls, .csv):</label>
+          <input type="file" id="bulkPromoFileInput" accept=".xlsx,.xls,.csv" onchange="handleBulkPromotionOrderFile(event)" style="width:100%; background:#fff; border:1px solid #d97706; padding:6px; border-radius:5px; font-size:12.5px; box-sizing:border-box;">
+          <div style="margin-top:5px; font-size:11.5px; color:#92400e;">
+            💡 รองรับคอลัมน์หัวตาราง: <code>ชื่อ-สกุล</code>, <code>รพ.สต./สังกัด</code>, <code>เลขที่ตำแหน่งเดิม</code>, <code>เลขที่ตำแหน่งใหม่</code> (หรือ <code>เลขที่ตำแหน่ง</code>), <code>ตำแหน่ง</code>, <code>ระดับใหม่</code>, <code>เงินเดือน</code>, <code>วันที่มีผล</code>
+          </div>
+        </div>
+      </div>
+
+      <div id="bulkPromoStatus" style="display:none; margin-bottom:10px; padding:10px 12px; border-radius:6px; font-size:13px; background:#eff6ff; border:1px solid #93c5fd; color:#1e3a8a;"></div>
+
+      <div style="display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:8px; margin-bottom:10px;">
+        <div style="display:flex; gap:8px; flex-wrap:wrap;">
+          <button type="button" id="btnBulkPromoDryRun" onclick="runBulkPromotionOrderBatch(true)" disabled style="background:#0284c7; color:#fff; border:none; padding:8px 14px; border-radius:6px; font-weight:bold; font-size:13px; cursor:pointer; opacity:0.6;">
+            🔍 ตรวจสอบจับคู่ฐานข้อมูลก่อนบันทึก (Dry-Run)
+          </button>
+          <button type="button" id="btnBulkPromoCommit" onclick="runBulkPromotionOrderBatch(false)" disabled style="background:#15803d; color:#fff; border:none; padding:8px 16px; border-radius:6px; font-weight:bold; font-size:13px; cursor:pointer; opacity:0.6;">
+            ✅ ยืนยันอัปเดตระดับและซิงค์ผังโครงสร้างองค์กร
+          </button>
+        </div>
+        <button type="button" onclick="closeBulkPromotionOrderModal()" style="background:#e2e8f0; color:#334155; border:none; padding:8px 14px; border-radius:6px; font-weight:bold; font-size:13px; cursor:pointer;">ปิดหน้าต่าง</button>
+      </div>
+
+      <div id="bulkPromoResultWrap" style="max-height:420px; overflow:auto; border:1px solid #cbd5e1; border-radius:6px; padding:10px; background:#f8fafc; font-size:12.5px; color:#334155;">
+        กรุณาเลือกไฟล์ CSV หรือ Excel บัญชีแนบท้ายคำสั่งเลื่อนระดับ เพื่อเริ่มตรวจสอบและอัปเดตข้อมูล
+      </div>
+    </div>
+  </div>
+
   <script src="app.js?v=20261230a"></script>
   <script src="chospital_sisaket.js?v=20261225b"></script>
   <script src="manpower_plan2570.js?v=20261225b"></script>
-  <script src="data70.js?v=20261231h"></script>
+  <script src="data70.js?v=20261231i"></script>
 </BODY>
 </HTML>

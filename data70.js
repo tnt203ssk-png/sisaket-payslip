@@ -24228,3 +24228,299 @@ async function restoreParkedManpowerSlot(parkedId) {
 }
 window.restoreParkedManpowerSlot = restoreParkedManpowerSlot;
 window.formatDynamicFrameworkSummaryLabel = formatDynamicFrameworkSummaryLabel;
+
+// ============================================================================
+// เครื่องมือนำเข้า/อัปเดตระดับจากคำสั่งเลื่อนระดับ (จับคู่เลขที่ตำแหน่ง / ชื่อ-สกุล #094)
+// ============================================================================
+let bulkPromoParsedItems = [];
+let bulkPromoFileName = '';
+
+function openBulkPromotionOrderModal() {
+  if (!hasData70AdminPermission()) {
+    alert('⛔ เฉพาะผู้ดูแลระบบเท่านั้นที่มีสิทธิ์นำเข้าคำสั่งเลื่อนระดับ');
+    return;
+  }
+  const modal = document.getElementById('bulkPromotionOrderModal');
+  if (modal) modal.style.display = 'flex';
+}
+window.openBulkPromotionOrderModal = openBulkPromotionOrderModal;
+
+function closeBulkPromotionOrderModal() {
+  const modal = document.getElementById('bulkPromotionOrderModal');
+  if (modal) modal.style.display = 'none';
+}
+window.closeBulkPromotionOrderModal = closeBulkPromotionOrderModal;
+
+function parseBulkPromotionOrderRows(rows, defaults) {
+  const out = [];
+  if (!Array.isArray(rows) || rows.length === 0) return out;
+  const cleanCell = (v) => (typeof cleanExcelTextValue === 'function' ? cleanExcelTextValue(v) : String(v == null ? '' : v).trim());
+  const normHdr = (v) => cleanCell(v).replace(/\s+/g, '').toLowerCase();
+
+  let headerRowIdx = -1;
+  let nameCol = -1, hospCol = -1, oldPosCol = -1, newPosCol = -1, posNameCol = -1, lvlCol = -1, salCol = -1, effCol = -1;
+
+  for (let r = 0; r < Math.min(rows.length, 8); r++) {
+    const row = Array.isArray(rows[r]) ? rows[r] : [];
+    let fName = -1, fHosp = -1, fOldPos = -1, fNewPos = -1, fPosName = -1, fLvl = -1, fSal = -1, fEff = -1;
+    for (let c = 0; c < row.length; c++) {
+      const h = normHdr(row[c]);
+      if (!h) continue;
+      if (fName < 0 && (h === 'fullname' || h.includes('ชื่อ-สกุล') || h.includes('ชื่อสกุล') || h === 'ชื่อ')) fName = c;
+      else if (fHosp < 0 && (h === 'hname' || h.includes('รพ.สต') || h.includes('สังกัด') || h.includes('หน่วยงาน'))) fHosp = c;
+      else if (fOldPos < 0 && (h === 'old_position_no' || h.includes('เลขที่ตำแหน่งเดิม') || h.includes('เลขตำแหน่งเดิม'))) fOldPos = c;
+      else if (fNewPos < 0 && (h === 'new_position_no' || h === 'position_no' || h.includes('เลขที่ตำแหน่งใหม่') || h.includes('เลขตำแหน่งใหม่') || h.includes('เลขที่ตำแหน่ง') || h.includes('เลขตำแหน่ง'))) fNewPos = c;
+      else if (fPosName < 0 && (h === 'target_position' || h === 'pos_name' || h === 'ตำแหน่ง' || h.includes('ตำแหน่งใหม่'))) fPosName = c;
+      else if (fLvl < 0 && (h === 'target_level' || h === 'pos_level' || h.includes('ระดับ'))) fLvl = c;
+      else if (fSal < 0 && (h === 'salary' || h === 'new_salary' || h.includes('เงินเดือน'))) fSal = c;
+      else if (fEff < 0 && (h === 'effective_date' || h.includes('มีผล') || h.includes('วันที่'))) fEff = c;
+    }
+    if (fName >= 0 || fNewPos >= 0 || fOldPos >= 0) {
+      headerRowIdx = r;
+      nameCol = fName; hospCol = fHosp; oldPosCol = fOldPos; newPosCol = fNewPos;
+      posNameCol = fPosName; lvlCol = fLvl; salCol = fSal; effCol = fEff;
+      break;
+    }
+  }
+
+  const startRow = headerRowIdx >= 0 ? headerRowIdx + 1 : 0;
+  const defPos = (defaults && defaults.default_position) || 'พยาบาลวิชาชีพ';
+  const defLvl = (defaults && defaults.default_level) || 'ชำนาญการพิเศษ';
+
+  for (let r = startRow; r < rows.length; r++) {
+    const row = Array.isArray(rows[r]) ? rows[r] : [];
+    if (row.length === 0) continue;
+    const fullname = normalizeFullnameSpaces(nameCol >= 0 ? cleanCell(row[nameCol]) : cleanCell(row[0]));
+    const hname = normalizeFullnameSpaces(hospCol >= 0 ? cleanCell(row[hospCol]) : '');
+    const oldPosNo = oldPosCol >= 0 ? cleanCell(row[oldPosCol]) : '';
+    const newPosNo = newPosCol >= 0 ? cleanCell(row[newPosCol]) : oldPosNo;
+    const targetPosition = normalizeFullnameSpaces(posNameCol >= 0 ? cleanCell(row[posNameCol]) : '') || defPos;
+    const targetLevel = normalizeFullnameSpaces(lvlCol >= 0 ? cleanCell(row[lvlCol]) : '') || defLvl;
+    const rawSal = salCol >= 0 ? cleanCell(row[salCol]).replace(/,/g, '') : '';
+    const newSalary = Number(rawSal) || 0;
+    const effectiveDate = effCol >= 0 ? formatThaiDateISO(cleanCell(row[effCol])) : '';
+
+    if (!fullname && !oldPosNo && !newPosNo) continue;
+    out.push({
+      fullname,
+      hname,
+      old_position_no: oldPosNo,
+      new_position_no: newPosNo,
+      target_position: targetPosition,
+      target_level: targetLevel,
+      new_salary: newSalary,
+      effective_date: effectiveDate
+    });
+  }
+  return out;
+}
+
+function handleBulkPromotionOrderFile(event) {
+  const file = event && event.target && event.target.files ? event.target.files[0] : null;
+  if (!file) return;
+  if (typeof XLSX === 'undefined') {
+    alert('ไม่พบไลบรารี SheetJS (XLSX) กรุณารีเฟรชหน้าเว็บแล้วลองใหม่');
+    return;
+  }
+  bulkPromoFileName = file.name || '';
+  const reader = new FileReader();
+  reader.onload = function (e) {
+    try {
+      const data = new Uint8Array(e.target.result);
+      const wb = XLSX.read(data, { type: 'array', raw: false });
+      const ws = wb.Sheets[wb.SheetNames[0]];
+      const rows = XLSX.utils.sheet_to_json(ws, { header: 1, defval: '' });
+      const defPos = document.getElementById('bulkPromoDefaultPos')?.value?.trim() || 'พยาบาลวิชาชีพ';
+      const defLvl = document.getElementById('bulkPromoDefaultLevel')?.value || 'ชำนาญการพิเศษ';
+      bulkPromoParsedItems = parseBulkPromotionOrderRows(rows, { default_position: defPos, default_level: defLvl });
+
+      const stEl = document.getElementById('bulkPromoStatus');
+      const resEl = document.getElementById('bulkPromoResultWrap');
+      const btnDry = document.getElementById('btnBulkPromoDryRun');
+      const btnCommit = document.getElementById('btnBulkPromoCommit');
+      const cnt = bulkPromoParsedItems.length;
+      if (btnDry) { btnDry.disabled = cnt === 0; btnDry.style.opacity = cnt === 0 ? '0.6' : '1'; }
+      if (btnCommit) { btnCommit.disabled = cnt === 0; btnCommit.style.opacity = cnt === 0 ? '0.6' : '1'; }
+      if (stEl) {
+        stEl.style.display = 'block';
+        stEl.style.background = cnt > 0 ? '#eff6ff' : '#fef2f2';
+        stEl.style.borderColor = cnt > 0 ? '#93c5fd' : '#fca5a5';
+        stEl.style.color = cnt > 0 ? '#1e3a8a' : '#991b1b';
+        stEl.innerHTML = cnt > 0
+          ? `✅ อ่านไฟล์ <b>${escapeHtml(bulkPromoFileName)}</b> สำเร็จ: พบรายชื่อพร้อมตรวจสอบ/อัปเดตระดับ <b>${cnt}</b> รายการ`
+          : `❌ ไม่พบรายชื่อหรือเลขที่ตำแหน่งในไฟล์ <b>${escapeHtml(bulkPromoFileName)}</b>`;
+      }
+      if (resEl && cnt > 0) {
+        resEl.innerHTML = `
+          <div style="font-weight:bold; color:#334155; margin-bottom:6px;">ตัวอย่างรายการที่อ่านได้ (${Math.min(30, cnt)} จาก ${cnt} ราย):</div>
+          <table width="100%" cellspacing="0" cellpadding="4" style="border-collapse:collapse; background:#fff; font-size:12px;">
+            <thead>
+              <tr style="background:#fef3c7; color:#78350f;">
+                <th style="border:1px solid #cbd5e1; width:40px;">#</th>
+                <th style="border:1px solid #cbd5e1; text-align:left;">ชื่อ-สกุล / หน่วยงาน</th>
+                <th style="border:1px solid #cbd5e1;">เลขตำแหน่ง</th>
+                <th style="border:1px solid #cbd5e1;">ระดับใหม่</th>
+                <th style="border:1px solid #cbd5e1;">เงินเดือน / มีผล</th>
+              </tr>
+            </thead>
+            <tbody>
+              ${bulkPromoParsedItems.slice(0, 30).map((it, i) => `
+                <tr>
+                  <td align="center" style="border:1px solid #cbd5e1;">${i + 1}</td>
+                  <td style="border:1px solid #cbd5e1;"><b>${escapeHtml(it.fullname || '-')}</b><div style="font-size:11px; color:#64748b;">${escapeHtml(it.hname || '')}</div></td>
+                  <td align="center" style="border:1px solid #cbd5e1; font-family:Consolas, monospace;">${escapeHtml(it.old_position_no && it.old_position_no !== it.new_position_no ? `${it.old_position_no} → ${it.new_position_no}` : (it.new_position_no || '-'))}</td>
+                  <td align="center" style="border:1px solid #cbd5e1; font-weight:bold; color:#92400e;">${escapeHtml(it.target_level)}</td>
+                  <td align="center" style="border:1px solid #cbd5e1;">${it.new_salary > 0 ? it.new_salary.toLocaleString('th-TH') : '-'} / ${escapeHtml(it.effective_date || '-')}</td>
+                </tr>
+              `).join('')}
+            </tbody>
+          </table>`;
+      }
+    } catch (err) {
+      alert('❌ อ่านไฟล์ไม่สำเร็จ: ' + (err && err.message ? err.message : String(err)));
+    }
+  };
+  reader.readAsArrayBuffer(file);
+}
+window.handleBulkPromotionOrderFile = handleBulkPromotionOrderFile;
+
+async function runBulkPromotionOrderBatch(dryRun) {
+  if (!hasData70AdminPermission()) {
+    alert('⛔ เฉพาะผู้ดูแลระบบเท่านั้น');
+    return;
+  }
+  if (!bulkPromoParsedItems || bulkPromoParsedItems.length === 0) {
+    alert('กรุณาเลือกไฟล์บัญชีแนบท้ายคำสั่งเลื่อนระดับก่อน');
+    return;
+  }
+  const orderNo = document.getElementById('bulkPromoOrderNo')?.value?.trim() || '2614/2569';
+  const orderDate = formatThaiDateISO(document.getElementById('bulkPromoOrderDate')?.value?.trim() || '2569-11-26') || '2569-11-26';
+  const defPos = document.getElementById('bulkPromoDefaultPos')?.value?.trim() || 'พยาบาลวิชาชีพ';
+  const defLvl = document.getElementById('bulkPromoDefaultLevel')?.value || 'ชำนาญการพิเศษ';
+
+  if (!dryRun) {
+    const ok = confirm(
+      `ยืนยันอัปเดตระดับปัจจุบันเป็น "${defLvl}" ตามคำสั่งที่ ${orderNo} (ลว. ${orderDate}) จำนวน ${bulkPromoParsedItems.length} รายการ\n` +
+      `ลงตาราง personnel_data70 และซิงค์ไปยังผังโครงสร้างองค์กร (manpower_framework) ทันทีหรือไม่?`
+    );
+    if (!ok) return;
+  }
+
+  const stEl = document.getElementById('bulkPromoStatus');
+  const resEl = document.getElementById('bulkPromoResultWrap');
+  const btnDry = document.getElementById('btnBulkPromoDryRun');
+  const btnCommit = document.getElementById('btnBulkPromoCommit');
+  if (btnDry) btnDry.disabled = true;
+  if (btnCommit) btnCommit.disabled = true;
+
+  const chunkSize = 25;
+  const totalChunks = Math.max(1, Math.ceil(bulkPromoParsedItems.length / chunkSize));
+  const aggMatched = [];
+  const aggNotFound = [];
+  const aggWarnings = [];
+  let aggUpdated = 0;
+
+  try {
+    for (let idx = 0; idx < totalChunks; idx++) {
+      const slice = bulkPromoParsedItems.slice(idx * chunkSize, (idx + 1) * chunkSize);
+      if (stEl) {
+        stEl.style.display = 'block';
+        stEl.style.background = '#eff6ff';
+        stEl.style.borderColor = '#93c5fd';
+        stEl.style.color = '#1e3a8a';
+        stEl.innerHTML = `⏳ กำลัง${dryRun ? 'ตรวจสอบจับคู่' : 'อัปเดตคำสั่งเลื่อนระดับ'}ชุดที่ <b>${idx + 1} / ${totalChunks}</b> (${slice.length} รายการ)...`;
+      }
+      let res = null;
+      let lastErr = null;
+      for (let attempt = 1; attempt <= 3; attempt++) {
+        try {
+          res = await apiPost({
+            action: 'bulk_update_promotion_order',
+            requester_cid: getActiveActorCid(),
+            admin_cid: getActiveActorCid(),
+            dry_run: Boolean(dryRun),
+            order_no: orderNo,
+            order_date: orderDate,
+            default_position: defPos,
+            default_level: defLvl,
+            chunk_index: idx + 1,
+            total_chunks: totalChunks,
+            total_updated_so_far: aggUpdated,
+            total_not_found_so_far: aggNotFound.length,
+            items: slice
+          });
+          if (res && res.success) break;
+          lastErr = new Error((res && res.message) || 'เกิดข้อผิดพลาดจากเซิร์ฟเวอร์');
+        } catch (err) {
+          lastErr = err;
+          if (attempt < 3) await new Promise((r) => setTimeout(r, 1200));
+        }
+      }
+      if (!res || !res.success) throw (lastErr || new Error('ดำเนินการไม่สำเร็จ'));
+      aggUpdated += Number(res.updated_count || 0);
+      if (Array.isArray(res.matched_list)) aggMatched.push(...res.matched_list);
+      if (Array.isArray(res.not_found_list)) aggNotFound.push(...res.not_found_list);
+      if (Array.isArray(res.warnings)) aggWarnings.push(...res.warnings);
+    }
+
+    if (stEl) {
+      stEl.style.background = dryRun ? '#fefce8' : '#dcfce7';
+      stEl.style.borderColor = dryRun ? '#fde047' : '#86efac';
+      stEl.style.color = dryRun ? '#854d0e' : '#166534';
+      stEl.innerHTML = `${dryRun ? '🔍 ผลตรวจสอบคำสั่งเลื่อนระดับ (Dry-Run)' : '✅ อัปเดตคำสั่งเลื่อนระดับและซิงค์ผังโครงสร้างสำเร็จ'}: ` +
+        `จับคู่สำเร็จ <b>${aggMatched.length}</b> ราย | ไม่พบในฐานข้อมูล รพ.สต. <b>${aggNotFound.length}</b> ราย` +
+        (aggWarnings.length > 0 ? ` | คำเตือน ${aggWarnings.length}` : '');
+    }
+
+    if (resEl) {
+      let html = '';
+      if (aggNotFound.length > 0) {
+        html += `<div style="margin-bottom:10px; padding:8px 10px; background:#fef2f2; border:1px solid #fca5a5; border-radius:6px; color:#991b1b;">
+          <b>ℹ️ ไม่พบในฐานข้อมูล รพ.สต. (${aggNotFound.length} ราย):</b>
+          ${aggNotFound.map((nf, i) => `<div style="font-size:12px;">${i + 1}. ${escapeHtml(nf.fullname)} | ${escapeHtml(nf.hname || '-')} | ${escapeHtml(nf.new_position_no || nf.old_position_no || '-')}</div>`).join('')}
+        </div>`;
+      }
+      if (aggMatched.length > 0) {
+        html += `<table width="100%" cellspacing="0" cellpadding="4" style="border-collapse:collapse; background:#fff; font-size:12px;">
+          <thead>
+            <tr style="background:#dcfce7; color:#14532d;">
+              <th style="border:1px solid #cbd5e1; width:36px;">#</th>
+              <th style="border:1px solid #cbd5e1; text-align:left;">ชื่อ-สกุล / รพ.สต.</th>
+              <th style="border:1px solid #cbd5e1;">ระดับเดิม → ใหม่</th>
+              <th style="border:1px solid #cbd5e1;">เลขตำแหน่ง</th>
+              <th style="border:1px solid #cbd5e1;">เงินเดือน</th>
+            </tr>
+          </thead>
+          <tbody>
+            ${aggMatched.map((m, i) => `
+              <tr>
+                <td align="center" style="border:1px solid #cbd5e1;">${i + 1}</td>
+                <td style="border:1px solid #cbd5e1;"><b>${escapeHtml(m.db_fullname)}</b><div style="font-size:11px; color:#64748b;">${escapeHtml(m.hname)}</div></td>
+                <td align="center" style="border:1px solid #cbd5e1;">${escapeHtml(m.old_level || '-')} → <b style="color:#15803d;">${escapeHtml(m.new_level)}</b></td>
+                <td align="center" style="border:1px solid #cbd5e1; font-family:Consolas, monospace;">${escapeHtml(m.pos_no_changed ? `${m.old_position_no} → ${m.new_position_no}` : m.new_position_no)}</td>
+                <td align="right" style="border:1px solid #cbd5e1;">${m.salary_upgraded ? `<span style="color:#15803d; font-weight:bold;">${m.old_salary.toLocaleString('th-TH')} → ${m.new_salary.toLocaleString('th-TH')}</span>` : `${m.old_salary.toLocaleString('th-TH')} (คงเดิม)`}</td>
+              </tr>
+            `).join('')}
+          </tbody>
+        </table>`;
+      }
+      resEl.innerHTML = html || '<div style="color:#64748b;">ไม่มีรายการแสดงผล</div>';
+    }
+
+    if (!dryRun && aggUpdated > 0) {
+      if (typeof smlSurvey21State !== 'undefined') smlSurvey21State.loadedScopeKey = '';
+      if (typeof loadAdminData70List === 'function') loadAdminData70List();
+    }
+  } catch (err) {
+    if (stEl) {
+      stEl.style.background = '#fef2f2';
+      stEl.style.borderColor = '#fca5a5';
+      stEl.style.color = '#991b1b';
+      stEl.innerHTML = `❌ เกิดข้อผิดพลาด: ${escapeHtml(err && err.message ? err.message : String(err))}`;
+    }
+  } finally {
+    if (btnDry) btnDry.disabled = false;
+    if (btnCommit) btnCommit.disabled = false;
+  }
+}
+window.runBulkPromotionOrderBatch = runBulkPromotionOrderBatch;
