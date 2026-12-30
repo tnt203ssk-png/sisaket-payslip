@@ -134,6 +134,12 @@ async function safeApiFetch(url, options = {}) {
         err.retryable = true;
         throw err;
       }
+      if (status === 500 && (data.retryable === true || /เชื่อมต่อระบบฐานข้อมูล|ECONNREFUSED|ECONNRESET|ETIMEDOUT|socket/i.test(String(data.message || '')))) {
+        const err = new Error(data.message);
+        err.httpStatus = status;
+        err.retryable = true;
+        throw err;
+      }
       return data;
     }
     const err = new Error(`คำขอ API ล้มเหลว (HTTP ${status})`);
@@ -166,15 +172,19 @@ async function apiPost(payload, maxRetries = 3) {
         headers,
         body: JSON.stringify(reqPayload)
       });
-      if (!data.success && data.message && data.message.includes('ECONNREFUSED') && i < maxRetries - 1) {
-        await new Promise((r) => setTimeout(r, 500 * (i + 1)));
+      const isTransientMsg = !data.success && (
+        data.retryable === true ||
+        /ECONNREFUSED|ECONNRESET|ETIMEDOUT|เชื่อมต่อระบบฐานข้อมูล/i.test(String(data.message || ''))
+      );
+      if (isTransientMsg && i < maxRetries - 1) {
+        await new Promise((r) => setTimeout(r, 600 * (i + 1)));
         continue;
       }
       return data;
     } catch (err) {
       const canRetry = (err && (err.retryable === true || !err.httpStatus));
       if (!canRetry || i === maxRetries - 1) throw err;
-      await new Promise((r) => setTimeout(r, 600 * (i + 1)));
+      await new Promise((r) => setTimeout(r, 700 * (i + 1)));
     }
   }
   return lastData || { success: false, message: 'ไม่สามารถเชื่อมต่อฐานข้อมูลได้ กรุณาลองใหม่อีกครั้ง' };
@@ -277,10 +287,28 @@ async function handleLogin(e) {
   btn.value = 'กำลังตรวจสอบ...';
 
   try {
-    const data = await apiPost({ action: 'login', idno, password });
+    let data = null;
+    const MAX_LOGIN_ATTEMPTS = 3;
+    for (let attempt = 1; attempt <= MAX_LOGIN_ATTEMPTS; attempt++) {
+      try {
+        if (attempt > 1) {
+          btn.value = `กำลังเชื่อมต่ออีกครั้ง (${attempt}/${MAX_LOGIN_ATTEMPTS})...`;
+        }
+        data = await apiPost({ action: 'login', idno, password }, 2);
+        const isTransientLogin = data && !data.success && (
+          data.retryable === true ||
+          /เชื่อมต่อระบบฐานข้อมูล|ECONNREFUSED|ECONNRESET|ETIMEDOUT/i.test(String(data.message || ''))
+        );
+        if (!isTransientLogin || attempt === MAX_LOGIN_ATTEMPTS) break;
+        await new Promise((r) => setTimeout(r, 800 * attempt));
+      } catch (reqErr) {
+        if (attempt === MAX_LOGIN_ATTEMPTS) throw reqErr;
+        await new Promise((r) => setTimeout(r, 800 * attempt));
+      }
+    }
 
-    if (!data.success) {
-      errEl.textContent = data.message || 'เลขประจำตัวประชาชน หรือ รหัสผ่าน ไม่ถูกต้อง!';
+    if (!data || !data.success) {
+      errEl.textContent = (data && data.message) || 'เลขประจำตัวประชาชน หรือ รหัสผ่าน ไม่ถูกต้อง!';
       errEl.style.display = 'block';
       return;
     }

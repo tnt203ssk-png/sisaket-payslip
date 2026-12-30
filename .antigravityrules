@@ -519,3 +519,16 @@
   - **3. Zero-Copy `MySqlDriver` & Database Indexes (`functions/api/slip.js`):**
     - `MySqlDriver` ใน `functions/api/slip.js` ต้องใช้ **O(1) Zero-Copy Chunk Queue (`chunks` + `headIdx` + `headOffset` + `subarray`)** เท่านั้น ห้ามใช้ `this.buffer = this.buffer.slice(...)` ซ้ำทุกรอบแถวซึ่งทำให้เกิด `O(N^2)` Memory Copy และ CPU Timeout บน Cloudflare Worker
     - คง Index บนตาราง `personnel_data70` (`idx_d70_sml_seq`, `idx_d70_ptype`, `idx_d70_work_group`, `idx_d70_pos_no` นอกเหนือจาก `PRIMARY KEY (cid)`) ผ่าน `ensureData70Indexes()` ครั้งเดียวต่อ Isolate (`_ensuredTablesCache.data70Indexes`) โดยไม่รัน DDL ใน Endpoint อ่านข้อมูลหลัก `list_data70`
+
+
+
+35. **Zero-DDL Login Hot Path & Resilient DB Connect/Retry Rule (`#083` — กฎป้องกัน Error การเชื่อมต่อฐานข้อมูลหน้า Login และเส้นทางอ่านข้อมูลหลัก):**
+  - **1. Zero-DDL Login & Slip Detail Hot Path (`functions/api/slip.js`):**
+    - ห้ามเรียกคำสั่ง DDL (`ensureData70Table`, `ensureData70Indexes`, `ensureAdminUsersTable`, `CREATE TABLE`, `CREATE INDEX`, `ALTER TABLE`) โดยตรงในเส้นทาง **`action === 'login'`** และ **`action === 'slip_detail'`** — ต้องยิง Pure Read-Only `SELECT` ทันที และเรียก `ensureData70Table` เฉพาะใน `catch` เมื่อฐานข้อมูลใหม่ยังไม่มีตาราง (`doesn't exist`) เท่านั้น เพื่อป้องกัน MySQL Metadata Lock, Socket Drop และ Timeout บนหน้า Login
+    - ใน `ensureData70Table` Fast-Path ห้ามเรียก `ensureData70Indexes` (`CREATE INDEX`) ระหว่างเส้นทางผู้ใช้ทั่วไป และใน `action === 'stats'` ต้อง Cache `_ensuredTablesCache.siteVisits` เพื่อไม่ยิง `CREATE TABLE IF NOT EXISTS tb_site_visits` ซ้ำทุกครั้งที่เปิดเว็บ
+  - **2. Resilient Full-Cycle `MySqlDriver.connect()` + Safe Chunk Copy (`functions/api/slip.js`):**
+    - `MySqlDriver.connect()` ต้องครอบ Retry สูงสุด **4 ครั้ง** ตลอดทั้งวงจร **TCP Connect + MySQL Handshake + Auth + `SET NAMES utf8`** พร้อม per-attempt Connect Timeout (`6,000 ms`) และดักเหตุการณ์ `socket.on('close')` ครบถ้วนเพื่อไม่ให้ `ensureBytes()` ค้าง
+    - `appendBuffer(chunk)` ต้องคัดลอกแต่ละ `chunk` แบบ Linear `O(chunk.length)` ลง `Uint8Array` แยกต่างหากเพื่อป้องกัน Shared Buffer Slab Overwrite ใน `node:net` โดยยังคงประสิทธิภาพ Zero-Copy `consumeBytes()` แบบ $O(N)$
+  - **3. Frontend Transient HTTP 500 Auto-Retry (`app.js` + `slip.js`):**
+    - Global `catch (err)` ใน `functions/api/slip.js` ต้องจำแนก Transient DB/Socket Error และแนบ `retryable: true, error_code: 'DB_TRANSIENT'` (ห้ามเปิดเผย IP/Host/รหัสผ่าน/Raw SQL)
+    - `safeApiFetch()` และ `apiPost()` ใน `app.js` ต้อง Auto-Retry สำหรับ HTTP `500` ที่ระบุ `retryable: true` หรือข้อความเชื่อมต่อฐานข้อมูลขัดข้องชั่วคราว และ `handleLogin()` ต้องลองเชื่อมต่อใหม่อัตโนมัติพร้อมแสดงสถานะ `"กำลังเชื่อมต่ออีกครั้ง (2/3)..."` บนปุ่มตกลงเสมอ

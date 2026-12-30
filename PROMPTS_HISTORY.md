@@ -1498,3 +1498,22 @@
   - `.antigravityrules`: เพิ่ม **กฎข้อที่ 34 (`Data70 Light Table & Chunked Fetch Rule (Zero HTTP 503)`)**
 - **ผลการตรวจสอบ (Verification):**
   - ผ่าน V8 Syntax & Global Load Check ครบทั้ง 5 ไฟล์ (`V8_ALL_5_OK=True`), ผ่าน Stress Test Zero-Copy `MySqlDriver` (2,000 แพ็กเก็ตแบ่งเศษ 137 ไบต์ ถูกต้อง 100%), ผ่าน Unit Test `fetchData70RowsChunked` Adaptive Chunk Retry (`400 → 200` ครบ 950 รายการไม่ซ้ำไม่หาย), Public IP Scan = `0`, และ Push ขึ้น GitHub (`origin/main`) เรียบร้อยแล้ว
+
+## #083 — แก้ไข Error "เกิดข้อผิดพลาดในการเชื่อมต่อระบบฐานข้อมูล" หน้า Login (Zero-DDL Login Hot Path + Full-Cycle Connect/Handshake Retry + Safe Buffer Copy + Frontend HTTP 500 Transient Auto-Retry) + เพิ่มกฎข้อที่ 35
+- **วันที่/เวลา:** 2026-12-30 17:20 (+07:00)
+- **สรุปคำสั่ง/วัตถุประสงค์:**
+  1. **Zero-DDL Login & Slip Detail Hot Path (`functions/api/slip.js`):** ตัดการเรียก `ensureData70Table(db)` / `ensureData70Indexes(db)` / `ensureAdminUsersTable(db)` ออกจากเส้นทางหลัก `action === 'login'` และ `action === 'slip_detail'` (ยิง Pure Read-Only `SELECT` ทันที และเรียก DDL เฉพาะใน `catch` เมื่อฐานข้อมูลใหม่ยังไม่มีตารางเท่านั้น) พร้อมย้าย `ensureData70Indexes` ออกจาก `ensureData70Table` Fast-Path และ Cache `_ensuredTablesCache.siteVisits` ใน `action === 'stats'` เพื่อป้องกัน MySQL Metadata Lock / Socket Drop ตอนล็อกอิน
+  2. **Resilient Full-Cycle `MySqlDriver.connect()` + Safe Chunk Copy (`functions/api/slip.js`):**
+     - แยก `_connectAndHandshakeOnce()` แล้วครอบ Retry สูงสุด **4 ครั้ง** ตลอดทั้งวงจร **TCP Connect + MySQL Handshake + Auth + `SET NAMES utf8`** พร้อม per-attempt Connect Timeout (`6,000 ms`) และดัก `socket.on('close')`
+     - คัดลอก `chunk` แบบ Linear `O(chunk.length)` ใน `appendBuffer` เพื่อป้องกัน Shared Buffer Slab Overwrite ใน `node:net` โดยยังคงความเร็ว $O(N)$ ของ `consumeBytes`
+  3. **Frontend HTTP 500 Transient Auto-Retry (`app.js`, `functions/api/slip.js`):**
+     - จำแนก Transient DB Error ใน global `catch (err)` ของ `slip.js` พร้อมแนบ `retryable: true, error_code: 'DB_TRANSIENT'` (ไม่เปิดเผย IP/Host/Credentials)
+     - อัปเกรด `safeApiFetch()`, `apiPost()`, และ `handleLogin()` ใน `app.js` ให้ Auto-Retry HTTP `500` ที่เป็น Transient DB Connection Error อัตโนมัติสูงสุด 3 ครั้งพร้อมแสดงสถานะ `"กำลังเชื่อมต่ออีกครั้ง (2/3)..."` บนปุ่มตกลง
+  4. เพิ่ม **กฎข้อที่ 35 (`Zero-DDL Login Hot Path & Resilient DB Connect/Retry Rule`)** ใน `.antigravityrules`, อัปเดต Cache Busting `app.js?v=20261230a` ใน `index.html`, และบันทึกประวัติลง `PROMPTS_HISTORY.md` และ `CHAT_LOG.md`
+- **ไฟล์ที่แก้ไข:**
+  - `functions/api/slip.js`: เพิ่ม `_ensuredTablesCache.siteVisits`, อัปเกรด `MySqlDriver` (`appendBuffer` linear safe copy, `_connectAndHandshakeOnce`, `close` listener, 4x full-cycle retry), ปรับ `login` & `slip_detail` เป็น Zero-DDL Hot Path, นำ `ensureData70Indexes` ออกจาก Fast-Path 1, และแนบ `retryable` / `error_code` ใน global `catch`
+  - `app.js`: อัปเกรด `safeApiFetch`, `apiPost`, และ `handleLogin` รองรับ Auto-Retry เมื่อเกิด HTTP 500 Transient DB Error
+  - `index.html`: อัปเดต Cache Busting เป็น `app.js?v=20261230a`
+  - `.antigravityrules`: เพิ่ม **กฎข้อที่ 35**
+- **ผลการตรวจสอบ (Verification):**
+  - ผ่าน V8 Syntax & Global Load Check ครบทั้ง 5 ไฟล์ (`V8_ALL_5_OK=True`), ผ่าน Unit Test `verify_083.py` (Zero-DDL Login + Transient HTTP 500 Auto-Retry กู้คืนสำเร็จในครั้งที่ 2 และไม่ Retry ซ้ำกรณีรหัสผ่านผิด), Public IP Scan = `0`, และ Push ขึ้น GitHub (`origin/main`) เรียบร้อยแล้ว

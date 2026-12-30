@@ -7,6 +7,7 @@ const _ensuredTablesCache = {
   data70: false,
   data70Nullable: false,
   data70Indexes: false,
+  siteVisits: false,
   tempMaint: false,
   adminUsers: false,
   hospitalProfile: false,
@@ -269,8 +270,11 @@ class MySqlDriver {
   }
 
   appendBuffer(chunk) {
-    const u8 = chunk instanceof Uint8Array ? chunk : new Uint8Array(chunk);
-    if (u8.length === 0) return;
+    if (!chunk || !chunk.length) return;
+    // คัดลอก chunk 1 ครั้งแบบ O(chunk.length) เพื่อป้องกัน Shared Buffer Slab overwrite ใน node:net แต่ยังคงเป็น O(N) ไม่มี O(N^2) (#083)
+    const src = chunk instanceof Uint8Array ? chunk : new Uint8Array(chunk);
+    const u8 = new Uint8Array(src.byteLength);
+    u8.set(src);
     this.chunks.push(u8);
     this.bufferedBytes += u8.length;
     if (this.waitResolve) {
@@ -354,51 +358,69 @@ class MySqlDriver {
     this.socket.write(pkt);
   }
 
-  async connect() {
-    let lastErr = null;
-    for (let attempt = 1; attempt <= 4; attempt++) {
-      try {
-        this.chunks = [];
-        this.headIdx = 0;
-        this.headOffset = 0;
-        this.bufferedBytes = 0;
-        this.waitResolve = null;
-        this.waitReject = null;
-        this._closedErr = null;
-        await new Promise((resolve, reject) => {
-          this.socket = net.createConnection({ host: this.host, port: this.port }, () => resolve());
-          this.socket.on('data', (chunk) => this.appendBuffer(chunk));
-          this.socket.on('error', (err) => {
-            this._closedErr = err;
-            if (this.waitReject) {
-              const rj = this.waitReject;
-              this.waitResolve = null;
-              this.waitReject = null;
-              rj(err);
-            }
-            reject(err);
-          });
-          this.socket.on('end', () => {
-            this._closedErr = new Error('MySQL socket closed unexpectedly');
-            if (this.waitReject) {
-              const rj = this.waitReject;
-              this.waitResolve = null;
-              this.waitReject = null;
-              rj(this._closedErr);
-            }
-          });
-        });
-        lastErr = null;
-        break;
-      } catch (connErr) {
-        lastErr = connErr;
+  async _connectAndHandshakeOnce() {
+    this.chunks = [];
+    this.headIdx = 0;
+    this.headOffset = 0;
+    this.bufferedBytes = 0;
+    this.waitResolve = null;
+    this.waitReject = null;
+    this._closedErr = null;
+
+    await new Promise((resolve, reject) => {
+      let settled = false;
+      const doneOk = () => {
+        if (settled) return;
+        settled = true;
+        clearTimeout(connTimer);
+        resolve();
+      };
+      const doneErr = (err) => {
+        if (settled) return;
+        settled = true;
+        clearTimeout(connTimer);
+        reject(err);
+      };
+      const connTimer = setTimeout(() => {
+        const tErr = new Error('MySQL connect timeout');
+        this._closedErr = tErr;
         try { if (this.socket) this.socket.destroy(); } catch (_) {}
-        if (attempt < 4) {
-          await new Promise((r) => setTimeout(r, 350 * attempt));
+        doneErr(tErr);
+      }, 6000);
+
+      this.socket = net.createConnection({ host: this.host, port: this.port }, () => doneOk());
+      this.socket.on('data', (chunk) => this.appendBuffer(chunk));
+      this.socket.on('error', (err) => {
+        this._closedErr = err;
+        if (this.waitReject) {
+          const rj = this.waitReject;
+          this.waitResolve = null;
+          this.waitReject = null;
+          rj(err);
         }
-      }
-    }
-    if (lastErr) throw lastErr;
+        doneErr(err);
+      });
+      this.socket.on('end', () => {
+        if (!this._closedErr) this._closedErr = new Error('MySQL socket closed unexpectedly');
+        if (this.waitReject) {
+          const rj = this.waitReject;
+          this.waitResolve = null;
+          this.waitReject = null;
+          rj(this._closedErr);
+        }
+        doneErr(this._closedErr);
+      });
+      this.socket.on('close', () => {
+        if (!this._closedErr) this._closedErr = new Error('MySQL socket closed unexpectedly');
+        if (this.waitReject) {
+          const rj = this.waitReject;
+          this.waitResolve = null;
+          this.waitReject = null;
+          rj(this._closedErr);
+        }
+        doneErr(this._closedErr);
+      });
+    });
 
     // 1. Read Initial Handshake Packet
     const initPkt = await this.readPacket();
@@ -477,6 +499,25 @@ class MySqlDriver {
 
     // Set UTF8
     await this.query("SET NAMES utf8;");
+  }
+
+  async connect() {
+    let lastErr = null;
+    // ครอบ Retry ทั้งวงจร TCP Connect + MySQL Handshake + Auth + SET NAMES utf8 (#083)
+    for (let attempt = 1; attempt <= 4; attempt++) {
+      try {
+        await this._connectAndHandshakeOnce();
+        return;
+      } catch (connErr) {
+        lastErr = connErr;
+        try { if (this.socket) this.socket.destroy(); } catch (_) {}
+        this.socket = null;
+        if (attempt < 4) {
+          await new Promise((r) => setTimeout(r, 300 * attempt));
+        }
+      }
+    }
+    throw lastErr;
   }
 
   static readLenEncInt(buf, offset) {
@@ -4999,12 +5040,11 @@ async function ensureData70Indexes(db) {
 async function ensureData70Table(db) {
   if (_ensuredTablesCache.data70) return;
 
-  // Fast-Path 1: ตรวจสอบคอลัมน์ล่าสุด (position_history) เพียง 1 query — หากครบแล้วข้าม Migration ทันที
+  // Fast-Path 1: ตรวจสอบคอลัมน์ล่าสุด (position_history) เพียง 1 query — หากครบแล้วข้าม Migration/CREATE INDEX ทันที (#083)
   try {
     const qFastLatest = await db.query("SHOW COLUMNS FROM personnel_data70 LIKE 'position_history';");
     if (qFastLatest.rows && qFastLatest.rows.length > 0) {
       await ensureData70NullableSchema(db, false);
-      await ensureData70Indexes(db);
       await ensureTempMaintenanceTable(db);
       _ensuredTablesCache.data70 = true;
       return;
@@ -5903,14 +5943,17 @@ export async function onRequest(context) {
       // ระบบนับสถิติการเข้าชมเว็บไซต์ (1 แถวต่อวัน ตามเวลาประเทศไทย UTC+7)
       let visitStats = { today: 0, month: 0, total: 0 };
       try {
-        await db.query(`
-          CREATE TABLE IF NOT EXISTS tb_site_visits (
-            visit_date DATE NOT NULL,
-            visit_count INT UNSIGNED NOT NULL DEFAULT 0,
-            updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
-            PRIMARY KEY (visit_date)
-          ) ENGINE=InnoDB DEFAULT CHARSET=utf8;
-        `);
+        if (!_ensuredTablesCache.siteVisits) {
+          await db.query(`
+            CREATE TABLE IF NOT EXISTS tb_site_visits (
+              visit_date DATE NOT NULL,
+              visit_count INT UNSIGNED NOT NULL DEFAULT 0,
+              updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
+              PRIMARY KEY (visit_date)
+            ) ENGINE=InnoDB DEFAULT CHARSET=utf8;
+          `);
+          _ensuredTablesCache.siteVisits = true;
+        }
         const countParam = String(body.count_visit ?? url.searchParams.get('count_visit') ?? '1').trim();
         if (countParam !== '0' && countParam.toLowerCase() !== 'false') {
           await db.query(`
@@ -6044,10 +6087,19 @@ export async function onRequest(context) {
       `;
       };
 
-      await ensureData70Table(db);
-      await ensureAdminUsersTable(db);
-
-      let qMember = await db.query(buildLoginQuery());
+      // Zero-DDL Login Hot Path (#083): ยิง SELECT ตรงทันที ห้ามรัน ensureData70Table / ensureAdminUsersTable DDL ตอนล็อกอิน (รันเฉพาะเมื่อตารางยังไม่มี)
+      let qMember;
+      try {
+        qMember = await db.query(buildLoginQuery());
+      } catch (loginQueryErr) {
+        if (/doesn't exist|no such table/i.test(String(loginQueryErr && loginQueryErr.message || ''))) {
+          await ensureData70Table(db);
+          await ensureAdminUsersTable(db);
+          qMember = await db.query(buildLoginQuery());
+        } else {
+          throw loginQueryErr;
+        }
+      }
 
       // Fallback: หากยังไม่พบใน tbmain แต่มีข้อมูลใน personnel_data70 และใช้รหัสผ่านเริ่มต้น #123456# (หรือ Admin Login)
       // ให้ Auto-Sync สร้างแถวใน tbmain อัตโนมัติแล้วเข้าสู่ระบบได้ทันที
@@ -6129,9 +6181,8 @@ export async function onRequest(context) {
         whereClause += ` AND d.idno = ${sqlEsc(idno)}`;
       }
 
-      await ensureData70Table(db);
-
-      const qDetail = await db.query(`
+      // Zero-DDL Read Hot Path (#083): ยิง SELECT ตรงทันที รัน ensureData70Table เฉพาะกรณีฐานข้อมูลใหม่ยังไม่มีตาราง
+      const slipDetailSql = `
         SELECT d.*, COALESCE(mt.nmonth, '') AS month_name,
                COALESCE(NULLIF(TRIM(d70.fullname), ''), m.nname) AS nname,
                CASE
@@ -6165,7 +6216,18 @@ export async function onRequest(context) {
         LEFT JOIN personnel_data70 d70 ON TRIM(d.idno) COLLATE utf8_general_ci = TRIM(d70.cid) COLLATE utf8_general_ci
         WHERE ${whereClause}
         LIMIT 1;
-      `);
+      `;
+      let qDetail;
+      try {
+        qDetail = await db.query(slipDetailSql);
+      } catch (detailErr) {
+        if (/doesn't exist|no such table/i.test(String(detailErr && detailErr.message || ''))) {
+          await ensureData70Table(db);
+          qDetail = await db.query(slipDetailSql);
+        } else {
+          throw detailErr;
+        }
+      }
 
       db.close();
       if (qDetail.rows.length === 0) {
@@ -17630,9 +17692,13 @@ export async function onRequest(context) {
     return new Response(JSON.stringify({ success: false, message: 'Unknown action: ' + action }), { headers: corsHeaders });
   } catch (err) {
     db.close();
-    console.error('[api/slip] Database/Server error:', err?.message || String(err));
+    const rawErrMsg = String(err?.message || err || '');
+    console.error('[api/slip] Database/Server error:', rawErrMsg);
+    const isTransientDbErr = /ECONNRESET|ECONNREFUSED|ETIMEDOUT|EPIPE|timeout|socket closed|Handshake|Too many connections|Lost connection|gone away|Lock wait|Deadlock|connect/i.test(rawErrMsg);
     return new Response(JSON.stringify({
       success: false,
+      retryable: isTransientDbErr,
+      error_code: isTransientDbErr ? 'DB_TRANSIENT' : 'DB_ERROR',
       message: 'เกิดข้อผิดพลาดในการเชื่อมต่อระบบฐานข้อมูล กรุณาลองใหม่อีกครั้งในภายหลัง'
     }), { status: 500, headers: corsHeaders });
   }
