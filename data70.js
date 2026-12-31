@@ -43,7 +43,7 @@ const DATA70_HOSPITALS = [
   { sml_seq: 36, hname: "รพ.สต.บ้านเสาธงชัย ต.เสาธงชัย อ.กันทรลักษ์", short_name: "รพ.สต.บ้านเสาธงชัย", tam: "ต.เสาธงชัย", amp: "อ.กันทรลักษ์", sml_size: "M", zone: "โซน3" },
   { sml_seq: 37, hname: "สอ.เฉลิมพระเกียรติ 60 พรรษา นวมินทราชินี บ้านภูมิซรอล ต.เสาธงชัย อ.กันทรลักษ์", short_name: "สอ.เฉลิมพระเกียรติ 60 พรรษา นวมินทราชินี บ้านภูมิซรอล", tam: "ต.เสาธงชัย", amp: "อ.กันทรลักษ์", sml_size: "M", zone: "โซน3" },
   { sml_seq: 38, hname: "รพ.สต.บ้านขนุน ต.ขนุน อ.กันทรลักษ์", short_name: "รพ.สต.บ้านขนุน", tam: "ต.ขนุน", amp: "อ.กันทรลักษ์", sml_size: "M", zone: "โซน3" },
-  { sml_seq: 39, hname: "รพ.สต.บ้านนาชนวน ต.ขนุน อ.กันทรลักษ์", short_name: "รพ.สต.บ้านนาชนวน", tam: "ต.ขนุน", amp: "อ.กันทรลักษ์", sml_size: "M", zone: "โซน3" },
+  { sml_seq: 39, hname: "รพ.สต.บ้านนาขนวน ต.ขนุน อ.กันทรลักษ์", short_name: "รพ.สต.บ้านนาขนวน", tam: "ต.ขนุน", amp: "อ.กันทรลักษ์", sml_size: "M", zone: "โซน3" },
   { sml_seq: 40, hname: "รพ.สต.บ้านหนองหิน ต.สวนกล้วย อ.กันทรลักษ์", short_name: "รพ.สต.บ้านหนองหิน", tam: "ต.สวนกล้วย", amp: "อ.กันทรลักษ์", sml_size: "M", zone: "โซน3" },
   { sml_seq: 41, hname: "รพ.สต.บ้านจำนัน ต.สวนกล้วย อ.กันทรลักษ์", short_name: "รพ.สต.บ้านจำนัน", tam: "ต.สวนกล้วย", amp: "อ.กันทรลักษ์", sml_size: "M", zone: "โซน3" },
   { sml_seq: 42, hname: "รพ.สต.บ้านทุ่งใหญ่ ต.ทุ่งใหญ่ อ.กันทรลักษ์", short_name: "รพ.สต.บ้านทุ่งใหญ่", tam: "ต.ทุ่งใหญ่", amp: "อ.กันทรลักษ์", sml_size: "M", zone: "โซน3" },
@@ -17923,18 +17923,18 @@ async function commitMasterCascadeHospital() {
       alert((res && res.message) || 'บันทึกไม่สำเร็จ');
       return;
     }
-    // อัปเดต DATA70_HOSPITALS ในหน่วยความจำของหน้าเว็บทันทีให้สอดคล้องกับฐานข้อมูล
-    if (payload.sml_seq >= 1 && payload.sml_seq <= 999) {
-      const dh = DATA70_HOSPITALS.find((x) => x.sml_seq === payload.sml_seq);
-      if (dh) {
-        dh.short_name = payload.new_hosp1;
-        if (payload.new_tam1) dh.tam = payload.new_tam1;
-        if (payload.new_amp1) dh.amp = payload.new_amp1;
-        dh.hname = res.new_hname || payload.new_hname || dh.hname;
-      }
-      if (payload.new_hoscode && payload.new_hoscode.length === 5) {
-        MF_SML_SEQ_TO_HOSCODE[payload.sml_seq] = payload.new_hoscode;
-      }
+    // อัปเดต DATA70_HOSPITALS & CHOSPITAL_SISAKET_ROWS & Dropdowns ในหน่วยความจำของหน้าเว็บทันทีให้สอดคล้องกับ facility_overrides
+    if (typeof applyFacilityOverrides === 'function') {
+      applyFacilityOverrides([
+        res.facility_override || {
+          hoscode: res.new_hoscode || payload.new_hoscode || '',
+          sml_seq: payload.sml_seq,
+          hospname: payload.new_hosp1,
+          tambon: payload.new_tam1,
+          amphur: payload.new_amp1,
+          full_name: res.new_hname || payload.new_hname || payload.new_hosp1
+        }
+      ]);
     }
     alert(res.message);
     await loadMasterCascadeData(true);
@@ -25282,4 +25282,92 @@ function renderTempContractStatusBadge(row) {
     return `<div style="margin-top:3px;"><span title="ใกล้สิ้นสุดสัญญาวันที่ ${escapeHtml(info.endDateBe)}" style="display:inline-block; background:#ffedd5; color:#c2410c; border:1px solid #f97316; padding:1px 6px; border-radius:999px; font-size:10.5px; font-weight:bold;">⏰ [ใกล้ครบสัญญา ${info.daysLeft} วัน]</span></div>`;
   }
   return '';
+}
+
+// ============================================================================
+// #099: Global Facility Name Override Merge (facility_overrides -> CHOSPITAL_SISAKET & DATA70_HOSPITALS)
+// ============================================================================
+function applyFacilityOverrides(overrides) {
+  if (!Array.isArray(overrides) || overrides.length === 0) return 0;
+  let appliedCount = 0;
+  const chospRows = (typeof CHOSPITAL_SISAKET_ROWS !== 'undefined' && Array.isArray(CHOSPITAL_SISAKET_ROWS))
+    ? CHOSPITAL_SISAKET_ROWS
+    : (Array.isArray(window.CHOSPITAL_SISAKET_ROWS) ? window.CHOSPITAL_SISAKET_ROWS : []);
+
+  for (const ov of overrides) {
+    if (!ov) continue;
+    const hc = String(ov.hoscode || '').trim();
+    const seq = Number(ov.sml_seq || 0) || 0;
+    const hospname = String(ov.hospname || '').trim();
+    const tambon = String(ov.tambon || '').trim();
+    const amphur = String(ov.amphur || '').trim();
+    const fullName = String(ov.full_name || '').trim() || [hospname, tambon, amphur].filter(Boolean).join(' ').trim();
+    const smlSize = String(ov.sml_size || '').trim().toUpperCase();
+    if (!hospname && !fullName) continue;
+
+    // 1. ทับใน CHOSPITAL_SISAKET_ROWS (ตาม hoscode 5 หลัก)
+    if (hc && /^\d{5}$/.test(hc) && chospRows.length > 0) {
+      const targetRow = chospRows.find((r) => Array.isArray(r) && String(r[0] || '').trim() === hc);
+      if (targetRow) {
+        const formalName = hospname.replace(/^รพ\.สต\./, 'โรงพยาบาลส่งเสริมสุขภาพตำบล');
+        const formalTam = tambon ? tambon.replace(/^ต\./, 'ตำบล') : '';
+        targetRow[1] = [formalName, formalTam].filter(Boolean).join(' ').trim() || targetRow[1];
+      }
+    }
+
+    // 2. ทับใน DATA70_HOSPITALS (ตาม sml_seq หรือ hoscode)
+    let dh = seq >= 1 ? DATA70_HOSPITALS.find((x) => Number(x.sml_seq) === seq) : null;
+    if (!dh && hc && /^\d{5}$/.test(hc) && typeof MF_SML_SEQ_TO_HOSCODE === 'object') {
+      const matchedSeq = Object.keys(MF_SML_SEQ_TO_HOSCODE).find((k) => String(MF_SML_SEQ_TO_HOSCODE[k]) === hc);
+      if (matchedSeq) dh = DATA70_HOSPITALS.find((x) => Number(x.sml_seq) === Number(matchedSeq));
+    }
+    if (dh) {
+      if (hospname) dh.short_name = hospname;
+      if (tambon) dh.tam = tambon;
+      if (amphur) dh.amp = amphur;
+      if (fullName) dh.hname = fullName;
+      if (['S', 'M', 'L'].includes(smlSize)) dh.sml_size = smlSize;
+      if (hc && /^\d{5}$/.test(hc) && typeof MF_SML_SEQ_TO_HOSCODE === 'object') {
+        MF_SML_SEQ_TO_HOSCODE[dh.sml_seq] = hc;
+      }
+      appliedCount++;
+    }
+
+    // 3. ทับใน MANPOWER_PLAN_2570_HOSPITALS หากโหลดอยู่
+    if (Array.isArray(window.MANPOWER_PLAN_2570_HOSPITALS) && dh) {
+      const mp = window.MANPOWER_PLAN_2570_HOSPITALS.find((x) => Number(x.seq) === Number(dh.sml_seq));
+      if (mp && fullName) {
+        mp.hname = fullName;
+        if (tambon) mp.tam = tambon.replace(/^ต\./, '');
+        if (amphur) mp.amp = amphur.replace(/^อ\./, '');
+      }
+    }
+  }
+
+  // รีเฟรช Dropdown รายชื่อ รพ.สต. ทุกจุดในหน้าเว็บทันที
+  try {
+    if (typeof populateData70HospitalDropdowns === 'function') populateData70HospitalDropdowns();
+    if (typeof populateManpowerHospitalDropdown === 'function') populateManpowerHospitalDropdown();
+    if (typeof smlSurvey21State !== 'undefined') smlSurvey21State.loadedScopeKey = '';
+  } catch (_) {}
+  return appliedCount;
+}
+window.applyFacilityOverrides = applyFacilityOverrides;
+
+async function loadAndApplyFacilityOverrides() {
+  try {
+    const res = await apiPost({ action: 'get_facility_overrides' });
+    if (res && res.success && Array.isArray(res.overrides) && res.overrides.length > 0) {
+      applyFacilityOverrides(res.overrides);
+    }
+  } catch (_) {}
+}
+window.loadAndApplyFacilityOverrides = loadAndApplyFacilityOverrides;
+
+if (typeof document !== 'undefined') {
+  if (document.readyState === 'loading') {
+    document.addEventListener('DOMContentLoaded', () => { loadAndApplyFacilityOverrides(); });
+  } else {
+    setTimeout(() => { loadAndApplyFacilityOverrides(); }, 50);
+  }
 }

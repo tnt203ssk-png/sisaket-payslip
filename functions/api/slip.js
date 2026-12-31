@@ -16,7 +16,8 @@ const _ensuredTablesCache = {
   manpowerReplaced: false,
   facilityConfig: false,
   v42Proposals: false,
-  personnelOrders: false
+  personnelOrders: false,
+  facilityOverrides: false
 };
 
 // In-Isolate Counts Cache (5 นาที) สำหรับสถิติรวมหน้า list_data70 ลด Query ซ้ำซ้อน (#065, #082)
@@ -1850,6 +1851,51 @@ async function upsertPersonnelOrderRecord(db, rec) {
       remark = VALUES(remark);
   `);
   return true;
+}
+
+// ตารางเก็บชื่อ รพ.สต. / ตำบล / อำเภอ ที่แก้ไขถาวร (Persistent Facility Name Override #099)
+async function ensureFacilityOverridesTable(db) {
+  if (_ensuredTablesCache.facilityOverrides) return;
+  await db.query(`
+    CREATE TABLE IF NOT EXISTS facility_overrides (
+      hoscode VARCHAR(20) NOT NULL PRIMARY KEY,
+      sml_seq INT NOT NULL DEFAULT 0,
+      hospname VARCHAR(255) NOT NULL DEFAULT '',
+      tambon VARCHAR(120) NOT NULL DEFAULT '',
+      amphur VARCHAR(120) NOT NULL DEFAULT '',
+      full_name VARCHAR(255) NOT NULL DEFAULT '',
+      sml_size VARCHAR(10) NOT NULL DEFAULT '',
+      updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
+      INDEX idx_fo_sml_seq (sml_seq)
+    ) ENGINE=InnoDB DEFAULT CHARSET=utf8 COLLATE=utf8_general_ci;
+  `);
+  _ensuredTablesCache.facilityOverrides = true;
+}
+
+async function upsertFacilityOverride(db, rec) {
+  await ensureFacilityOverridesTable(db);
+  const smlSeq = Number(rec.sml_seq || 0) || 0;
+  let hoscode = String(rec.hoscode || '').replace(/[^0-9]/g, '').trim();
+  if (hoscode.length === 4) hoscode = '0' + hoscode;
+  const key = hoscode.length === 5 ? hoscode : (smlSeq > 0 ? `SML-${smlSeq}` : '');
+  if (!key) return null;
+  const hospname = normalizeSpaces(rec.hospname || '');
+  const tambon = normalizeSpaces(rec.tambon || '');
+  const amphur = normalizeSpaces(rec.amphur || '');
+  const fullName = normalizeSpaces(rec.full_name || '') || normalizeSpaces([hospname, tambon, amphur].filter(Boolean).join(' '));
+  const smlSize = String(rec.sml_size || '').trim().toUpperCase();
+  await db.query(`
+    INSERT INTO facility_overrides (hoscode, sml_seq, hospname, tambon, amphur, full_name, sml_size)
+    VALUES (${sqlEsc(key)}, ${smlSeq}, ${sqlEsc(hospname)}, ${sqlEsc(tambon)}, ${sqlEsc(amphur)}, ${sqlEsc(fullName)}, ${sqlEsc(smlSize)})
+    ON DUPLICATE KEY UPDATE
+      sml_seq = CASE WHEN VALUES(sml_seq) > 0 THEN VALUES(sml_seq) ELSE sml_seq END,
+      hospname = CASE WHEN VALUES(hospname) <> '' THEN VALUES(hospname) ELSE hospname END,
+      tambon = CASE WHEN VALUES(tambon) <> '' THEN VALUES(tambon) ELSE tambon END,
+      amphur = CASE WHEN VALUES(amphur) <> '' THEN VALUES(amphur) ELSE amphur END,
+      full_name = CASE WHEN VALUES(full_name) <> '' THEN VALUES(full_name) ELSE full_name END,
+      sml_size = CASE WHEN VALUES(sml_size) <> '' THEN VALUES(sml_size) ELSE sml_size END;
+  `);
+  return { hoscode: key, sml_seq: smlSeq, hospname, tambon, amphur, full_name: fullName, sml_size: smlSize };
 }
 
 // ตารางกำหนดขนาดหน่วยบริการถาวร (Dynamic Facility Size Override S/M/L #091)
@@ -19534,6 +19580,16 @@ export async function onRequest(context) {
           }), { status: 500, headers: corsHeaders });
         }
 
+        const savedOverride = await upsertFacilityOverride(db, {
+          hoscode: newHoscode,
+          sml_seq: smlSeq,
+          hospname: newHosp1,
+          tambon: newTam1,
+          amphur: newAmp1,
+          full_name: newHname,
+          sml_size: ''
+        });
+
         const actorDisplayName = auth.status?.fullname || await resolvePersonNameByCid(db, auth.adminCid, auth.adminCid);
         await writeAuditLog(db, {
           actorCid: auth.adminCid,
@@ -19542,7 +19598,7 @@ export async function onRequest(context) {
           actionType: 'MASTER_CASCADE_HOSPITAL',
           targetCid: smlSeq > 0 ? `SML-${smlSeq}` : 'HOSPITAL',
           targetName: newHname,
-          changedFields: `เปลี่ยนหน่วยบริการ: "${oldHname || oldHosp1}" → "${newHname}" (hosp1=${newHosp1}, tam=${newTam1}, amp=${newAmp1}, hoscode=${newHoscode || '-'}) | ซิงก์: person(${impact.person}), data70(${impact.personnel_data70}), manpower(${impact.manpower_framework}), namelist(${impact.namelist})`,
+          changedFields: `เปลี่ยนหน่วยบริการ: "${oldHname || oldHosp1}" → "${newHname}" (hosp1=${newHosp1}, tam=${newTam1}, amp=${newAmp1}, hoscode=${newHoscode || '-'}) | ซิงก์: person(${impact.person}), data70(${impact.personnel_data70}), manpower(${impact.manpower_framework}), namelist(${impact.namelist}), facility_overrides(1)`,
           ipAddress: clientIp
         });
 
@@ -19553,11 +19609,29 @@ export async function onRequest(context) {
           new_hosp1: newHosp1,
           new_tam1: newTam1,
           new_amp1: newAmp1,
+          new_hoscode: newHoscode,
           new_hname: newHname,
+          facility_override: savedOverride,
           impact,
-          message: `✅ แก้ไขและซิงก์ข้อมูล "${newHname}" ทุกตารางสำเร็จ (person: ${impact.person}, data70: ${impact.personnel_data70}, manpower: ${impact.manpower_framework}, namelist: ${impact.namelist})`
+          message: `✅ แก้ไขและซิงก์ข้อมูล "${newHname}" ทุกตาราง (รวม facility_overrides ถาวร) สำเร็จ (person: ${impact.person}, data70: ${impact.personnel_data70}, manpower: ${impact.manpower_framework}, namelist: ${impact.namelist})`
         }), { headers: corsHeaders });
       }
+    }
+
+    // Read-Only Public Reference Endpoint (#099): ดึงรายการชื่อ รพ.สต. ที่แก้ไขถาวรจาก facility_overrides
+    if (action === 'get_facility_overrides') {
+      await ensureFacilityOverridesTable(db);
+      const qOv = await db.query(`
+        SELECT hoscode, sml_seq, hospname, tambon, amphur, full_name, sml_size, updated_at
+        FROM facility_overrides
+        ORDER BY sml_seq ASC, hoscode ASC;
+      `);
+      db.close();
+      return new Response(JSON.stringify({
+        success: true,
+        count: (qOv.rows || []).length,
+        overrides: qOv.rows || []
+      }), { headers: corsHeaders });
     }
 
     // =========================================================================
