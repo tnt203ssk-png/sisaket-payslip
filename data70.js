@@ -4733,9 +4733,29 @@ async function openData70Modal(targetCid, isNewFromAdmin, forceAdminEditMode, de
     }
     if (cidNoticeBtn) {
       cidNoticeBtn.style.display = isLocked ? 'inline-flex' : 'none';
+      if (isLocked && isAdmin) {
+        cidNoticeBtn.textContent = '✏️ แก้ไขเลข 13 หลัก';
+        cidNoticeBtn.title = 'เปิดศูนย์แก้ไขเลขประจำตัวประชาชน 13 หลัก (ซิงก์ทุกตารางที่เชื่อมโยงอัตโนมัติ)';
+        cidNoticeBtn.style.background = '#eff6ff';
+        cidNoticeBtn.style.color = '#1d4ed8';
+        cidNoticeBtn.style.borderColor = '#60a5fa';
+      } else {
+        cidNoticeBtn.textContent = '⚠️ แจ้งแก้ไข';
+        cidNoticeBtn.title = 'ต้องการแก้ไขเลขประจำตัวประชาชน 13 หลัก? คลิกเพื่อดูคำแนะนำการแจ้งแก้ไขผ่านแอดมิน';
+        cidNoticeBtn.style.background = '#fffbeb';
+        cidNoticeBtn.style.color = '#b45309';
+        cidNoticeBtn.style.borderColor = '#f59e0b';
+      }
     }
     if (cidAdminHint) {
       cidAdminHint.style.display = isLocked ? 'block' : 'none';
+      if (isLocked && isAdmin) {
+        cidAdminHint.style.color = '#1d4ed8';
+        cidAdminHint.innerHTML = '🛡️ โหมดแอดมิน: คลิกช่องเลข 13 หลัก หรือกดปุ่ม <b>"✏️ แก้ไขเลข 13 หลัก"</b> เพื่อเปลี่ยนเลข 13 หลักพร้อมซิงก์ทุกตารางทันที';
+      } else {
+        cidAdminHint.style.color = '#b45309';
+        cidAdminHint.innerHTML = '🔔 ต้องการแก้ไขเลข 13 หลัก? กดปุ่ม <b>"⚠️ แจ้งแก้ไข"</b> เพื่อแก้ไขผ่านแอดมิน';
+      }
     }
   }
 
@@ -17317,13 +17337,23 @@ function printPersonalData70PdfReport() {
 // แจ้งเตือนกรณีสมาชิกต้องการแก้ไขเลขประจำตัวประชาชน 13 หลัก (ต้องแก้ไขผ่านแอดมิน)
 // ============================================================================
 function openD70CidAdminNoticeModal() {
+  const cidEl = document.getElementById('d70_cid');
+  const curCidRaw = ((cidEl && cidEl.value) || d70OriginalCid || '').replace(/[^0-9]/g, '').trim();
+
+  // หากเป็นผู้ดูแลระบบ (Admin / Super Admin) ให้เปิดหน้าต่างศูนย์แก้ไขเลข 13 หลักและซิงก์ทุกตารางให้ทันที (ไม่แสดงป๊อปอัปแจ้งเตือนสำหรับสมาชิก)
+  if (typeof hasData70AdminPermission === 'function' && hasData70AdminPermission()) {
+    if (typeof openMasterCascadeEditModal === 'function') {
+      openMasterCascadeEditModal('person', curCidRaw);
+      return;
+    }
+  }
+
   const modal = document.getElementById('d70CidAdminNoticeModal');
   if (!modal) {
     alert('⚠️ สมาชิกไม่สามารถแก้ไขเลขประจำตัวประชาชน 13 หลักด้วยตนเองได้\nกรุณาติดต่อแอดมิน / ผู้ดูแลระบบ (กองสาธารณสุข อบจ.ศรีสะเกษ) เพื่อดำเนินการแก้ไขข้อมูลครับ');
     return;
   }
 
-  const cidEl = document.getElementById('d70_cid');
   const nameEl = document.getElementById('d70_fullname');
   const hnameEl = document.getElementById('d70_hname');
 
@@ -17466,7 +17496,7 @@ function populateMasterCascadeDatalists() {
   }
 }
 
-async function openMasterCascadeEditModal(initialTab = 'person') {
+async function openMasterCascadeEditModal(initialTab = 'person', preselectCid = '') {
   if (!hasData70AdminPermission()) {
     alert('⛔ ไม่มีสิทธิ์เข้าถึงเมนูนี้ เฉพาะผู้ดูแลระบบ (Admin / Super Admin) เท่านั้น');
     return;
@@ -17474,9 +17504,21 @@ async function openMasterCascadeEditModal(initialTab = 'person') {
   const modal = document.getElementById('masterCascadeEditModal');
   if (!modal) return;
   populateMasterCascadeDatalists();
+  modal.style.zIndex = '10120';
   modal.style.display = 'flex';
   switchMasterCascadeTab(initialTab);
   await loadMasterCascadeData(true);
+  const cleanPre = String(preselectCid || '').replace(/[^0-9]/g, '').trim();
+  if (initialTab === 'person' && cleanPre) {
+    const searchEl = document.getElementById('mcPersonSearch');
+    if (searchEl) searchEl.value = cleanPre;
+    selectMasterCascadePerson(cleanPre);
+    const newCidEl = document.getElementById('mcNewCid');
+    if (newCidEl) {
+      newCidEl.focus();
+      newCidEl.select();
+    }
+  }
 }
 
 function closeMasterCascadeEditModal() {
@@ -17786,6 +17828,11 @@ async function commitMasterCascadePerson() {
     }
     alert(res.message);
     mcState.selectedPersonCid = res.new_cid || payload.new_cid;
+    const d70CidEl = document.getElementById('d70_cid');
+    if (d70CidEl && String(d70CidEl.value || '').replace(/[^0-9]/g, '') === String(payload.old_cid || '').replace(/[^0-9]/g, '')) {
+      d70CidEl.value = mcState.selectedPersonCid;
+      if (typeof d70OriginalCid !== 'undefined') d70OriginalCid = mcState.selectedPersonCid;
+    }
     await loadMasterCascadeData(true);
     selectMasterCascadePerson(mcState.selectedPersonCid);
   } catch (err) {
