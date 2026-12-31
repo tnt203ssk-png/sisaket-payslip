@@ -25565,3 +25565,529 @@ function exportTerminatedArchiveExcel() {
   XLSX.writeFile(wb, `ทะเบียนประวัติผู้พ้นสภาพ_ลูกจ้างและพกส_${new Date().toISOString().slice(0, 10)}.xlsx`);
 }
 window.exportTerminatedArchiveExcel = exportTerminatedArchiveExcel;
+
+// ============================================================================
+// #102: ระบบจัดการฎีกาเงินเดือนและสลิปเงินเดือนรายเดือน (ชีต รพ.สต. มาตรฐาน 38 คอลัมน์)
+// ใช้ชื่อย่อมาตรฐาน "สอ." ทุกแห่ง + Smart Multi-Block Dual-Header Parser + Excel Export (=SUM)
+// ============================================================================
+const RPST_PAYROLL_INCOME_FIELDS = [
+  { key: 'salary', label: 'เงินเดือน', pats: ['เงินเดือน'] },
+  { key: 'retro_salary', label: 'ตกเบิกเงินเดือน', pats: ['ตกเบิกเงินเดือน', 'ตกเบิกงด'] },
+  { key: 'monthly_allowance', label: 'ค่าตอบแทนรายเดือน', pats: ['ค่าตอบแทนรายเดือน', 'ค่าตอบแทน'] },
+  { key: 'percent_allowance', label: 'เงินเพิ่ม %', pats: ['เงินเพิ่ม%', 'เงินเพิ่ม'] },
+  { key: 'position_allowance', label: 'ประจำตำแหน่ง', pats: ['ประจำตำแหน่ง'] },
+  { key: 'retro_pos_allowance', label: 'ตกเบิก ปจต.', pats: ['ตกเบิกปจต', 'ตกเบิกประจำตำแหน่ง'] },
+  { key: 'psr', label: 'พ.ส.ร.', pats: ['พ.ส.ร', 'พสร'] },
+  { key: 'pts', label: 'พ.ต.ส.', pats: ['พ.ต.ส', 'พตส'] }
+];
+
+const RPST_PAYROLL_DEDUCT_FIELDS = [
+  { key: 'tax', label: 'ภาษี', pats: ['ภาษี'] },
+  { key: 'student_loan', label: 'กยศ.', pats: ['กยศ'] },
+  { key: 'gsj', label: 'กสจ.', pats: ['กสจ'] },
+  { key: 'cremation_health', label: 'ฌาปนกิจสาสุข', pats: ['ฌาปนกิจสาสุข', 'ฌาปนกิจ'] },
+  { key: 'legal_execution', label: 'กรมบังคับคดี', pats: ['กรมบังคับคดี', 'บังคับคดี'] },
+  { key: 'cremation_ssk', label: 'ฌส. ศก', pats: ['ฌส.ศก', 'ฌสศก'] },
+  { key: 'coop_ssk', label: 'สอ.ศก.', pats: ['สอ.ศก', 'ออมทรัพย์สาสุขศก', 'สาสุขศรีสะเกษ', 'สาสุขศก'] },
+  { key: 'coop_chonburi', label: 'สอ.ชลบุรี', pats: ['สอ.ชลบุรี', 'ชลบุรี'] },
+  { key: 'coop_nongbualamphu', label: 'สอ.หนองบัวลำภู', pats: ['สอ.หนองบัวลำภู', 'หนองบัวลำภู'] },
+  { key: 'coop_mahasarakham', label: 'สอ.มหาสารคาม', pats: ['สอ.มหาสารคาม', 'มหาสารคาม'] },
+  { key: 'coop_ddc', label: 'สอ.กรมควบคุมโรค จำกัด', pats: ['สอ.กรมควบคุมโรค', 'กรมควบคุมโรค', 'ควบคุมโรค'] },
+  { key: 'coop_roiet', label: 'สอ.ร้อยเอ็ด', pats: ['สอ.ร้อยเอ็ด', 'ร้อยเอ็ด'] },
+  { key: 'coop_ubon', label: 'สอ.อุบลฯ', pats: ['สอ.อุบล', 'สาสุขอุบล', 'อุบลฯ'] },
+  { key: 'coop_khonkaen', label: 'สอ.ขอนแก่น', pats: ['สอ.ขอนแก่น', 'ขอนแก่น'] },
+  { key: 'coop_kalasin', label: 'สอ.กาฬสินธุ์', pats: ['สอ.กาฬสินธุ์', 'กาฬสินธุ์'] },
+  { key: 'coop_surin', label: 'สอ.อนามัยสุรินทร์ จำกัด', pats: ['สอ.อนามัยสุรินทร์', 'อนามัยสุรินทร์', 'สุรินทร์'] },
+  { key: 'coop_trat', label: 'สอ.ตราด', pats: ['สอ.ตราด', 'ตราด'] },
+  { key: 'coop_amnatcharoen', label: 'สอ.อำนาจเจริญ', pats: ['สอ.อำนาจเจริญ', 'อำนาจเจริญ'] },
+  { key: 'coop_sappasit', label: 'สอ.รพ.สรรพสิทธิประสงค์ อุบลราชธานี', pats: ['สอ.รพ.สรรพสิทธิ', 'สรรพสิทธิประสงค์', 'สรรพสิทธิ์'] },
+  { key: 'coop_loei', label: 'สอ.เลย จำกัด', pats: ['สอ.เลย', 'สาสุขเลย', 'เลยจำกัด'] },
+  { key: 'coop_sakonnakhon', label: 'สอ.สกลนคร', pats: ['สอ.สกลนคร', 'สาธรณสุขสกลนคร', 'สาธารณสุขสกลนคร', 'สกลนคร'] },
+  { key: 'coop_yasothon', label: 'สอ.ยโสธร', pats: ['สอ.ยโสธร', 'สาธาณสุขยโสธร', 'สาธารณสุขยโสธร', 'ยโสธร'] },
+  { key: 'hosp_ssk', label: 'สอ.รพ.ศก.', pats: ['สอ.รพ.ศก', 'รพ.ศก', 'ออมทรัพย์รพ.ศก'] },
+  { key: 'ktb', label: 'กรุงไทย', pats: ['กรุงไทย'] },
+  { key: 'islamic_bank', label: 'ธ.อิสลาม', pats: ['ธ.อิสลาม', 'อิสลาม'] },
+  { key: 'coop_rphc', label: 'สอ.รพช.ศก.', pats: ['สอ.รพช.ศก', 'รพช.ศก', 'รพช'] },
+  { key: 'ghb', label: 'ธอส.', pats: ['ธอส'] },
+  { key: 'gpf', label: 'กบข.', pats: ['กบข'] }
+];
+
+let rpstImportParsedRows = [];
+let rpstImportBlocks = [];
+let rpstImportGrandTotalSheet = 0;
+let rpstEditorRows = [];
+
+function matchRpstHeaderToFieldKey(rawHeader) {
+  const h = String(rawHeader || '').replace(/\s+/g, '').toLowerCase();
+  if (!h) return '';
+  if (h.includes('รวมรับ')) return 'total_income';
+  if (h.includes('รวมจ่าย')) return 'total_deduct';
+  if (h.includes('คงเหลือ')) return 'net_pay';
+  if (h.includes('หมายเหตุ')) return 'remark';
+  for (const f of RPST_PAYROLL_INCOME_FIELDS) {
+    if (f.pats.some((p) => h.includes(p.replace(/\s+/g, '').toLowerCase()))) return f.key;
+  }
+  // ตรวจ รพ.สรรพสิทธิประสงค์ ก่อน อุบลฯ เพื่อไม่ให้ชนกัน
+  if (h.includes('สรรพสิทธิ') || h.includes('สรรพสิทธิ์')) return 'coop_sappasit';
+  if (h.includes('รพช')) return 'coop_rphc';
+  if (h.includes('รพ.ศก')) return 'hosp_ssk';
+  for (const f of RPST_PAYROLL_DEDUCT_FIELDS) {
+    if (f.pats.some((p) => h.includes(p.replace(/\s+/g, '').toLowerCase()))) return f.key;
+  }
+  return '';
+}
+
+function parseRpstMonthlyPayrollWorkbook(wb) {
+  const targetSheetName = wb.SheetNames.find((n) => n.trim() === 'รพ.สต.') || wb.SheetNames[0];
+  const ws = wb.Sheets[targetSheetName];
+  const matrix = XLSX.utils.sheet_to_json(ws, { header: 1, defval: '' });
+
+  const nameToD70 = new Map();
+  const stripN = (s) => normalizeFullnameSpaces(s || '').replace(/^(?:ว่าที่\s*(?:ร้อยตรีหญิง|ร้อยตรี|ร\.?ต\.?หญิง|ร\.?ต\.?)\s*|นางสาว|น\.ส\.|นาง|นาย|ดร\.|ทพ\.|ทพญ\.|ภก\.|ภญ\.|นพ\.|พญ\.)\s*/i, '').replace(/\s+/g, '');
+  if (Array.isArray(adminData70List)) {
+    for (const d of adminData70List) {
+      const k = stripN(d.fullname || '');
+      if (k && !nameToD70.has(k)) nameToD70.set(k, d);
+    }
+  }
+
+  const parsedRows = [];
+  const blocks = [];
+  let currentHosp = '';
+  let currentSmlSeq = 0;
+  let currentColMap = null;
+  let curBlock = null;
+  let sheetGrandNet = 0;
+
+  for (let r = 0; r < matrix.length; r++) {
+    const row = Array.isArray(matrix[r]) ? matrix[r] : [];
+    const c0 = String(row[0] ?? '').trim();
+    const c1 = String(row[1] ?? '').trim();
+
+    if (/รวมฎีกาทั้งสิ้น/.test(c0) || /รวมฎีกาทั้งสิ้น/.test(c1)) {
+      const netCol = currentColMap && currentColMap.net_pay !== undefined ? currentColMap.net_pay : 40;
+      const v = Number(String(row[netCol] ?? 0).replace(/,/g, '')) || 0;
+      if (v > 0) sheetGrandNet = v;
+      continue;
+    }
+    if (/^รวมฎีกา/.test(c0)) {
+      if (curBlock) {
+        const incCol = currentColMap && currentColMap.total_income !== undefined ? currentColMap.total_income : 10;
+        const netCol = currentColMap && currentColMap.net_pay !== undefined ? currentColMap.net_pay : 40;
+        curBlock.sheet_income = Number(String(row[incCol] ?? 0).replace(/,/g, '')) || 0;
+        curBlock.sheet_net = Number(String(row[netCol] ?? 0).replace(/,/g, '')) || 0;
+      }
+      continue;
+    }
+
+    // ตรวจหัวบล็อก รพ.สต. (แถวบนมี "ที่" / "ชื่อ - สกุล" และแถวล่างมี "รพสต." / "รพ.สต." + หัวคอลัมน์รายรับ-รายจ่าย)
+    if ((c0 === 'ที่' || c1.replace(/\s+/g, '').includes('ชื่อ-สกุล')) && r + 1 < matrix.length) {
+      const nextRow = Array.isArray(matrix[r + 1]) ? matrix[r + 1] : [];
+      const colMap = { salary: 2, retro_salary: 3, total_income: 10, total_deduct: 39, net_pay: 40, remark: 41 };
+      for (let c = 2; c < Math.min(46, Math.max(row.length, nextRow.length)); c++) {
+        const k1 = matchRpstHeaderToFieldKey(nextRow[c]);
+        const k0 = matchRpstHeaderToFieldKey(row[c]);
+        const k = k1 || k0;
+        if (k) colMap[k] = c;
+      }
+      if (colMap.legal_execution === undefined && colMap.coop_ssk === 15 && colMap.cremation_ssk === 17) {
+        colMap.legal_execution = 16;
+      }
+      currentColMap = colMap;
+      const rawH = String(nextRow[0] ?? '').trim().replace(/^รพสต\./, 'รพ.สต.');
+      if (rawH) {
+        currentHosp = rawH;
+        const dh = DATA70_HOSPITALS.find((h) => rawH.includes(h.short_name.replace(/^รพ\.สต\./, '')) || h.hname.includes(rawH.replace(/^รพ\.สต\./, '').split(' ')[0]));
+        currentSmlSeq = dh ? Number(dh.sml_seq) : 0;
+        curBlock = { hospname: currentHosp, sml_seq: currentSmlSeq, count: 0, sum_income: 0, sum_deduct: 0, sum_net: 0, sheet_income: 0, sheet_net: 0 };
+        blocks.push(curBlock);
+      }
+      r++;
+      continue;
+    }
+
+    // แถวรายชื่อบุคลากร (คอลัมน์ 0 เป็นตัวเลขลำดับ และคอลัมน์ 1 เป็นชื่อ-สกุล)
+    if (currentColMap && /^\d+$/.test(c0) && c1.length >= 3) {
+      const fullname = normalizeFullnameSpaces(c1);
+      const dHit = nameToD70.get(stripN(fullname));
+      const item = {
+        row_order: Number(c0),
+        cid: dHit ? String(dHit.cid || '').replace(/[^0-9]/g, '') : '',
+        fullname,
+        sml_seq: currentSmlSeq || (dHit ? Number(dHit.sml_seq || 0) : 0),
+        hospname: currentHosp || (dHit ? String(dHit.hname || '') : ''),
+        remark: String(row[currentColMap.remark] ?? '').trim()
+      };
+      let sumInc = 0;
+      for (const f of RPST_PAYROLL_INCOME_FIELDS) {
+        const ci = currentColMap[f.key];
+        const v = ci !== undefined ? (Number(String(row[ci] ?? 0).replace(/,/g, '')) || 0) : 0;
+        item[f.key] = v;
+        sumInc += v;
+      }
+      let sumDed = 0;
+      for (const f of RPST_PAYROLL_DEDUCT_FIELDS) {
+        const ci = currentColMap[f.key];
+        const v = ci !== undefined ? (Number(String(row[ci] ?? 0).replace(/,/g, '')) || 0) : 0;
+        item[f.key] = v;
+        sumDed += v;
+      }
+      item.total_income = Math.round(sumInc * 100) / 100;
+      item.total_deduct = Math.round(sumDed * 100) / 100;
+      item.net_pay = Math.round((sumInc - sumDed) * 100) / 100;
+      parsedRows.push(item);
+      if (curBlock) {
+        curBlock.count++;
+        curBlock.sum_income += item.total_income;
+        curBlock.sum_deduct += item.total_deduct;
+        curBlock.sum_net += item.net_pay;
+      }
+    }
+  }
+  return { sheetName: targetSheetName, rows: parsedRows, blocks, sheetGrandNet };
+}
+window.parseRpstMonthlyPayrollWorkbook = parseRpstMonthlyPayrollWorkbook;
+
+function openRpstPayrollImportModal() {
+  if (!hasData70AdminPermission()) { alert('⛔ เฉพาะผู้ดูแลระบบเท่านั้น'); return; }
+  const m = document.getElementById('rpstPayrollImportModal');
+  if (m) m.style.display = 'flex';
+}
+window.openRpstPayrollImportModal = openRpstPayrollImportModal;
+
+function closeRpstPayrollImportModal() {
+  const m = document.getElementById('rpstPayrollImportModal');
+  if (m) m.style.display = 'none';
+}
+window.closeRpstPayrollImportModal = closeRpstPayrollImportModal;
+
+function handleRpstPayrollImportFile(event) {
+  const inp = event && event.target ? event.target : null;
+  const file = inp && inp.files ? inp.files[0] : null;
+  if (!file) return;
+  const fname = String(file.name || '').trim();
+  const isPdf = /\.pdf$/i.test(fname) || String(file.type || '').toLowerCase() === 'application/pdf';
+  const isOk = /\.(xlsx|xls|csv)$/i.test(fname);
+  const stEl = document.getElementById('rpstImpStatus');
+  const prevEl = document.getElementById('rpstImpPreviewWrap');
+  const btn = document.getElementById('btnRpstImpCommit');
+
+  if (isPdf || !isOk) {
+    if (inp) inp.value = '';
+    rpstImportParsedRows = [];
+    if (btn) { btn.disabled = true; btn.style.opacity = '0.6'; }
+    const msg = '⛔ ไม่อนุญาตให้อัปโหลดไฟล์ .pdf ในเมนูนี้นำเข้าฎีกาเงินเดือน — กรุณาใช้ไฟล์ Excel (.xlsx / .xls) หรือ CSV (.csv) เท่านั้น';
+    if (stEl) { stEl.style.display = 'block'; stEl.style.background = '#fef2f2'; stEl.style.color = '#991b1b'; stEl.innerHTML = msg; }
+    alert(msg);
+    return;
+  }
+  if (typeof XLSX === 'undefined') { alert('ไม่พบไลบรารี SheetJS (XLSX)'); return; }
+
+  const reader = new FileReader();
+  reader.onload = function (e) {
+    try {
+      const wb = XLSX.read(new Uint8Array(e.target.result), { type: 'array', raw: true });
+      const parsed = parseRpstMonthlyPayrollWorkbook(wb);
+      rpstImportParsedRows = parsed.rows;
+      rpstImportBlocks = parsed.blocks;
+      rpstImportGrandTotalSheet = parsed.sheetGrandNet;
+      const totInc = parsed.rows.reduce((a, r) => a + r.total_income, 0);
+      const totDed = parsed.rows.reduce((a, r) => a + r.total_deduct, 0);
+      const totNet = parsed.rows.reduce((a, r) => a + r.net_pay, 0);
+      if (btn) { btn.disabled = parsed.rows.length === 0; btn.style.opacity = parsed.rows.length === 0 ? '0.6' : '1'; }
+      if (stEl) {
+        stEl.style.display = 'block';
+        stEl.style.background = parsed.rows.length > 0 ? '#ecfdf5' : '#fef2f2';
+        stEl.style.color = parsed.rows.length > 0 ? '#065f46' : '#991b1b';
+        stEl.innerHTML = `✅ อ่านชีต <b>${escapeHtml(parsed.sheetName)}</b> สำเร็จ: พบ <b>${parsed.blocks.length}</b> รพ.สต. | <b>${parsed.rows.length}</b> คน | รวมรับ <b>${totInc.toLocaleString('th-TH', { minimumFractionDigits: 2 })}</b> | รวมจ่าย <b>${totDed.toLocaleString('th-TH', { minimumFractionDigits: 2 })}</b> | คงเหลือสุทธิ <b>${totNet.toLocaleString('th-TH', { minimumFractionDigits: 2 })}</b>` +
+          (parsed.sheetGrandNet > 0 ? ` (ยอดรวมฎีกาทั้งสิ้นในชีต: ${parsed.sheetGrandNet.toLocaleString('th-TH', { minimumFractionDigits: 2 })})` : '');
+      }
+      if (prevEl) {
+        prevEl.innerHTML = `<table width="100%" cellspacing="0" cellpadding="4" style="border-collapse:collapse; background:#fff; font-size:12px;">
+          <thead><tr style="background:#d1fae5; color:#065f46;"><th style="border:1px solid #cbd5e1;">#</th><th style="border:1px solid #cbd5e1; text-align:left;">หน่วยบริการ รพ.สต.</th><th style="border:1px solid #cbd5e1;">จำนวนคน</th><th style="border:1px solid #cbd5e1; text-align:right;">รวมรับ</th><th style="border:1px solid #cbd5e1; text-align:right;">รวมจ่าย</th><th style="border:1px solid #cbd5e1; text-align:right;">คงเหลือสุทธิ</th></tr></thead>
+          <tbody>${parsed.blocks.map((b, i) => `<tr><td align="center" style="border:1px solid #cbd5e1;">${i + 1}</td><td style="border:1px solid #cbd5e1;">${escapeHtml(b.hospname)}</td><td align="center" style="border:1px solid #cbd5e1;">${b.count}</td><td align="right" style="border:1px solid #cbd5e1;">${b.sum_income.toLocaleString('th-TH', { minimumFractionDigits: 2 })}</td><td align="right" style="border:1px solid #cbd5e1;">${b.sum_deduct.toLocaleString('th-TH', { minimumFractionDigits: 2 })}</td><td align="right" style="border:1px solid #cbd5e1; font-weight:bold; color:#047857;">${b.sum_net.toLocaleString('th-TH', { minimumFractionDigits: 2 })}</td></tr>`).join('')}</tbody>
+        </table>`;
+      }
+    } catch (err) {
+      alert('❌ อ่านไฟล์ฎีกาไม่สำเร็จ: ' + (err && err.message ? err.message : String(err)));
+    }
+  };
+  reader.readAsArrayBuffer(file);
+}
+window.handleRpstPayrollImportFile = handleRpstPayrollImportFile;
+
+async function commitRpstPayrollImportBatch() {
+  if (!hasData70AdminPermission() || rpstImportParsedRows.length === 0) return;
+  const payYear = Number(document.getElementById('rpstImpYear')?.value || 2569);
+  const payMonth = Number(document.getElementById('rpstImpMonth')?.value || 12);
+  if (!confirm(`ยืนยันนำเข้าฎีกาเงินเดือน ประจำเดือน ${payMonth}/${payYear} จำนวน ${rpstImportParsedRows.length} รายการ ลงตาราง monthly_payroll_rpst หรือไม่?`)) return;
+
+  const btn = document.getElementById('btnRpstImpCommit');
+  const stEl = document.getElementById('rpstImpStatus');
+  if (btn) btn.disabled = true;
+  const chunkSize = 80;
+  const totalChunks = Math.ceil(rpstImportParsedRows.length / chunkSize);
+  let savedTotal = 0;
+  let matchedCidTotal = 0;
+
+  try {
+    for (let i = 0; i < totalChunks; i++) {
+      const slice = rpstImportParsedRows.slice(i * chunkSize, (i + 1) * chunkSize);
+      if (stEl) stEl.innerHTML = `⏳ กำลังบันทึกชุดที่ <b>${i + 1}/${totalChunks}</b> (${slice.length} รายการ)...`;
+      const res = await apiPost({
+        action: 'import_monthly_payroll_rpst',
+        requester_cid: getActiveActorCid(),
+        admin_cid: getActiveActorCid(),
+        pay_year: payYear,
+        pay_month: payMonth,
+        rows: slice
+      });
+      if (!res || !res.success) throw new Error((res && res.message) || 'นำเข้าไม่สำเร็จ');
+      savedTotal += Number(res.saved_count || 0);
+      matchedCidTotal += Number(res.matched_cid_count || 0);
+    }
+    if (stEl) {
+      stEl.style.background = '#dcfce7';
+      stEl.style.color = '#166534';
+      stEl.innerHTML = `✅ นำเข้าฎีกาเงินเดือน ${payMonth}/${payYear} สำเร็จครบ <b>${savedTotal}</b> รายการ (จับคู่เลข 13 หลักอัตโนมัติ ${matchedCidTotal} คน)`;
+    }
+    alert(`✅ นำเข้าฎีกาเงินเดือน ${payMonth}/${payYear} สำเร็จครบ ${savedTotal} รายการ!`);
+  } catch (err) {
+    if (stEl) { stEl.style.background = '#fef2f2'; stEl.style.color = '#991b1b'; stEl.innerHTML = `❌ เกิดข้อผิดพลาด: ${escapeHtml(err.message)}`; }
+  } finally {
+    if (btn) btn.disabled = false;
+  }
+}
+window.commitRpstPayrollImportBatch = commitRpstPayrollImportBatch;
+
+function buildRpstPayrollEditorGrids() {
+  const incEl = document.getElementById('rpstEdIncomeGrid');
+  const dedEl = document.getElementById('rpstEdDeductGrid');
+  if (incEl && !incEl.dataset.ready) {
+    incEl.innerHTML = RPST_PAYROLL_INCOME_FIELDS.map((f) => `
+      <div style="display:flex; justify-content:space-between; align-items:center; gap:6px;">
+        <label style="font-size:12px; color:#166534;">${escapeHtml(f.label)}:</label>
+        <input type="number" step="0.01" id="rpstEd_${f.key}" value="0" oninput="recalcRpstPayrollEditorTotals()" style="width:110px; padding:4px 6px; text-align:right; border:1px solid #86efac; border-radius:4px; font-size:12.5px;">
+      </div>
+    `).join('');
+    incEl.dataset.ready = '1';
+  }
+  if (dedEl && !dedEl.dataset.ready) {
+    dedEl.innerHTML = RPST_PAYROLL_DEDUCT_FIELDS.map((f) => `
+      <div>
+        <label style="display:block; font-size:11px; color:#991b1b; white-space:nowrap; overflow:hidden; text-overflow:ellipsis;" title="${escapeHtml(f.label)}">${escapeHtml(f.label)}</label>
+        <input type="number" step="0.01" id="rpstEd_${f.key}" value="0" oninput="recalcRpstPayrollEditorTotals()" style="width:100%; box-sizing:border-box; padding:4px 6px; text-align:right; border:1px solid #fca5a5; border-radius:4px; font-size:12px;">
+      </div>
+    `).join('');
+    dedEl.dataset.ready = '1';
+  }
+}
+
+function openRpstPayrollEditorModal() {
+  if (!hasData70AdminPermission()) { alert('⛔ เฉพาะผู้ดูแลระบบเท่านั้น'); return; }
+  buildRpstPayrollEditorGrids();
+  const m = document.getElementById('rpstPayrollEditorModal');
+  if (m) m.style.display = 'flex';
+  loadRpstPayrollEditorList();
+}
+window.openRpstPayrollEditorModal = openRpstPayrollEditorModal;
+
+function closeRpstPayrollEditorModal() {
+  const m = document.getElementById('rpstPayrollEditorModal');
+  if (m) m.style.display = 'none';
+}
+window.closeRpstPayrollEditorModal = closeRpstPayrollEditorModal;
+
+async function loadRpstPayrollEditorList() {
+  const payYear = Number(document.getElementById('rpstEdYear')?.value || 2569);
+  const payMonth = Number(document.getElementById('rpstEdMonth')?.value || 12);
+  const kw = document.getElementById('rpstEdSearch')?.value?.trim() || '';
+  const listEl = document.getElementById('rpstEdPersonList');
+  const sumEl = document.getElementById('rpstEdListSummary');
+  if (listEl) listEl.innerHTML = '⏳ กำลังโหลด...';
+  try {
+    const res = await apiPost({
+      action: 'list_monthly_payroll_rpst',
+      requester_cid: getActiveActorCid(),
+      admin_cid: getActiveActorCid(),
+      pay_year: payYear,
+      pay_month: payMonth,
+      keyword: kw
+    });
+    rpstEditorRows = (res && res.success && Array.isArray(res.rows)) ? res.rows : [];
+    if (sumEl) sumEl.textContent = `เดือน ${payMonth}/${payYear}: ${rpstEditorRows.length} รายการ`;
+    if (listEl) {
+      if (rpstEditorRows.length === 0) {
+        listEl.innerHTML = '<div style="color:#64748b; padding:8px;">ยังไม่มีข้อมูลเดือนนี้ (สามารถนำเข้าไฟล์หรือกดคัดลอกจากเดือนก่อนหน้าได้)</div>';
+        return;
+      }
+      listEl.innerHTML = rpstEditorRows.map((r, i) => `
+        <div onclick="selectRpstPayrollEditorRow(${i})" style="padding:6px 8px; border-bottom:1px solid #e2e8f0; cursor:pointer; background:#fff; margin-bottom:3px; border-radius:4px;">
+          <div style="font-weight:bold; color:#0f172a;">${i + 1}. ${escapeHtml(r.fullname || '-')}</div>
+          <div style="font-size:11px; color:#64748b;">${escapeHtml(r.hospname || '-')} | สุทธิ <b style="color:#0f766e;">${Number(r.net_pay || 0).toLocaleString('th-TH', { minimumFractionDigits: 2 })}</b></div>
+        </div>
+      `).join('');
+    }
+  } catch (err) {
+    if (listEl) listEl.innerHTML = `<div style="color:#b91c1c;">❌ ${escapeHtml(err.message)}</div>`;
+  }
+}
+window.loadRpstPayrollEditorList = loadRpstPayrollEditorList;
+
+function selectRpstPayrollEditorRow(idx) {
+  const r = rpstEditorRows[idx];
+  if (!r) return;
+  buildRpstPayrollEditorGrids();
+  const setV = (id, v) => { const el = document.getElementById(id); if (el) el.value = v; };
+  setV('rpstEdCid', r.cid || '');
+  setV('rpstEdFullname', r.fullname || '');
+  setV('rpstEdHospname', r.hospname || '');
+  setV('rpstEdRemark', r.remark || '');
+  for (const f of RPST_PAYROLL_INCOME_FIELDS) setV(`rpstEd_${f.key}`, Number(r[f.key] || 0));
+  for (const f of RPST_PAYROLL_DEDUCT_FIELDS) setV(`rpstEd_${f.key}`, Number(r[f.key] || 0));
+  recalcRpstPayrollEditorTotals();
+}
+window.selectRpstPayrollEditorRow = selectRpstPayrollEditorRow;
+
+function recalcRpstPayrollEditorTotals() {
+  let sumInc = 0;
+  for (const f of RPST_PAYROLL_INCOME_FIELDS) sumInc += Number(document.getElementById(`rpstEd_${f.key}`)?.value || 0) || 0;
+  let sumDed = 0;
+  for (const f of RPST_PAYROLL_DEDUCT_FIELDS) sumDed += Number(document.getElementById(`rpstEd_${f.key}`)?.value || 0) || 0;
+  const net = sumInc - sumDed;
+  const setT = (id, v) => { const el = document.getElementById(id); if (el) el.textContent = v.toLocaleString('th-TH', { minimumFractionDigits: 2, maximumFractionDigits: 2 }); };
+  setT('rpstEdSumIncome', sumInc);
+  setT('rpstEdSumDeduct', sumDed);
+  setT('rpstEdNetPay', net);
+}
+window.recalcRpstPayrollEditorTotals = recalcRpstPayrollEditorTotals;
+
+async function saveRpstPayrollEditorRow() {
+  if (!hasData70AdminPermission()) return;
+  const payYear = Number(document.getElementById('rpstEdYear')?.value || 2569);
+  const payMonth = Number(document.getElementById('rpstEdMonth')?.value || 12);
+  const cid = document.getElementById('rpstEdCid')?.value?.trim() || '';
+  if (!cid) { alert('กรุณาระบุเลข 13 หลัก (CID) ก่อนบันทึก'); return; }
+  const record = {
+    pay_year: payYear,
+    pay_month: payMonth,
+    cid,
+    fullname: document.getElementById('rpstEdFullname')?.value?.trim() || '',
+    hospname: document.getElementById('rpstEdHospname')?.value?.trim() || '',
+    remark: document.getElementById('rpstEdRemark')?.value?.trim() || ''
+  };
+  for (const f of RPST_PAYROLL_INCOME_FIELDS) record[f.key] = Number(document.getElementById(`rpstEd_${f.key}`)?.value || 0) || 0;
+  for (const f of RPST_PAYROLL_DEDUCT_FIELDS) record[f.key] = Number(document.getElementById(`rpstEd_${f.key}`)?.value || 0) || 0;
+  const res = await apiPost({
+    action: 'save_monthly_payroll_rpst_row',
+    requester_cid: getActiveActorCid(),
+    admin_cid: getActiveActorCid(),
+    record
+  });
+  if (res && res.success) {
+    alert('✅ ' + res.message);
+    loadRpstPayrollEditorList();
+  } else {
+    alert((res && res.message) || 'บันทึกไม่สำเร็จ');
+  }
+}
+window.saveRpstPayrollEditorRow = saveRpstPayrollEditorRow;
+
+async function copyRpstPayrollFromPrevMonth() {
+  if (!hasData70AdminPermission()) return;
+  const toYear = Number(document.getElementById('rpstEdYear')?.value || 2569);
+  const toMonth = Number(document.getElementById('rpstEdMonth')?.value || 12);
+  const fromMonth = toMonth === 1 ? 12 : (toMonth - 1);
+  const fromYear = toMonth === 1 ? (toYear - 1) : toYear;
+  if (!confirm(`ยืนยันคัดลอกยอดฐานเงินเดือนทั้งหมดจากเดือน ${fromMonth}/${fromYear} ไปยังเดือน ${toMonth}/${toYear} หรือไม่?`)) return;
+  const res = await apiPost({
+    action: 'copy_monthly_payroll_rpst_prev',
+    requester_cid: getActiveActorCid(),
+    admin_cid: getActiveActorCid(),
+    from_year: fromYear,
+    from_month: fromMonth,
+    to_year: toYear,
+    to_month: toMonth
+  });
+  if (res && res.success) {
+    alert('✅ ' + res.message);
+    loadRpstPayrollEditorList();
+  } else {
+    alert((res && res.message) || 'คัดลอกไม่สำเร็จ');
+  }
+}
+window.copyRpstPayrollFromPrevMonth = copyRpstPayrollFromPrevMonth;
+
+async function exportRpstMonthlyPayrollExcel(optYear, optMonth) {
+  if (typeof XLSX === 'undefined') { alert('ไม่พบไลบรารี SheetJS (XLSX)'); return; }
+  const payYear = optYear || Number(document.getElementById('rpstEdYear')?.value || document.getElementById('rpstImpYear')?.value || 2569);
+  const payMonth = optMonth || Number(document.getElementById('rpstEdMonth')?.value || document.getElementById('rpstImpMonth')?.value || 12);
+  const res = await apiPost({
+    action: 'list_monthly_payroll_rpst',
+    requester_cid: getActiveActorCid(),
+    admin_cid: getActiveActorCid(),
+    pay_year: payYear,
+    pay_month: payMonth
+  });
+  const rows = (res && res.success && Array.isArray(res.rows)) ? res.rows : [];
+  if (rows.length === 0) {
+    alert(`ไม่พบข้อมูลฎีกาเงินเดือน ประจำเดือน ${payMonth}/${payYear} ในฐานข้อมูล (กรุณานำเข้าหรือบันทึกข้อมูลก่อนส่งออก)`);
+    return;
+  }
+
+  const allCols = [
+    ...RPST_PAYROLL_INCOME_FIELDS,
+    { key: 'total_income', label: 'รวมรับ' },
+    ...RPST_PAYROLL_DEDUCT_FIELDS,
+    { key: 'total_deduct', label: 'รวมจ่าย' },
+    { key: 'net_pay', label: 'คงเหลือ' }
+  ];
+  const byHosp = new Map();
+  for (const r of rows) {
+    const h = String(r.hospname || 'ไม่ระบุ รพ.สต.').trim();
+    if (!byHosp.has(h)) byHosp.set(h, []);
+    byHosp.get(h).push(r);
+  }
+
+  const aoa = [
+    [`รายละเอียดประกอบฎีกาเงินเดือน ค่าจ้างประจำ ประจำเดือน ${payMonth} พ.ศ. ${payYear}`],
+    ['กองสาธารณสุข องค์การบริหารส่วนจังหวัดศรีสะเกษ']
+  ];
+  const subtotalRowNums = [];
+
+  for (const [hosp, list] of byHosp.entries()) {
+    aoa.push(['ที่', 'ชื่อ - สกุล', ...allCols.map((c) => c.label), 'หมายเหตุ']);
+    aoa.push([hosp]);
+    const startRowExcel = aoa.length + 1;
+    list.forEach((r, idx) => {
+      aoa.push([idx + 1, r.fullname || '', ...allCols.map((c) => Number(r[c.key] || 0)), r.remark || '']);
+    });
+    const endRowExcel = aoa.length;
+    const subRowExcel = endRowExcel + 1;
+    subtotalRowNums.push(subRowExcel);
+    const subRow = ['รวมฎีกา ที่', ''];
+    for (let ci = 0; ci < allCols.length; ci++) {
+      const colLetter = XLSX.utils.encode_col(ci + 2);
+      subRow.push({ f: `SUM(${colLetter}${startRowExcel}:${colLetter}${endRowExcel})` });
+    }
+    subRow.push('');
+    aoa.push(subRow);
+    aoa.push([]);
+  }
+
+  // แถวสรุปยอดรวมทั้งจังหวัด (รวมฎีกาทั้งสิ้น) ด้วยสูตร =SUM(...) จากแถวรวมย่อยทุกแห่ง
+  const grandRow = ['รวมฎีกาทั้งสิ้น', `${byHosp.size} รพ.สต. / ${rows.length} คน`];
+  for (let ci = 0; ci < allCols.length; ci++) {
+    const colLetter = XLSX.utils.encode_col(ci + 2);
+    const refs = subtotalRowNums.map((rn) => `${colLetter}${rn}`).join('+');
+    grandRow.push({ f: refs || '0' });
+  }
+  grandRow.push('');
+  aoa.push(grandRow);
+
+  const ws = XLSX.utils.aoa_to_sheet(aoa);
+  const wb = XLSX.utils.book_new();
+  XLSX.utils.book_append_sheet(wb, ws, 'รพ.สต.');
+  XLSX.writeFile(wb, `ฎีกาเงินเดือน_รพสต_${payMonth}_${payYear}.xlsx`);
+}
+window.exportRpstMonthlyPayrollExcel = exportRpstMonthlyPayrollExcel;

@@ -18,7 +18,8 @@ const _ensuredTablesCache = {
   v42Proposals: false,
   personnelOrders: false,
   facilityOverrides: false,
-  terminatedArchive: false
+  terminatedArchive: false,
+  monthlyPayrollRpst: false
 };
 
 // In-Isolate Counts Cache (5 นาที) สำหรับสถิติรวมหน้า list_data70 ลด Query ซ้ำซ้อน (#065, #082)
@@ -1852,6 +1853,46 @@ async function upsertPersonnelOrderRecord(db, rec) {
       remark = VALUES(remark);
   `);
   return true;
+}
+
+// ตารางจัดเก็บฎีกาเงินเดือนรายเดือน รพ.สต. มาตรฐาน 38 คอลัมน์ (#102)
+const RPST_PAYROLL_INCOME_COLS = [
+  'salary', 'retro_salary', 'monthly_allowance', 'percent_allowance',
+  'position_allowance', 'retro_pos_allowance', 'psr', 'pts'
+];
+const RPST_PAYROLL_DEDUCT_COLS = [
+  'tax', 'student_loan', 'gsj', 'cremation_health', 'legal_execution', 'cremation_ssk',
+  'coop_ssk', 'coop_chonburi', 'coop_nongbualamphu', 'coop_mahasarakham', 'coop_ddc',
+  'coop_roiet', 'coop_ubon', 'coop_khonkaen', 'coop_kalasin', 'coop_surin', 'coop_trat',
+  'coop_amnatcharoen', 'coop_sappasit', 'coop_loei', 'coop_sakonnakhon', 'coop_yasothon',
+  'hosp_ssk', 'ktb', 'islamic_bank', 'coop_rphc', 'ghb', 'gpf'
+];
+const RPST_PAYROLL_ALL_NUM_COLS = [...RPST_PAYROLL_INCOME_COLS, 'total_income', ...RPST_PAYROLL_DEDUCT_COLS, 'total_deduct', 'net_pay'];
+
+async function ensureMonthlyPayrollRpstTable(db) {
+  if (_ensuredTablesCache.monthlyPayrollRpst) return;
+  const numColDdls = RPST_PAYROLL_ALL_NUM_COLS.map((c) => `${c} DECIMAL(12,2) NOT NULL DEFAULT 0.00`).join(',\n      ');
+  await db.query(`
+    CREATE TABLE IF NOT EXISTS monthly_payroll_rpst (
+      id INT NOT NULL AUTO_INCREMENT PRIMARY KEY,
+      pay_year INT NOT NULL,
+      pay_month INT NOT NULL,
+      cid VARCHAR(32) NOT NULL,
+      fullname VARCHAR(255) NOT NULL DEFAULT '',
+      sml_seq INT NOT NULL DEFAULT 0,
+      hoscode VARCHAR(20) NOT NULL DEFAULT '',
+      hospname VARCHAR(255) NOT NULL DEFAULT '',
+      row_order INT NOT NULL DEFAULT 0,
+      ${numColDdls},
+      remark TEXT,
+      updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
+      UNIQUE KEY uq_mpr_ym_cid (pay_year, pay_month, cid),
+      INDEX idx_mpr_ym (pay_year, pay_month),
+      INDEX idx_mpr_cid (cid),
+      INDEX idx_mpr_hoscode (hoscode)
+    ) ENGINE=InnoDB DEFAULT CHARSET=utf8 COLLATE=utf8_general_ci;
+  `);
+  _ensuredTablesCache.monthlyPayrollRpst = true;
 }
 
 // ตารางจัดเก็บประวัติผู้พ้นสภาพกลุ่มลูกจ้างชั่วคราว/พ.ก.ส. แยกต่างหาก (#100)
@@ -20154,6 +20195,269 @@ export async function onRequest(context) {
         success: true,
         moved_count: moved.length,
         moved
+      }), { headers: corsHeaders });
+    }
+
+    // =========================================================================
+    // Monthly RPST Payroll Sheet (38 Columns) Endpoints (#102)
+    // =========================================================================
+    if (action === 'import_monthly_payroll_rpst') {
+      await ensureAdminUsersTable(db);
+      await ensureMonthlyPayrollRpstTable(db);
+      const auth = await requireAdminAuth(db, body, url, corsHeaders);
+      if (!auth.ok) {
+        db.close();
+        return auth.response;
+      }
+      const payYear = Number(body.pay_year || 0);
+      const payMonth = Number(body.pay_month || 0);
+      const rowsIn = Array.isArray(body.rows) ? body.rows : [];
+      if (payYear < 2500 || payMonth < 1 || payMonth > 12 || rowsIn.length === 0) {
+        db.close();
+        return new Response(JSON.stringify({ success: false, message: 'กรุณาระบุปี พ.ศ., เดือน (1-12) และรายการข้อมูลให้ครบถ้วน' }), { status: 400, headers: corsHeaders });
+      }
+      if (rowsIn.length > 120) {
+        db.close();
+        return new Response(JSON.stringify({ success: false, message: 'กรุณาแบ่งส่งข้อมูลไม่เกิน 120 รายการต่อรอบเพื่อป้องกัน Timeout' }), { status: 400, headers: corsHeaders });
+      }
+
+      // ดึงดัชนีชื่อ-สกุล -> cid จาก personnel_data70 แบบน้ำหนักเบาสำหรับแถวที่ยังไม่มี cid
+      const needNameLookup = rowsIn.some((r) => cleanCid13(r.cid || '').length !== 13);
+      const nameToMeta = new Map();
+      if (needNameLookup) {
+        const stripN = (s) => normalizeSpaces(s || '').replace(/^(?:ว่าที่\s*(?:ร้อยตรีหญิง|ร้อยตรี|ร\.?ต\.?หญิง|ร\.?ต\.?)\s*|นางสาว|น\.ส\.|นาง|นาย|ดร\.|ทพ\.|ทพญ\.|ภก\.|ภญ\.|นพ\.|พญ\.)\s*/i, '').replace(/\s+/g, '');
+        const qIdx = await db.query("SELECT cid, fullname, sml_seq, hname FROM personnel_data70 WHERE UPPER(TRIM(cid)) NOT LIKE 'VAC%';");
+        for (const r of (qIdx.rows || [])) {
+          const k = stripN(r.fullname);
+          if (k && !nameToMeta.has(k)) nameToMeta.set(k, r);
+        }
+      }
+
+      const stripNameKey = (s) => normalizeSpaces(s || '').replace(/^(?:ว่าที่\s*(?:ร้อยตรีหญิง|ร้อยตรี|ร\.?ต\.?หญิง|ร\.?ต\.?)\s*|นางสาว|น\.ส\.|นาง|นาย|ดร\.|ทพ\.|ทพญ\.|ภก\.|ภญ\.|นพ\.|พญ\.)\s*/i, '').replace(/\s+/g, '');
+      const valTuples = [];
+      let matchedCidCount = 0;
+
+      for (let i = 0; i < rowsIn.length; i++) {
+        const r = rowsIn[i] || {};
+        const fullname = normalizeSpaces(r.fullname || '');
+        let cid = cleanCid13(r.cid || '');
+        let smlSeq = Number(r.sml_seq || 0) || 0;
+        let hospname = normalizeSpaces(r.hospname || '');
+        if (cid.length !== 13 && fullname) {
+          const hit = nameToMeta.get(stripNameKey(fullname));
+          if (hit) {
+            cid = cleanCid13(hit.cid || '');
+            if (!smlSeq) smlSeq = Number(hit.sml_seq || 0) || 0;
+            if (!hospname) hospname = normalizeSpaces(hit.hname || '');
+          }
+        }
+        if (cid.length === 13) {
+          matchedCidCount++;
+        } else {
+          // fallback unique key กรณีไม่พบใน personnel_data70 เพื่อให้ยอดฎีกาครบ 100%
+          const safeKey = stripNameKey(fullname).slice(0, 18) || `ROW${i + 1}`;
+          cid = `NM_${safeKey}_${Number(r.row_order || i + 1)}`.slice(0, 32);
+        }
+        const hInfo = resolveLegacyHospitalInfo({ hname: hospname, hoscode: r.hoscode || '' });
+        const hoscode = String(r.hoscode || hInfo.hoscode || '').trim();
+        const rowOrder = Number(r.row_order || i + 1) || (i + 1);
+
+        const numMap = {};
+        let calcInc = 0;
+        for (const c of RPST_PAYROLL_INCOME_COLS) {
+          const v = Number(String(r[c] ?? 0).replace(/,/g, '')) || 0;
+          numMap[c] = v;
+          calcInc += v;
+        }
+        let calcDed = 0;
+        for (const c of RPST_PAYROLL_DEDUCT_COLS) {
+          const v = Number(String(r[c] ?? 0).replace(/,/g, '')) || 0;
+          numMap[c] = v;
+          calcDed += v;
+        }
+        const totInc = Number(String(r.total_income ?? 0).replace(/,/g, '')) || calcInc;
+        const totDed = Number(String(r.total_deduct ?? 0).replace(/,/g, '')) || calcDed;
+        const netPay = (r.net_pay !== undefined && r.net_pay !== '' && r.net_pay !== null)
+          ? (Number(String(r.net_pay).replace(/,/g, '')) || (totInc - totDed))
+          : (totInc - totDed);
+        numMap.total_income = Math.round(totInc * 100) / 100;
+        numMap.total_deduct = Math.round(totDed * 100) / 100;
+        numMap.net_pay = Math.round(netPay * 100) / 100;
+        const remark = normalizeSpaces(r.remark || '');
+
+        const numVals = RPST_PAYROLL_ALL_NUM_COLS.map((c) => sqlNum(numMap[c]));
+        valTuples.push(`(${payYear}, ${payMonth}, ${sqlEsc(cid)}, ${sqlEsc(fullname)}, ${smlSeq}, ${sqlEsc(hoscode)}, ${sqlEsc(hospname)}, ${rowOrder}, ${numVals.join(', ')}, ${sqlEsc(remark)})`);
+      }
+
+      const updCols = ['fullname', 'sml_seq', 'hoscode', 'hospname', 'row_order', ...RPST_PAYROLL_ALL_NUM_COLS, 'remark']
+        .map((c) => `${c} = VALUES(${c})`).join(', ');
+      await db.query(`
+        INSERT INTO monthly_payroll_rpst (
+          pay_year, pay_month, cid, fullname, sml_seq, hoscode, hospname, row_order,
+          ${RPST_PAYROLL_ALL_NUM_COLS.join(', ')}, remark
+        ) VALUES ${valTuples.join(',')}
+        ON DUPLICATE KEY UPDATE ${updCols};
+      `);
+
+      db.close();
+      return new Response(JSON.stringify({
+        success: true,
+        pay_year: payYear,
+        pay_month: payMonth,
+        saved_count: valTuples.length,
+        matched_cid_count: matchedCidCount
+      }), { headers: corsHeaders });
+    }
+
+    if (action === 'list_monthly_payroll_rpst') {
+      await ensureMonthlyPayrollRpstTable(db);
+      await ensureAdminUsersTable(db);
+      const actorCid = extractActorCid(body, url);
+      const targetCid = cleanCid13(body.cid || url.searchParams.get('cid') || '');
+      const mode = String(body.mode || url.searchParams.get('mode') || '').trim();
+      const status = await getAdminStatus(db, actorCid);
+
+      if (mode === 'my_months') {
+        const lookupCid = targetCid.length === 13 ? targetCid : actorCid;
+        if (lookupCid.length !== 13) {
+          db.close();
+          return new Response(JSON.stringify({ success: true, rows: [] }), { headers: corsHeaders });
+        }
+        const qMy = await db.query(`
+          SELECT * FROM monthly_payroll_rpst
+          WHERE cid = ${sqlEsc(lookupCid)}
+          ORDER BY pay_year DESC, pay_month DESC
+          LIMIT 60;
+        `);
+        db.close();
+        return new Response(JSON.stringify({ success: true, count: (qMy.rows || []).length, rows: qMy.rows || [] }), { headers: corsHeaders });
+      }
+
+      if (!status.isAdmin && (!targetCid || targetCid !== actorCid)) {
+        db.close();
+        return new Response(JSON.stringify({ success: false, message: '⛔ ไม่มีสิทธิ์เข้าถึงข้อมูลฎีกาเงินเดือน' }), { status: 403, headers: corsHeaders });
+      }
+
+      const conds = [];
+      const payYear = Number(body.pay_year || url.searchParams.get('pay_year') || 0);
+      const payMonth = Number(body.pay_month || url.searchParams.get('pay_month') || 0);
+      if (payYear >= 2500) conds.push(`pay_year = ${payYear}`);
+      if (payMonth >= 1 && payMonth <= 12) conds.push(`pay_month = ${payMonth}`);
+      if (targetCid.length === 13) conds.push(`cid = ${sqlEsc(targetCid)}`);
+      const smlSeq = Number(body.sml_seq || url.searchParams.get('sml_seq') || 0);
+      if (smlSeq >= 1) conds.push(`sml_seq = ${smlSeq}`);
+      const hospFilter = normalizeSpaces(body.hospname || url.searchParams.get('hospname') || '');
+      if (hospFilter) conds.push(`hospname LIKE ${sqlEsc(`%${hospFilter}%`)}`);
+      const kw = normalizeSpaces(body.keyword || url.searchParams.get('keyword') || '');
+      if (kw) {
+        const lk = sqlEsc(`%${kw}%`);
+        conds.push(`(cid LIKE ${lk} OR fullname LIKE ${lk} OR hospname LIKE ${lk})`);
+      }
+      const whereSql = conds.length > 0 ? `WHERE ${conds.join(' AND ')}` : '';
+      const qRows = await db.query(`
+        SELECT * FROM monthly_payroll_rpst
+        ${whereSql}
+        ORDER BY pay_year DESC, pay_month DESC, sml_seq ASC, hospname ASC, row_order ASC, id ASC
+        LIMIT 1200;
+      `);
+      db.close();
+      return new Response(JSON.stringify({ success: true, count: (qRows.rows || []).length, rows: qRows.rows || [] }), { headers: corsHeaders });
+    }
+
+    if (action === 'save_monthly_payroll_rpst_row') {
+      await ensureAdminUsersTable(db);
+      await ensureMonthlyPayrollRpstTable(db);
+      const auth = await requireAdminAuth(db, body, url, corsHeaders);
+      if (!auth.ok) {
+        db.close();
+        return auth.response;
+      }
+      const r = body.record || body;
+      const payYear = Number(r.pay_year || 0);
+      const payMonth = Number(r.pay_month || 0);
+      const cid = String(r.cid || '').trim();
+      if (payYear < 2500 || payMonth < 1 || payMonth > 12 || !cid) {
+        db.close();
+        return new Response(JSON.stringify({ success: false, message: 'กรุณาระบุปี พ.ศ., เดือน และเลขประจำตัวประชาชนให้ครบถ้วน' }), { status: 400, headers: corsHeaders });
+      }
+      const fullname = normalizeSpaces(r.fullname || '');
+      const smlSeq = Number(r.sml_seq || 0) || 0;
+      const hospname = normalizeSpaces(r.hospname || '');
+      const hInfo = resolveLegacyHospitalInfo({ hname: hospname, hoscode: r.hoscode || '' });
+      const hoscode = String(r.hoscode || hInfo.hoscode || '').trim();
+      const rowOrder = Number(r.row_order || 0) || 0;
+      const numMap = {};
+      let sumInc = 0;
+      for (const c of RPST_PAYROLL_INCOME_COLS) { numMap[c] = Number(r[c] || 0) || 0; sumInc += numMap[c]; }
+      let sumDed = 0;
+      for (const c of RPST_PAYROLL_DEDUCT_COLS) { numMap[c] = Number(r[c] || 0) || 0; sumDed += numMap[c]; }
+      numMap.total_income = Math.round(sumInc * 100) / 100;
+      numMap.total_deduct = Math.round(sumDed * 100) / 100;
+      numMap.net_pay = Math.round((sumInc - sumDed) * 100) / 100;
+      const remark = normalizeSpaces(r.remark || '');
+      const numVals = RPST_PAYROLL_ALL_NUM_COLS.map((c) => sqlNum(numMap[c]));
+      const updCols = ['fullname', 'sml_seq', 'hoscode', 'hospname', 'row_order', ...RPST_PAYROLL_ALL_NUM_COLS, 'remark']
+        .map((c) => `${c} = VALUES(${c})`).join(', ');
+
+      await db.query(`
+        INSERT INTO monthly_payroll_rpst (
+          pay_year, pay_month, cid, fullname, sml_seq, hoscode, hospname, row_order,
+          ${RPST_PAYROLL_ALL_NUM_COLS.join(', ')}, remark
+        ) VALUES (
+          ${payYear}, ${payMonth}, ${sqlEsc(cid)}, ${sqlEsc(fullname)}, ${smlSeq}, ${sqlEsc(hoscode)}, ${sqlEsc(hospname)}, ${rowOrder},
+          ${numVals.join(', ')}, ${sqlEsc(remark)}
+        )
+        ON DUPLICATE KEY UPDATE ${updCols};
+      `);
+      db.close();
+      return new Response(JSON.stringify({
+        success: true,
+        total_income: numMap.total_income,
+        total_deduct: numMap.total_deduct,
+        net_pay: numMap.net_pay,
+        message: `บันทึกฎีกาเงินเดือน ${payMonth}/${payYear} ของ "${fullname || cid}" สำเร็จ`
+      }), { headers: corsHeaders });
+    }
+
+    if (action === 'copy_monthly_payroll_rpst_prev') {
+      await ensureAdminUsersTable(db);
+      await ensureMonthlyPayrollRpstTable(db);
+      const auth = await requireAdminAuth(db, body, url, corsHeaders);
+      if (!auth.ok) {
+        db.close();
+        return auth.response;
+      }
+      const fromYear = Number(body.from_year || 0);
+      const fromMonth = Number(body.from_month || 0);
+      const toYear = Number(body.to_year || 0);
+      const toMonth = Number(body.to_month || 0);
+      if (fromYear < 2500 || toYear < 2500 || fromMonth < 1 || fromMonth > 12 || toMonth < 1 || toMonth > 12) {
+        db.close();
+        return new Response(JSON.stringify({ success: false, message: 'กรุณาระบุเดือน/ปีต้นทางและปลายทางให้ถูกต้อง' }), { status: 400, headers: corsHeaders });
+      }
+      const extraWhere = [];
+      const smlSeq = Number(body.sml_seq || 0);
+      if (smlSeq >= 1) extraWhere.push(`sml_seq = ${smlSeq}`);
+      const cidOnly = cleanCid13(body.cid || '');
+      if (cidOnly.length === 13) extraWhere.push(`cid = ${sqlEsc(cidOnly)}`);
+      const extraSql = extraWhere.length > 0 ? ` AND ${extraWhere.join(' AND ')}` : '';
+      const colsSql = ['cid', 'fullname', 'sml_seq', 'hoscode', 'hospname', 'row_order', ...RPST_PAYROLL_ALL_NUM_COLS, 'remark'].join(', ');
+      const updCols = ['fullname', 'sml_seq', 'hoscode', 'hospname', 'row_order', ...RPST_PAYROLL_ALL_NUM_COLS, 'remark']
+        .map((c) => `${c} = VALUES(${c})`).join(', ');
+      await db.query(`
+        INSERT INTO monthly_payroll_rpst (pay_year, pay_month, ${colsSql})
+        SELECT ${toYear}, ${toMonth}, ${colsSql}
+        FROM monthly_payroll_rpst
+        WHERE pay_year = ${fromYear} AND pay_month = ${fromMonth}${extraSql}
+        ON DUPLICATE KEY UPDATE ${updCols};
+      `);
+      const qCnt = await db.query(`SELECT COUNT(*) AS cnt FROM monthly_payroll_rpst WHERE pay_year = ${toYear} AND pay_month = ${toMonth}${extraSql};`);
+      const copied = Number((qCnt.rows && qCnt.rows[0] && qCnt.rows[0].cnt) || 0);
+      db.close();
+      return new Response(JSON.stringify({
+        success: true,
+        copied_count: copied,
+        message: `📋 คัดลอกยอดฐานจาก ${fromMonth}/${fromYear} ไปยัง ${toMonth}/${toYear} สำเร็จ (${copied} รายการ)`
       }), { headers: corsHeaders });
     }
 

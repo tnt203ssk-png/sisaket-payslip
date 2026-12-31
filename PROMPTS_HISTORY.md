@@ -1847,3 +1847,20 @@
 - **ผลการตรวจสอบ (Verification):**
   - ผ่าน V8 Syntax Check ครบ 5 ไฟล์ (`V8_ALL_5_OK=True`), Public IP Scan = `0`
   - ยืนยันผล Read-Back ผ่าน `get_facility_overrides`: คืนค่าครบ 3 รายการ (`03315` `รพ.สต.บ้านนาขนวน` `M`, `03407` `รพ.สต.บ้านตานวน` `M`, `03398` `รพ.สต.บ้านพรานเหนือ` `M`) ถูกต้อง 100%
+
+
+---
+
+## #102 — ระบบจัดการฎีกาเงินเดือนและสลิปเงินเดือนรายเดือน (ชีต `รพ.สต.` มาตรฐาน 38 คอลัมน์) + ชื่อย่อมาตรฐาน `สอ.` + Dual-Header Import + ฟอร์ม 38 ช่อง + สลิปออนไลน์ + ส่งออก Excel (`=SUM`) + กฎข้อ 45
+- **วันที่/เวลา:** 2026-12-31 17:27 (+07:00)
+- **สรุปคำสั่ง/วัตถุประสงค์:**
+  1. สร้างตาราง **`monthly_payroll_rpst`** (`ensureMonthlyPayrollRpstTable` ผ่าน `_ensuredTablesCache.monthlyPayrollRpst`) ใน `functions/api/slip.js` เก็บครบทั้ง 38 คอลัมน์ (รายรับ 8 + รวมรับ, รายจ่าย 28 + รวมจ่าย + คงเหลือ + หมายเหตุ) แยกตาม `(pay_year, pay_month, cid)` พร้อม Unique Key `(pay_year, pay_month, cid)` และ Endpoints `import_monthly_payroll_rpst`, `list_monthly_payroll_rpst`, `save_monthly_payroll_rpst_row`, `copy_monthly_payroll_rpst_prev`
+  2. บังคับใช้มาตรฐานชื่อย่อ **`สอ.`** ทั่วทั้งระบบ (`สอ.ศก.`, `สอ.ชลบุรี`, ..., **`สอ.รพ.ศก.`**, **`สอ.รพช.ศก.`**) พร้อมตัวอ่าน **`Smart Multi-Block RPST Parser`** (`parseRpstMonthlyPayrollWorkbook` ใน `data70.js`) รองรับ Dual-Header Mapping ทั้งชื่อเต็มต้นฉบับในไฟล์ฎีกา (`ออมทรัพย์สาสุขศก.`, `สาธรณสุขสกลนคร`, `สาธาณสุขยโสธร`, `รพ.ศก.`, `รพช.ศก.`) และชื่อย่อใหม่ `สอ....` พร้อมบล็อก `.pdf` ทันที
+  3. เพิ่ม 3 ปุ่มและหน้าต่างจัดการในหน้า `data70` (`index.html` + `data70.js`):
+     - **"📥 นำเข้าฎีกาเงินเดือนรายเดือน (ชีต รพ.สต.)"** (`#rpstPayrollImportModal` แสดง Preview ยอดรวมราย รพ.สต. เทียบยอด `รวมฎีกาทั้งสิ้น` ก่อนบันทึกแบบแบ่งชุด)
+     - **"📝 กรอก/แก้ไขฎีกาเงินเดือนรายเดือน (38 คอลัมน์)"** (`#rpstPayrollEditorModal` แยกฝั่งซ้ายรายรับ 8 ช่อง / ฝั่งขวารายจ่าย 28 ช่อง คำนวณ Real-Time + ปุ่มคัดลอกยอดฐานจากเดือนก่อนหน้า)
+     - **"📊 ส่งออกฎีกาเงินเดือน รพ.สต. (.xlsx)"** (`exportRpstMonthlyPayrollExcel` แยกบล็อกราย รพ.สต. พร้อมแถว `รวมฎีกา ที่` และ `รวมฎีกาทั้งสิ้น` ด้วยสูตร `=SUM(...)` และหัวคอลัมน์ชื่อย่อ `สอ.`)
+  4. เชื่อมโยงเข้ากับหน้าสลิปเงินเดือนออนไลน์ (`app.js` + `#rpstMemberSlipSection` + `#rpstMemberSlipModal`) ให้บุคลากรดูและพิมพ์สลิปเงินเดือนประจำเดือนจาก `monthly_payroll_rpst` ได้ทันที (แสดงเฉพาะรายการรับ-หักที่มียอด `> 0` ด้วยชื่อย่อ `สอ.`)
+  5. เพิ่ม **กฎข้อที่ 45 (`Monthly RPST Payroll Sheet Import, 38-Column Entry & Co-op 'สอ.' Naming Rule`)** ใน `.antigravityrules` และอัปเดต Cache Busting (`app.js?v=20261231a`, `data70.js?v=20261231s`)
+- **ผลการตรวจสอบ (Verification):**
+  - ผ่าน V8 Syntax Check ครบ 5 ไฟล์ (`V8_ALL_5_OK=True`), Public IP Scan = `0`, และผ่าน Dual-Header Unit Test ครบ `14/14` คู่ (รวมคำสะกดไฟล์ต้นฉบับ `เงินเดือนรพสต.ธันวาคม 69.xlsx`)

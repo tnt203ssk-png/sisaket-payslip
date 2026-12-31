@@ -631,6 +631,9 @@ function renderMonthsTable() {
       order: [[0, 'asc']]
     });
   }
+  if (typeof loadMemberRpstPayrollSlips === 'function') {
+    loadMemberRpstPayrollSlips();
+  }
 }
 
 function fmtMoney(val) {
@@ -788,6 +791,116 @@ async function openSlipDetail(nauto) {
     alert('เกิดข้อผิดพลาดในการดึงข้อมูลสลิป: ' + err.message);
   }
 }
+
+// ============================================================================
+// #102: แสดงผลสลิปเงินเดือนรายเดือนออนไลน์จากตาราง monthly_payroll_rpst (ชื่อย่อ สอ.)
+// ============================================================================
+let memberRpstSlipsCache = [];
+const MEMBER_RPST_INCOME_LABELS = [
+  ['salary', 'เงินเดือน'], ['retro_salary', 'ตกเบิกเงินเดือน'], ['monthly_allowance', 'ค่าตอบแทนรายเดือน'],
+  ['percent_allowance', 'เงินเพิ่ม %'], ['position_allowance', 'ประจำตำแหน่ง'], ['retro_pos_allowance', 'ตกเบิก ปจต.'],
+  ['psr', 'พ.ส.ร.'], ['pts', 'พ.ต.ส.']
+];
+const MEMBER_RPST_DEDUCT_LABELS = [
+  ['tax', 'ภาษี'], ['student_loan', 'กยศ.'], ['gsj', 'กสจ.'], ['cremation_health', 'ฌาปนกิจสาสุข'],
+  ['legal_execution', 'กรมบังคับคดี'], ['cremation_ssk', 'ฌส. ศก'], ['coop_ssk', 'สอ.ศก.'],
+  ['coop_chonburi', 'สอ.ชลบุรี'], ['coop_nongbualamphu', 'สอ.หนองบัวลำภู'], ['coop_mahasarakham', 'สอ.มหาสารคาม'],
+  ['coop_ddc', 'สอ.กรมควบคุมโรค จำกัด'], ['coop_roiet', 'สอ.ร้อยเอ็ด'], ['coop_ubon', 'สอ.อุบลฯ'],
+  ['coop_khonkaen', 'สอ.ขอนแก่น'], ['coop_kalasin', 'สอ.กาฬสินธุ์'], ['coop_surin', 'สอ.อนามัยสุรินทร์ จำกัด'],
+  ['coop_trat', 'สอ.ตราด'], ['coop_amnatcharoen', 'สอ.อำนาจเจริญ'], ['coop_sappasit', 'สอ.รพ.สรรพสิทธิประสงค์ อุบลราชธานี'],
+  ['coop_loei', 'สอ.เลย จำกัด'], ['coop_sakonnakhon', 'สอ.สกลนคร'], ['coop_yasothon', 'สอ.ยโสธร'],
+  ['hosp_ssk', 'สอ.รพ.ศก.'], ['ktb', 'กรุงไทย'], ['islamic_bank', 'ธ.อิสลาม'],
+  ['coop_rphc', 'สอ.รพช.ศก.'], ['ghb', 'ธอส.'], ['gpf', 'กบข.']
+];
+
+async function loadMemberRpstPayrollSlips() {
+  const sec = document.getElementById('rpstMemberSlipSection');
+  const listEl = document.getElementById('rpstMemberSlipList');
+  if (!sec || !listEl || !currentMember || !currentMember.idno) return;
+  try {
+    const res = await apiPost({
+      action: 'list_monthly_payroll_rpst',
+      mode: 'my_months',
+      cid: currentMember.idno,
+      requester_cid: currentMember.idno
+    });
+    const rows = (res && res.success && Array.isArray(res.rows)) ? res.rows : [];
+    memberRpstSlipsCache = rows;
+    if (rows.length === 0) {
+      sec.style.display = 'none';
+      return;
+    }
+    sec.style.display = 'block';
+    listEl.innerHTML = rows.map((r, idx) => {
+      const mName = THAI_MONTHS[Number(r.pay_month)] || r.pay_month;
+      return `<button type="button" onclick="openMemberRpstSlipModal(${idx})" style="background:#fff; color:#0f766e; border:1px solid #14b8a6; padding:6px 12px; border-radius:6px; font-weight:bold; font-size:13px; cursor:pointer;">🧾 ${mName} ${r.pay_year} (สุทธิ ${fmtMoney(r.net_pay)} บ.)</button>`;
+    }).join('');
+  } catch (_) {}
+}
+window.loadMemberRpstPayrollSlips = loadMemberRpstPayrollSlips;
+
+function openMemberRpstSlipModal(idx) {
+  const r = memberRpstSlipsCache[idx];
+  if (!r) return;
+  const mName = THAI_MONTHS[Number(r.pay_month)] || r.pay_month;
+  const incItems = MEMBER_RPST_INCOME_LABELS.filter(([k]) => Number(r[k] || 0) > 0);
+  const dedItems = MEMBER_RPST_DEDUCT_LABELS.filter(([k]) => Number(r[k] || 0) > 0);
+  const wrap = document.getElementById('rpstMemberSlipPrintable');
+  if (wrap) {
+    wrap.innerHTML = `
+      <div style="text-align:center; margin-bottom:10px;">
+        <div style="font-size:16px; font-weight:bold; color:#0f172a;">ใบรับรองการจ่ายเงินเดือนและเงินอื่น</div>
+        <div style="font-size:13.5px; color:#334155;">กองสาธารณสุข องค์การบริหารส่วนจังหวัดศรีสะเกษ | ประจำเดือน <b>${mName} พ.ศ. ${r.pay_year}</b></div>
+      </div>
+      <div style="background:#f8fafc; border:1px solid #cbd5e1; border-radius:6px; padding:8px 12px; margin-bottom:10px; font-size:13px;">
+        <div><b>ชื่อ-สกุล:</b> ${r.fullname || (currentMember && currentMember.nname) || '-'} &nbsp;|&nbsp; <b>สังกัด:</b> ${r.hospname || '-'}</div>
+      </div>
+      <div style="display:grid; grid-template-columns:1fr 1fr; gap:12px; margin-bottom:10px;">
+        <div>
+          <table width="100%" cellspacing="0" cellpadding="5" style="border-collapse:collapse; font-size:12.5px;">
+            <thead><tr style="background:#dcfce7; color:#166534;"><th style="border:1px solid #cbd5e1; text-align:left;">รายการรับ</th><th style="border:1px solid #cbd5e1; text-align:right; width:110px;">จำนวนเงิน (บาท)</th></tr></thead>
+            <tbody>
+              ${incItems.map(([k, lbl]) => `<tr><td style="border:1px solid #cbd5e1;">${lbl}</td><td align="right" style="border:1px solid #cbd5e1;">${fmtMoney(r[k])}</td></tr>`).join('')}
+              <tr style="background:#f0fdf4; font-weight:bold;"><td style="border:1px solid #cbd5e1;">รวมรายรับ</td><td align="right" style="border:1px solid #cbd5e1;">${fmtMoney(r.total_income)}</td></tr>
+            </tbody>
+          </table>
+        </div>
+        <div>
+          <table width="100%" cellspacing="0" cellpadding="5" style="border-collapse:collapse; font-size:12.5px;">
+            <thead><tr style="background:#fee2e2; color:#991b1b;"><th style="border:1px solid #cbd5e1; text-align:left;">รายการหัก</th><th style="border:1px solid #cbd5e1; text-align:right; width:110px;">จำนวนเงิน (บาท)</th></tr></thead>
+            <tbody>
+              ${dedItems.length > 0 ? dedItems.map(([k, lbl]) => `<tr><td style="border:1px solid #cbd5e1;">${lbl}</td><td align="right" style="border:1px solid #cbd5e1;">${fmtMoney(r[k])}</td></tr>`).join('') : '<tr><td colspan="2" align="center" style="border:1px solid #cbd5e1; color:#64748b;">ไม่มีรายการหัก</td></tr>'}
+              <tr style="background:#fef2f2; font-weight:bold;"><td style="border:1px solid #cbd5e1;">รวมรายจ่าย</td><td align="right" style="border:1px solid #cbd5e1;">${fmtMoney(r.total_deduct)}</td></tr>
+            </tbody>
+          </table>
+        </div>
+      </div>
+      <div style="background:#f0fdfa; border:1.5px solid #14b8a6; border-radius:6px; padding:10px 12px; display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:8px;">
+        <div style="font-size:13px; color:#115e59;">(${thaiBahtText(r.net_pay)})</div>
+        <div style="font-size:16px; font-weight:bold; color:#0f766e;">รับสุทธิคงเหลือ: ${fmtMoney(r.net_pay)} บาท</div>
+      </div>
+      ${r.remark ? `<div style="margin-top:8px; font-size:12px; color:#475569;"><b>หมายเหตุ:</b> ${r.remark}</div>` : ''}
+    `;
+  }
+  const modal = document.getElementById('rpstMemberSlipModal');
+  if (modal) modal.style.display = 'flex';
+}
+window.openMemberRpstSlipModal = openMemberRpstSlipModal;
+
+function closeMemberRpstSlipModal() {
+  const modal = document.getElementById('rpstMemberSlipModal');
+  if (modal) modal.style.display = 'none';
+}
+window.closeMemberRpstSlipModal = closeMemberRpstSlipModal;
+
+function printMemberRpstSlip() {
+  const html = document.getElementById('rpstMemberSlipPrintable')?.innerHTML || '';
+  const w = window.open('', '_blank', 'width=820,height=720');
+  if (!w) { window.print(); return; }
+  w.document.write(`<!DOCTYPE html><html><head><meta charset="utf-8"><title>สลิปเงินเดือน รพ.สต.</title><style>body{font-family:Tahoma,sans-serif;padding:20px;}</style></head><body>${html}<script>window.onload=function(){window.print();};<\/script></body></html>`);
+  w.document.close();
+}
+window.printMemberRpstSlip = printMemberRpstSlip;
 
 // ============================================================================
 // ตัวนับเวลาถอยหลัง 5 นาที (300 วินาที) สำหรับรหัส OTP และแถบแจ้งเตือน SMS
