@@ -1801,3 +1801,23 @@
   - `.antigravityrules`: เพิ่ม **กฎข้อที่ 41**
 - **ผลการตรวจสอบ (Verification):**
   - ผ่าน V8 Syntax Check ครบ 5 ไฟล์ (`V8_ALL_5_OK=True`), Public IP Scan = `0`, และ Commit & Push ขึ้น `origin/main` เรียบร้อยแล้ว
+
+
+---
+
+## #099 — ระบบจัดเก็บชื่อ รพ.สต. ที่แก้ไขถาวร (`facility_overrides`) + Global Override Merge ทับ `CHOSPITAL_SISAKET` & `DATA70_HOSPITALS` ทันทีเมื่อโหลดหน้าเว็บ + แก้ไขรหัส `03315` (`รพ.สต.บ้านนาขนวน ต.ขนุน อ.กันทรลักษ์`) + กฎข้อ 42
+- **วันที่/เวลา:** 2026-12-31 16:56 (+07:00)
+- **สาเหตุที่พบ:** เมื่อแอดมินเปลี่ยนชื่อ รพ.สต. ในเมนู "ศูนย์แก้ไขข้อมูลหลัก & ซิงก์ทุกตารางที่เชื่อมโยง" ระบบอัปเดตฐานข้อมูลแล้ว แต่ Dropdown `[1]..[145]` และตารางรายชื่อหน่วยบริการยังดึงจาก `DATA70_HOSPITALS` / `chospital_sisaket.js` ที่เป็นค่าตั้งต้นในไฟล์ Static (เช่น `sml_seq = 39` ยังพิมพ์เป็น `รพ.สต.บ้านนาชนวน`)
+- **ไฟล์ที่แก้ไข:**
+  - `functions/api/slip.js`:
+    - สร้างตาราง **`facility_overrides`** (`hoscode PRIMARY KEY`, `sml_seq`, `hospname`, `tambon`, `amphur`, `full_name`, `sml_size`, `updated_at`) ผ่าน `_ensuredTablesCache.facilityOverrides`
+    - เพิ่ม `upsertFacilityOverride()`, ผูกบันทึกลง `facility_overrides` อัตโนมัติใน `master_cascade_update_hospital`, และเพิ่ม Endpoints `action === 'get_facility_overrides'` (Public Read-Only สำหรับโหลดหน้าเว็บ) และ `action === 'save_facility_override'` (Admin)
+  - `data70.js`:
+    - สร้างฟังก์ชันกลาง **`applyFacilityOverrides(overrides)`** และ **`loadAndApplyFacilityOverrides()`** ทำงานทันทีเมื่อโหลดหน้าเว็บและหลังกดบันทึกใน `commitMasterCascadeHospital()` เพื่อ Merge ทับ `CHOSPITAL_SISAKET_ROWS`, `DATA70_HOSPITALS`, `MANPOWER_PLAN_2570_HOSPITALS` และรีเฟรช Dropdown `[1]..[145]` ทุกจุดทันที
+    - แก้ไข `sml_seq: 39` ใน `DATA70_HOSPITALS` จาก `รพ.สต.บ้านนาชนวน` → **`รพ.สต.บ้านนาขนวน ต.ขนุน อ.กันทรลักษ์`**
+  - `chospital_sisaket.js` & `functions/api/chospital_sisaket.js`: อัปเดตรหัส `03315` เป็น **`โรงพยาบาลส่งเสริมสุขภาพตำบลบ้านนาขนวน ตำบลขนุน`** (`distcode = "04"` อ.กันทรลักษ์)
+  - `index.html`: อัปเดต Cache Busting เป็น `chospital_sisaket.js?v=20261231a` และ `data70.js?v=20261231p`
+  - `.antigravityrules`: เพิ่ม **กฎข้อที่ 42 (`Persistent Facility Name Override Rule`)**
+- **ผลการอัปเดตฐานข้อมูลจริงและการตรวจสอบ (Verification):**
+  - ผ่าน V8 Syntax Check ครบ 5 ไฟล์ (`V8_ALL_5_OK=True`), Public IP Scan = `0`
+  - บันทึกรหัส `03315` (`sml_seq = 39`, `รพ.สต.บ้านนาขนวน ต.ขนุน อ.กันทรลักษ์`, ขนาด `M`) ลง `facility_overrides` พร้อมซิงค์ `personnel_data70`, `manpower_framework`, `person` และยืนยัน Read-Back ผ่าน `get_facility_overrides` ถูกต้อง 100%
