@@ -11001,6 +11001,136 @@ export async function onRequest(context) {
       }), { headers: corsHeaders });
     }
 
+    if (action === 'update_vacant_data70') {
+      await ensureAdminUsersTable(db);
+      const auth = await requireAdminAuth(db, body, url, corsHeaders);
+      if (!auth.ok) {
+        db.close();
+        return auth.response;
+      }
+      await ensureData70Table(db);
+      await ensureManpowerTable(db);
+
+      const rawCid = String(body.cid || '').trim();
+      if (!rawCid) {
+        db.close();
+        return new Response(JSON.stringify({ success: false, message: 'ไม่พบรหัสอัตราว่าง (cid)' }), { headers: corsHeaders });
+      }
+
+      const qOld = await db.query(`
+        SELECT cid, sml_seq, hname, sml_size, facility_size, fullname, personnel_type,
+               current_position, current_level, work_group, position_no, employment_status_note
+        FROM personnel_data70
+        WHERE cid = ${sqlEsc(rawCid)}
+        LIMIT 1;
+      `);
+      const oldRow = qOld.rows && qOld.rows.length > 0 ? qOld.rows[0] : null;
+      if (!oldRow) {
+        db.close();
+        return new Response(JSON.stringify({ success: false, message: 'ไม่พบรายการอัตราว่างนี้ในฐานข้อมูล' }), { headers: corsHeaders });
+      }
+      const isActuallyVacant = /^VAC/i.test(String(oldRow.cid || ''))
+        || String(oldRow.personnel_type || '').trim() === 'อัตราว่าง'
+        || String(oldRow.fullname || '').includes('อัตราว่าง');
+      if (!isActuallyVacant) {
+        db.close();
+        return new Response(JSON.stringify({ success: false, message: 'รายการนี้ไม่ใช่แถวอัตราว่าง กรุณาใช้เมนูแก้ไขข้อมูลบุคลากรปกติ' }), { headers: corsHeaders });
+      }
+
+      const newSmlSeq = Number(body.sml_seq || oldRow.sml_seq || 0) || 0;
+      const newHname = normalizeSpaces(body.hname || oldRow.hname || '');
+      const newSmlSize = normalizeSpaces(body.sml_size || oldRow.sml_size || oldRow.facility_size || '');
+      const newPos = normalizeSpaces(body.current_position || '');
+      const newLevel = normalizeSpaces(body.current_level || '');
+      const newWorkGroup = normalizeSpaces(body.work_group || '');
+      const newPosNo = normalizeSpaces(body.position_no || '');
+      const newNote = normalizeSpaces(body.employment_status_note !== undefined ? body.employment_status_note : (oldRow.employment_status_note || ''));
+
+      if (newPosNo && newPosNo !== 'รอเลขตำแหน่ง' && newPosNo !== '-') {
+        const qDup = await db.query(`
+          SELECT cid, fullname, hname, position_no
+          FROM personnel_data70
+          WHERE cid <> ${sqlEsc(rawCid)}
+            AND REPLACE(REPLACE(TRIM(position_no), ' ', ''), '-', '') = REPLACE(REPLACE(TRIM(${sqlEsc(newPosNo)}), ' ', ''), '-', '')
+          LIMIT 1;
+        `);
+        if (qDup.rows && qDup.rows.length > 0) {
+          const dup = qDup.rows[0];
+          db.close();
+          return new Response(JSON.stringify({
+            success: false,
+            message: `⛔ เลขที่ตำแหน่ง "${newPosNo}" ซ้ำกับรายการที่มีอยู่แล้ว (${dup.fullname || dup.cid} — ${dup.hname || ''})`
+          }), { headers: corsHeaders });
+        }
+      }
+
+      await db.query(`
+        UPDATE personnel_data70
+        SET sml_seq = ${newSmlSeq},
+            hname = ${sqlEsc(newHname)},
+            sml_size = ${sqlEsc(newSmlSize)},
+            facility_size = ${sqlEsc(newSmlSize)},
+            current_position = ${sqlEsc(newPos)},
+            current_level = ${sqlEsc(newLevel)},
+            work_group = ${sqlEsc(newWorkGroup)},
+            position_no = ${sqlEsc(newPosNo)},
+            employment_status_note = ${sqlEsc(newNote)},
+            updated_at = NOW()
+        WHERE cid = ${sqlEsc(rawCid)};
+      `);
+
+      // ซิงค์ไปยังตาราง manpower_framework สำหรับช่องอัตราว่างที่ตรงกัน
+      let mfSynced = 0;
+      try {
+        const oldPosNo = normalizeSpaces(oldRow.position_no || '');
+        const oldSmlSeq = Number(oldRow.sml_seq || 0) || 0;
+        if (oldPosNo) {
+          const qMf = await db.query(`
+            SELECT id FROM manpower_framework
+            WHERE (assigned_cid IS NULL OR TRIM(assigned_cid) = '' OR assigned_cid LIKE 'VAC%')
+              AND sml_seq = ${oldSmlSeq}
+              AND (
+                REPLACE(REPLACE(TRIM(old_position_no), ' ', ''), '-', '') = REPLACE(REPLACE(TRIM(${sqlEsc(oldPosNo)}), ' ', ''), '-', '')
+                OR REPLACE(REPLACE(TRIM(new_position_no), ' ', ''), '-', '') = REPLACE(REPLACE(TRIM(${sqlEsc(oldPosNo)}), ' ', ''), '-', '')
+              )
+            LIMIT 1;
+          `);
+          if (qMf.rows && qMf.rows.length > 0) {
+            const mfId = Number(qMf.rows[0].id);
+            await db.query(`
+              UPDATE manpower_framework
+              SET sml_seq = ${newSmlSeq},
+                  hname = ${sqlEsc(newHname)},
+                  work_group = ${sqlEsc(newWorkGroup)},
+                  old_position_no = ${sqlEsc(newPosNo)},
+                  new_position_no = ${sqlEsc(newPosNo)},
+                  framework_position = ${sqlEsc(newPos)},
+                  framework_level = ${sqlEsc(newLevel)},
+                  remark = ${sqlEsc(newNote)}
+              WHERE id = ${mfId};
+            `);
+            mfSynced = 1;
+          }
+        }
+      } catch (_) {}
+
+      try {
+        await logAdminAudit(db, {
+          actor_cid: auth.adminCid,
+          action_type: 'UPDATE_VACANT_DATA70',
+          target_cid: rawCid,
+          detail: `แก้ไขอัตราว่าง ${oldRow.position_no || rawCid} → ${newPosNo || '-'} (${newPos} ${newLevel} | ${newWorkGroup} | ${newHname})`
+        });
+      } catch (_) {}
+
+      db.close();
+      return new Response(JSON.stringify({
+        success: true,
+        mf_synced: mfSynced,
+        message: `✅ บันทึกการแก้ไขอัตราว่าง "${newPosNo || rawCid}" เรียบร้อยแล้ว${mfSynced ? ' (ซิงค์กรอบอัตรากำลังแล้ว)' : ''}`
+      }), { headers: corsHeaders });
+    }
+
     if (action === 'delete_data70') {
       await ensureAdminUsersTable(db);
       // ตรวจสอบสิทธิ์อย่างเข้มงวด: อนุญาตเฉพาะ Super Admin (3330100466968) เท่านั้นในการลบข้อมูลบุคลากร

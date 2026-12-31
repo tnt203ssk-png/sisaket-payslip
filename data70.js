@@ -3285,7 +3285,7 @@ async function runDuplicatePositionAudit() {
           ? `<span style="background:#fee2e2; color:#b91c1c; padding:2px 6px; border-radius:4px; font-weight:bold; font-size:11.5px;">⭕ อัตราว่าง</span>${r.employment_status_note ? `<div style="font-size:11px; color:#7c2d12; margin-top:2px;">${escapeHtml(r.employment_status_note)}</div>` : ''}`
           : `<b>${escapeHtml(r.fullname || '-')}</b>`;
         const editBtn = isVac
-          ? `<button type="button" onclick="openAssumeVacantForNewPerson('${escAttr(r.cid)}', '${escAttr(r.position_no)}', '${escAttr(r.hname)}', ${Number(r.sml_seq || 0)}, '${escAttr(r.sml_size)}', '${escAttr(r.current_position)}', '${escAttr(r.current_level)}', '${escAttr(r.work_group)}')" style="background:#16a34a; color:#fff; border:none; padding:4px 8px; border-radius:4px; font-size:11.5px; cursor:pointer; font-weight:bold;">👤 สวมคนใหม่</button>` +
+          ? `<button type="button" onclick="openEditVacantSlotModal('${escAttr(r.cid)}')" style="background:#2563eb; color:#fff; border:none; padding:4px 8px; border-radius:4px; font-size:11.5px; cursor:pointer; font-weight:bold;">✏️ แก้ไข</button> <button type="button" onclick="openAssumeVacantForNewPerson('${escAttr(r.cid)}', '${escAttr(r.position_no)}', '${escAttr(r.hname)}', ${Number(r.sml_seq || 0)}, '${escAttr(r.sml_size)}', '${escAttr(r.current_position)}', '${escAttr(r.current_level)}', '${escAttr(r.work_group)}')" style="background:#16a34a; color:#fff; border:none; padding:4px 8px; border-radius:4px; font-size:11.5px; cursor:pointer; font-weight:bold;">👤 สวมคนใหม่</button>` +
             (isSuperAdmin ? ` <button type="button" onclick="deleteAdminData70Row('${escAttr(r.cid)}', 'อัตราว่าง ${escAttr(r.position_no)}').then(() => runDuplicatePositionAudit())" style="background:#fee2e2; color:#b91c1c; border:1px solid #fca5a5; padding:4px 7px; border-radius:4px; font-size:11.5px; cursor:pointer; font-weight:bold;">🗑️ ลบ</button>` : '')
           : `<button type="button" onclick="openData70Modal('${escAttr(cleanCid)}', false, true)" style="background:#2563eb; color:#fff; border:none; padding:4px 9px; border-radius:4px; font-size:11.5px; cursor:pointer; font-weight:bold;">✏️ แก้ไขรายการนี้</button>`;
         return `
@@ -5846,7 +5846,7 @@ async function loadAdminData70List() {
         ? `<button type="button" onclick="deleteAdminData70Row('${escAttr(cleanRowCid)}', '${escAttr(r.fullname || r.position_no)}')" title="ลบข้อมูลบุคลากร (เฉพาะ Super Admin)" style="background:#fee2e2; color:#b91c1c; border:1px solid #fca5a5; padding:4px 7px; border-radius:4px; font-size:12px; cursor:pointer; font-weight:bold; margin-left:3px;">🗑️</button>`
         : '';
       const actionBtnHtml = isVacantRow
-        ? `<button type="button" onclick="openAssumeVacantForNewPerson('${escAttr(rawRowCid)}', '${escAttr(r.position_no)}', '${escAttr(r.hname)}', ${Number(r.sml_seq || 0)}, '${escAttr(r.sml_size)}', '${escAttr(r.current_position)}', '${escAttr(r.current_level)}', '${escAttr(r.work_group)}')" style="background:#16a34a; color:#fff; border:none; padding:4px 8px; border-radius:4px; font-size:11.5px; cursor:pointer; font-weight:bold;" title="สวมผู้มาใหม่ใน รพ.สต. เดียวกันลงเลขตำแหน่งว่างนี้">👤 สวมคนใหม่</button>${deleteBtnHtml}`
+        ? `<button type="button" onclick="openEditVacantSlotModal('${escAttr(rawRowCid)}')" style="background:#2563eb; color:#fff; border:none; padding:4px 8px; border-radius:4px; font-size:11.5px; cursor:pointer; font-weight:bold; margin-right:3px;" title="แก้ไขข้อมูลอัตราว่าง (เลขที่ตำแหน่ง / ตำแหน่ง / ระดับ / กลุ่มงาน / หมายเหตุ)">✏️ แก้ไข</button><button type="button" onclick="openAssumeVacantForNewPerson('${escAttr(rawRowCid)}', '${escAttr(r.position_no)}', '${escAttr(r.hname)}', ${Number(r.sml_seq || 0)}, '${escAttr(r.sml_size)}', '${escAttr(r.current_position)}', '${escAttr(r.current_level)}', '${escAttr(r.work_group)}')" style="background:#16a34a; color:#fff; border:none; padding:4px 8px; border-radius:4px; font-size:11.5px; cursor:pointer; font-weight:bold;" title="สวมผู้มาใหม่ใน รพ.สต. เดียวกันลงเลขตำแหน่งว่างนี้">👤 สวมคนใหม่</button>${deleteBtnHtml}`
         : `<button type="button" onclick="openData70Modal('${escAttr(cleanRowCid)}', false, true)" style="background:#2563eb; color:#fff; border:none; padding:4px 8px; border-radius:4px; font-size:12px; cursor:pointer; font-weight:bold;">✏️ แก้ไข</button>${deleteBtnHtml}`;
       const formattedPos = formatPositionNumber(r.position_no || '');
       const autoTempSt = !isVacantRow && !isTempRow ? parseAutoTempPosStatus(r.position_history) : { isPendingAdminReview: false, legacyMophPosNo: '' };
@@ -26325,3 +26325,139 @@ async function exportRpstMonthlyPayrollExcel(optYear, optMonth) {
   XLSX.writeFile(wb, `ฎีกาเงินเดือน_รพสต_${payMonth}_${payYear}.xlsx`);
 }
 window.exportRpstMonthlyPayrollExcel = exportRpstMonthlyPayrollExcel;
+
+
+// ============================================================================
+// #107: ระบบแก้ไขข้อมูลอัตราว่างสำหรับแอดมิน (Edit Vacant Slot Modal)
+// ============================================================================
+function openEditVacantSlotModal(vacCid) {
+  if (!hasData70AdminPermission()) {
+    alert('⛔ เฉพาะผู้ดูแลระบบ (Admin / Super Admin) เท่านั้นที่มีสิทธิ์แก้ไขข้อมูลอัตราว่าง');
+    return;
+  }
+  const targetCid = String(vacCid || '').trim();
+  const row = Array.isArray(adminData70List)
+    ? adminData70List.find((x) => String(x.cid || '').trim() === targetCid)
+    : null;
+  if (!row) {
+    alert('ไม่พบข้อมูลอัตราว่างนี้ในรายการปัจจุบัน กรุณารีเฟรชตารางแล้วลองใหม่');
+    return;
+  }
+  const modal = document.getElementById('editVacantSlotModal');
+  if (!modal) return;
+
+  const sel = document.getElementById('ev_sml_seq');
+  if (sel) {
+    sel.innerHTML = DATA70_HOSPITALS.map((h) => {
+      const sz = h.sml_size || h.size || '';
+      return `<option value="${Number(h.sml_seq)}">[${Number(h.sml_seq)}] ${escapeHtml(h.hname)} (${escapeHtml(sz)})</option>`;
+    }).join('');
+    sel.value = String(Number(row.sml_seq || 1));
+  }
+
+  const setVal = (id, v) => { const el = document.getElementById(id); if (el) el.value = v ?? ''; };
+  setVal('ev_cid', targetCid);
+  const lbl = document.getElementById('ev_cid_label');
+  if (lbl) lbl.textContent = targetCid;
+  setVal('ev_position_no', row.position_no || '');
+  setVal('ev_current_position', row.current_position || '');
+  setVal('ev_current_level', row.current_level || '');
+  setVal('ev_note', row.employment_status_note || '');
+
+  const wgEl = document.getElementById('ev_work_group');
+  if (wgEl) {
+    const wgVal = String(row.work_group || '').trim();
+    const hasOpt = Array.from(wgEl.options).some((o) => o.value === wgVal);
+    if (wgVal && !hasOpt) {
+      const opt = document.createElement('option');
+      opt.value = wgVal;
+      opt.textContent = wgVal;
+      wgEl.appendChild(opt);
+    }
+    wgEl.value = wgVal || 'กลุ่มเวชปฏิบัติครอบครัว';
+  }
+
+  modal.style.display = 'flex';
+}
+window.openEditVacantSlotModal = openEditVacantSlotModal;
+
+function closeEditVacantSlotModal() {
+  const modal = document.getElementById('editVacantSlotModal');
+  if (modal) modal.style.display = 'none';
+}
+window.closeEditVacantSlotModal = closeEditVacantSlotModal;
+
+async function submitEditVacantSlotForm(e) {
+  if (e && typeof e.preventDefault === 'function') e.preventDefault();
+  if (!hasData70AdminPermission()) {
+    alert('⛔ ไม่มีสิทธิ์แก้ไขข้อมูลอัตราว่าง');
+    return;
+  }
+  const cid = String(document.getElementById('ev_cid')?.value || '').trim();
+  const smlSeq = Number(document.getElementById('ev_sml_seq')?.value || 0) || 0;
+  const dh = DATA70_HOSPITALS.find((h) => Number(h.sml_seq) === smlSeq);
+  const hname = dh ? dh.hname : '';
+  const smlSize = dh ? (dh.sml_size || dh.size || '') : '';
+  const positionNo = String(document.getElementById('ev_position_no')?.value || '').trim();
+  const currentPosition = String(document.getElementById('ev_current_position')?.value || '').trim();
+  const currentLevel = String(document.getElementById('ev_current_level')?.value || '').trim();
+  const workGroup = String(document.getElementById('ev_work_group')?.value || '').trim();
+  const note = String(document.getElementById('ev_note')?.value || '').trim();
+
+  if (!cid || !currentPosition) {
+    alert('กรุณากรอกชื่อตำแหน่งของอัตราว่าง');
+    return;
+  }
+
+  const btn = document.getElementById('btnSaveEditVacantSlot');
+  const origText = btn ? btn.textContent : '';
+  if (btn) { btn.disabled = true; btn.textContent = '⏳ กำลังบันทึก...'; }
+  try {
+    const actorCid = getActiveActorCid();
+    const res = await apiPost({
+      action: 'update_vacant_data70',
+      admin_cid: actorCid,
+      requester_cid: actorCid,
+      cid,
+      sml_seq: smlSeq,
+      hname,
+      sml_size: smlSize,
+      position_no: positionNo,
+      current_position: currentPosition,
+      current_level: currentLevel,
+      work_group: workGroup,
+      employment_status_note: note
+    });
+    if (!res || !res.success) {
+      alert((res && res.message) || 'บันทึกการแก้ไขอัตราว่างไม่สำเร็จ');
+      return;
+    }
+    alert(res.message || '✅ บันทึกการแก้ไขอัตราว่างเรียบร้อยแล้ว');
+    closeEditVacantSlotModal();
+    if (typeof loadAdminData70List === 'function') {
+      await loadAdminData70List(true);
+    } else if (typeof renderAdminData70Table === 'function') {
+      const idx = Array.isArray(adminData70List) ? adminData70List.findIndex((x) => String(x.cid || '').trim() === cid) : -1;
+      if (idx >= 0) {
+        adminData70List[idx].sml_seq = smlSeq;
+        adminData70List[idx].hname = hname;
+        adminData70List[idx].sml_size = smlSize;
+        adminData70List[idx].position_no = positionNo;
+        adminData70List[idx].current_position = currentPosition;
+        adminData70List[idx].current_level = currentLevel;
+        adminData70List[idx].work_group = workGroup;
+        adminData70List[idx].employment_status_note = note;
+      }
+      renderAdminData70Table();
+    }
+    const dupModal = document.getElementById('duplicatePosAuditModal');
+    if (dupModal && dupModal.style.display === 'flex' && typeof runDuplicatePositionAudit === 'function') {
+      runDuplicatePositionAudit();
+    }
+  } catch (err) {
+    alert('เกิดข้อผิดพลาด: ' + err.message);
+  } finally {
+    if (btn) { btn.disabled = false; btn.textContent = origText; }
+  }
+}
+window.submitEditVacantSlotForm = submitEditVacantSlotForm;

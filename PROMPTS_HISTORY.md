@@ -1915,3 +1915,15 @@
   - `index.html`: อัปเดต Cache Busting เป็น `data70.js?v=20261231v`
 - **ผลการตรวจสอบ (Verification):**
   - ผ่าน V8 Syntax Check ครบ 5 ไฟล์ (`V8_ALL_5_OK=True`), Public IP Scan = `0` และ Push ขึ้น `origin/main` เรียบร้อยแล้ว
+
+
+---
+
+## #107 — เพิ่มสิทธิ์ให้แอดมินแก้ไขข้อมูลแถว "อัตราว่าง" ได้โดยตรง (เลขที่ตำแหน่ง / ตำแหน่ง / ระดับ / กลุ่มงาน / รพ.สต. / หมายเหตุ) พร้อมซิงค์ `manpower_framework`
+- **วันที่/เวลา:** 2026-12-31 19:00 (+07:00)
+- **ไฟล์ที่แก้ไข:**
+  - `functions/api/slip.js`: เพิ่ม Endpoint `update_vacant_data70` (ตรวจสิทธิ์ผ่าน `requireAdminAuth`, ตรวจสอบเลขที่ตำแหน่งซ้ำ, อัปเดตตาราง `personnel_data70`, ซิงค์ไปยัง `manpower_framework` อัตโนมัติ และบันทึก `admin_audit_log`)
+  - `index.html`: เพิ่มหน้าต่าง `#editVacantSlotModal` และอัปเดต Cache Busting เป็น `data70.js?v=20261231w`
+  - `data70.js`: เพิ่มปุ่ม `✏️ แก้ไข` คู่กับปุ่ม `👤 สวมคนใหม่` บนแถวอัตราว่างทั้งในตารางหลัก `data70` และตารางตรวจสอบเลขตำแหน่งซ้ำ พร้อมฟังก์ชัน `openEditVacantSlotModal`, `closeEditVacantSlotModal`, `submitEditVacantSlotForm`
+- **ผลการตรวจสอบ (Verification):**
+  - ผ่าน V8 Syntax Check ครบ 5 ไฟล์ (`V8_ALL_5_OK=True`), Public IP Scan = `0` และ Push ขึ้น `origin/main` เรียบร้อยแล้ว
