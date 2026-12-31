@@ -633,3 +633,9 @@
     - ระบบต้องย้ายข้อมูลครบทุกฟิลด์พร้อม `raw_json` ไปจัดเก็บแยกในตาราง **`personnel_terminated_archive`** (ผ่าน `_ensuredTablesCache.terminatedArchive`) และบันทึกประวัติคำสั่งพ้นสภาพลง **`personnel_orders`**
     - **ถอดออกจากตารางปฏิบัติงานหลัก (`personnel_data70`, `manpower_framework`, และ `temp_maintenance_personnel`) ทันทีโดยห้ามสร้างหรือทิ้งช่อง `[ อัตราว่าง ]` แทน** เพื่อให้ตารางหลัก `data70`, ผังโครงสร้างองค์กร และรายงาน 21 คอลัมน์แสดงเฉพาะผู้ปฏิบัติงานจริง
   - คงปุ่ม **"🗄️ ทะเบียนประวัติผู้พ้นสภาพ (ลูกจ้าง/พ.ก.ส.)"** (`#btnOpenTerminatedArchive` + `#terminatedArchiveModal`) พร้อมตัวกรองตามสาเหตุพ้นสภาพ, ค้นหา, ส่งออก Excel (`.xlsx`), และปุ่ม **"↩️ กู้คืนกลับเข้าปฏิบัติงาน"** (`action=restore_terminated_archive`)
+
+
+44. **Unified Facility S/M/L Size Sync Rule (`facility_config` + `facility_overrides` | `#101` — กฎซิงค์ขนาดหน่วยบริการ S / M / L ตรงกันทุกหน้าและทุกตาราง):**
+  - การเปลี่ยนขนาด รพ.สต. (`S` / `M` / `L`) ใน `action=update_facility_size` / `change_facility_size` ต้องบันทึกซิงค์พร้อมกันทั้ง 4 ตาราง ได้แก่ **`facility_config`**, **`facility_overrides`**, **`personnel_data70`** (`sml_size` & `facility_size`) และ **`manpower_framework`**
+  - Endpoint `action=get_facility_overrides` ต้องดึงและ Merge ข้อมูลจากทั้ง **`facility_overrides`** และ **`facility_config`** เข้าด้วยกัน (โดยให้ค่าขนาด `sml_size` ล่าสุดจาก `facility_config` ทับค่าตั้งต้นเสมอ)
+  - ฝั่งหน้าเว็บต้องเรียก **`applyFacilityOverrides()`** ทั้งตอนโหลดหน้าเว็บและทันทีหลังเปลี่ยนขนาดในหน้าต่างวางแผนเปลี่ยนกรอบอัตรากำลัง เพื่อเขียนทับขนาด `sml_size` ใน `DATA70_HOSPITALS` / `MANPOWER_PLAN_2570_HOSPITALS` และรีเฟรช Dropdown เลือก รพ.สต. `[1]..[145]` (`refreshAdminHospitalFilterDropdown()`, `initManpowerHospitalDropdown(true)`, `populateSmlSurvey21HospitalDropdown()`) ทันทีโดยไม่ต้องรีโหลดหน้าเว็บ

@@ -15474,6 +15474,17 @@ export async function onRequest(context) {
             sml_size = VALUES(sml_size),
             updated_by = VALUES(updated_by);
         `);
+        // ซิงค์ขนาด S/M/L ลง facility_overrides ด้วยเพื่อให้ Dropdown หน้าหลัก data70 และทุกเมนูตรงกัน 100% (#101)
+        const partsForOv = splitHnameParts(plan.hname || hname);
+        await upsertFacilityOverride(db, {
+          hoscode,
+          sml_seq: smlSeq,
+          hospname: partsForOv.hosp1 || '',
+          tambon: partsForOv.tam1 || '',
+          amphur: partsForOv.amp1 || '',
+          full_name: plan.hname || hname,
+          sml_size: newSize
+        });
         await db.query(`
           UPDATE personnel_data70
           SET sml_size = ${sqlEsc(newSize)}, facility_size = ${sqlEsc(newSize)}
@@ -19837,19 +19848,69 @@ export async function onRequest(context) {
       }
     }
 
-    // Read-Only Public Reference Endpoint (#099): ดึงรายการชื่อ รพ.สต. ที่แก้ไขถาวรจาก facility_overrides
+    // Read-Only Public Reference Endpoint (#099, #101): รวมข้อมูลชื่อและขนาด S/M/L จากทั้ง facility_overrides และ facility_config
     if (action === 'get_facility_overrides') {
       await ensureFacilityOverridesTable(db);
+      await ensureFacilityConfigTable(db);
       const qOv = await db.query(`
         SELECT hoscode, sml_seq, hospname, tambon, amphur, full_name, sml_size, updated_at
         FROM facility_overrides
         ORDER BY sml_seq ASC, hoscode ASC;
       `);
+      const qCfg = await db.query(`
+        SELECT sml_seq, hoscode, hname, sml_size, updated_at
+        FROM facility_config
+        ORDER BY sml_seq ASC;
+      `);
+      const mergedByKey = new Map();
+      const seqToKey = new Map();
+      for (const r of (qOv.rows || [])) {
+        const key = String(r.hoscode || '').trim() || `SML-${Number(r.sml_seq || 0)}`;
+        const seq = Number(r.sml_seq || 0);
+        mergedByKey.set(key, {
+          hoscode: String(r.hoscode || '').trim(),
+          sml_seq: seq,
+          hospname: normalizeSpaces(r.hospname || ''),
+          tambon: normalizeSpaces(r.tambon || ''),
+          amphur: normalizeSpaces(r.amphur || ''),
+          full_name: normalizeSpaces(r.full_name || ''),
+          sml_size: String(r.sml_size || '').trim().toUpperCase(),
+          updated_at: r.updated_at || ''
+        });
+        if (seq >= 1) seqToKey.set(seq, key);
+      }
+      // ค่าขนาด S/M/L ล่าสุดใน facility_config ทับค่าตั้งต้นเสมอ (#101)
+      for (const c of (qCfg.rows || [])) {
+        const seq = Number(c.sml_seq || 0);
+        const hc = String(c.hoscode || '').trim();
+        const sz = String(c.sml_size || '').trim().toUpperCase();
+        const existingKey = (seq >= 1 && seqToKey.has(seq)) ? seqToKey.get(seq) : (hc && mergedByKey.has(hc) ? hc : '');
+        if (existingKey && mergedByKey.has(existingKey)) {
+          const item = mergedByKey.get(existingKey);
+          if (['S', 'M', 'L'].includes(sz)) item.sml_size = sz;
+          if (!item.hoscode && hc) item.hoscode = hc;
+        } else {
+          const parts = splitHnameParts(c.hname || '');
+          const key = hc || `SML-${seq}`;
+          mergedByKey.set(key, {
+            hoscode: hc,
+            sml_seq: seq,
+            hospname: parts.hosp1 || '',
+            tambon: parts.tam1 || '',
+            amphur: parts.amp1 || '',
+            full_name: normalizeSpaces(c.hname || ''),
+            sml_size: sz,
+            updated_at: c.updated_at || ''
+          });
+          if (seq >= 1) seqToKey.set(seq, key);
+        }
+      }
+      const mergedList = Array.from(mergedByKey.values()).sort((a, b) => (a.sml_seq || 9999) - (b.sml_seq || 9999));
       db.close();
       return new Response(JSON.stringify({
         success: true,
-        count: (qOv.rows || []).length,
-        overrides: qOv.rows || []
+        count: mergedList.length,
+        overrides: mergedList
       }), { headers: corsHeaders });
     }
 

@@ -8799,12 +8799,14 @@ function getTodayThaiDateISO() {
   return `${beYr}-${mo}-${dy}`;
 }
 
-function initManpowerHospitalDropdown() {
+function initManpowerHospitalDropdown(forceRefresh) {
   const sel = document.getElementById('mfHospitalSelect');
-  if (!sel || sel.options.length >= DATA70_HOSPITALS.length) return;
+  if (!sel || (!forceRefresh && sel.options.length >= DATA70_HOSPITALS.length)) return;
+  const prevVal = sel.value || '';
   sel.innerHTML = DATA70_HOSPITALS.map((h) =>
     `<option value="${h.sml_seq}">${h.sml_seq}. ${escAdminHtml(h.hname)} [ขนาด ${h.sml_size}]</option>`
   ).join('');
+  if (prevVal) sel.value = prevVal;
 }
 
 async function openManpowerFrameworkModal(initialSmlSeq) {
@@ -24118,12 +24120,20 @@ async function applyManpowerFacilitySizeChange(overrideSizeRaw) {
       return;
     }
 
-    // อัปเดตขนาดใหม่ใน State, Dropdown และรีเฟรชผังโครงสร้าง + กล่องพักข้อมูลทันที (#092)
+    // อัปเดตขนาดใหม่ใน State, DATA70_HOSPITALS, Dropdown หน้าหลัก data70 และรีเฟรชผังโครงสร้างทันที (#092, #101)
     hosp.sml_size = newSize;
     if (resolvedHoscode && !hosp.hoscode) hosp.hoscode = resolvedHoscode;
     mfState.facilitySize = newSize;
     mfState.standardQuota = newQuota;
     if (sel) sel.value = newSize;
+    if (typeof applyFacilityOverrides === 'function') {
+      applyFacilityOverrides([{
+        hoscode: resolvedHoscode,
+        sml_seq: Number(hosp.sml_seq),
+        full_name: hosp.hname,
+        sml_size: newSize
+      }]);
+    }
     if (hospSel) {
       const opt = Array.from(hospSel.options).find((o) => Number(o.value) === Number(hosp.sml_seq));
       if (opt) opt.textContent = `${hosp.sml_seq}. ${hosp.hname} [ขนาด ${newSize}]`;
@@ -25314,10 +25324,10 @@ function applyFacilityOverrides(overrides) {
     const amphur = String(ov.amphur || '').trim();
     const fullName = String(ov.full_name || '').trim() || [hospname, tambon, amphur].filter(Boolean).join(' ').trim();
     const smlSize = String(ov.sml_size || '').trim().toUpperCase();
-    if (!hospname && !fullName) continue;
+    if (!hospname && !fullName && !['S', 'M', 'L'].includes(smlSize)) continue;
 
     // 1. ทับใน CHOSPITAL_SISAKET_ROWS (ตาม hoscode 5 หลัก)
-    if (hc && /^\d{5}$/.test(hc) && chospRows.length > 0) {
+    if (hc && /^\d{5}$/.test(hc) && chospRows.length > 0 && hospname) {
       const targetRow = chospRows.find((r) => Array.isArray(r) && String(r[0] || '').trim() === hc);
       if (targetRow) {
         const formalName = hospname.replace(/^รพ\.สต\./, 'โรงพยาบาลส่งเสริมสุขภาพตำบล');
@@ -25347,18 +25357,38 @@ function applyFacilityOverrides(overrides) {
     // 3. ทับใน MANPOWER_PLAN_2570_HOSPITALS หากโหลดอยู่
     if (Array.isArray(window.MANPOWER_PLAN_2570_HOSPITALS) && dh) {
       const mp = window.MANPOWER_PLAN_2570_HOSPITALS.find((x) => Number(x.seq) === Number(dh.sml_seq));
-      if (mp && fullName) {
-        mp.hname = fullName;
+      if (mp) {
+        if (fullName) mp.hname = fullName;
         if (tambon) mp.tam = tambon.replace(/^ต\./, '');
         if (amphur) mp.amp = amphur.replace(/^อ\./, '');
+        if (['S', 'M', 'L'].includes(smlSize)) {
+          mp.size = smlSize;
+          mp.total = smlSize === 'L' ? 14 : (smlSize === 'M' ? 12 : 7);
+        }
       }
     }
   }
 
-  // รีเฟรช Dropdown รายชื่อ รพ.สต. ทุกจุดในหน้าเว็บทันที
+  // รีเฟรช Dropdown รายชื่อ รพ.สต. [1]..[145] ทุกจุดในหน้าเว็บทันที (#099, #101)
   try {
-    if (typeof populateData70HospitalDropdowns === 'function') populateData70HospitalDropdowns();
-    if (typeof populateManpowerHospitalDropdown === 'function') populateManpowerHospitalDropdown();
+    if (typeof refreshAdminHospitalFilterDropdown === 'function') refreshAdminHospitalFilterDropdown();
+    if (typeof initManpowerHospitalDropdown === 'function') initManpowerHospitalDropdown(true);
+    if (typeof populateSmlSurvey21HospitalDropdown === 'function') populateSmlSurvey21HospitalDropdown();
+    const d70HnameSel = document.getElementById('d70_hname');
+    if (d70HnameSel && d70HnameSel.tagName === 'SELECT') {
+      const prevV = d70HnameSel.value;
+      for (const opt of Array.from(d70HnameSel.options)) {
+        const optSeq = Number(opt.getAttribute('data-sml-seq') || 0);
+        if (optSeq >= 1) {
+          const dh = DATA70_HOSPITALS.find((x) => Number(x.sml_seq) === optSeq);
+          if (dh) {
+            opt.value = dh.hname;
+            opt.textContent = `[${dh.sml_seq}] ${dh.hname} (${dh.sml_size})`;
+          }
+        }
+      }
+      if (prevV) d70HnameSel.value = prevV;
+    }
     if (typeof smlSurvey21State !== 'undefined') smlSurvey21State.loadedScopeKey = '';
   } catch (_) {}
   return appliedCount;
