@@ -598,7 +598,7 @@ function populateMemberHeader() {
   if (slipBankNoEl && currentMember.nobank) slipBankNoEl.textContent = currentMember.nobank;
 }
 
-function renderMonthsTable() {
+function renderMonthsTable(skipRpstFetch) {
   if (dataTableInstance) {
     dataTableInstance.destroy();
     dataTableInstance = null;
@@ -607,19 +607,56 @@ function renderMonthsTable() {
   const tbody = document.getElementById('monthsTableBody');
   tbody.innerHTML = '';
 
-  currentMonths.forEach((m, index) => {
-    const mmNum = Number(m.mm);
-    const mName = m.month_name || THAI_MONTHS[mmNum] || m.mm;
-    const label = `${mName} ${m.yy}`;
-    const daypay = m.daypay && m.daypay !== '0' ? m.daypay : '';
-    const notes = m.notes && m.notes.trim() !== '' ? m.notes : '-';
+  // รวมรายการเดือนจาก tbdetail และ monthly_payroll_rpst เรียงจากล่าสุดลงไป (ปี พ.ศ. DESC, เดือน DESC) (#104)
+  const mergedMap = new Map();
+  (currentMonths || []).forEach((m) => {
+    const yy = Number(m.yy || 0);
+    const mm = Number(m.mm || 0);
+    const key = `${yy}-${String(mm).padStart(2, '0')}`;
+    mergedMap.set(key, {
+      source: 'tbdetail',
+      nauto: m.nauto,
+      yy,
+      mm,
+      month_name: m.month_name || THAI_MONTHS[mm] || m.mm,
+      daypay: m.daypay && m.daypay !== '0' ? m.daypay : '',
+      notes: m.notes && m.notes.trim() !== '' ? m.notes : '-'
+    });
+  });
+  (memberRpstSlipsCache || []).forEach((r, idx) => {
+    const yy = Number(r.pay_year || 0);
+    const mm = Number(r.pay_month || 0);
+    const key = `${yy}-${String(mm).padStart(2, '0')}`;
+    if (!mergedMap.has(key)) {
+      mergedMap.set(key, {
+        source: 'rpst',
+        rpst_idx: idx,
+        yy,
+        mm,
+        month_name: THAI_MONTHS[mm] || String(mm),
+        daypay: '',
+        notes: (r.remark && String(r.remark).trim() !== '') ? String(r.remark).trim() : '-'
+      });
+    } else {
+      // หากเดือนเดียวกันมีในทั้งสองตาราง ให้ผูก rpst_idx ไว้เป็นข้อมูลเสริมได้
+      mergedMap.get(key).rpst_idx = idx;
+    }
+  });
+
+  const sortedMonths = Array.from(mergedMap.values()).sort((a, b) => (b.yy - a.yy) || (b.mm - a.mm));
+
+  sortedMonths.forEach((m, index) => {
+    const label = `${m.month_name} ${m.yy}`;
+    const clickExpr = m.source === 'rpst'
+      ? `openRpstSlipInOfficialView(${m.rpst_idx})`
+      : `openSlipDetail(${m.nauto})`;
 
     const tr = document.createElement('tr');
     tr.innerHTML = `
       <td align="center">${index + 1}</td>
-      <td align="left">&nbsp;&nbsp;<font face="ms sans serif" size="3"><a href="javascript:void(0)" onclick="openSlipDetail(${m.nauto})">${label}</a></font></td>
-      <td align="center"><font face="ms sans serif" size="3">${daypay}</font></td>
-      <td align="center"><font face="ms sans serif" size="3">${notes}</font></td>
+      <td align="left">&nbsp;&nbsp;<font face="ms sans serif" size="3"><a href="javascript:void(0)" onclick="${clickExpr}">${label}</a></font></td>
+      <td align="center"><font face="ms sans serif" size="3">${m.daypay}</font></td>
+      <td align="center"><font face="ms sans serif" size="3">${m.notes}</font></td>
     `;
     tbody.appendChild(tr);
   });
@@ -631,7 +668,7 @@ function renderMonthsTable() {
       order: [[0, 'asc']]
     });
   }
-  if (typeof loadMemberRpstPayrollSlips === 'function') {
+  if (!skipRpstFetch && typeof loadMemberRpstPayrollSlips === 'function') {
     loadMemberRpstPayrollSlips();
   }
 }
@@ -813,10 +850,13 @@ const MEMBER_RPST_DEDUCT_LABELS = [
   ['coop_rphc', 'สอ.รพช.ศก.'], ['ghb', 'ธอส.'], ['gpf', 'กบข.']
 ];
 
+let memberRpstSlipsLoadedCid = '';
 async function loadMemberRpstPayrollSlips() {
   const sec = document.getElementById('rpstMemberSlipSection');
-  const listEl = document.getElementById('rpstMemberSlipList');
-  if (!sec || !listEl || !currentMember || !currentMember.idno) return;
+  if (sec) sec.style.display = 'none';
+  if (!currentMember || !currentMember.idno) return;
+  if (memberRpstSlipsLoadedCid === currentMember.idno) return;
+  memberRpstSlipsLoadedCid = currentMember.idno;
   try {
     const res = await apiPost({
       action: 'list_monthly_payroll_rpst',
@@ -826,18 +866,107 @@ async function loadMemberRpstPayrollSlips() {
     });
     const rows = (res && res.success && Array.isArray(res.rows)) ? res.rows : [];
     memberRpstSlipsCache = rows;
-    if (rows.length === 0) {
-      sec.style.display = 'none';
-      return;
+    if (rows.length > 0) {
+      renderMonthsTable(true);
     }
-    sec.style.display = 'block';
-    listEl.innerHTML = rows.map((r, idx) => {
-      const mName = THAI_MONTHS[Number(r.pay_month)] || r.pay_month;
-      return `<button type="button" onclick="openMemberRpstSlipModal(${idx})" style="background:#fff; color:#0f766e; border:1px solid #14b8a6; padding:6px 12px; border-radius:6px; font-weight:bold; font-size:13px; cursor:pointer;">🧾 ${mName} ${r.pay_year} (สุทธิ ${fmtMoney(r.net_pay)} บ.)</button>`;
-    }).join('');
   } catch (_) {}
 }
 window.loadMemberRpstPayrollSlips = loadMemberRpstPayrollSlips;
+
+// แสดงสลิปจากตาราง monthly_payroll_rpst ในรูปแบบใบรับรองการจ่ายเงินเดือนและเงินอื่นมาตรฐาน (#view-slip) เหมือนไฟล์ PDF ต้นฉบับ (#104)
+function openRpstSlipInOfficialView(idx) {
+  const r = memberRpstSlipsCache[idx];
+  if (!r) return;
+  const n = (k) => Number(r[k] || 0) || 0;
+  const mmNum = Number(r.pay_month || 0);
+  const mName = THAI_MONTHS[mmNum] || String(mmNum);
+
+  document.getElementById('slipMonthYear').innerHTML = `${mName}&nbsp;ปี พ.ศ.${r.pay_year}`;
+  document.getElementById('slipDayPay').textContent = '';
+  document.getElementById('slipFullName').textContent = r.fullname || (currentMember && currentMember.nname) || '-';
+
+  const posEl = document.getElementById('slipPosition');
+  if (posEl) posEl.textContent = (currentMember && currentMember.nposit) || '-';
+  const hospEl = document.getElementById('slipHospName');
+  if (hospEl) hospEl.textContent = r.hospname || formatHospLocation(currentMember) || '-';
+
+  document.getElementById('slipBankName').textContent = 'ธนาคารกรุงไทย จำกัด(มหาชน)';
+  document.getElementById('slipOfficeName').textContent = 'องค์การบริหารส่วนจังหวัดศรีสะเกษ';
+  document.getElementById('slipBankNo').textContent = (currentMember && currentMember.nobank) || '-';
+
+  // แมปรายรับ 8 คอลัมน์ -> ช่องมาตรฐาน m1..m12
+  const mVals = {
+    1: n('salary'),
+    2: n('retro_salary') + n('monthly_allowance') + n('percent_allowance'),
+    3: n('position_allowance'),
+    4: n('retro_pos_allowance'),
+    5: n('pts'),
+    6: 0,
+    7: 0,
+    8: n('psr'),
+    9: 0,
+    10: 0,
+    11: 0,
+    12: 0
+  };
+  for (let i = 1; i <= 12; i++) {
+    const mEl = document.getElementById('m' + i);
+    if (mEl) mEl.textContent = fmtMoney(mVals[i]);
+  }
+
+  // แมปรายจ่าย 28 คอลัมน์ (ชื่อย่อ สอ.) -> ช่องมาตรฐาน e1..e14
+  const joinActive = (pairs, fallback) => {
+    const act = pairs.filter(([k]) => n(k) > 0).map(([, lbl]) => lbl);
+    return act.length > 0 ? act.join('/') : fallback;
+  };
+  const eVals = {
+    1: n('student_loan'),
+    2: n('ktb'),
+    3: n('hosp_ssk') + n('coop_loei'),
+    4: n('coop_ssk'),
+    5: n('cremation_health') + n('cremation_ssk'),
+    6: n('gpf') + n('gsj'),
+    7: n('ghb'),
+    8: n('tax'),
+    9: n('coop_ubon') + n('coop_surin') + n('coop_amnatcharoen') + n('coop_sappasit'),
+    10: n('coop_roiet') + n('coop_kalasin') + n('coop_khonkaen'),
+    11: n('coop_rphc') + n('coop_chonburi') + n('coop_nongbualamphu') + n('coop_mahasarakham') + n('coop_ddc'),
+    12: n('coop_trat') + n('coop_sakonnakhon') + n('coop_yasothon'),
+    13: n('legal_execution') + n('islamic_bank'),
+    14: 0
+  };
+  for (let i = 1; i <= 14; i++) {
+    const eEl = document.getElementById('e' + i);
+    if (eEl) eEl.textContent = fmtMoney(eVals[i]);
+  }
+
+  const dynLabs = {
+    7: 'ธ.อ.ส.',
+    8: 'ภาษีหัก ณ ที่จ่าย/ประกันสังคม',
+    9: joinActive([['coop_ubon', 'สอ.อุบลฯ'], ['coop_surin', 'สอ.อนามัยสุรินทร์'], ['coop_amnatcharoen', 'สอ.อำนาจเจริญ'], ['coop_sappasit', 'สอ.รพ.สรรพสิทธิประสงค์']], 'สอ.อุบลฯ/สอ.อนามัยสุรินทร์/สอ.อำนาจเจริญ/สอ.สรรพสิทธิ์'),
+    10: joinActive([['coop_roiet', 'สอ.ร้อยเอ็ด'], ['coop_kalasin', 'สอ.กาฬสินธุ์'], ['coop_khonkaen', 'สอ.ขอนแก่น']], 'สอ.ร้อยเอ็ด/สอ.กาฬสินธุ์/สอ.ขอนแก่น'),
+    11: joinActive([['coop_rphc', 'สอ.รพช.ศก.'], ['coop_chonburi', 'สอ.ชลบุรี'], ['coop_nongbualamphu', 'สอ.หนองบัวลำภู'], ['coop_mahasarakham', 'สอ.มหาสารคาม'], ['coop_ddc', 'สอ.กรมควบคุมโรค']], 'สอ.รพช.ศก./สอ.ชลบุรี/สอ.มหาสารคาม/สอ.กรมควบคุมโรค'),
+    12: joinActive([['coop_trat', 'สอ.ตราด'], ['coop_sakonnakhon', 'สอ.สกลนคร'], ['coop_yasothon', 'สอ.ยโสธร']], 'สอ.ตราด/สอ.สกลนคร/สอ.ยโสธร'),
+    13: joinActive([['legal_execution', 'กรมบังคับคดี'], ['islamic_bank', 'ธ.อิสลาม']], '')
+  };
+  for (let k = 7; k <= 13; k++) {
+    const lEl = document.getElementById('lab' + k);
+    if (lEl) lEl.textContent = dynLabs[k];
+  }
+
+  document.getElementById('slipSumGet').textContent = fmtMoney(r.total_income);
+  document.getElementById('slipSumPay').textContent = fmtMoney(r.total_deduct);
+  document.getElementById('slipSumNet').textContent = fmtMoney(r.net_pay);
+  document.getElementById('slipSumNetThai').textContent = thaiBahtText(r.net_pay);
+
+  const now = new Date();
+  const pad = (v) => String(v).padStart(2, '0');
+  document.getElementById('slipPrintTimestamp').textContent =
+    `${pad(now.getDate())}/${pad(now.getMonth() + 1)}/${now.getFullYear()} เวลา ${pad(now.getHours())}:${pad(now.getMinutes())}:${pad(now.getSeconds())} น.`;
+
+  showView('view-slip');
+}
+window.openRpstSlipInOfficialView = openRpstSlipInOfficialView;
 
 function openMemberRpstSlipModal(idx) {
   const r = memberRpstSlipsCache[idx];
