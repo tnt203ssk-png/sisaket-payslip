@@ -1927,3 +1927,15 @@
   - `data70.js`: เพิ่มปุ่ม `✏️ แก้ไข` คู่กับปุ่ม `👤 สวมคนใหม่` บนแถวอัตราว่างทั้งในตารางหลัก `data70` และตารางตรวจสอบเลขตำแหน่งซ้ำ พร้อมฟังก์ชัน `openEditVacantSlotModal`, `closeEditVacantSlotModal`, `submitEditVacantSlotForm`
 - **ผลการตรวจสอบ (Verification):**
   - ผ่าน V8 Syntax Check ครบ 5 ไฟล์ (`V8_ALL_5_OK=True`), Public IP Scan = `0` และ Push ขึ้น `origin/main` เรียบร้อยแล้ว
+
+
+---
+
+## #108 — แสดงตารางรายการที่ถูกข้าม (`⏳ ข้าม (รอเลขตำแหน่ง/ว่าง)`) ในหน้าต่างปรับมาตรฐานเลขตำแหน่งเดิมทั้งระบบ พร้อมปุ่ม `✏️ แก้ไข` รายแถว (รองรับทั้งผู้มีตัวตนและอัตราว่าง)
+- **วันที่/เวลา:** 2026-12-31 19:11 (+07:00)
+- **ไฟล์ที่แก้ไข:**
+  - `functions/api/slip.js`: เพิ่มอาร์เรย์ `skipped_waiting_list` ในผลลัพธ์ของ `normalize_all_position_numbers` (ส่ง `cid`, `sml_seq`, `hname`, `work_group`, `fullname`, `is_vacant`, `current_position`, `current_level`, `old_position_no`)
+  - `index.html`: เพิ่มกล่องตาราง `#normPosSkippedWrap` (`#normPosSkippedTbody`) ใน `#normalizePosNoModal` และอัปเดต Cache Busting เป็น `data70.js?v=20261231x`
+  - `data70.js`: อัปเดต `renderNormalizePositionNoResult` และ `loadNormalizePositionNoPreview` ให้แสดงตารางรายการที่ข้าม (รอเลขตำแหน่ง/ว่าง) พร้อมปุ่ม `✏️ แก้ไข` (เรียก `openEditVacantSlotModal` สำหรับอัตราว่าง และ `openData70Modal` สำหรับผู้มีตัวตน รวมถึงอัปเดตปุ่มแก้ไขอัตราว่างในตาราง anomaly ด้วย)
+- **ผลการตรวจสอบ (Verification):**
+  - ผ่าน V8 Syntax Check ครบ 5 ไฟล์ (`V8_ALL_5_OK=True`), Public IP Scan = `0` และ Push ขึ้น `origin/main` เรียบร้อยแล้ว

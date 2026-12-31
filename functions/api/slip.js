@@ -8519,6 +8519,7 @@ export async function onRequest(context) {
       const normBeToday = getTodayBeIsoStr();
       const updates = [];
       const anomalies = [];
+      const skippedWaitingList = [];
       let alreadyStandardCount = 0;
       let skippedWaitingCount = 0;
       let skippedTempPksCount = 0;
@@ -8536,6 +8537,19 @@ export async function onRequest(context) {
 
         if (cls.status === 'SKIP_WAITING') {
           skippedWaitingCount++;
+          const isVacRow = isVacantPersonnelRow(r);
+          skippedWaitingList.push({
+            cid: String(r.cid || '').trim(),
+            sml_seq: Number(r.sml_seq || 0),
+            hname: normalizeSpaces(r.hname || ''),
+            work_group: normalizeSpaces(r.work_group || ''),
+            fullname: isVacRow ? 'อัตราว่าง' : normalizeSpaces(r.fullname || ''),
+            is_vacant: isVacRow,
+            personnel_type: ptype,
+            current_position: normalizeSpaces(r.current_position || ''),
+            current_level: normalizeSpaces(r.current_level || ''),
+            old_position_no: rawPos.trim() || '(ค่าว่าง)'
+          });
         } else if (cls.status === 'ALREADY_STANDARD') {
           alreadyStandardCount++;
         } else if (cls.status === 'NEEDS_UPDATE') {
@@ -8651,6 +8665,7 @@ export async function onRequest(context) {
         anomaly_count: anomalies.length,
         updates,
         anomalies,
+        skipped_waiting_list: skippedWaitingList,
         message: summaryMessage
       }), { headers: corsHeaders });
     }

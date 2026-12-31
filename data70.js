@@ -3036,10 +3036,14 @@ function renderNormalizePositionNoResult(res, isCommitted = false) {
   const anomWrap = document.getElementById('normPosAnomalyWrap');
   const anomTitle = document.getElementById('normPosAnomalyTitle');
   const anomTbody = document.getElementById('normPosAnomalyTbody');
+  const skippedWrap = document.getElementById('normPosSkippedWrap');
+  const skippedTitle = document.getElementById('normPosSkippedTitle');
+  const skippedTbody = document.getElementById('normPosSkippedTbody');
   const confirmBtn = document.getElementById('btnConfirmNormalizePosNo');
 
   const updates = Array.isArray(res.updates) ? res.updates : [];
   const anomalies = Array.isArray(res.anomalies) ? res.anomalies : [];
+  const skippedList = Array.isArray(res.skipped_waiting_list) ? res.skipped_waiting_list : [];
 
   if (sumBox) {
     const statusBanner = isCommitted
@@ -3090,6 +3094,42 @@ function renderNormalizePositionNoResult(res, isCommitted = false) {
     }
   }
 
+  if (skippedWrap && skippedTbody) {
+    if (skippedList.length === 0) {
+      skippedWrap.style.display = 'none';
+    } else {
+      skippedWrap.style.display = 'block';
+      if (skippedTitle) {
+        skippedTitle.textContent = `⏳ รายการที่ข้าม (รอเลขตำแหน่ง/ว่าง) จำนวน ${skippedList.length} รายการ — แอดมินสามารถกดปุ่ม ✏️ เพื่อเข้าไปกรอกเลขที่ตำแหน่งได้ทันที:`;
+      }
+      skippedTbody.innerHTML = skippedList.map((s, idx) => {
+        const rawCid = String(s.cid || '').trim();
+        const cleanCid = rawCid.replace(/[^0-9]/g, '').trim();
+        const isVac = Boolean(s.is_vacant) || rawCid.toUpperCase().startsWith('VAC');
+        const editBtn = isVac
+          ? `<button type="button" onclick="openEditVacantSlotModal('${escapeHtmlAttr(rawCid)}')" style="background:#2563eb; color:#fff; border:none; padding:3px 7px; border-radius:4px; font-size:11px; cursor:pointer; font-weight:bold;">✏️ แก้ไข</button>`
+          : (cleanCid.length === 13
+            ? `<button type="button" onclick="openData70Modal('${cleanCid}', false, true)" style="background:#2563eb; color:#fff; border:none; padding:3px 7px; border-radius:4px; font-size:11px; cursor:pointer; font-weight:bold;">✏️ แก้ไข</button>`
+            : `<span style="color:#94a3b8; font-size:11px;">-</span>`);
+        const nameCell = isVac
+          ? `<span style="background:#fee2e2; color:#b91c1c; padding:1px 6px; border-radius:4px; font-weight:bold; font-size:11px;">⭕ อัตราว่าง</span>`
+          : `<b>${escapeHtml(s.fullname || '-')}</b>`;
+        const posLabel = [s.current_position, s.current_level].filter(Boolean).join(' ') || '-';
+        return `
+          <tr style="border-bottom:1px solid #e2e8f0; background:${idx % 2 === 0 ? '#fff' : '#f8fafc'};">
+            <td align="center">${idx + 1}</td>
+            <td align="center">${s.sml_seq || '-'}</td>
+            <td align="left">${escapeHtml(s.hname || '-')}</td>
+            <td align="left">${nameCell}</td>
+            <td align="left">${escapeHtml(posLabel)}</td>
+            <td align="center" style="font-family:Consolas,monospace; color:#64748b;">${escapeHtml(s.old_position_no || '(ค่าว่าง)')}</td>
+            <td align="center">${editBtn}</td>
+          </tr>
+        `;
+      }).join('');
+    }
+  }
+
   if (anomWrap && anomTbody) {
     if (anomalies.length === 0) {
       anomWrap.style.display = 'none';
@@ -3099,11 +3139,14 @@ function renderNormalizePositionNoResult(res, isCommitted = false) {
         anomTitle.textContent = `⚠️ พบข้อมูลรูปแบบไม่ตรงเงื่อนไข ${anomalies.length} รายการ (ระบบไม่บังคับแก้เพื่อป้องกันข้อมูลเสียหาย — แอดมินสามารถกด ✏️ เพื่อตรวจสอบแก้ไขเอง):`;
       }
       anomTbody.innerHTML = anomalies.map((a, idx) => {
-        const cleanCid = String(a.cid || '').replace(/[^0-9]/g, '').trim();
-        const isVac = String(a.cid || '').toUpperCase().startsWith('VAC');
-        const editBtn = (!isVac && cleanCid.length === 13)
-          ? `<button type="button" onclick="openData70Modal('${cleanCid}', false, true)" style="background:#2563eb; color:#fff; border:none; padding:3px 7px; border-radius:4px; font-size:11px; cursor:pointer; font-weight:bold;">✏️ แก้ไข</button>`
-          : `<span style="color:#94a3b8; font-size:11px;">อัตราว่าง</span>`;
+        const rawCid = String(a.cid || '').trim();
+        const cleanCid = rawCid.replace(/[^0-9]/g, '').trim();
+        const isVac = rawCid.toUpperCase().startsWith('VAC');
+        const editBtn = isVac
+          ? `<button type="button" onclick="openEditVacantSlotModal('${escapeHtmlAttr(rawCid)}')" style="background:#2563eb; color:#fff; border:none; padding:3px 7px; border-radius:4px; font-size:11px; cursor:pointer; font-weight:bold;">✏️ แก้ไข</button>`
+          : (cleanCid.length === 13
+            ? `<button type="button" onclick="openData70Modal('${cleanCid}', false, true)" style="background:#2563eb; color:#fff; border:none; padding:3px 7px; border-radius:4px; font-size:11px; cursor:pointer; font-weight:bold;">✏️ แก้ไข</button>`
+            : `<span style="color:#94a3b8; font-size:11px;">-</span>`);
         return `
           <tr style="border-bottom:1px solid #fde68a;">
             <td align="center">${idx + 1}</td>
@@ -3124,6 +3167,7 @@ async function loadNormalizePositionNoPreview() {
   const tbody = document.getElementById('normPosPreviewTbody');
   const sumBox = document.getElementById('normPosSummaryBox');
   const anomWrap = document.getElementById('normPosAnomalyWrap');
+  const skippedWrap = document.getElementById('normPosSkippedWrap');
   const confirmBtn = document.getElementById('btnConfirmNormalizePosNo');
 
   normalizePosNoLastPreview = null;
@@ -3134,6 +3178,7 @@ async function loadNormalizePositionNoPreview() {
   if (tbody) tbody.innerHTML = '<tr><td colspan="8" align="center" style="padding:18px; color:#64748b;">⏳ กำลังสแกนตรวจสอบเลขตำแหน่งทั้งหมดในตาราง personnel_data70...</td></tr>';
   if (sumBox) sumBox.innerHTML = '';
   if (anomWrap) anomWrap.style.display = 'none';
+  if (skippedWrap) skippedWrap.style.display = 'none';
 
   try {
     const actorCid = getActiveActorCid();
