@@ -19634,6 +19634,44 @@ export async function onRequest(context) {
       }), { headers: corsHeaders });
     }
 
+    // Admin Endpoint (#099): บันทึก/อัปเดตชื่อ รพ.สต. ถาวรใน facility_overrides พร้อมซิงก์ทุกตาราง
+    if (action === 'save_facility_override') {
+      await ensureAdminUsersTable(db);
+      const auth = await requireAdminAuth(db, body, url, corsHeaders);
+      if (!auth.ok) {
+        db.close();
+        return auth.response;
+      }
+      const smlSeq = Number(body.sml_seq || 0) || 0;
+      const hoscode = String(body.hoscode || '').replace(/[^0-9]/g, '').trim();
+      const hospname = normalizeSpaces(body.hospname || '');
+      const tambon = normalizeSpaces(body.tambon || '');
+      const amphur = normalizeSpaces(body.amphur || '');
+      const fullName = normalizeSpaces(body.full_name || '') || normalizeSpaces([hospname, tambon, amphur].filter(Boolean).join(' '));
+      const smlSize = String(body.sml_size || '').trim().toUpperCase();
+      if (!hospname || (!hoscode && smlSeq <= 0)) {
+        db.close();
+        return new Response(JSON.stringify({ success: false, message: 'กรุณาระบุรหัสสถานพยาบาลหรือ sml_seq และชื่อ รพ.สต.' }), { status: 400, headers: corsHeaders });
+      }
+      const saved = await upsertFacilityOverride(db, { hoscode, sml_seq: smlSeq, hospname, tambon, amphur, full_name: fullName, sml_size: smlSize });
+      if (smlSeq >= 1 && smlSeq <= 999) {
+        try { await db.query(`UPDATE personnel_data70 SET hname = ${sqlEsc(fullName)} WHERE sml_seq = ${smlSeq};`); } catch (_) {}
+        try { await db.query(`UPDATE manpower_framework SET hname = ${sqlEsc(fullName)} WHERE sml_seq = ${smlSeq};`); } catch (_) {}
+        try {
+          await db.query(`
+            UPDATE person SET
+              hosp1 = ${sqlEsc(hospname)},
+              tam1 = CASE WHEN ${sqlEsc(tambon)} <> '' THEN ${sqlEsc(tambon)} ELSE tam1 END,
+              amp1 = CASE WHEN ${sqlEsc(amphur)} <> '' THEN ${sqlEsc(amphur)} ELSE amp1 END,
+              hoscode = CASE WHEN ${sqlEsc(hoscode)} <> '' THEN ${sqlEsc(hoscode)} ELSE hoscode END
+            WHERE TRIM(idno) COLLATE utf8_general_ci IN (SELECT TRIM(cid) COLLATE utf8_general_ci FROM personnel_data70 WHERE sml_seq = ${smlSeq});
+          `);
+        } catch (_) {}
+      }
+      db.close();
+      return new Response(JSON.stringify({ success: true, override: saved }), { headers: corsHeaders });
+    }
+
     // =========================================================================
     // DIRECTOR PORTAL (สิทธิ์ ผอ.รพ.สต. / รักษาการ ผอ.รพ.สต. — จำกัดขอบเขตเฉพาะ รพ.สต. สังกัดตน)
     // =========================================================================
