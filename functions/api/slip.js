@@ -8524,6 +8524,10 @@ export async function onRequest(context) {
       let skippedWaitingCount = 0;
       let skippedTempPksCount = 0;
       let legacyMophAutoCount = 0;
+      let d70OccupiedHasPos = 0;
+      let d70OccupiedMissingPos = 0;
+      let d70VacantHasPos = 0;
+      let d70VacantMissingPos = 0;
 
       for (const r of allRows) {
         const rawPos = String(r.position_no ?? '');
@@ -8534,11 +8538,14 @@ export async function onRequest(context) {
           continue;
         }
         const cls = classifyPositionNoForNorm(rawPos, ptype);
+        const isVacRow = isVacantPersonnelRow(r);
 
         if (cls.status === 'SKIP_WAITING') {
           skippedWaitingCount++;
-          const isVacRow = isVacantPersonnelRow(r);
+          if (isVacRow) d70VacantMissingPos++;
+          else d70OccupiedMissingPos++;
           skippedWaitingList.push({
+            source: 'personnel_data70',
             cid: String(r.cid || '').trim(),
             sml_seq: Number(r.sml_seq || 0),
             hname: normalizeSpaces(r.hname || ''),
@@ -8548,11 +8555,14 @@ export async function onRequest(context) {
             personnel_type: ptype,
             current_position: normalizeSpaces(r.current_position || ''),
             current_level: normalizeSpaces(r.current_level || ''),
-            old_position_no: rawPos.trim() || '(ค่าว่าง)'
+            old_position_no: rawPos.trim() || '(ยังไม่กำหนดเลข)'
           });
-        } else if (cls.status === 'ALREADY_STANDARD') {
-          alreadyStandardCount++;
-        } else if (cls.status === 'NEEDS_UPDATE') {
+        } else {
+          if (isVacRow) d70VacantHasPos++;
+          else d70OccupiedHasPos++;
+          if (cls.status === 'ALREADY_STANDARD') {
+            alreadyStandardCount++;
+          } else if (cls.status === 'NEEDS_UPDATE') {
           updates.push({
             cid: String(r.cid || '').trim(),
             sml_seq: Number(r.sml_seq || 0),
@@ -8608,13 +8618,64 @@ export async function onRequest(context) {
             sml_seq: Number(r.sml_seq || 0),
             hname: normalizeSpaces(r.hname || ''),
             work_group: normalizeSpaces(r.work_group || ''),
-            fullname: isVacantPersonnelRow(r) ? 'อัตราว่าง' : normalizeSpaces(r.fullname || ''),
+            fullname: isVacRow ? 'อัตราว่าง' : normalizeSpaces(r.fullname || ''),
             current_position: normalizeSpaces(r.current_position || ''),
             old_position_no: rawPos.trim(),
             reason: cls.reason
           });
+          }
         }
       }
+
+      // ตรวจสอบเลขตำแหน่งในตารางกรอบอัตรากำลัง (manpower_framework) ทั้งอัตราครองตำแหน่งและอัตราว่าง (#109)
+      let mfOccupiedHasPos = 0;
+      let mfOccupiedMissingPos = 0;
+      let mfVacantHasPos = 0;
+      let mfVacantMissingPos = 0;
+      const mfMissingList = [];
+      try {
+        await ensureManpowerTable(db);
+        const qMfAll = await db.query(`
+          SELECT id, sml_seq, hname, work_group, old_position_no, new_position_no,
+                 framework_position, framework_level, assigned_cid
+          FROM manpower_framework
+          ORDER BY sml_seq ASC, id ASC;
+        `);
+        const d70NameByCid = new Map();
+        for (const r of allRows) {
+          const c = String(r.cid || '').replace(/[^0-9]/g, '');
+          if (c.length === 13 && r.fullname) d70NameByCid.set(c, normalizeSpaces(r.fullname));
+        }
+        for (const m of (qMfAll.rows || [])) {
+          const aCid = String(m.assigned_cid || '').trim();
+          const cleanACid = aCid.replace(/[^0-9]/g, '');
+          const isMfVac = !cleanACid || cleanACid.length !== 13 || /^VAC/i.test(aCid);
+          const effectivePos = normalizeSpaces(m.new_position_no || m.old_position_no || '');
+          const isMissing = !effectivePos || effectivePos === '-' || effectivePos === 'ไม่มี' || /^รอเลข/.test(effectivePos);
+          if (isMfVac) {
+            if (isMissing) mfVacantMissingPos++;
+            else mfVacantHasPos++;
+          } else {
+            if (isMissing) mfOccupiedMissingPos++;
+            else mfOccupiedHasPos++;
+          }
+          if (isMissing) {
+            mfMissingList.push({
+              source: 'manpower_framework',
+              mf_id: Number(m.id || 0),
+              cid: isMfVac ? '' : cleanACid,
+              sml_seq: Number(m.sml_seq || 0),
+              hname: normalizeSpaces(m.hname || ''),
+              work_group: normalizeSpaces(m.work_group || ''),
+              fullname: isMfVac ? 'อัตราว่าง' : (d70NameByCid.get(cleanACid) || cleanACid),
+              is_vacant: isMfVac,
+              current_position: normalizeSpaces(m.framework_position || ''),
+              current_level: normalizeSpaces(m.framework_level || ''),
+              old_position_no: effectivePos || '(ยังไม่กำหนดเลข)'
+            });
+          }
+        }
+      } catch (_) {}
 
       // อัปเดตจริงแบบแบ่งชุดละ 100 แถวต่อ 1 คำสั่ง SQL (CASE WHEN) เพื่อความเร็วสูงสุดและไม่เกิด Timeout
       if (!dryRun && updates.length > 0) {
@@ -8666,6 +8727,17 @@ export async function onRequest(context) {
         updates,
         anomalies,
         skipped_waiting_list: skippedWaitingList,
+        position_audit: {
+          d70_occupied_has_pos: d70OccupiedHasPos,
+          d70_occupied_missing_pos: d70OccupiedMissingPos,
+          d70_vacant_has_pos: d70VacantHasPos,
+          d70_vacant_missing_pos: d70VacantMissingPos,
+          mf_occupied_has_pos: mfOccupiedHasPos,
+          mf_occupied_missing_pos: mfOccupiedMissingPos,
+          mf_vacant_has_pos: mfVacantHasPos,
+          mf_vacant_missing_pos: mfVacantMissingPos,
+          mf_missing_list: mfMissingList
+        },
         message: summaryMessage
       }), { headers: corsHeaders });
     }

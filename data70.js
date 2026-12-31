@@ -3094,35 +3094,78 @@ function renderNormalizePositionNoResult(res, isCommitted = false) {
     }
   }
 
+  const audit = res.position_audit || null;
+  const mfMissingList = (audit && Array.isArray(audit.mf_missing_list)) ? audit.mf_missing_list : [];
+  const allMissingList = [...skippedList, ...mfMissingList];
+  const auditCardsEl = document.getElementById('normPosAuditCards');
+  const skippedTableWrap = document.getElementById('normPosSkippedTableWrap');
+
   if (skippedWrap && skippedTbody) {
-    if (skippedList.length === 0) {
-      skippedWrap.style.display = 'none';
-    } else {
-      skippedWrap.style.display = 'block';
+    skippedWrap.style.display = 'block';
+    if (auditCardsEl && audit) {
+      const dOccMiss = audit.d70_occupied_missing_pos || 0;
+      const dVacMiss = audit.d70_vacant_missing_pos || 0;
+      const mOccMiss = audit.mf_occupied_missing_pos || 0;
+      const mVacMiss = audit.mf_vacant_missing_pos || 0;
+      auditCardsEl.innerHTML = `
+        <span style="background:${dOccMiss ? '#fef2f2' : '#f0fdf4'}; color:${dOccMiss ? '#b91c1c' : '#166534'}; border:1px solid ${dOccMiss ? '#fca5a5' : '#86efac'}; padding:3px 9px; border-radius:5px; font-weight:bold;">
+          👤 data70 อัตราครองตำแหน่ง: มีเลข ${audit.d70_occupied_has_pos || 0} | ยังไม่มีเลข ${dOccMiss}
+        </span>
+        <span style="background:${dVacMiss ? '#fef2f2' : '#f0fdf4'}; color:${dVacMiss ? '#b91c1c' : '#166534'}; border:1px solid ${dVacMiss ? '#fca5a5' : '#86efac'}; padding:3px 9px; border-radius:5px; font-weight:bold;">
+          ⭕ data70 อัตราว่าง: มีเลข ${audit.d70_vacant_has_pos || 0} | ยังไม่มีเลข ${dVacMiss}
+        </span>
+        <span style="background:${mOccMiss ? '#fffbeb' : '#f0fdf4'}; color:${mOccMiss ? '#b45309' : '#166534'}; border:1px solid ${mOccMiss ? '#fcd34d' : '#86efac'}; padding:3px 9px; border-radius:5px; font-weight:bold;">
+          🏛️ กรอบอัตรากำลัง (ครองตำแหน่ง): มีเลข ${audit.mf_occupied_has_pos || 0} | ยังไม่มีเลข ${mOccMiss}
+        </span>
+        <span style="background:${mVacMiss ? '#fffbeb' : '#f0fdf4'}; color:${mVacMiss ? '#b45309' : '#166534'}; border:1px solid ${mVacMiss ? '#fcd34d' : '#86efac'}; padding:3px 9px; border-radius:5px; font-weight:bold;">
+          🏛️ กรอบอัตรากำลัง (อัตราว่าง): มีเลข ${audit.mf_vacant_has_pos || 0} | ยังไม่มีเลข ${mVacMiss}
+        </span>
+      `;
+    } else if (auditCardsEl) {
+      auditCardsEl.innerHTML = '';
+    }
+
+    if (allMissingList.length === 0) {
       if (skippedTitle) {
-        skippedTitle.textContent = `⏳ รายการที่ข้าม (รอเลขตำแหน่ง/ว่าง) จำนวน ${skippedList.length} รายการ — แอดมินสามารถกดปุ่ม ✏️ เพื่อเข้าไปกรอกเลขที่ตำแหน่งได้ทันที:`;
+        skippedTitle.textContent = '✅ ผลการตรวจเลขตำแหน่ง (อัตราครองตำแหน่ง & อัตราว่าง): ทุกแห่งมีการกำหนดเลขตำแหน่งครบถ้วน 100% แล้ว';
       }
-      skippedTbody.innerHTML = skippedList.map((s, idx) => {
+      if (skippedTableWrap) skippedTableWrap.style.display = 'none';
+      skippedTbody.innerHTML = '';
+    } else {
+      if (skippedTitle) {
+        skippedTitle.textContent = `⏳ พบรายการที่ยังไม่มีการกำหนดเลขตำแหน่งทั้งหมด ${allMissingList.length} รายการ (data70: ${skippedList.length} | กรอบอัตรากำลัง: ${mfMissingList.length}) — แอดมินสามารถกดปุ่ม ✏️ เพื่อแก้ไขได้ทันที:`;
+      }
+      if (skippedTableWrap) skippedTableWrap.style.display = 'block';
+      skippedTbody.innerHTML = allMissingList.map((s, idx) => {
+        const isMf = s.source === 'manpower_framework';
         const rawCid = String(s.cid || '').trim();
         const cleanCid = rawCid.replace(/[^0-9]/g, '').trim();
         const isVac = Boolean(s.is_vacant) || rawCid.toUpperCase().startsWith('VAC');
-        const editBtn = isVac
-          ? `<button type="button" onclick="openEditVacantSlotModal('${escapeHtmlAttr(rawCid)}')" style="background:#2563eb; color:#fff; border:none; padding:3px 7px; border-radius:4px; font-size:11px; cursor:pointer; font-weight:bold;">✏️ แก้ไข</button>`
-          : (cleanCid.length === 13
-            ? `<button type="button" onclick="openData70Modal('${cleanCid}', false, true)" style="background:#2563eb; color:#fff; border:none; padding:3px 7px; border-radius:4px; font-size:11px; cursor:pointer; font-weight:bold;">✏️ แก้ไข</button>`
-            : `<span style="color:#94a3b8; font-size:11px;">-</span>`);
+        const srcBadge = isMf
+          ? '<span style="background:#fef3c7; color:#92400e; padding:1px 5px; border-radius:4px; font-size:10.5px; font-weight:bold;">กรอบอัตรากำลัง</span>'
+          : '<span style="background:#e0f2fe; color:#075985; padding:1px 5px; border-radius:4px; font-size:10.5px; font-weight:bold;">data70</span>';
+        let editBtn = '<span style="color:#94a3b8; font-size:11px;">-</span>';
+        if (isMf) {
+          editBtn = `<button type="button" onclick="if(typeof openManpowerFrameworkModal==='function'){closeNormalizePositionNoModal(); openManpowerFrameworkModal(${Number(s.sml_seq || 1)});}" style="background:#d97706; color:#fff; border:none; padding:3px 7px; border-radius:4px; font-size:11px; cursor:pointer; font-weight:bold;">🏛️ เปิดกรอบ</button>`;
+        } else if (isVac) {
+          editBtn = `<button type="button" onclick="openEditVacantSlotModal('${escapeHtmlAttr(rawCid)}')" style="background:#2563eb; color:#fff; border:none; padding:3px 7px; border-radius:4px; font-size:11px; cursor:pointer; font-weight:bold;">✏️ แก้ไข</button>`;
+        } else if (cleanCid.length === 13) {
+          editBtn = `<button type="button" onclick="openData70Modal('${cleanCid}', false, true)" style="background:#2563eb; color:#fff; border:none; padding:3px 7px; border-radius:4px; font-size:11px; cursor:pointer; font-weight:bold;">✏️ แก้ไข</button>`;
+        }
         const nameCell = isVac
           ? `<span style="background:#fee2e2; color:#b91c1c; padding:1px 6px; border-radius:4px; font-weight:bold; font-size:11px;">⭕ อัตราว่าง</span>`
-          : `<b>${escapeHtml(s.fullname || '-')}</b>`;
+          : `<span style="background:#dcfce7; color:#166534; padding:1px 5px; border-radius:4px; font-size:10.5px; font-weight:bold; margin-right:3px;">ครอง</span><b>${escapeHtml(s.fullname || '-')}</b>`;
         const posLabel = [s.current_position, s.current_level].filter(Boolean).join(' ') || '-';
         return `
           <tr style="border-bottom:1px solid #e2e8f0; background:${idx % 2 === 0 ? '#fff' : '#f8fafc'};">
             <td align="center">${idx + 1}</td>
+            <td align="center">${srcBadge}</td>
             <td align="center">${s.sml_seq || '-'}</td>
             <td align="left">${escapeHtml(s.hname || '-')}</td>
             <td align="left">${nameCell}</td>
             <td align="left">${escapeHtml(posLabel)}</td>
-            <td align="center" style="font-family:Consolas,monospace; color:#64748b;">${escapeHtml(s.old_position_no || '(ค่าว่าง)')}</td>
+            <td align="left" style="font-size:11px; color:#475569;">${escapeHtml(s.work_group || '-')}</td>
+            <td align="center" style="font-family:Consolas,monospace; color:#b91c1c;">${escapeHtml(s.old_position_no || '(ยังไม่กำหนดเลข)')}</td>
             <td align="center">${editBtn}</td>
           </tr>
         `;

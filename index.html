@@ -4147,17 +4147,20 @@
         </div>
 
         <div id="normPosSkippedWrap" style="display:none; background:#f8fafc; border:1px solid #cbd5e1; border-radius:6px; padding:10px 12px; margin-bottom:10px;">
-          <div id="normPosSkippedTitle" style="font-size:13px; font-weight:bold; color:#334155; margin-bottom:6px;">⏳ รายการที่ข้าม (รอเลขตำแหน่ง/ว่าง) — แอดมินสามารถกดปุ่ม ✏️ เพื่อเข้าไปกรอกเลขตำแหน่งได้ทันที:</div>
-          <div style="max-height:220px; overflow:auto; border:1px solid #cbd5e1; border-radius:5px; background:#fff;">
+          <div id="normPosSkippedTitle" style="font-size:13px; font-weight:bold; color:#334155; margin-bottom:6px;">🔎 ผลการตรวจเลขตำแหน่ง (อัตราครองตำแหน่ง & อัตราว่าง — ทั้ง data70 และกรอบอัตรากำลัง):</div>
+          <div id="normPosAuditCards" style="display:flex; flex-wrap:wrap; gap:6px; margin-bottom:8px; font-size:12px;"></div>
+          <div id="normPosSkippedTableWrap" style="max-height:240px; overflow:auto; border:1px solid #cbd5e1; border-radius:5px; background:#fff;">
             <table width="100%" border="1" cellpadding="4" cellspacing="0" style="border-collapse:collapse; font-size:12px;">
               <thead style="background:#f1f5f9; color:#334155; position:sticky; top:0; z-index:2;">
                 <tr>
-                  <th width="38">#</th>
-                  <th width="48">SML</th>
+                  <th width="36">#</th>
+                  <th width="92">แหล่งข้อมูล</th>
+                  <th width="46">SML</th>
                   <th>รพ.สต.</th>
-                  <th>ชื่อ-สกุล</th>
+                  <th>สถานะ / ชื่อ-สกุล</th>
                   <th>ตำแหน่ง / ระดับ</th>
-                  <th width="145">เลขตำแหน่งปัจจุบัน</th>
+                  <th>กลุ่มงาน</th>
+                  <th width="125">เลขตำแหน่งปัจจุบัน</th>
                   <th width="76">จัดการ</th>
                 </tr>
               </thead>
@@ -4958,6 +4961,6 @@
   <script src="app.js?v=20261231b"></script>
   <script src="chospital_sisaket.js?v=20261231a"></script>
   <script src="manpower_plan2570.js?v=20261225b"></script>
-  <script src="data70.js?v=20261231x"></script>
+  <script src="data70.js?v=20261231y"></script>
 </BODY>
 </HTML>

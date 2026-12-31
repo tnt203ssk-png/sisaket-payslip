@@ -1939,3 +1939,15 @@
   - `data70.js`: อัปเดต `renderNormalizePositionNoResult` และ `loadNormalizePositionNoPreview` ให้แสดงตารางรายการที่ข้าม (รอเลขตำแหน่ง/ว่าง) พร้อมปุ่ม `✏️ แก้ไข` (เรียก `openEditVacantSlotModal` สำหรับอัตราว่าง และ `openData70Modal` สำหรับผู้มีตัวตน รวมถึงอัปเดตปุ่มแก้ไขอัตราว่างในตาราง anomaly ด้วย)
 - **ผลการตรวจสอบ (Verification):**
   - ผ่าน V8 Syntax Check ครบ 5 ไฟล์ (`V8_ALL_5_OK=True`), Public IP Scan = `0` และ Push ขึ้น `origin/main` เรียบร้อยแล้ว
+
+
+---
+
+## #109 — อัปเกรดเมนู "ปรับมาตรฐานเลขตำแหน่งเดิมทั้งระบบ" ให้ตรวจแยกชัดเจนทั้ง "อัตราครองตำแหน่ง" และ "อัตราว่าง" ครบทั้ง 2 ตาราง (`personnel_data70` และ `manpower_framework`)
+- **วันที่/เวลา:** 2026-12-31 20:19 (+07:00)
+- **ไฟล์ที่แก้ไข:**
+  - `functions/api/slip.js`: เพิ่ม `position_audit` ใน `normalize_all_position_numbers` นับแยก `d70_occupied_has_pos`, `d70_occupied_missing_pos`, `d70_vacant_has_pos`, `d70_vacant_missing_pos`, `mf_occupied_has_pos`, `mf_occupied_missing_pos`, `mf_vacant_has_pos`, `mf_vacant_missing_pos` และส่ง `mf_missing_list` กลับมาด้วย
+  - `index.html`: เพิ่มแถบการ์ดสรุป `#normPosAuditCards` และเพิ่มคอลัมน์ `แหล่งข้อมูล` + `กลุ่มงาน` ในตาราง `#normPosSkippedWrap` พร้อมอัปเดต Cache Busting เป็น `data70.js?v=20261231y`
+  - `data70.js`: อัปเดต `renderNormalizePositionNoResult` แสดงการ์ดสรุปแยกอัตราครองตำแหน่ง/อัตราว่างครบทั้ง 2 ตาราง พร้อมตารางรายการที่ยังไม่มีเลขตำแหน่งและปุ่ม `✏️ แก้ไข` / `🏛️ เปิดกรอบ` ทันที
+- **ผลการตรวจสอบ (Verification):**
+  - ผ่าน V8 Syntax Check ครบ 5 ไฟล์ (`V8_ALL_5_OK=True`), Public IP Scan = `0` และ Push ขึ้น `origin/main` เรียบร้อยแล้ว
