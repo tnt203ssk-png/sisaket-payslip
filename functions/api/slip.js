@@ -17,7 +17,8 @@ const _ensuredTablesCache = {
   facilityConfig: false,
   v42Proposals: false,
   personnelOrders: false,
-  facilityOverrides: false
+  facilityOverrides: false,
+  terminatedArchive: false
 };
 
 // In-Isolate Counts Cache (5 นาที) สำหรับสถิติรวมหน้า list_data70 ลด Query ซ้ำซ้อน (#065, #082)
@@ -1853,6 +1854,189 @@ async function upsertPersonnelOrderRecord(db, rec) {
   return true;
 }
 
+// ตารางจัดเก็บประวัติผู้พ้นสภาพกลุ่มลูกจ้างชั่วคราว/พ.ก.ส. แยกต่างหาก (#100)
+async function ensurePersonnelTerminatedArchiveTable(db) {
+  if (_ensuredTablesCache.terminatedArchive) return;
+  await db.query(`
+    CREATE TABLE IF NOT EXISTS personnel_terminated_archive (
+      id INT NOT NULL AUTO_INCREMENT PRIMARY KEY,
+      cid VARCHAR(20) NOT NULL,
+      fullname VARCHAR(255) NOT NULL DEFAULT '',
+      person_type INT NOT NULL DEFAULT 4,
+      sml_seq INT NOT NULL DEFAULT 0,
+      hoscode VARCHAR(20) NOT NULL DEFAULT '',
+      hospname VARCHAR(255) NOT NULL DEFAULT '',
+      sml_size VARCHAR(10) NOT NULL DEFAULT '',
+      workgroup VARCHAR(120) NOT NULL DEFAULT '',
+      pos_name VARCHAR(180) NOT NULL DEFAULT '',
+      pos_level VARCHAR(120) NOT NULL DEFAULT '',
+      position_no VARCHAR(80) NOT NULL DEFAULT '',
+      salary DOUBLE NOT NULL DEFAULT 0,
+      contract_type VARCHAR(80) NOT NULL DEFAULT '',
+      pay_type VARCHAR(40) NOT NULL DEFAULT '',
+      contract_start VARCHAR(40) NOT NULL DEFAULT '',
+      contract_end VARCHAR(40) NOT NULL DEFAULT '',
+      termination_type VARCHAR(60) NOT NULL DEFAULT '',
+      termination_date VARCHAR(40) NOT NULL DEFAULT '',
+      termination_remark TEXT,
+      raw_json LONGTEXT,
+      archived_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+      INDEX idx_pta_cid (cid),
+      INDEX idx_pta_term_type (termination_type),
+      INDEX idx_pta_hoscode (hoscode)
+    ) ENGINE=InnoDB DEFAULT CHARSET=utf8 COLLATE=utf8_general_ci;
+  `);
+  _ensuredTablesCache.terminatedArchive = true;
+}
+
+function normalizeTempTerminationType(rawStatus) {
+  const s = normalizeSpaces(rawStatus || '');
+  if (!s) return '';
+  if (s.includes('ไม่ต่อสัญญา')) return 'ไม่ต่อสัญญา';
+  if (s.includes('ลาออก')) return 'ลาออก';
+  if (s.includes('เลิกจ้าง')) return 'เลิกจ้าง';
+  if (s.includes('หมดสัญญา')) return 'หมดสัญญา';
+  if (s.includes('เสียชีวิต')) return 'เสียชีวิต';
+  return '';
+}
+
+async function archiveAndRemoveTempPersonnel(db, opts) {
+  await ensurePersonnelTerminatedArchiveTable(db);
+  await ensurePersonnelOrdersTable(db);
+  const r = opts.fullRow || {};
+  const cid = cleanCid13(r.cid || opts.cid || '');
+  if (cid.length !== 13) return { ok: false };
+
+  const fullname = normalizeSpaces(r.fullname || opts.fullname || '');
+  const ptypeStr = String(r.personnel_type || opts.personnel_type || '').trim();
+  const personTypeInt = ptypeStr.includes('พ.ก.ส') ? 3 : 4;
+  const smlSeq = Number(r.sml_seq || 0) || 0;
+  const hname = normalizeSpaces(r.hname || '');
+  const hInfo = resolveLegacyHospitalInfo({ hname });
+  const smlSize = String(r.sml_size || r.facility_size || '').trim().toUpperCase();
+  const workgroup = normalizeSpaces(r.work_group || '');
+  const posName = normalizeSpaces(r.current_position || '');
+  const posLevel = normalizeSpaces(r.current_level || '');
+  const posNo = formatPositionNumber(r.position_no || '');
+  const salary = Number(r.salary || 0) || 0;
+  const contractType = normalizeSpaces(r.contract_type || '');
+  const payType = normalizeSpaces(r.wage_pay_type || '');
+  const contractStart = formatThaiDateISO(r.contract_start_date || '') || '';
+  const contractEnd = formatThaiDateISO(r.contract_end_date || '') || '';
+  const termType = normalizeTempTerminationType(opts.terminationType || r.employment_status || r.contract_status) || 'ลาออก';
+  const nowTh = new Date(Date.now() + 7 * 3600 * 1000);
+  const defaultTodayBe = `${nowTh.getUTCFullYear() + 543}-${String(nowTh.getUTCMonth() + 1).padStart(2, '0')}-${String(nowTh.getUTCDate()).padStart(2, '0')}`;
+  const termDate = formatThaiDateISO(opts.terminationDate || r.resign_date || r.employment_status_date || contractEnd || '') || defaultTodayBe;
+  const termRemark = normalizeSpaces(opts.terminationRemark || r.contract_end_reason || r.employment_status_note || '').slice(0, 500);
+  const rawJson = JSON.stringify({
+    ...r,
+    cid,
+    fullname,
+    personnel_type: ptypeStr || (personTypeInt === 3 ? 'พนักงานกระทรวงสาธารณสุข(พ.ก.ส)' : 'ลูกจ้างชั่วคราวเงินบำรุง(รายวัน/รายคาบ/รายเดือน)'),
+    termination_type: termType,
+    termination_date: termDate,
+    termination_remark: termRemark
+  });
+
+  // 1. บันทึกลงตาราง personnel_terminated_archive (กันซ้ำกรณี cid + termination_type + termination_date เดิม)
+  const qDup = await db.query(`
+    SELECT id FROM personnel_terminated_archive
+    WHERE cid = ${sqlEsc(cid)} AND termination_type = ${sqlEsc(termType)} AND termination_date = ${sqlEsc(termDate)}
+    LIMIT 1;
+  `);
+  if (qDup.rows && qDup.rows.length > 0) {
+    await db.query(`
+      UPDATE personnel_terminated_archive SET
+        fullname = ${sqlEsc(fullname)},
+        person_type = ${personTypeInt},
+        sml_seq = ${smlSeq},
+        hoscode = ${sqlEsc(hInfo.hoscode || '')},
+        hospname = ${sqlEsc(hname)},
+        sml_size = ${sqlEsc(smlSize)},
+        workgroup = ${sqlEsc(workgroup)},
+        pos_name = ${sqlEsc(posName)},
+        pos_level = ${sqlEsc(posLevel)},
+        position_no = ${sqlEsc(posNo)},
+        salary = ${sqlNum(salary)},
+        contract_type = ${sqlEsc(contractType)},
+        pay_type = ${sqlEsc(payType)},
+        contract_start = ${sqlEsc(contractStart)},
+        contract_end = ${sqlEsc(contractEnd)},
+        termination_remark = ${sqlEsc(termRemark)},
+        raw_json = ${sqlEsc(rawJson)}
+      WHERE id = ${Number(qDup.rows[0].id)};
+    `);
+  } else {
+    await db.query(`
+      INSERT INTO personnel_terminated_archive (
+        cid, fullname, person_type, sml_seq, hoscode, hospname, sml_size,
+        workgroup, pos_name, pos_level, position_no, salary,
+        contract_type, pay_type, contract_start, contract_end,
+        termination_type, termination_date, termination_remark, raw_json
+      ) VALUES (
+        ${sqlEsc(cid)}, ${sqlEsc(fullname)}, ${personTypeInt}, ${smlSeq},
+        ${sqlEsc(hInfo.hoscode || '')}, ${sqlEsc(hname)}, ${sqlEsc(smlSize)},
+        ${sqlEsc(workgroup)}, ${sqlEsc(posName)}, ${sqlEsc(posLevel)}, ${sqlEsc(posNo)}, ${sqlNum(salary)},
+        ${sqlEsc(contractType)}, ${sqlEsc(payType)}, ${sqlEsc(contractStart)}, ${sqlEsc(contractEnd)},
+        ${sqlEsc(termType)}, ${sqlEsc(termDate)}, ${sqlEsc(termRemark)}, ${sqlEsc(rawJson)}
+      );
+    `);
+  }
+
+  // 2. บันทึกประวัติพ้นสภาพลงตาราง personnel_orders
+  try {
+    const yearTag = termDate.slice(0, 4) || defaultTodayBe.slice(0, 4);
+    await upsertPersonnelOrderRecord(db, {
+      cid,
+      fullname,
+      order_type: termType,
+      order_no: `${termType}/${yearTag}`,
+      order_date: defaultTodayBe,
+      effective_date: termDate,
+      old_hospname: hname,
+      old_hoscode: hInfo.hoscode || '',
+      old_workgroup: workgroup,
+      old_position: posName,
+      old_level: posLevel,
+      old_position_no: posNo,
+      new_hospname: `พ้นสภาพ (${termType})`,
+      new_hoscode: '',
+      new_workgroup: '',
+      new_position: posName,
+      new_level: posLevel,
+      new_position_no: '',
+      salary,
+      remark: termRemark || `${termType} (${contractType || ptypeStr})`
+    });
+  } catch (_) {}
+
+  // 3. ถอดออกจากตารางหลัก personnel_data70, manpower_framework และ temp_maintenance_personnel โดยไม่ทิ้งช่องอัตราว่าง
+  await db.query(`DELETE FROM personnel_data70 WHERE REPLACE(TRIM(cid), '-', '') COLLATE utf8_general_ci = ${sqlEsc(cid)} COLLATE utf8_general_ci;`);
+  try {
+    await db.query(`UPDATE manpower_framework SET assigned_cid = '' WHERE REPLACE(TRIM(assigned_cid), '-', '') COLLATE utf8_general_ci = ${sqlEsc(cid)} COLLATE utf8_general_ci;`);
+  } catch (_) {}
+  try {
+    await db.query(`DELETE FROM temp_maintenance_personnel WHERE REPLACE(TRIM(cid), '-', '') COLLATE utf8_general_ci = ${sqlEsc(cid)} COLLATE utf8_general_ci;`);
+  } catch (_) {}
+
+  if (opts.actorCid) {
+    try {
+      await writeAuditLog(db, {
+        actorCid: opts.actorCid,
+        actorName: opts.actorName || '',
+        actorRole: opts.actorRole || 'admin',
+        actionType: 'ARCHIVE_TEMP_TERMINATED',
+        targetCid: cid,
+        targetName: fullname || cid,
+        changedFields: `ย้ายกลุ่มลูกจ้าง/พ.ก.ส. (${personTypeInt === 3 ? 'พ.ก.ส.' : 'ลูกจ้างฯ'}) พ้นสภาพ [${termType} วันที่ ${termDate}] จาก "${hname}" เข้า personnel_terminated_archive และลบออกจาก personnel_data70 / manpower_framework โดยไม่สร้างอัตราว่าง`,
+        ipAddress: opts.clientIp || ''
+      });
+    } catch (_) {}
+  }
+
+  return { ok: true, cid, fullname, termination_type: termType, termination_date: termDate, hospname: hname };
+}
+
 // ตารางเก็บชื่อ รพ.สต. / ตำบล / อำเภอ ที่แก้ไขถาวร (Persistent Facility Name Override #099)
 async function ensureFacilityOverridesTable(db) {
   if (_ensuredTablesCache.facilityOverrides) return;
@@ -2120,7 +2304,7 @@ const POSITION_PREFIX_RULES = [
   { position: 'ลูกจ้างประจำ', prefix: '01-0-1(-ถ)-', digits9: '0101', isPermanentEmployee: true }
 ];
 
-const SEPARATED_STATUS_SET = new Set(['เสียชีวิต', 'ย้ายไปต่างจังหวัด', 'เกษียณอายุ', 'ย้ายไปหน่วยงานอื่น', 'ไม่ต่อสัญญา', 'ลาออก']);
+const SEPARATED_STATUS_SET = new Set(['เสียชีวิต', 'ย้ายไปต่างจังหวัด', 'เกษียณอายุ', 'ย้ายไปหน่วยงานอื่น', 'ไม่ต่อสัญญา', 'ลาออก', 'เลิกจ้าง', 'หมดสัญญา']);
 
 function isSeparatedStatusValue(status) {
   return SEPARATED_STATUS_SET.has(normalizeSpaces(status || ''));
@@ -9417,7 +9601,7 @@ export async function onRequest(context) {
       rec.edu_major = sanitizeData70EduMajor(rec.edu_major);
 
       // สถานะการดำรงตำแหน่งรายบุคคล (รองรับ เสียชีวิต / ย้ายไปต่างจังหวัด / เกษียณอายุ / ย้ายไปหน่วยงานอื่น / ไม่ต่อสัญญา / ลาออก หรือค่าว่าง=ปฏิบัติงานปกติ)
-      const ALLOWED_EMP_STATUSES = new Set(['เสียชีวิต', 'ย้ายไปต่างจังหวัด', 'เกษียณอายุ', 'ย้ายไปหน่วยงานอื่น', 'ไม่ต่อสัญญา', 'ลาออก']);
+      const ALLOWED_EMP_STATUSES = new Set(['เสียชีวิต', 'ย้ายไปต่างจังหวัด', 'เกษียณอายุ', 'ย้ายไปหน่วยงานอื่น', 'ไม่ต่อสัญญา', 'ลาออก', 'เลิกจ้าง', 'หมดสัญญา']);
       const rawEmpStatus = normalizeSpaces(rec.employment_status !== undefined ? rec.employment_status : (prevData70Row ? prevData70Row.employment_status : ''));
       let empStatus = ALLOWED_EMP_STATUSES.has(rawEmpStatus) ? rawEmpStatus : '';
       const nowThEmp = new Date(Date.now() + (7 * 60 * 60 * 1000));
@@ -9454,21 +9638,56 @@ export async function onRequest(context) {
               remark: `ต่อสัญญาจ้าง (${contractType || personnelType}) | เดิม: ${oldStart || '-'} ถึง ${oldEnd || '-'} → ใหม่: ${renewStartDate} ถึง ${renewEndDate}`
             };
           }
-        } else if (contractStatus.includes('ไม่ต่อสัญญา') || contractStatus.includes('ลาออก')) {
-          const termType = contractStatus.includes('ไม่ต่อสัญญา') ? 'ไม่ต่อสัญญา' : 'ลาออก';
-          const effTermDate = resignDate || contractEndDate || defaultBeToday;
-          resignDate = effTermDate;
-          empStatus = termType;
-          empStatusDate = effTermDate;
-          empStatusNote = contractEndReason || `${termType} (สิ้นสุดสัญญา ${contractEndDate || effTermDate})`;
-          const yearTag = effTermDate.slice(0, 4) || defaultBeToday.slice(0, 4);
-          pendingContractOrderToLog = {
-            order_type: termType,
-            order_no: `${termType}/${yearTag}`,
-            order_date: defaultBeToday,
-            effective_date: effTermDate,
-            remark: contractEndReason || `${termType} (${contractType || personnelType} สิ้นสุดสัญญา ${contractEndDate || effTermDate})`
+        } else if (normalizeTempTerminationType(contractStatus) || normalizeTempTerminationType(empStatus)) {
+          // กลุ่มประเภท 3 (พ.ก.ส.) และประเภท 4 (ลูกจ้างฯ) พ้นสภาพ (ลาออก / เลิกจ้าง / หมดสัญญา / เสียชีวิต / ไม่ต่อสัญญา):
+          // ย้ายไปเก็บในตาราง personnel_terminated_archive + บันทึก personnel_orders และถอดออกจากตารางหลักโดยไม่ทิ้งช่องอัตราว่าง (#100)
+          const termType = normalizeTempTerminationType(contractStatus) || normalizeTempTerminationType(empStatus);
+          const effTermDate = resignDate || empStatusDate || contractEndDate || defaultBeToday;
+          const termRemark = contractEndReason || empStatusNote || `${termType} (${contractType || personnelType})`;
+          const snapshotRow = {
+            ...(prevData70Row || {}),
+            ...rec,
+            cid,
+            sml_seq: smlSeq,
+            hname: normalizeHospitalShortPrefix(rec.hname || (prevData70Row ? prevData70Row.hname : '')),
+            sml_size: String(rec.sml_size || (prevData70Row ? prevData70Row.sml_size : '') || '').trim().toUpperCase(),
+            fullname: normFullname || (prevData70Row ? prevData70Row.fullname : ''),
+            phone: rawPhone || (prevData70Row ? prevData70Row.phone : ''),
+            email: rawEmail || (prevData70Row ? prevData70Row.email : ''),
+            salary,
+            total_income: totalIncome,
+            personnel_type: personnelType,
+            contract_type: contractType,
+            wage_pay_type: wagePayType,
+            contract_start_date: contractStartDate,
+            contract_end_date: contractEndDate,
+            contract_status: contractStatus,
+            contract_end_reason: termRemark,
+            resign_date: effTermDate,
+            employment_status: termType,
+            employment_status_date: effTermDate,
+            employment_status_note: termRemark
           };
+          const archRes = await archiveAndRemoveTempPersonnel(db, {
+            fullRow: snapshotRow,
+            terminationType: termType,
+            terminationDate: effTermDate,
+            terminationRemark: termRemark,
+            actorCid: requesterCid,
+            actorName: actorStatus.fullname || '',
+            actorRole: actorStatus.role || 'admin',
+            clientIp
+          });
+          db.close();
+          return new Response(JSON.stringify({
+            success: true,
+            archived_terminated: true,
+            cid,
+            fullname: archRes.fullname,
+            termination_type: termType,
+            termination_date: effTermDate,
+            message: `🗄️ ย้ายข้อมูล "${archRes.fullname || cid}" (${termType} วันที่ ${effTermDate}) เข้าทะเบียนประวัติผู้พ้นสภาพ (personnel_terminated_archive) และถอดออกจากตารางหลัก (personnel_data70 / manpower_framework) โดยไม่ทิ้งช่องอัตราว่างเรียบร้อยแล้ว!`
+          }), { headers: corsHeaders });
         }
       }
       rec.contract_start_date = contractStartDate;
@@ -19670,6 +19889,211 @@ export async function onRequest(context) {
       }
       db.close();
       return new Response(JSON.stringify({ success: true, override: saved }), { headers: corsHeaders });
+    }
+
+    // =========================================================================
+    // Admin Endpoints (#100): ทะเบียนประวัติผู้พ้นสภาพกลุ่มลูกจ้าง/พ.ก.ส. (personnel_terminated_archive)
+    // =========================================================================
+    if (action === 'list_terminated_archive') {
+      await ensureAdminUsersTable(db);
+      await ensurePersonnelTerminatedArchiveTable(db);
+      const auth = await requireAdminAuth(db, body, url, corsHeaders);
+      if (!auth.ok) {
+        db.close();
+        return auth.response;
+      }
+      const termType = normalizeSpaces(body.termination_type || url.searchParams.get('termination_type') || '');
+      const kw = normalizeSpaces(body.keyword || url.searchParams.get('keyword') || '');
+      const conds = [];
+      if (termType && termType !== 'ALL') {
+        conds.push(`termination_type = ${sqlEsc(termType)}`);
+      }
+      if (kw) {
+        const lk = sqlEsc(`%${kw}%`);
+        conds.push(`(cid LIKE ${lk} OR fullname LIKE ${lk} OR hospname LIKE ${lk} OR pos_name LIKE ${lk} OR termination_remark LIKE ${lk})`);
+      }
+      const whereSql = conds.length > 0 ? `WHERE ${conds.join(' AND ')}` : '';
+      const qTotal = await db.query('SELECT COUNT(*) AS cnt FROM personnel_terminated_archive;');
+      const totalCount = Number((qTotal.rows && qTotal.rows[0] && qTotal.rows[0].cnt) || 0);
+      const qRows = await db.query(`
+        SELECT id, cid, fullname, person_type, sml_seq, hoscode, hospname, sml_size,
+               workgroup, pos_name, pos_level, position_no, salary,
+               contract_type, pay_type, contract_start, contract_end,
+               termination_type, termination_date, termination_remark, archived_at
+        FROM personnel_terminated_archive
+        ${whereSql}
+        ORDER BY termination_date DESC, id DESC
+        LIMIT 500;
+      `);
+      db.close();
+      return new Response(JSON.stringify({
+        success: true,
+        total_count: totalCount,
+        count: (qRows.rows || []).length,
+        rows: qRows.rows || []
+      }), { headers: corsHeaders });
+    }
+
+    if (action === 'restore_terminated_archive') {
+      await ensureAdminUsersTable(db);
+      await ensurePersonnelTerminatedArchiveTable(db);
+      await ensureData70Table(db);
+      const auth = await requireAdminAuth(db, body, url, corsHeaders);
+      if (!auth.ok) {
+        db.close();
+        return auth.response;
+      }
+      const archId = Number(body.id || 0);
+      if (!archId) {
+        db.close();
+        return new Response(JSON.stringify({ success: false, message: 'ไม่พบรหัสประวัติผู้พ้นสภาพ' }), { status: 400, headers: corsHeaders });
+      }
+      const qRow = await db.query(`SELECT * FROM personnel_terminated_archive WHERE id = ${archId} LIMIT 1;`);
+      const arch = qRow.rows && qRow.rows[0];
+      if (!arch) {
+        db.close();
+        return new Response(JSON.stringify({ success: false, message: 'ไม่พบข้อมูลรายการนี้ในทะเบียนผู้พ้นสภาพ' }), { status: 404, headers: corsHeaders });
+      }
+      let raw = {};
+      try { raw = JSON.parse(String(arch.raw_json || '{}')) || {}; } catch (_) {}
+      const cid = cleanCid13(arch.cid || raw.cid || '');
+      const ptype = raw.personnel_type || (Number(arch.person_type) === 3 ? 'พนักงานกระทรวงสาธารณสุข(พ.ก.ส)' : 'ลูกจ้างชั่วคราวเงินบำรุง(รายวัน/รายคาบ/รายเดือน)');
+      await db.query(`
+        INSERT INTO personnel_data70 (
+          seq_no, sml_seq, hname, sml_size, facility_size, cid, bank_account, fullname,
+          birth_date, transfer_date, current_position, current_level, work_group, position_no, position_history,
+          edu_degree, edu_major, salary, allowance, position_allowance, pts_allowance, psr_allowance,
+          house_rent, child_tuition, gpf_member, gpf_amount, ch11_allowance, total_income, coop_member,
+          phone, email, employment_status, employment_status_date, employment_status_note,
+          personnel_type, contract_type, wage_pay_type, contract_start_date, contract_end_date,
+          contract_status, contract_end_reason, resign_date
+        ) VALUES (
+          ${Number(raw.seq_no || 0)},
+          ${Number(arch.sml_seq || raw.sml_seq || 0)},
+          ${sqlEsc(normalizeSpaces(arch.hospname || raw.hname || ''))},
+          ${sqlEsc(String(arch.sml_size || raw.sml_size || '').trim().toUpperCase())},
+          ${sqlEsc(String(arch.sml_size || raw.facility_size || '').trim().toUpperCase())},
+          ${sqlEsc(cid)},
+          ${sqlEsc(String(raw.bank_account || '').trim())},
+          ${sqlEsc(normalizeSpaces(arch.fullname || raw.fullname || ''))},
+          ${sqlEsc(String(raw.birth_date || '').trim())},
+          ${sqlEsc(String(raw.transfer_date || '').trim())},
+          ${sqlEsc(normalizeSpaces(arch.pos_name || raw.current_position || ''))},
+          ${sqlEsc(normalizeSpaces(arch.pos_level || raw.current_level || ''))},
+          ${sqlEsc(normalizeSpaces(arch.workgroup || raw.work_group || ''))},
+          ${sqlEscNullable(arch.position_no ? String(arch.position_no).trim() : null)},
+          ${sqlEsc(String(raw.position_history || '').trim())},
+          ${sqlEsc(String(raw.edu_degree || '').trim())},
+          ${sqlEsc(String(raw.edu_major || '').trim())},
+          ${sqlNum(arch.salary || raw.salary || 0)},
+          NULL, NULL, ${sqlNum(raw.pts_allowance || 0)}, NULL, NULL, NULL, NULL, NULL,
+          ${sqlNum(raw.ch11_allowance || 0)},
+          ${sqlNum(raw.total_income || arch.salary || 0)},
+          ${sqlEsc(String(raw.coop_member || 'ไม่ได้เป็นสมาชิกสหกรณ์').trim())},
+          ${sqlEsc(String(raw.phone || '').trim())},
+          ${sqlEsc(String(raw.email || '').trim())},
+          '', '', '',
+          ${sqlEsc(ptype)},
+          ${sqlEsc(String(arch.contract_type || raw.contract_type || '').trim())},
+          ${sqlEsc(String(arch.pay_type || raw.wage_pay_type || '').trim())},
+          ${sqlEsc(String(arch.contract_start || raw.contract_start_date || '').trim())},
+          ${sqlEsc(String(arch.contract_end || raw.contract_end_date || '').trim())},
+          'ยังอยู่ในสัญญา (ปกติ)', '', ''
+        )
+        ON DUPLICATE KEY UPDATE
+          employment_status = '',
+          employment_status_date = '',
+          employment_status_note = '',
+          contract_status = 'ยังอยู่ในสัญญา (ปกติ)',
+          contract_end_reason = '',
+          resign_date = '';
+      `);
+      await syncTempMaintenanceTable(db, {
+        ...raw,
+        cid,
+        sml_seq: Number(arch.sml_seq || raw.sml_seq || 0),
+        hname: arch.hospname || raw.hname || '',
+        sml_size: arch.sml_size || raw.sml_size || '',
+        personnel_type: ptype,
+        contract_type: arch.contract_type || raw.contract_type || '',
+        wage_pay_type: arch.pay_type || raw.wage_pay_type || '',
+        contract_start_date: arch.contract_start || raw.contract_start_date || '',
+        contract_end_date: arch.contract_end || raw.contract_end_date || '',
+        contract_status: 'ยังอยู่ในสัญญา (ปกติ)',
+        contract_end_reason: '',
+        resign_date: '',
+        fullname: arch.fullname || raw.fullname || '',
+        current_position: arch.pos_name || raw.current_position || '',
+        current_level: arch.pos_level || raw.current_level || '',
+        work_group: arch.workgroup || raw.work_group || '',
+        salary: arch.salary || raw.salary || 0,
+        total_income: raw.total_income || arch.salary || 0,
+        employment_status: ''
+      });
+      await db.query(`DELETE FROM personnel_terminated_archive WHERE id = ${archId};`);
+      await writeAuditLog(db, {
+        actorCid: auth.adminCid,
+        actorName: auth.status?.fullname || '',
+        actorRole: auth.status?.role || 'admin',
+        actionType: 'RESTORE_TEMP_TERMINATED',
+        targetCid: cid,
+        targetName: arch.fullname || cid,
+        changedFields: `กู้คืน "${arch.fullname}" จาก personnel_terminated_archive กลับเข้าสู่ personnel_data70 (สถานะปกติ)`,
+        ipAddress: clientIp
+      });
+      db.close();
+      return new Response(JSON.stringify({
+        success: true,
+        cid,
+        fullname: arch.fullname,
+        message: `↩️ กู้คืน "${arch.fullname}" กลับเข้าสู่ตารางปฏิบัติงานหลัก (personnel_data70) เรียบร้อยแล้ว`
+      }), { headers: corsHeaders });
+    }
+
+    if (action === 'sweep_terminated_temp_to_archive') {
+      await ensureAdminUsersTable(db);
+      await ensureData70Table(db);
+      await ensurePersonnelTerminatedArchiveTable(db);
+      const auth = await requireAdminAuth(db, body, url, corsHeaders);
+      if (!auth.ok) {
+        db.close();
+        return auth.response;
+      }
+      const qCand = await db.query(`
+        SELECT *
+        FROM personnel_data70
+        WHERE UPPER(TRIM(cid)) NOT LIKE 'VAC%'
+          AND TRIM(COALESCE(personnel_type, '')) IN ('พนักงานกระทรวงสาธารณสุข(พ.ก.ส)', 'ลูกจ้างชั่วคราวเงินบำรุง(รายวัน/รายคาบ/รายเดือน)')
+          AND (
+            TRIM(COALESCE(employment_status, '')) IN ('ลาออก', 'เลิกจ้าง', 'หมดสัญญา', 'เสียชีวิต', 'ไม่ต่อสัญญา')
+            OR TRIM(COALESCE(contract_status, '')) LIKE '%ลาออก%'
+            OR TRIM(COALESCE(contract_status, '')) LIKE '%เลิกจ้าง%'
+            OR TRIM(COALESCE(contract_status, '')) LIKE '%หมดสัญญา%'
+            OR TRIM(COALESCE(contract_status, '')) LIKE '%เสียชีวิต%'
+            OR TRIM(COALESCE(contract_status, '')) LIKE '%ไม่ต่อสัญญา%'
+          );
+      `);
+      const moved = [];
+      for (const row of (qCand.rows || [])) {
+        const termType = normalizeTempTerminationType(row.employment_status) || normalizeTempTerminationType(row.contract_status) || 'ลาออก';
+        const resA = await archiveAndRemoveTempPersonnel(db, {
+          fullRow: row,
+          terminationType: termType,
+          terminationDate: row.resign_date || row.employment_status_date || row.contract_end_date || '',
+          terminationRemark: row.contract_end_reason || row.employment_status_note || '',
+          actorCid: auth.adminCid,
+          actorName: auth.status?.fullname || '',
+          actorRole: auth.status?.role || 'admin',
+          clientIp
+        });
+        if (resA.ok) moved.push(resA);
+      }
+      db.close();
+      return new Response(JSON.stringify({
+        success: true,
+        moved_count: moved.length,
+        moved
+      }), { headers: corsHeaders });
     }
 
     // =========================================================================

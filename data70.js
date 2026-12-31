@@ -5043,7 +5043,15 @@ function populateData70Form(r) {
   if (wTypeEl) wTypeEl.value = r.wage_pay_type || 'รายเดือน';
   if (cStartEl) cStartEl.value = formatThaiDateISO(r.contract_start_date || '');
   if (cEndEl) cEndEl.value = formatThaiDateISO(r.contract_end_date || '');
-  if (cStatusEl) cStatusEl.value = r.contract_status || (r.employment_status === 'ไม่ต่อสัญญา' ? '2. ไม่ต่อสัญญา' : (r.employment_status === 'ลาออก' ? '3. ลาออก' : 'ยังอยู่ในสัญญา (ปกติ)'));
+  if (cStatusEl) {
+    const es = String(r.employment_status || '').trim();
+    const mapped = es === 'ลาออก' ? '2. ลาออก'
+      : (es === 'เลิกจ้าง' ? '3. เลิกจ้าง'
+        : (es === 'หมดสัญญา' ? '4. หมดสัญญา'
+          : (es === 'เสียชีวิต' ? '5. เสียชีวิต'
+            : (es === 'ไม่ต่อสัญญา' ? '6. ไม่ต่อสัญญา' : ''))));
+    cStatusEl.value = r.contract_status || mapped || 'ยังอยู่ในสัญญา (ปกติ)';
+  }
   if (cReasonEl) cReasonEl.value = r.contract_end_reason || '';
   if (cResignEl) cResignEl.value = formatThaiDateISO(r.resign_date || r.employment_status_date || '');
   if (cRenewStartEl) cRenewStartEl.value = '';
@@ -5770,6 +5778,7 @@ async function loadAdminData70List() {
 
     adminData70List = sortPersonnelForReport(res.rows || []);
     syncDynamicHospitalsFromRows(adminData70List);
+    if (typeof refreshTerminatedArchiveBadge === 'function') refreshTerminatedArchiveBadge();
     if (sumEl) {
       const vacCnt = adminData70List.filter((x) => isVacantPersonnelRow(x)).length;
       const waitCnt = adminData70List.filter((x) => !isVacantPersonnelRow(x) && !isTempMaintenancePersonnelType(x.personnel_type) && isEmptyPositionNoValue(x.position_no)).length;
@@ -12059,7 +12068,9 @@ const MF_SEPARATION_STATUS_STYLES = {
   'ย้ายไปหน่วยงานอื่น': { icon: '🏛️', bg: '#f3e8ff', color: '#6b21a8', border: '#c084fc' },
   'เกษียณอายุ': { icon: '🎖️', bg: '#fce7f3', color: '#9d174d', border: '#f472b6' },
   'ไม่ต่อสัญญา': { icon: '🛑', bg: '#fee2e2', color: '#991b1b', border: '#f87171' },
-  'ลาออก': { icon: '🚪', bg: '#fee2e2', color: '#991b1b', border: '#f87171' }
+  'ลาออก': { icon: '🚪', bg: '#fee2e2', color: '#991b1b', border: '#f87171' },
+  'เลิกจ้าง': { icon: '⛔', bg: '#fee2e2', color: '#991b1b', border: '#f87171' },
+  'หมดสัญญา': { icon: '⌛', bg: '#ffedd5', color: '#9a3412', border: '#fb923c' }
 };
 
 function isSeparatedEmploymentStatus(status) {
@@ -25253,7 +25264,7 @@ function onD70ContractStatusChange() {
       if (rStartEl && !rStartEl.value.trim()) rStartEl.value = formatUtcMsToBeDate(nextStartMs);
       if (rEndEl && !rEndEl.value.trim()) rEndEl.value = formatUtcMsToBeDate(nextEndMs);
     }
-  } else if (statusVal === '2. ไม่ต่อสัญญา' || statusVal === '3. ลาออก') {
+  } else if (/ลาออก|เลิกจ้าง|หมดสัญญา|เสียชีวิต|ไม่ต่อสัญญา/.test(statusVal)) {
     if (renewBox) renewBox.style.display = 'none';
     if (termBox) termBox.style.display = 'block';
     const resignEl = document.getElementById('d70_resign_date');
@@ -25371,3 +25382,156 @@ if (typeof document !== 'undefined') {
     setTimeout(() => { loadAndApplyFacilityOverrides(); }, 50);
   }
 }
+
+// ============================================================================
+// #100: ทะเบียนประวัติผู้พ้นสภาพ (ลูกจ้างชั่วคราวเงินบำรุง / พ.ก.ส. — personnel_terminated_archive)
+// ============================================================================
+let terminatedArchiveLastRows = [];
+
+async function refreshTerminatedArchiveBadge() {
+  if (!hasData70AdminPermission()) return;
+  const badge = document.getElementById('terminatedArchiveCountBadge');
+  if (!badge) return;
+  try {
+    const res = await apiPost({
+      action: 'list_terminated_archive',
+      requester_cid: getActiveActorCid(),
+      admin_cid: getActiveActorCid(),
+      termination_type: 'ALL'
+    });
+    if (res && res.success) {
+      const cnt = Number(res.total_count || 0);
+      badge.textContent = String(cnt);
+      badge.style.display = cnt > 0 ? 'inline-block' : 'none';
+    }
+  } catch (_) {}
+}
+window.refreshTerminatedArchiveBadge = refreshTerminatedArchiveBadge;
+
+function openTerminatedArchiveModal() {
+  if (!hasData70AdminPermission()) {
+    alert('⛔ เฉพาะผู้ดูแลระบบเท่านั้นที่มีสิทธิ์เข้าถึงทะเบียนประวัติผู้พ้นสภาพ');
+    return;
+  }
+  const modal = document.getElementById('terminatedArchiveModal');
+  if (modal) modal.style.display = 'flex';
+  loadTerminatedArchiveList();
+}
+window.openTerminatedArchiveModal = openTerminatedArchiveModal;
+
+function closeTerminatedArchiveModal() {
+  const modal = document.getElementById('terminatedArchiveModal');
+  if (modal) modal.style.display = 'none';
+}
+window.closeTerminatedArchiveModal = closeTerminatedArchiveModal;
+
+async function loadTerminatedArchiveList() {
+  const sumEl = document.getElementById('taSummary');
+  const wrapEl = document.getElementById('taTableWrap');
+  const kw = document.getElementById('taSearchKeyword')?.value?.trim() || '';
+  const typ = document.getElementById('taTermTypeFilter')?.value || 'ALL';
+  if (sumEl) sumEl.textContent = '⏳ กำลังโหลดทะเบียนประวัติผู้พ้นสภาพ...';
+  try {
+    const res = await apiPost({
+      action: 'list_terminated_archive',
+      requester_cid: getActiveActorCid(),
+      admin_cid: getActiveActorCid(),
+      keyword: kw,
+      termination_type: typ
+    });
+    const rows = (res && res.success && Array.isArray(res.rows)) ? res.rows : [];
+    terminatedArchiveLastRows = rows;
+    const badge = document.getElementById('terminatedArchiveCountBadge');
+    if (badge && res && res.success) {
+      const cnt = Number(res.total_count || rows.length);
+      badge.textContent = String(cnt);
+      badge.style.display = cnt > 0 ? 'inline-block' : 'none';
+    }
+    if (sumEl) sumEl.textContent = `🗄️ พบผู้พ้นสภาพกลุ่มลูกจ้าง/พ.ก.ส. ทั้งหมด ${rows.length} รายการ (รวมทั้งหมดในระบบ ${res?.total_count || rows.length} รายการ)`;
+    if (wrapEl) {
+      if (rows.length === 0) {
+        wrapEl.innerHTML = '<div style="padding:18px; text-align:center; color:#64748b;">ไม่พบรายชื่อผู้พ้นสภาพตามเงื่อนไขที่ค้นหา</div>';
+        return;
+      }
+      wrapEl.innerHTML = `<table width="100%" cellspacing="0" cellpadding="5" style="border-collapse:collapse; font-size:12px;">
+        <thead>
+          <tr style="background:#334155; color:#fff;">
+            <th style="border:1px solid #cbd5e1; width:34px;">#</th>
+            <th style="border:1px solid #cbd5e1; text-align:left;">ชื่อ-สกุล / เลข 13 หลัก</th>
+            <th style="border:1px solid #cbd5e1;">กลุ่มประเภท</th>
+            <th style="border:1px solid #cbd5e1; text-align:left;">สังกัด รพ.สต. / ตำแหน่ง</th>
+            <th style="border:1px solid #cbd5e1;">สาเหตุ / วันที่พ้นสภาพ</th>
+            <th style="border:1px solid #cbd5e1; text-align:left;">หมายเหตุ</th>
+            <th style="border:1px solid #cbd5e1; width:145px;">กู้คืน</th>
+          </tr>
+        </thead>
+        <tbody>
+          ${rows.map((r, i) => `
+            <tr style="background:${i % 2 === 0 ? '#fff' : '#f8fafc'};">
+              <td align="center" style="border:1px solid #cbd5e1;">${i + 1}</td>
+              <td style="border:1px solid #cbd5e1;"><b>${escapeHtml(r.fullname || '-')}</b><div style="font-size:11px; color:#64748b; font-family:Consolas, monospace;">${escapeHtml(r.cid || '')}</div></td>
+              <td align="center" style="border:1px solid #cbd5e1;">${Number(r.person_type) === 3 ? '<span style="background:#ccfbf1; color:#115e59; padding:2px 6px; border-radius:4px; font-weight:bold;">พ.ก.ส. (3)</span>' : '<span style="background:#fef3c7; color:#92400e; padding:2px 6px; border-radius:4px; font-weight:bold;">ลูกจ้างฯ (4)</span>'}</td>
+              <td style="border:1px solid #cbd5e1;"><b>${escapeHtml(r.hospname || '-')}</b><div style="font-size:11px; color:#475569;">${escapeHtml(r.pos_name || '-')} ${escapeHtml(r.pos_level || '')} | เงินเดือน ${Number(r.salary || 0).toLocaleString('th-TH')}</div></td>
+              <td align="center" style="border:1px solid #cbd5e1;"><span style="background:#fee2e2; color:#991b1b; padding:2px 7px; border-radius:999px; font-weight:bold;">${escapeHtml(r.termination_type || '-')}</span><div style="font-size:11px; color:#475569; margin-top:2px;">${escapeHtml(r.termination_date || '-')}</div></td>
+              <td style="border:1px solid #cbd5e1;">${escapeHtml(r.termination_remark || '-')}</td>
+              <td align="center" style="border:1px solid #cbd5e1;"><button type="button" onclick="restoreTerminatedArchiveRow(${Number(r.id || 0)}, '${escapeHtml(String(r.fullname || '').replace(/'/g, ''))}')" style="background:#0f766e; color:#fff; border:none; padding:4px 9px; border-radius:4px; font-size:11.5px; font-weight:bold; cursor:pointer;">↩️ กู้คืนกลับเข้าปฏิบัติงาน</button></td>
+            </tr>
+          `).join('')}
+        </tbody>
+      </table>`;
+    }
+  } catch (err) {
+    if (sumEl) sumEl.textContent = '❌ โหลดข้อมูลไม่สำเร็จ: ' + (err && err.message ? err.message : String(err));
+  }
+}
+window.loadTerminatedArchiveList = loadTerminatedArchiveList;
+
+async function restoreTerminatedArchiveRow(id, fullname) {
+  if (!hasData70AdminPermission()) return;
+  if (!confirm(`ยืนยันกู้คืน "${fullname}" กลับเข้าสู่ตารางปฏิบัติงานหลัก (personnel_data70) สถานะปกติหรือไม่?`)) return;
+  try {
+    const res = await apiPost({
+      action: 'restore_terminated_archive',
+      requester_cid: getActiveActorCid(),
+      admin_cid: getActiveActorCid(),
+      id
+    });
+    if (res && res.success) {
+      alert('✅ ' + res.message);
+      loadTerminatedArchiveList();
+      if (typeof loadAdminData70List === 'function') loadAdminData70List();
+    } else {
+      alert((res && res.message) || 'กู้คืนไม่สำเร็จ');
+    }
+  } catch (err) {
+    alert('❌ เกิดข้อผิดพลาด: ' + (err && err.message ? err.message : String(err)));
+  }
+}
+window.restoreTerminatedArchiveRow = restoreTerminatedArchiveRow;
+
+function exportTerminatedArchiveExcel() {
+  if (typeof XLSX === 'undefined') { alert('ไม่พบไลบรารี SheetJS (XLSX)'); return; }
+  if (!terminatedArchiveLastRows || terminatedArchiveLastRows.length === 0) { alert('ไม่มีข้อมูลสำหรับส่งออก'); return; }
+  const data = terminatedArchiveLastRows.map((r, i) => ({
+    'ลำดับ': i + 1,
+    'เลขประจำตัวประชาชน': r.cid || '',
+    'ชื่อ-สกุล': r.fullname || '',
+    'ประเภทบุคลากร': Number(r.person_type) === 3 ? 'พนักงานกระทรวงสาธารณสุข(พ.ก.ส)' : 'ลูกจ้างชั่วคราวเงินบำรุง',
+    'รหัสสถานพยาบาล': r.hoscode || '',
+    'สังกัด รพ.สต.': r.hospname || '',
+    'กลุ่มงาน': r.workgroup || '',
+    'ตำแหน่ง': r.pos_name || '',
+    'เงินเดือน': Number(r.salary || 0),
+    'ประเภทสัญญา': r.contract_type || '',
+    'วันเริ่มสัญญา': r.contract_start || '',
+    'วันสิ้นสุดสัญญา': r.contract_end || '',
+    'สาเหตุการพ้นสภาพ': r.termination_type || '',
+    'วันที่พ้นสภาพ': r.termination_date || '',
+    'หมายเหตุ': r.termination_remark || ''
+  }));
+  const ws = XLSX.utils.json_to_sheet(data);
+  const wb = XLSX.utils.book_new();
+  XLSX.utils.book_append_sheet(wb, ws, 'ทะเบียนผู้พ้นสภาพ');
+  XLSX.writeFile(wb, `ทะเบียนประวัติผู้พ้นสภาพ_ลูกจ้างและพกส_${new Date().toISOString().slice(0, 10)}.xlsx`);
+}
+window.exportTerminatedArchiveExcel = exportTerminatedArchiveExcel;
