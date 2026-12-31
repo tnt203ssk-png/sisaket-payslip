@@ -1864,3 +1864,20 @@
   5. เพิ่ม **กฎข้อที่ 45 (`Monthly RPST Payroll Sheet Import, 38-Column Entry & Co-op 'สอ.' Naming Rule`)** ใน `.antigravityrules` และอัปเดต Cache Busting (`app.js?v=20261231a`, `data70.js?v=20261231s`)
 - **ผลการตรวจสอบ (Verification):**
   - ผ่าน V8 Syntax Check ครบ 5 ไฟล์ (`V8_ALL_5_OK=True`), Public IP Scan = `0`, และผ่าน Dual-Header Unit Test ครบ `14/14` คู่ (รวมคำสะกดไฟล์ต้นฉบับ `เงินเดือนรพสต.ธันวาคม 69.xlsx`)
+
+
+---
+
+## #103 — แก้ไขต้นตอ `[133] รพ.สต.บ้านพรานเหนือ` แสดง `(L)` ใน Dropdown หน้า `data70` ขณะที่หน้า `Manpower Framework` เป็นขนาด `M` พร้อมต่อยอดกฎข้อ 44 กันเกิดซ้ำถาวร
+- **วันที่/เวลา:** 2026-12-31 17:33 (+07:00)
+- **สาเหตุที่พบ (4 จุด):**
+  1. `DATA70_HOSPITALS` บรรทัดที่ 140 ใน `data70.js` ยังระบุค่าตั้งต้น `sml_seq: 133` เป็น `sml_size: "L"`
+  2. `syncDynamicHospitalsFromRows()` ข้ามการอัปเดต `sml_size` ให้ รพ.สต. ที่มี `sml_seq` เดิม (`1..145`) แม้แถวข้อมูลใน `personnel_data70` จะเป็นขนาด `M` แล้ว
+  3. `openAdminData70Modal()` และ `openManpowerFrameworkModal()` ไม่ได้ `await loadAndApplyFacilityOverrides()` ก่อนสร้าง Dropdown
+  4. `applyFacilityOverrides()` ยังไม่ได้เรียก `renderHospitalSelectOptions('')` เพื่อรีเฟรช `#d70_hname`
+- **ไฟล์ที่แก้ไข:**
+  - `data70.js`: ปรับ `sml_seq: 133` เป็น `sml_size: "M"`, อัปเกรด `syncDynamicHospitalsFromRows()` ให้ซิงค์ `sml_size` ของ รพ.สต. เดิมจาก `facility_size / sml_size` จริงด้วย, เพิ่ม `await loadAndApplyFacilityOverrides()` + รีเฟรช Dropdown ใน `openAdminData70Modal()` และ `openManpowerFrameworkModal()`, และเพิ่ม `renderHospitalSelectOptions('')` ใน `applyFacilityOverrides()`
+  - `index.html`: อัปเดต Cache Busting เป็น `data70.js?v=20261231t`
+  - `.antigravityrules`: ต่อยอดกฎข้อที่ 44 (`#103`) บังคับซิงค์ 2 ทางก่อนเปิดทั้ง 2 เมนู
+- **ผลการตรวจสอบ (Verification):**
+  - ผ่าน V8 Syntax Check ครบ 5 ไฟล์ (`V8_ALL_5_OK=True`), Public IP Scan = `0` และ Commit & Push ขึ้น `origin/main` เรียบร้อยแล้ว

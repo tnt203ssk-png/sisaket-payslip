@@ -137,7 +137,7 @@ const DATA70_HOSPITALS = [
   { sml_seq: 130, hname: "รพ.สต.บ้านกันจด ต.กระหวัน อ.ขุนหาญ", short_name: "รพ.สต.บ้านกันจด", tam: "ต.กระหวัน", amp: "อ.ขุนหาญ", sml_size: "M", zone: "โซน4" },
   { sml_seq: 131, hname: "รพ.สต.บ้านกราม ต.ไพร อ.ขุนหาญ", short_name: "รพ.สต.บ้านกราม", tam: "ต.ไพร", amp: "อ.ขุนหาญ", sml_size: "M", zone: "โซน4" },
   { sml_seq: 132, hname: "รพ.สต.บ้านจะกอง ต.สะพุง อ.ศรีรัตนะ", short_name: "รพ.สต.บ้านจะกอง", tam: "ต.สะพุง", amp: "อ.ศรีรัตนะ", sml_size: "M", zone: "โซน2" },
-  { sml_seq: 133, hname: "รพ.สต.บ้านพรานเหนือ ต.พราน อ.ขุนหาญ", short_name: "รพ.สต.บ้านพรานเหนือ", tam: "ต.พราน", amp: "อ.ขุนหาญ", sml_size: "L", zone: "โซน4" },
+  { sml_seq: 133, hname: "รพ.สต.บ้านพรานเหนือ ต.พราน อ.ขุนหาญ", short_name: "รพ.สต.บ้านพรานเหนือ", tam: "ต.พราน", amp: "อ.ขุนหาญ", sml_size: "M", zone: "โซน4" },
   // รพ.สต. ถ่ายโอนเพิ่มเติม 12 แห่ง (ลำดับที่ 134-145 รวมเป็น 145 แห่ง พร้อมรหัสสถานพยาบาล 5 หลักจาก chospital.sql)
   { sml_seq: 134, hname: "รพ.สต.หนองหว้า ต.หนองหว้า อ.เบญจลักษ์", short_name: "รพ.สต.หนองหว้า", tam: "ต.หนองหว้า", amp: "อ.เบญจลักษ์", sml_size: "S", zone: "โซน3", hoscode: "03507" },
   { sml_seq: 135, hname: "รพ.สต.บ้านดอนหลี่ ต.สมอ อ.ปรางค์กู่", short_name: "รพ.สต.บ้านดอนหลี่", tam: "ต.สมอ", amp: "อ.ปรางค์กู่", sml_size: "S", zone: "โซน4", hoscode: "03388" },
@@ -1066,14 +1066,23 @@ function getZoneByAmphoeName(amp) {
 
 function syncDynamicHospitalsFromRows(rows) {
   if (!Array.isArray(rows) || rows.length === 0) return false;
-  let added = false;
-  const seqSet = new Set(DATA70_HOSPITALS.map((h) => Number(h.sml_seq)));
+  let changed = false;
+  const bySeq = new Map(DATA70_HOSPITALS.map((h) => [Number(h.sml_seq), h]));
 
   for (const r of rows) {
     const seq = Number(r.sml_seq || 0);
     const hname = String(r.hname || '').replace(/\s+/g, ' ').trim();
-    if (!hname || seq <= 0 || seqSet.has(seq)) continue;
-    const sz = String(r.facility_size || r.sml_size || 'M').trim().toUpperCase();
+    if (!hname || seq <= 0) continue;
+    const sz = String(r.facility_size || r.sml_size || '').trim().toUpperCase();
+    const existing = bySeq.get(seq);
+    if (existing) {
+      // ซิงค์ขนาด S/M/L และชื่อ รพ.สต. ล่าสุดจากฐานข้อมูลจริงเข้าสู่ DATA70_HOSPITALS ด้วยเสมอ (#103)
+      if (['S', 'M', 'L'].includes(sz) && existing.sml_size !== sz) {
+        existing.sml_size = sz;
+        changed = true;
+      }
+      continue;
+    }
     const m = hname.match(/^(.*?)\s+(ต\.\S+)\s+(อ\.\S+)$/);
     const shortName = m ? m[1].trim() : hname;
     const tam = m ? m[2].trim() : '';
@@ -1094,21 +1103,22 @@ function syncDynamicHospitalsFromRows(rows) {
       hoscode: hc || ''
     };
     DATA70_HOSPITALS.push(newEntry);
-    seqSet.add(seq);
+    bySeq.set(seq, newEntry);
     if (hc && typeof MF_SML_SEQ_TO_HOSCODE !== 'undefined') {
       MF_SML_SEQ_TO_HOSCODE[seq] = hc;
       if (typeof MF_HOSCODE_TO_SML_SEQ !== 'undefined') MF_HOSCODE_TO_SML_SEQ[hc] = seq;
     }
-    added = true;
+    changed = true;
   }
 
-  if (added) {
+  if (changed) {
     DATA70_HOSPITALS.sort((a, b) => Number(a.sml_seq) - Number(b.sml_seq));
     refreshAdminHospitalFilterDropdown();
     renderHospitalSelectOptions('');
+    if (typeof initManpowerHospitalDropdown === 'function') initManpowerHospitalDropdown(true);
     updateDynamicHospitalCountLabels();
   }
-  return added;
+  return changed;
 }
 
 function renderHospitalSelectOptions(filterKeyword, selectedHname) {
@@ -5546,7 +5556,12 @@ async function openAdminData70Modal(presetPersonnelType) {
     alert('⛔ ไม่มีสิทธิ์เข้าถึงเมนูนี้ เฉพาะผู้ดูแลระบบเท่านั้น');
     return;
   }
+  if (typeof loadAndApplyFacilityOverrides === 'function') {
+    await loadAndApplyFacilityOverrides();
+  }
   initData70UI();
+  refreshAdminHospitalFilterDropdown();
+  renderHospitalSelectOptions('');
   const modal = document.getElementById('adminData70Modal');
   if (!modal) return;
   syncExcelCidMaskTogglesUI();
@@ -8814,7 +8829,10 @@ async function openManpowerFrameworkModal(initialSmlSeq) {
     alert('⛔ ไม่มีสิทธิ์เข้าถึงเมนูนี้ เฉพาะผู้ดูแลระบบเท่านั้น');
     return;
   }
-  initManpowerHospitalDropdown();
+  if (typeof loadAndApplyFacilityOverrides === 'function') {
+    await loadAndApplyFacilityOverrides();
+  }
+  initManpowerHospitalDropdown(true);
   const modal = document.getElementById('manpowerFrameworkModal');
   if (!modal) return;
   syncExcelCidMaskTogglesUI();
@@ -25369,9 +25387,10 @@ function applyFacilityOverrides(overrides) {
     }
   }
 
-  // รีเฟรช Dropdown รายชื่อ รพ.สต. [1]..[145] ทุกจุดในหน้าเว็บทันที (#099, #101)
+  // รีเฟรช Dropdown รายชื่อ รพ.สต. [1]..[145] ทุกจุดในหน้าเว็บทันที (#099, #101, #103)
   try {
     if (typeof refreshAdminHospitalFilterDropdown === 'function') refreshAdminHospitalFilterDropdown();
+    if (typeof renderHospitalSelectOptions === 'function') renderHospitalSelectOptions('');
     if (typeof initManpowerHospitalDropdown === 'function') initManpowerHospitalDropdown(true);
     if (typeof populateSmlSurvey21HospitalDropdown === 'function') populateSmlSurvey21HospitalDropdown();
     const d70HnameSel = document.getElementById('d70_hname');
