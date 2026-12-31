@@ -1758,3 +1758,25 @@
   - ผ่าน V8 Syntax Check ครบ 5 ไฟล์ (`V8_ALL_5_OK=True`), Public IP Scan = `0`
   - รัน One-Time Full Sync (`sync_all_data70_to_tbmain`) สำเร็จภายใน **6.57 วินาที**: ซิงค์ครบ **`825` คน** ในทั้ง `tbmain` และ `person` ครอบคลุม **`147` หน่วยบริการ**
   - ยืนยันผล Read-Back ของ **`นายไตรภพ วงษ์ปลั่ง`** (`3330500924840`) ผ่าน `tbmain_person_search`: อัปเดตจาก `กองสาธารณสุข อบจ.ศรีสะเกษ / ต.หนองไผ่ / อ.เมืองศรีสะเกษ / 00000` → **`รพ.สต.บ้านนิคมซอยกลาง / ต.หนองฉลอง / อ.ขุขันธ์ / จ.ศรีสะเกษ / hoscode: 03373`** และตำแหน่ง **`เจ้าพนักงานสาธารณสุข ชำนาญงาน`** ถูกต้อง 100%
+
+
+---
+
+## #097 — ระบบ "นำเข้าคำสั่งย้ายตำแหน่ง (Two-Pass Cross-Table Transfer Engine เชื่อมโยงครบ 4 ตาราง)" + ตารางจัดเก็บประวัติคำสั่งไม่จำกัดรอบ (`personnel_orders`) + รันคำสั่งย้าย `2524/2569` (11 ราย) & ซิงค์ `2614/2569` (42 ราย) + `2540/2569` (31 ราย) + กฎข้อ 40
+- **วันที่/เวลา:** 2026-12-31 16:30 (+07:00)
+- **สรุปคำสั่ง/วัตถุประสงค์:**
+  1. สร้างตารางประวัติคำสั่ง **`personnel_orders`** (`ensurePersonnelOrdersTable` แคชผ่าน `_ensuredTablesCache.personnelOrders`) รองรับการเก็บประวัติย้าย/เลื่อนระดับ/บรรจุรับโอนแบบ One-to-Many ไม่จำกัดรอบ พร้อม Index บน `cid`, `order_no`, `effective_date` และ Unique Key `(cid, order_no, effective_date)` ป้องกันการนำเข้าซ้ำ (Upsert)
+  2. สร้าง **`Two-Pass Cross-Table Transfer Engine`** (`action === 'bulk_transfer_order'` ใน `functions/api/slip.js`):
+     - **รอบที่ 1 (ปลดตำแหน่งเดิม):** ค้นหาด้วยชื่อ-สกุล/เลขตำแหน่งเดิม แล้วปลดชื่อออกจากช่องเดิมใน `manpower_framework` ให้คืนสถานะเป็น `[ อัตราว่าง ]` ของ รพ.สต. เดิม
+     - **รอบที่ 2 (บรรจุตำแหน่งใหม่ + ซิงค์ครบ 4 ตาราง):** อัปเดตพร้อมกันทั้ง (1) `personnel_data70`, (2) `manpower_framework`, (3) `tbmain` & `person` (ซิงค์ `hosp1`, `hoscode` 5 หลัก, `tam1`, `amp1` จาก `chospital_sisaket`, `nposit` ครบ 100%), และ (4) `personnel_orders`
+     - เพิ่ม Endpoints `list_personnel_orders`, `save_personnel_order`, `delete_personnel_order`, `backfill_promotion_orders_to_history` และผูก `bulk_update_promotion_order` ให้บันทึกลง `personnel_orders` อัตโนมัติ
+  3. สร้างไฟล์ต้นแบบ `templates/Template_Transfer_Order_2524_2569.xlsx` (11 ราย, 2 ชีต) และเพิ่ม UI หน้าเว็บใน `index.html` + `data70.js`:
+     - ปุ่ม **"🚚 นำเข้าคำสั่งย้ายตำแหน่ง (เชื่อมโยงทุกตาราง)"** (`#bulkTransferOrderModal`, รองรับ `.xlsx/.xls/.csv`, บล็อก `.pdf` ทันที, ปุ่มโหลดไฟล์ต้นแบบ, Dry-Run & Commit)
+     - ปุ่ม **"📚 ทะเบียนประวัติคำสั่งย้าย/เลื่อนระดับทั้งหมด"** (`#personnelOrdersRegistryModal`, ค้นหาตามชื่อ/เลขที่คำสั่ง/รพ.สต. + ส่งออก Excel `.xlsx`)
+     - ตารางประวัติคำสั่งรายบุคคลจาก `personnel_orders` ในหน้าต่างแก้ไขข้อมูลส่วนบุคคล (แท็บ 2 & แท็บ 4 เรียงจากล่าสุด พร้อมปุ่มเพิ่ม/ลบรายบรรทัด)
+  4. รันนำเข้าคำสั่งย้าย อบจ.ศรีสะเกษ ที่ **`2524/2569`** (ลงวันที่ `2569-12-29`) ครบทั้ง **11 ราย** และซิงค์คำสั่งเลื่อนระดับ `2614/2569` + `2540/2569` เข้าตาราง `personnel_orders` ทันที
+  5. เพิ่ม **กฎข้อที่ 40 (`Two-Pass Transfer & Multi-Order History Table Rule`)** ใน `.antigravityrules` และอัปเดต Cache Busting เป็น `data70.js?v=20261231n`
+- **ผลการดำเนินงานบนฐานข้อมูลจริงและการตรวจสอบ (Verification):**
+  - ผ่าน V8 Syntax Check ครบ 5 ไฟล์ (`V8_ALL_5_OK=True`), Public IP Scan = `0`, ยืนยันดาวน์โหลด `Template_Transfer_Order_2524_2569.xlsx` (`HTTP 200`, 8,333 bytes)
+  - นำเข้าคำสั่งย้าย ที่ **`2524/2569`** สำเร็จครบ **11 / 11 ราย (100%)**, ปลดช่องเดิมใน `manpower_framework` ครบ **11 ช่อง**, บรรจุช่องใหม่ + ซิงค์ `personnel_data70`, `manpower_framework`, `tbmain/person` (รหัส 5 หลักตรงทุกแห่ง) และบันทึก `personnel_orders` ครบถ้วน
+  - ซิงค์ประวัติคำสั่งเลื่อนระดับเข้า `personnel_orders` สำเร็จครบ: `2614/2569` (**42 ราย**) + `2540/2569` (**31 ราย**) รวมยอดในทะเบียน `personnel_orders` ปัจจุบัน **`84` รายการ** (`2524/2569`: 11, `2540/2569`: 31, `2614/2569`: 42)
