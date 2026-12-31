@@ -1821,3 +1821,29 @@
 - **ผลการอัปเดตฐานข้อมูลจริงและการตรวจสอบ (Verification):**
   - ผ่าน V8 Syntax Check ครบ 5 ไฟล์ (`V8_ALL_5_OK=True`), Public IP Scan = `0`
   - บันทึกรหัส `03315` (`sml_seq = 39`, `รพ.สต.บ้านนาขนวน ต.ขนุน อ.กันทรลักษ์`, ขนาด `M`) ลง `facility_overrides` พร้อมซิงค์ `personnel_data70`, `manpower_framework`, `person` และยืนยัน Read-Back ผ่าน `get_facility_overrides` ถูกต้อง 100%
+
+
+---
+
+## #100 — ระบบแยกจัดเก็บประวัติผู้พ้นสภาพกลุ่มลูกจ้างชั่วคราวเงินบำรุง / พ.ก.ส. (`personnel_terminated_archive`) ครบทั้ง 5 กรณี (ลาออก / เลิกจ้าง / หมดสัญญา / เสียชีวิต / ไม่ต่อสัญญา) โดยไม่ทิ้งช่องอัตราว่าง + หน้าต่างทะเบียนผู้พ้นสภาพ + กฎข้อ 43
+- **วันที่/เวลา:** 2026-12-31 17:04 (+07:00)
+- **สรุปคำสั่ง/วัตถุประสงค์:**
+  1. สร้างตาราง **`personnel_terminated_archive`** (`ensurePersonnelTerminatedArchiveTable` ผ่าน `_ensuredTablesCache.terminatedArchive`) เก็บข้อมูลครบทุกฟิลด์ + `raw_json` สำหรับกู้คืน
+  2. เพิ่มตัวเลือกครบทั้ง 5 กรณีพ้นสภาพ (`2. ลาออก`, `3. เลิกจ้าง`, `4. หมดสัญญา`, `5. เสียชีวิต`, `6. ไม่ต่อสัญญา`) ใน `#d70_contract_status` — เมื่อกดบันทึกสำหรับกลุ่มประเภท 3 (พ.ก.ส.) หรือ 4 (ลูกจ้างฯ) ระบบจะย้ายข้อมูลเข้า `personnel_terminated_archive` + บันทึก `personnel_orders` และลบออกจาก `personnel_data70`, `manpower_framework`, `temp_maintenance_personnel` ทันทีโดยไม่ทิ้งช่อง `[ อัตราว่าง ]`
+  3. เพิ่มปุ่มและหน้าต่าง **"🗄️ ทะเบียนประวัติผู้พ้นสภาพ (ลูกจ้าง/พ.ก.ส.)"** (`#btnOpenTerminatedArchive` + `#terminatedArchiveModal`) แสดงจำนวนบนปุ่ม, กรองตามสาเหตุพ้นสภาพ/ค้นหา, ส่งออก Excel (`.xlsx`), และปุ่ม **"↩️ กู้คืนกลับเข้าปฏิบัติงาน"** (`action=restore_terminated_archive`)
+  4. รันย้ายข้อมูลผู้พ้นสภาพกลุ่มลูกจ้าง/พ.ก.ส. ที่ค้างอยู่ (`action=sweep_terminated_temp_to_archive`) และเพิ่ม **กฎข้อที่ 43 (`Contract Staff & MOPH Termination Archive Rule`)**
+- **ผลการดำเนินงานบนฐานข้อมูลจริง:**
+  - ย้าย **`นางสาววรรณกาญจน์ ชาติมนตรี`** (`1331900034064`, ลูกจ้างชั่วคราวเงินบำรุง `รพ.สต.บ้านกุดโง้ง`, `ลาออก` วันที่ `2569-12-27`, หมายเหตุ `บรรจุรับราชการ`) เข้า `personnel_terminated_archive` สำเร็จ และยืนยันว่าถูกลบออกจาก `personnel_data70` แล้ว (`0` ช่องว่างค้าง)
+
+---
+
+## #101 — ระบบซิงค์ขนาดหน่วยบริการ S / M / L แบบรวมศูนย์ (`facility_config` + `facility_overrides`) ทับ Dropdown เลือก รพ.สต. `[1]..[145]` หน้าหลัก `data70` ทันที + ซิงค์ `รพ.สต.บ้านพรานเหนือ (133)` เป็นขนาด `M` + กฎข้อ 44
+- **วันที่/เวลา:** 2026-12-31 17:07 (+07:00)
+- **สรุปคำสั่ง/วัตถุประสงค์:**
+  1. อัปเกรด `action === 'get_facility_overrides'` ใน `functions/api/slip.js` ให้ดึงและ Merge ข้อมูลจากทั้ง **`facility_overrides`** และ **`facility_config`** เข้าด้วยกัน (โดยให้ค่าขนาด `sml_size` ล่าสุดจาก `facility_config` ทับค่าตั้งต้นเสมอ)
+  2. อัปเกรด `action === 'update_facility_size' / 'change_facility_size'` ให้บันทึกขนาด `S/M/L` ใหม่ลงทั้ง `facility_config`, `facility_overrides`, `personnel_data70` และ `manpower_framework` พร้อมกัน
+  3. อัปเกรด `applyFacilityOverrides()` และ `applyManpowerFacilitySizeChange()` ใน `data70.js` ให้เขียนทับ `sml_size` ใน `DATA70_HOSPITALS` & `MANPOWER_PLAN_2570_HOSPITALS` และรีเฟรช Dropdown `[1]..[145]` ทุกจุด (`refreshAdminHospitalFilterDropdown()`, `initManpowerHospitalDropdown(true)`, `populateSmlSurvey21HospitalDropdown()`, `#d70_hname`) ทันทีโดยไม่ต้องรีโหลดหน้าเว็บ
+  4. ซิงค์ **`รพ.สต.บ้านพรานเหนือ ต.พราน อ.ขุนหาญ`** (`sml_seq = 133`, `hoscode = 03398`) เป็นขนาด **`M` (12 อัตรา)** ครบทั้ง 4 ตาราง, เพิ่ม **กฎข้อที่ 44 (`Unified Facility S/M/L Size Sync Rule`)** และอัปเดต Cache Busting เป็น `data70.js?v=20261231r`
+- **ผลการตรวจสอบ (Verification):**
+  - ผ่าน V8 Syntax Check ครบ 5 ไฟล์ (`V8_ALL_5_OK=True`), Public IP Scan = `0`
+  - ยืนยันผล Read-Back ผ่าน `get_facility_overrides`: คืนค่าครบ 3 รายการ (`03315` `รพ.สต.บ้านนาขนวน` `M`, `03407` `รพ.สต.บ้านตานวน` `M`, `03398` `รพ.สต.บ้านพรานเหนือ` `M`) ถูกต้อง 100%
