@@ -5034,9 +5034,21 @@ function populateData70Form(r) {
   const wTypeEl = document.getElementById('d70_wage_pay_type');
   const cStartEl = document.getElementById('d70_contract_start_date');
   const cEndEl = document.getElementById('d70_contract_end_date');
+  const cStatusEl = document.getElementById('d70_contract_status');
+  const cReasonEl = document.getElementById('d70_contract_end_reason');
+  const cResignEl = document.getElementById('d70_resign_date');
+  const cRenewStartEl = document.getElementById('d70_renew_start_date');
+  const cRenewEndEl = document.getElementById('d70_renew_end_date');
+  const cRenewNoEl = document.getElementById('d70_renew_order_no');
   if (wTypeEl) wTypeEl.value = r.wage_pay_type || 'รายเดือน';
   if (cStartEl) cStartEl.value = formatThaiDateISO(r.contract_start_date || '');
   if (cEndEl) cEndEl.value = formatThaiDateISO(r.contract_end_date || '');
+  if (cStatusEl) cStatusEl.value = r.contract_status || (r.employment_status === 'ไม่ต่อสัญญา' ? '2. ไม่ต่อสัญญา' : (r.employment_status === 'ลาออก' ? '3. ลาออก' : 'ยังอยู่ในสัญญา (ปกติ)'));
+  if (cReasonEl) cReasonEl.value = r.contract_end_reason || '';
+  if (cResignEl) cResignEl.value = formatThaiDateISO(r.resign_date || r.employment_status_date || '');
+  if (cRenewStartEl) cRenewStartEl.value = '';
+  if (cRenewEndEl) cRenewEndEl.value = '';
+  if (cRenewNoEl) cRenewNoEl.value = '';
 
   onD70PersonnelTypeChange(resolvedPType, curPos, curLvl, true);
   if (cTypeEl && r.contract_type) cTypeEl.value = r.contract_type;
@@ -5044,6 +5056,8 @@ function populateData70Form(r) {
   if (resolvedPType === 'ลูกจ้างชั่วคราวเงินบำรุง(รายวัน/รายคาบ/รายเดือน)') {
     onD70WagePayTypeChange();
   }
+  if (typeof onD70ContractStatusChange === 'function') onD70ContractStatusChange();
+  if (typeof updateD70ContractExpiryAlert === 'function') updateD70ContractExpiryAlert();
   const normFormWg = String(r.work_group || '').trim() ? normalizeMfWorkGroupClient(r.work_group) : '';
   setSelectOrAddOption('d70_work_group', normFormWg);
   if (typeof validateD70WorkgroupPositionRealtime === 'function') {
@@ -5210,6 +5224,28 @@ function collectData70FormRecord() {
   const selectedContractEnd = isTempPType && document.getElementById('d70_contract_end_date')
     ? formatThaiDateISO(document.getElementById('d70_contract_end_date').value.trim())
     : '';
+  const selectedContractStatus = isTempPType && document.getElementById('d70_contract_status')
+    ? document.getElementById('d70_contract_status').value.trim()
+    : '';
+  const selectedContractEndReason = isTempPType && document.getElementById('d70_contract_end_reason')
+    ? document.getElementById('d70_contract_end_reason').value.trim()
+    : '';
+  const selectedResignDate = isTempPType && document.getElementById('d70_resign_date')
+    ? formatThaiDateISO(document.getElementById('d70_resign_date').value.trim())
+    : '';
+  const selectedRenewStart = isTempPType && selectedContractStatus === '1. ต่อสัญญา' && document.getElementById('d70_renew_start_date')
+    ? formatThaiDateISO(document.getElementById('d70_renew_start_date').value.trim())
+    : '';
+  const selectedRenewEnd = isTempPType && selectedContractStatus === '1. ต่อสัญญา' && document.getElementById('d70_renew_end_date')
+    ? formatThaiDateISO(document.getElementById('d70_renew_end_date').value.trim())
+    : '';
+  const selectedRenewOrderNo = isTempPType && selectedContractStatus === '1. ต่อสัญญา' && document.getElementById('d70_renew_order_no')
+    ? document.getElementById('d70_renew_order_no').value.trim()
+    : '';
+  if (isTempPType && selectedContractStatus === '1. ต่อสัญญา' && (!selectedRenewStart || !selectedRenewEnd)) {
+    alert('⚠️ กรุณาระบุ "วันที่เริ่มสัญญารอบใหม่" และ "วันที่สิ้นสุดสัญญารอบใหม่" ให้ครบถ้วนก่อนบันทึกการต่อสัญญา');
+    return;
+  }
 
   const rec = {
     seq_no: Number(document.getElementById('d70_seq_no').value || 0),
@@ -5224,6 +5260,12 @@ function collectData70FormRecord() {
     wage_pay_type: selectedWageType,
     contract_start_date: selectedContractStart,
     contract_end_date: selectedContractEnd,
+    contract_status: selectedContractStatus,
+    contract_end_reason: selectedContractEndReason,
+    resign_date: selectedResignDate,
+    renew_start_date: selectedRenewStart,
+    renew_end_date: selectedRenewEnd,
+    renew_order_no: selectedRenewOrderNo,
     birth_date: stdBirthDate,
     transfer_date: stdTransferDate,
     current_position: document.getElementById('d70_current_position').value.trim(),
@@ -5777,9 +5819,10 @@ async function loadAdminData70List() {
       const cidCellHtml = isVacantRow
         ? `<span style="background:#fee2e2; color:#b91c1c; padding:2px 6px; border-radius:4px; font-size:11px; font-weight:bold;">⭕ อัตราว่าง</span>`
         : `<span style="font-family:Consolas, monospace; font-weight:bold; color:#1e3a8a;">${cleanRowCid || r.cid}</span>`;
+      const contractBadgeHtml = isTempRow ? renderTempContractStatusBadge(r) : '';
       const nameCellHtml = isVacantRow
         ? `<b style="color:#dc2626;">อัตราว่าง</b>${statusBadgeHtml}${r.employment_status_note ? `<div style="font-size:11px; color:#7c2d12; margin-top:2px;">${escapeHtml(r.employment_status_note)}</div>` : ''}`
-        : `<b>${escapeHtml(r.fullname || '-')}</b>${ptypeBadgeHtml}${statusBadgeHtml}`;
+        : `<b>${escapeHtml(r.fullname || '-')}</b>${ptypeBadgeHtml}${statusBadgeHtml}${contractBadgeHtml}`;
       return `
         <tr style="border-bottom:1px solid #e2e8f0; ${rowBgStyle}">
           <td align="center">${idx + 1}</td>
@@ -12014,7 +12057,9 @@ const MF_SEPARATION_STATUS_STYLES = {
   'เสียชีวิต': { icon: '🕊️', bg: '#f1f5f9', color: '#334155', border: '#94a3b8' },
   'ย้ายไปต่างจังหวัด': { icon: '🚗', bg: '#fef3c7', color: '#92400e', border: '#f59e0b' },
   'ย้ายไปหน่วยงานอื่น': { icon: '🏛️', bg: '#f3e8ff', color: '#6b21a8', border: '#c084fc' },
-  'เกษียณอายุ': { icon: '🎖️', bg: '#fce7f3', color: '#9d174d', border: '#f472b6' }
+  'เกษียณอายุ': { icon: '🎖️', bg: '#fce7f3', color: '#9d174d', border: '#f472b6' },
+  'ไม่ต่อสัญญา': { icon: '🛑', bg: '#fee2e2', color: '#991b1b', border: '#f87171' },
+  'ลาออก': { icon: '🚪', bg: '#fee2e2', color: '#991b1b', border: '#f87171' }
 };
 
 function isSeparatedEmploymentStatus(status) {
@@ -25125,3 +25170,116 @@ function exportPersonnelOrdersRegistryExcel() {
   XLSX.writeFile(wb, `ทะเบียนประวัติคำสั่งย้ายและเลื่อนระดับ_${new Date().toISOString().slice(0, 10)}.xlsx`);
 }
 window.exportPersonnelOrdersRegistryExcel = exportPersonnelOrdersRegistryExcel;
+
+// ============================================================================
+// #098: ระบบแจ้งเตือนและจัดการสถานะเมื่อครบกำหนดสัญญาจ้าง (ลูกจ้าง/พ.ก.ส.)
+// ============================================================================
+function parseBeDateToUtcMs(beDateStr) {
+  const std = formatThaiDateISO(beDateStr || '');
+  const m = String(std || '').match(/^(\d{4})-(\d{2})-(\d{2})$/);
+  if (!m) return null;
+  let y = Number(m[1]);
+  if (y >= 2400) y -= 543;
+  const dt = Date.UTC(y, Number(m[2]) - 1, Number(m[3]));
+  return Number.isNaN(dt) ? null : dt;
+}
+
+function formatUtcMsToBeDate(ms) {
+  const d = new Date(ms);
+  const y = d.getUTCFullYear() + 543;
+  const m = String(d.getUTCMonth() + 1).padStart(2, '0');
+  const day = String(d.getUTCDate()).padStart(2, '0');
+  return `${y}-${m}-${day}`;
+}
+
+function evaluateTempContractExpiry(endDateBe, contractStatus, empStatus) {
+  const st = String(contractStatus || '').trim();
+  const es = String(empStatus || '').trim();
+  if (es === 'ไม่ต่อสัญญา' || es === 'ลาออก' || st.includes('ไม่ต่อสัญญา') || st.includes('ลาออก')) {
+    return { status: 'terminated', isExpired: false, isExpiringSoon: false, daysLeft: null, endDateBe: formatThaiDateISO(endDateBe || '') };
+  }
+  const cleanEnd = formatThaiDateISO(endDateBe || '');
+  const endMs = parseBeDateToUtcMs(cleanEnd);
+  if (endMs == null) return { status: 'none', isExpired: false, isExpiringSoon: false, daysLeft: null, endDateBe: cleanEnd };
+  const nowTh = new Date(Date.now() + 7 * 3600 * 1000);
+  const todayUtcMs = Date.UTC(nowTh.getUTCFullYear(), nowTh.getUTCMonth(), nowTh.getUTCDate());
+  const daysLeft = Math.round((endMs - todayUtcMs) / 86400000);
+  if (daysLeft <= 0) return { status: 'expired', isExpired: true, isExpiringSoon: false, daysLeft, endDateBe: cleanEnd };
+  if (daysLeft <= 30) return { status: 'soon', isExpired: false, isExpiringSoon: true, daysLeft, endDateBe: cleanEnd };
+  return { status: 'active', isExpired: false, isExpiringSoon: false, daysLeft, endDateBe: cleanEnd };
+}
+
+function updateD70ContractExpiryAlert() {
+  const alertEl = document.getElementById('d70ContractExpiryAlert');
+  if (!alertEl) return;
+  const endVal = document.getElementById('d70_contract_end_date')?.value?.trim() || '';
+  const statusVal = document.getElementById('d70_contract_status')?.value || '';
+  const info = evaluateTempContractExpiry(endVal, statusVal, '');
+  if (info.isExpired) {
+    alertEl.style.display = 'block';
+    alertEl.style.background = '#fee2e2';
+    alertEl.style.border = '1.5px solid #ef4444';
+    alertEl.style.color = '#991b1b';
+    alertEl.innerHTML = `⚠️ สัญญาจ้างครบกำหนดวันที่ <u>${escapeHtml(info.endDateBe)}</u> แล้ว (${info.daysLeft === 0 ? 'ครบกำหนดวันนี้' : `เลยกำหนด ${Math.abs(info.daysLeft)} วัน`}) กรุณาเลือกดำเนินการ: <b>1. ต่อสัญญา / 2. ไม่ต่อสัญญา / 3. ลาออก</b>`;
+  } else if (info.isExpiringSoon) {
+    alertEl.style.display = 'block';
+    alertEl.style.background = '#ffedd5';
+    alertEl.style.border = '1.5px solid #f97316';
+    alertEl.style.color = '#9a3412';
+    alertEl.innerHTML = `⏰ สัญญาจ้างใกล้ครบกำหนดวันที่ <u>${escapeHtml(info.endDateBe)}</u> (เหลืออีก ${info.daysLeft} วัน) กรุณาเตรียมเลือกดำเนินการ: <b>1. ต่อสัญญา / 2. ไม่ต่อสัญญา / 3. ลาออก</b>`;
+  } else {
+    alertEl.style.display = 'none';
+    alertEl.innerHTML = '';
+  }
+}
+window.updateD70ContractExpiryAlert = updateD70ContractExpiryAlert;
+
+function onD70ContractStatusChange() {
+  const statusVal = document.getElementById('d70_contract_status')?.value || 'ยังอยู่ในสัญญา (ปกติ)';
+  const renewBox = document.getElementById('d70ContractRenewBox');
+  const termBox = document.getElementById('d70ContractTermBox');
+  const endVal = formatThaiDateISO(document.getElementById('d70_contract_end_date')?.value?.trim() || '');
+
+  if (statusVal === '1. ต่อสัญญา') {
+    if (renewBox) renewBox.style.display = 'block';
+    if (termBox) termBox.style.display = 'none';
+    const rStartEl = document.getElementById('d70_renew_start_date');
+    const rEndEl = document.getElementById('d70_renew_end_date');
+    const baseMs = parseBeDateToUtcMs(endVal);
+    if (baseMs != null) {
+      const nextStartMs = baseMs + 86400000;
+      const sDate = new Date(nextStartMs);
+      const nextEndMs = Date.UTC(sDate.getUTCFullYear() + 1, sDate.getUTCMonth(), sDate.getUTCDate()) - 86400000;
+      if (rStartEl && !rStartEl.value.trim()) rStartEl.value = formatUtcMsToBeDate(nextStartMs);
+      if (rEndEl && !rEndEl.value.trim()) rEndEl.value = formatUtcMsToBeDate(nextEndMs);
+    }
+  } else if (statusVal === '2. ไม่ต่อสัญญา' || statusVal === '3. ลาออก') {
+    if (renewBox) renewBox.style.display = 'none';
+    if (termBox) termBox.style.display = 'block';
+    const resignEl = document.getElementById('d70_resign_date');
+    if (resignEl && !resignEl.value.trim() && endVal) resignEl.value = endVal;
+  } else {
+    if (renewBox) renewBox.style.display = 'none';
+    if (termBox) termBox.style.display = 'none';
+  }
+  updateD70ContractExpiryAlert();
+}
+window.onD70ContractStatusChange = onD70ContractStatusChange;
+
+function renderTempContractStatusBadge(row) {
+  if (!row) return '';
+  const es = String(row.employment_status || '').trim();
+  const cs = String(row.contract_status || '').trim();
+  if (es === 'ไม่ต่อสัญญา' || es === 'ลาออก') return '';
+  if (cs.includes('ไม่ต่อสัญญา') || cs.includes('ลาออก')) {
+    return `<div style="margin-top:3px;"><span style="display:inline-block; background:#fee2e2; color:#991b1b; border:1px solid #f87171; padding:1px 6px; border-radius:999px; font-size:10.5px; font-weight:bold;">🛑 [${escapeHtml(cs.replace(/^\d+\.\s*/, ''))}]</span></div>`;
+  }
+  const info = evaluateTempContractExpiry(row.contract_end_date, cs, es);
+  if (info.isExpired) {
+    return `<div style="margin-top:3px;"><span title="สิ้นสุดสัญญาวันที่ ${escapeHtml(info.endDateBe)}" style="display:inline-block; background:#fee2e2; color:#b91c1c; border:1px solid #ef4444; padding:1px 6px; border-radius:999px; font-size:10.5px; font-weight:bold;">⚠️ [ครบกำหนดสัญญา ${escapeHtml(info.endDateBe)}]</span></div>`;
+  }
+  if (info.isExpiringSoon) {
+    return `<div style="margin-top:3px;"><span title="ใกล้สิ้นสุดสัญญาวันที่ ${escapeHtml(info.endDateBe)}" style="display:inline-block; background:#ffedd5; color:#c2410c; border:1px solid #f97316; padding:1px 6px; border-radius:999px; font-size:10.5px; font-weight:bold;">⏰ [ใกล้ครบสัญญา ${info.daysLeft} วัน]</span></div>`;
+  }
+  return '';
+}

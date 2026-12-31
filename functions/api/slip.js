@@ -865,6 +865,9 @@ async function ensureTempMaintenanceTable(db) {
       wage_pay_type VARCHAR(40) DEFAULT '',
       contract_start_date VARCHAR(40) DEFAULT '',
       contract_end_date VARCHAR(40) DEFAULT '',
+      contract_status VARCHAR(60) DEFAULT 'ยังอยู่ในสัญญา (ปกติ)',
+      contract_end_reason VARCHAR(255) DEFAULT '',
+      resign_date VARCHAR(40) DEFAULT '',
       fullname VARCHAR(255) DEFAULT '',
       birth_date VARCHAR(40) DEFAULT '',
       phone VARCHAR(50) DEFAULT '',
@@ -905,7 +908,8 @@ async function syncTempMaintenanceTable(db, row) {
   await db.query(`
     INSERT INTO temp_maintenance_personnel (
       cid, sml_seq, hname, sml_size, personnel_type, contract_type, wage_pay_type,
-      contract_start_date, contract_end_date, fullname, birth_date, phone, email, bank_account,
+      contract_start_date, contract_end_date, contract_status, contract_end_reason, resign_date,
+      fullname, birth_date, phone, email, bank_account,
       current_position, current_level, work_group, position_no, edu_degree, edu_major,
       salary, allowance, ch11_allowance, total_income, employment_status
     ) VALUES (
@@ -918,6 +922,9 @@ async function syncTempMaintenanceTable(db, row) {
       ${sqlEsc(String(row.wage_pay_type || '').trim())},
       ${sqlEsc(String(row.contract_start_date || '').trim())},
       ${sqlEsc(String(row.contract_end_date || '').trim())},
+      ${sqlEsc(String(row.contract_status || 'ยังอยู่ในสัญญา (ปกติ)').trim())},
+      ${sqlEsc(String(row.contract_end_reason || '').trim())},
+      ${sqlEsc(String(row.resign_date || '').trim())},
       ${sqlEsc(normalizeSpaces(row.fullname || ''))},
       ${sqlEsc(String(row.birth_date || '').trim())},
       ${sqlEsc(String(row.phone || '').trim())},
@@ -944,6 +951,9 @@ async function syncTempMaintenanceTable(db, row) {
       wage_pay_type = VALUES(wage_pay_type),
       contract_start_date = VALUES(contract_start_date),
       contract_end_date = VALUES(contract_end_date),
+      contract_status = VALUES(contract_status),
+      contract_end_reason = VALUES(contract_end_reason),
+      resign_date = VALUES(resign_date),
       fullname = VALUES(fullname),
       birth_date = VALUES(birth_date),
       phone = VALUES(phone),
@@ -2064,7 +2074,7 @@ const POSITION_PREFIX_RULES = [
   { position: 'ลูกจ้างประจำ', prefix: '01-0-1(-ถ)-', digits9: '0101', isPermanentEmployee: true }
 ];
 
-const SEPARATED_STATUS_SET = new Set(['เสียชีวิต', 'ย้ายไปต่างจังหวัด', 'เกษียณอายุ', 'ย้ายไปหน่วยงานอื่น']);
+const SEPARATED_STATUS_SET = new Set(['เสียชีวิต', 'ย้ายไปต่างจังหวัด', 'เกษียณอายุ', 'ย้ายไปหน่วยงานอื่น', 'ไม่ต่อสัญญา', 'ลาออก']);
 
 function isSeparatedStatusValue(status) {
   return SEPARATED_STATUS_SET.has(normalizeSpaces(status || ''));
@@ -3433,7 +3443,7 @@ async function checkOutOfFrameworkQuotaInDb(db, params) {
       FROM personnel_data70
       WHERE sml_seq = ${smlSeq};
     `);
-    const sepSet = new Set(['เสียชีวิต', 'ย้ายไปต่างจังหวัด', 'เกษียณอายุ', 'ย้ายไปหน่วยงานอื่น']);
+    const sepSet = new Set(['เสียชีวิต', 'ย้ายไปต่างจังหวัด', 'เกษียณอายุ', 'ย้ายไปหน่วยงานอื่น', 'ไม่ต่อสัญญา', 'ลาออก']);
     const otherOccupiedCids = new Set();
     for (const r of (qD70.rows || [])) {
       const c = cleanCid13(r.cid || '');
@@ -5362,9 +5372,9 @@ async function ensureData70Indexes(db) {
 async function ensureData70Table(db) {
   if (_ensuredTablesCache.data70) return;
 
-  // Fast-Path 1: ตรวจสอบคอลัมน์ล่าสุด (transfer_type) เพียง 1 query — หากครบแล้วข้าม Migration/CREATE INDEX ทันที (#083, #088)
+  // Fast-Path 1: ตรวจสอบคอลัมน์ล่าสุด (resign_date) เพียง 1 query — หากครบแล้วข้าม Migration/CREATE INDEX ทันที (#083, #088, #098)
   try {
-    const qFastLatest = await db.query("SHOW COLUMNS FROM personnel_data70 LIKE 'transfer_type';");
+    const qFastLatest = await db.query("SHOW COLUMNS FROM personnel_data70 LIKE 'resign_date';");
     if (qFastLatest.rows && qFastLatest.rows.length > 0) {
       await ensureData70NullableSchema(db, false);
       await ensureTempMaintenanceTable(db);
@@ -5373,15 +5383,33 @@ async function ensureData70Table(db) {
     }
   } catch (_) {}
 
-  // Fast-Path 1b: หากมี position_history แล้ว เติมเฉพาะคอลัมน์ transfer_type อย่างรวดเร็วไม่ให้ Timeout (#088)
+  // Fast-Path 1b: หากมี transfer_type หรือ position_history แล้ว เติมเฉพาะคอลัมน์ใหม่ (transfer_type, contract_status, contract_end_reason, resign_date)
   try {
     const qFastPosHist = await db.query("SHOW COLUMNS FROM personnel_data70 LIKE 'position_history';");
     if (qFastPosHist.rows && qFastPosHist.rows.length > 0) {
+      const qCols = await db.query("SHOW COLUMNS FROM personnel_data70;");
+      const colNames = new Set((qCols.rows || []).map((r) => String(r.Field || '').toLowerCase()));
+      if (!colNames.has('transfer_type')) {
+        try { await db.query("ALTER TABLE personnel_data70 ADD COLUMN transfer_type VARCHAR(100) NULL DEFAULT NULL AFTER first_level;"); } catch (_) {}
+      }
+      if (!colNames.has('contract_status')) {
+        try { await db.query("ALTER TABLE personnel_data70 ADD COLUMN contract_status VARCHAR(60) DEFAULT 'ยังอยู่ในสัญญา (ปกติ)' AFTER contract_end_date;"); } catch (_) {}
+      }
+      if (!colNames.has('contract_end_reason')) {
+        try { await db.query("ALTER TABLE personnel_data70 ADD COLUMN contract_end_reason VARCHAR(255) DEFAULT '' AFTER contract_status;"); } catch (_) {}
+      }
+      if (!colNames.has('resign_date')) {
+        try { await db.query("ALTER TABLE personnel_data70 ADD COLUMN resign_date VARCHAR(40) DEFAULT '' AFTER contract_end_reason;"); } catch (_) {}
+      }
+      await ensureTempMaintenanceTable(db);
       try {
-        await db.query("ALTER TABLE personnel_data70 ADD COLUMN transfer_type VARCHAR(100) NULL DEFAULT NULL AFTER first_level;");
+        const qTmpCols = await db.query("SHOW COLUMNS FROM temp_maintenance_personnel;");
+        const tmpColNames = new Set((qTmpCols.rows || []).map((r) => String(r.Field || '').toLowerCase()));
+        if (!tmpColNames.has('contract_status')) await db.query("ALTER TABLE temp_maintenance_personnel ADD COLUMN contract_status VARCHAR(60) DEFAULT 'ยังอยู่ในสัญญา (ปกติ)' AFTER contract_end_date;");
+        if (!tmpColNames.has('contract_end_reason')) await db.query("ALTER TABLE temp_maintenance_personnel ADD COLUMN contract_end_reason VARCHAR(255) DEFAULT '' AFTER contract_status;");
+        if (!tmpColNames.has('resign_date')) await db.query("ALTER TABLE temp_maintenance_personnel ADD COLUMN resign_date VARCHAR(40) DEFAULT '' AFTER contract_end_reason;");
       } catch (_) {}
       await ensureData70NullableSchema(db, false);
-      await ensureTempMaintenanceTable(db);
       _ensuredTablesCache.data70 = true;
       return;
     }
@@ -9012,7 +9040,7 @@ export async function onRequest(context) {
           normPositionNo = (!cleanAdminTempPos || cleanAdminTempPos === '-' || cleanAdminTempPos === 'รอเลขตำแหน่ง') ? null : cleanAdminTempPos;
         }
       }
-      const preAllowedEmp = new Set(['เสียชีวิต', 'ย้ายไปต่างจังหวัด', 'เกษียณอายุ', 'ย้ายไปหน่วยงานอื่น']);
+      const preAllowedEmp = new Set(['เสียชีวิต', 'ย้ายไปต่างจังหวัด', 'เกษียณอายุ', 'ย้ายไปหน่วยงานอื่น', 'ไม่ต่อสัญญา', 'ลาออก']);
       const preEmpStatus = preAllowedEmp.has(normalizeSpaces(rec.employment_status !== undefined ? rec.employment_status : (prevData70Row ? prevData70Row.employment_status : '')))
         ? normalizeSpaces(rec.employment_status !== undefined ? rec.employment_status : (prevData70Row ? prevData70Row.employment_status : ''))
         : '';
@@ -9319,8 +9347,17 @@ export async function onRequest(context) {
       const rawEmail = sanitizeImportEmail(rec.email);
       const contractType = normalizeContractType(rec.contract_type, personnelType);
       const wagePayType = normalizeWagePayType(rec.wage_pay_type, personnelType);
-      const contractStartDate = isTempRestricted ? formatThaiDateISO(rec.contract_start_date || '') : '';
-      const contractEndDate = isTempRestricted ? formatThaiDateISO(rec.contract_end_date || '') : '';
+      let contractStartDate = isTempRestricted ? formatThaiDateISO(rec.contract_start_date || '') : '';
+      let contractEndDate = isTempRestricted ? formatThaiDateISO(rec.contract_end_date || '') : '';
+      const rawContractStatus = isTempRestricted ? normalizeSpaces(rec.contract_status || 'ยังอยู่ในสัญญา (ปกติ)') : '';
+      let contractStatus = isTempRestricted ? (rawContractStatus || 'ยังอยู่ในสัญญา (ปกติ)') : '';
+      let contractEndReason = isTempRestricted ? normalizeSpaces(rec.contract_end_reason || '').slice(0, 255) : '';
+      let resignDate = isTempRestricted ? formatThaiDateISO(rec.resign_date || '') : '';
+      const renewStartDate = isTempRestricted ? formatThaiDateISO(rec.renew_start_date || '') : '';
+      const renewEndDate = isTempRestricted ? formatThaiDateISO(rec.renew_end_date || '') : '';
+      const renewOrderNo = isTempRestricted ? normalizeSpaces(rec.renew_order_no || '') : '';
+      let pendingContractOrderToLog = null;
+
       const sanitizedCurPos = sanitizeData70CurrentPosition(rec.current_position, rec.current_level, personnelType, wagePayType);
       rec.current_position = sanitizedCurPos.pos;
       rec.current_level = sanitizedCurPos.level;
@@ -9328,25 +9365,71 @@ export async function onRequest(context) {
       rec.personnel_type = personnelType;
       rec.contract_type = contractType;
       rec.wage_pay_type = wagePayType;
-      rec.contract_start_date = contractStartDate;
-      rec.contract_end_date = contractEndDate;
       rec.first_position = sanitizeData70FirstPosition(rec.first_position);
       rec.first_level = isTempRestricted ? null : sanitizeData70FirstLevel(rec.first_level);
       rec.transfer_type = isTempRestricted ? null : sanitizeData70TransferType(rec.transfer_type);
       rec.edu_major = sanitizeData70EduMajor(rec.edu_major);
 
-      // สถานะการดำรงตำแหน่งรายบุคคล (รองรับ เสียชีวิต / ย้ายไปต่างจังหวัด / เกษียณอายุ / ย้ายไปหน่วยงานอื่น หรือค่าว่าง=ปฏิบัติงานปกติ)
-      const ALLOWED_EMP_STATUSES = new Set(['เสียชีวิต', 'ย้ายไปต่างจังหวัด', 'เกษียณอายุ', 'ย้ายไปหน่วยงานอื่น']);
+      // สถานะการดำรงตำแหน่งรายบุคคล (รองรับ เสียชีวิต / ย้ายไปต่างจังหวัด / เกษียณอายุ / ย้ายไปหน่วยงานอื่น / ไม่ต่อสัญญา / ลาออก หรือค่าว่าง=ปฏิบัติงานปกติ)
+      const ALLOWED_EMP_STATUSES = new Set(['เสียชีวิต', 'ย้ายไปต่างจังหวัด', 'เกษียณอายุ', 'ย้ายไปหน่วยงานอื่น', 'ไม่ต่อสัญญา', 'ลาออก']);
       const rawEmpStatus = normalizeSpaces(rec.employment_status !== undefined ? rec.employment_status : (prevData70Row ? prevData70Row.employment_status : ''));
-      const empStatus = ALLOWED_EMP_STATUSES.has(rawEmpStatus) ? rawEmpStatus : '';
+      let empStatus = ALLOWED_EMP_STATUSES.has(rawEmpStatus) ? rawEmpStatus : '';
       const nowThEmp = new Date(Date.now() + (7 * 60 * 60 * 1000));
       const defaultBeToday = `${nowThEmp.getUTCFullYear() + 543}-${String(nowThEmp.getUTCMonth() + 1).padStart(2, '0')}-${String(nowThEmp.getUTCDate()).padStart(2, '0')}`;
-      const empStatusDate = empStatus
+      let empStatusDate = empStatus
         ? (formatThaiDateISO(rec.employment_status_date !== undefined ? rec.employment_status_date : (prevData70Row ? prevData70Row.employment_status_date : '')) || defaultBeToday)
         : '';
-      const empStatusNote = empStatus
+      let empStatusNote = empStatus
         ? normalizeSpaces(rec.employment_status_note !== undefined ? rec.employment_status_note : (prevData70Row ? prevData70Row.employment_status_note : '')).slice(0, 255)
         : '';
+
+      // กลไกจัดการสถานะเมื่อครบกำหนดสัญญาจ้าง (ลูกจ้างชั่วคราวเงินบำรุง / พ.ก.ส. #098)
+      if (isTempRestricted) {
+        if (contractStatus.includes('ต่อสัญญา') && !contractStatus.includes('ไม่ต่อสัญญา')) {
+          const oldStart = contractStartDate || formatThaiDateISO(prevData70Row?.contract_start_date || '');
+          const oldEnd = contractEndDate || formatThaiDateISO(prevData70Row?.contract_end_date || '');
+          if (renewStartDate && renewEndDate) {
+            contractStartDate = renewStartDate;
+            contractEndDate = renewEndDate;
+            contractStatus = 'ยังอยู่ในสัญญา (ปกติ)';
+            contractEndReason = '';
+            resignDate = '';
+            if (empStatus === 'ไม่ต่อสัญญา' || empStatus === 'ลาออก') {
+              empStatus = '';
+              empStatusDate = '';
+              empStatusNote = '';
+            }
+            const yearTag = renewStartDate.slice(0, 4) || defaultBeToday.slice(0, 4);
+            pendingContractOrderToLog = {
+              order_type: 'ต่อสัญญาจ้าง',
+              order_no: renewOrderNo || `ต่อสัญญา/${yearTag}`,
+              order_date: defaultBeToday,
+              effective_date: renewStartDate,
+              remark: `ต่อสัญญาจ้าง (${contractType || personnelType}) | เดิม: ${oldStart || '-'} ถึง ${oldEnd || '-'} → ใหม่: ${renewStartDate} ถึง ${renewEndDate}`
+            };
+          }
+        } else if (contractStatus.includes('ไม่ต่อสัญญา') || contractStatus.includes('ลาออก')) {
+          const termType = contractStatus.includes('ไม่ต่อสัญญา') ? 'ไม่ต่อสัญญา' : 'ลาออก';
+          const effTermDate = resignDate || contractEndDate || defaultBeToday;
+          resignDate = effTermDate;
+          empStatus = termType;
+          empStatusDate = effTermDate;
+          empStatusNote = contractEndReason || `${termType} (สิ้นสุดสัญญา ${contractEndDate || effTermDate})`;
+          const yearTag = effTermDate.slice(0, 4) || defaultBeToday.slice(0, 4);
+          pendingContractOrderToLog = {
+            order_type: termType,
+            order_no: `${termType}/${yearTag}`,
+            order_date: defaultBeToday,
+            effective_date: effTermDate,
+            remark: contractEndReason || `${termType} (${contractType || personnelType} สิ้นสุดสัญญา ${contractEndDate || effTermDate})`
+          };
+        }
+      }
+      rec.contract_start_date = contractStartDate;
+      rec.contract_end_date = contractEndDate;
+      rec.contract_status = contractStatus;
+      rec.contract_end_reason = contractEndReason;
+      rec.resign_date = resignDate;
 
       // สถานะพ้นจากตำแหน่ง (เสียชีวิต / ย้ายไปต่างจังหวัด / เกษียณอายุ) ถูกเก็บในคอลัมน์ employment_status / employment_status_date / employment_status_note โดยตรง
       // ไม่เขียนข้อความนอกมาตรฐานลงใน change_pos_1..14 เพื่อรักษาความถูกต้องของตัวเลือกตำแหน่งมาตรฐานทั้ง 14 ครั้ง
@@ -9491,7 +9574,8 @@ export async function onRequest(context) {
           child2_school_type, child2_grade, child2_tuition,
           child3_school_type, child3_grade, child3_tuition,
           employment_status, employment_status_date, employment_status_note,
-          personnel_type, contract_type, wage_pay_type, contract_start_date, contract_end_date
+          personnel_type, contract_type, wage_pay_type, contract_start_date, contract_end_date,
+          contract_status, contract_end_reason, resign_date
         ) VALUES (
           ${seqNo},
           ${smlSeq},
@@ -9545,7 +9629,10 @@ export async function onRequest(context) {
           ${sqlEsc(contractType)},
           ${sqlEsc(wagePayType)},
           ${sqlEsc(contractStartDate)},
-          ${sqlEsc(contractEndDate)}
+          ${sqlEsc(contractEndDate)},
+          ${sqlEsc(contractStatus)},
+          ${sqlEsc(contractEndReason)},
+          ${sqlEsc(resignDate)}
         )
         ON DUPLICATE KEY UPDATE
           seq_no = VALUES(seq_no),
@@ -9599,7 +9686,10 @@ export async function onRequest(context) {
           contract_type = VALUES(contract_type),
           wage_pay_type = VALUES(wage_pay_type),
           contract_start_date = VALUES(contract_start_date),
-          contract_end_date = VALUES(contract_end_date);
+          contract_end_date = VALUES(contract_end_date),
+          contract_status = VALUES(contract_status),
+          contract_end_reason = VALUES(contract_end_reason),
+          resign_date = VALUES(resign_date);
       `);
       }
 
@@ -9756,6 +9846,9 @@ export async function onRequest(context) {
         wage_pay_type: wagePayType,
         contract_start_date: contractStartDate,
         contract_end_date: contractEndDate,
+        contract_status: contractStatus,
+        contract_end_reason: contractEndReason,
+        resign_date: resignDate,
         fullname: normFullname,
         birth_date: stdBirthDate,
         phone: rawPhone,
@@ -9773,6 +9866,35 @@ export async function onRequest(context) {
         total_income: totalIncome,
         employment_status: empStatus
       });
+
+      // บันทึกประวัติการต่อสัญญาจ้าง / ไม่ต่อสัญญา / ลาออก ลงตาราง personnel_orders (#098)
+      if (pendingContractOrderToLog) {
+        try {
+          const hInfoC = resolveLegacyHospitalInfo({ hname: rec.hname || '' });
+          await upsertPersonnelOrderRecord(db, {
+            cid,
+            fullname: normFullname,
+            order_type: pendingContractOrderToLog.order_type,
+            order_no: pendingContractOrderToLog.order_no,
+            order_date: pendingContractOrderToLog.order_date,
+            effective_date: pendingContractOrderToLog.effective_date,
+            old_hospname: normalizeSpaces(rec.hname || ''),
+            old_hoscode: hInfoC.hoscode || '',
+            old_workgroup: normalizeSpaces(rec.work_group || ''),
+            old_position: normalizeSpaces(rec.current_position || ''),
+            old_level: normalizeSpaces(rec.current_level || ''),
+            old_position_no: normPositionNo || '',
+            new_hospname: normalizeSpaces(rec.hname || ''),
+            new_hoscode: hInfoC.hoscode || '',
+            new_workgroup: normalizeSpaces(rec.work_group || ''),
+            new_position: normalizeSpaces(rec.current_position || ''),
+            new_level: normalizeSpaces(rec.current_level || ''),
+            new_position_no: normPositionNo || '',
+            salary,
+            remark: pendingContractOrderToLog.remark
+          });
+        } catch (_) {}
+      }
 
       // ซิงก์ข้อมูลบุคลากร (ชื่อ-สกุล, ตำแหน่ง+ระดับ, ชื่อ รพ.สต., เลขบัญชี, เบอร์โทร, อีเมล) กลับไปยัง tbmain, person, tbdetail โดยเทียบเลข 13 หลัก
       const normP = normPhone(rawPhone);
@@ -10040,6 +10162,7 @@ export async function onRequest(context) {
            d.position_no, d.position_history, d.salary, d.total_income, d.phone,
            d.transfer_date, d.first_appoint_date, d.transfer_type,
            d.personnel_type, d.contract_type, d.wage_pay_type,
+           d.contract_start_date, d.contract_end_date, d.contract_status, d.contract_end_reason, d.resign_date,
            d.employment_status, d.employment_status_date, d.employment_status_note`
         : 'd.*';
       // ดึงเกิน 1 แถว (pageLimit + 1) เพื่อรู้ has_more ทันทีโดยไม่ต้องยิง COUNT(*) เพิ่มทุกชุด

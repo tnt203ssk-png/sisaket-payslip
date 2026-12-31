@@ -1780,3 +1780,24 @@
   - ผ่าน V8 Syntax Check ครบ 5 ไฟล์ (`V8_ALL_5_OK=True`), Public IP Scan = `0`, ยืนยันดาวน์โหลด `Template_Transfer_Order_2524_2569.xlsx` (`HTTP 200`, 8,333 bytes)
   - นำเข้าคำสั่งย้าย ที่ **`2524/2569`** สำเร็จครบ **11 / 11 ราย (100%)**, ปลดช่องเดิมใน `manpower_framework` ครบ **11 ช่อง**, บรรจุช่องใหม่ + ซิงค์ `personnel_data70`, `manpower_framework`, `tbmain/person` (รหัส 5 หลักตรงทุกแห่ง) และบันทึก `personnel_orders` ครบถ้วน
   - ซิงค์ประวัติคำสั่งเลื่อนระดับเข้า `personnel_orders` สำเร็จครบ: `2614/2569` (**42 ราย**) + `2540/2569` (**31 ราย**) รวมยอดในทะเบียน `personnel_orders` ปัจจุบัน **`84` รายการ** (`2524/2569`: 11, `2540/2569`: 31, `2614/2569`: 42)
+
+
+---
+
+## #098 — ระบบจัดการสถานะเมื่อครบกำหนดสัญญาจ้าง (ยังอยู่ในสัญญา / ต่อสัญญา / ไม่ต่อสัญญา / ลาออก) พร้อมแถบแจ้งเตือนอัตโนมัติ ป้ายในตาราง บันทึกประวัติลง `personnel_orders` และกฎข้อ 41
+- **วันที่/เวลา:** 2026-12-31 16:48 (+07:00)
+- **สรุปคำสั่ง/วัตถุประสงค์:**
+  1. เพิ่มช่องเลือก **"สถานะสัญญาจ้าง (`contract_status`)"** 4 ตัวเลือก (`ยังอยู่ในสัญญา (ปกติ)`, `1. ต่อสัญญา`, `2. ไม่ต่อสัญญา`, `3. ลาออก`) ในกรอบข้อมูลสัญญาจ้างลูกจ้างชั่วคราวเงินบำรุง / พ.ก.ส. (`#d70TempContractBox`) พร้อมแถบแจ้งเตือนอัตโนมัติสีแดง/ส้มเมื่อใกล้ครบกำหนดภายใน 30 วันหรือเลยวันสิ้นสุดสัญญาแล้ว และแสดงป้ายกำกับ `[ครบกำหนดสัญญา]` / `[ใกล้ครบสัญญา X วัน]` / `[ไม่ต่อสัญญา]` / `[ลาออก]` ในตารางรายชื่อหลักของ `data70`
+  2. รองรับกลไกการทำงานครบทั้ง 3 กรณีเมื่อแอดมินเลือกและกดบันทึก:
+     - **`1. ต่อสัญญา`**: เปิดฟอร์มย่อยกรอกวันเริ่ม-สิ้นสุดสัญญารอบใหม่ (ตั้งค่าเริ่มต้นวันถัดจากวันสิ้นสุดเดิม + 1 ปีอัตโนมัติ) และเลขที่คำสั่ง/สัญญา → เก็บประวัติสัญญารอบเดิมลง `personnel_orders` (`order_type = 'ต่อสัญญาจ้าง'`) แล้วอัปเดตวันสัญญารอบใหม่พร้อมรีเซ็ต `contract_status` กลับเป็น `ยังอยู่ในสัญญา (ปกติ)`
+     - **`2. ไม่ต่อสัญญา` / `3. ลาออก`**: เปิดช่องระบุวันที่พ้นสภาพและหมายเหตุ → บันทึกประวัติลง `personnel_orders` (`order_type = 'ไม่ต่อสัญญา'` หรือ `'ลาออก'`), อัปเดต `employment_status` เป็นพ้นสภาพและปลดออกจากผู้ปฏิบัติงานปัจจุบันในผังโครงสร้างและรายงาน 21 คอลัมน์ (คงประวัติไว้ในฐานข้อมูลเพื่อสืบค้นและออกหนังสือรับรองได้)
+  3. เพิ่มคอลัมน์ `contract_status`, `contract_end_reason`, `resign_date` ในทั้งตาราง `personnel_data70` และ `temp_maintenance_personnel` (ผ่าน `_ensuredTablesCache` Fast-Path Migration) และรองรับครบใน `save_data70` และ `list_data70`
+  4. แสดงประวัติการต่อสัญญาจ้าง/ไม่ต่อสัญญา/ลาออก เรียงจากล่าสุดในแท็บ 2 (`#d70PersonOrdersList_tab2`) และทะเบียนประวัติคำสั่งทั้งหมด (`#personnelOrdersRegistryModal`)
+  5. เพิ่ม **กฎข้อที่ 41 (`Temporary & MOPH Employee Contract Renewal / Termination Rule`)** ใน `.antigravityrules` และอัปเดต Cache Busting เป็น `data70.js?v=20261231o`
+- **ไฟล์ที่แก้ไข:**
+  - `functions/api/slip.js`: เพิ่มคอลัมน์ `contract_status`, `contract_end_reason`, `resign_date` บน `personnel_data70` & `temp_maintenance_personnel`, เพิ่ม `'ไม่ต่อสัญญา'`/`'ลาออก'` ในชุดสถานะพ้นสภาพ (`SEPARATED_STATUS_SET`, `ALLOWED_EMP_STATUSES`), เพิ่มตรรกะต่อสัญญา/พ้นสภาพพร้อมบันทึก `personnel_orders` ใน `save_data70`, และเพิ่มคอลัมน์สัญญาใน `list_data70` Light Mode
+  - `index.html`: เพิ่ม `#d70ContractExpiryAlert`, `#d70_contract_status`, `#d70ContractRenewBox`, `#d70ContractTermBox`, ตัวเลือก `ต่อสัญญาจ้าง`/`ไม่ต่อสัญญา`/`ลาออก` ในแท็บ 2 & ทะเบียนประวัติคำสั่ง และอัปเดต Cache Busting เป็น `data70.js?v=20261231o`
+  - `data70.js`: เพิ่ม `evaluateTempContractExpiry`, `updateD70ContractExpiryAlert`, `onD70ContractStatusChange`, `renderTempContractStatusBadge`, อัปเดต `MF_SEPARATION_STATUS_STYLES`, `populateData70Form`, `saveData70Form`, และตาราง `loadAdminData70List`
+  - `.antigravityrules`: เพิ่ม **กฎข้อที่ 41**
+- **ผลการตรวจสอบ (Verification):**
+  - ผ่าน V8 Syntax Check ครบ 5 ไฟล์ (`V8_ALL_5_OK=True`), Public IP Scan = `0`, และ Commit & Push ขึ้น `origin/main` เรียบร้อยแล้ว

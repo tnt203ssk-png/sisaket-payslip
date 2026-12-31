@@ -1433,6 +1433,7 @@
               </div>
               <!-- กล่องรายละเอียดสัญญาจ้างสำหรับประเภท 3 (พ.ก.ส. สัญญา 4 ปี) และประเภท 4 (ลูกจ้างชั่วคราวเงินบำรุง สัญญา 1 ปี/จ้างต่อเนื่อง) -->
               <div id="d70TempContractBox" style="display:none; margin-top:8px; padding:9px 10px; background:#f0fdfa; border:1px solid #5eead4; border-radius:6px;">
+                <div id="d70ContractExpiryAlert" style="display:none; margin-bottom:8px; padding:8px 10px; border-radius:6px; font-size:12.5px; font-weight:bold; line-height:1.4;"></div>
                 <div style="font-size:12px; font-weight:bold; color:#0f766e; margin-bottom:6px;">
                   📋 ข้อมูลสัญญาจ้าง (ฐานข้อมูลลูกจ้างชั่วคราวเงินบำรุง / พ.ก.ส. — ซิงก์ลงตารางฐานข้อมูลแยกอัตโนมัติ)
                 </div>
@@ -1462,8 +1463,55 @@
                   <div>
                     <label for="d70_contract_end_date" style="font-size:12px; font-weight:bold; color:#115e59; display:block; margin-bottom:2px;">วันที่สิ้นสุดสัญญา (พ.ศ. YYYY-MM-DD):</label>
                     <div style="display:flex; gap:4px; align-items:stretch;">
-                      <input type="text" id="d70_contract_end_date" maxlength="20" placeholder="เช่น 2572-09-30" onclick="openThaiBeCalendar('d70_contract_end_date', 'วันที่สิ้นสุดสัญญาจ้าง', false)" onblur="onD70DateInputBlur(this, false)" oninput="onD70DateInputLive(this, false)" style="flex:1; min-width:0; padding:6px; font-size:12.5px; border:1px solid #14b8a6; border-radius:4px; box-sizing:border-box;">
+                      <input type="text" id="d70_contract_end_date" maxlength="20" placeholder="เช่น 2572-09-30" onclick="openThaiBeCalendar('d70_contract_end_date', 'วันที่สิ้นสุดสัญญาจ้าง', false)" onblur="onD70DateInputBlur(this, false); updateD70ContractExpiryAlert();" oninput="onD70DateInputLive(this, false); updateD70ContractExpiryAlert();" style="flex:1; min-width:0; padding:6px; font-size:12.5px; border:1px solid #14b8a6; border-radius:4px; box-sizing:border-box;">
                       <button type="button" onclick="openThaiBeCalendar('d70_contract_end_date', 'วันที่สิ้นสุดสัญญาจ้าง', false)" title="เปิดปฏิทิน พ.ศ." style="background:#ccfbf1; color:#0f766e; border:1px solid #5eead4; border-radius:4px; padding:0 8px; font-size:14px; cursor:pointer; flex-shrink:0;">📅</button>
+                    </div>
+                  </div>
+                  <div>
+                    <label for="d70_contract_status" style="font-size:12px; font-weight:bold; color:#0f766e; display:block; margin-bottom:2px;">สถานะสัญญาจ้าง:</label>
+                    <select id="d70_contract_status" onchange="onD70ContractStatusChange()" style="width:100%; padding:6px; font-size:13px; font-weight:bold; border:1.5px solid #0d9488; border-radius:4px; background:#fff; color:#115e59; box-sizing:border-box;">
+                      <option value="ยังอยู่ในสัญญา (ปกติ)">ยังอยู่ในสัญญา (ปกติ)</option>
+                      <option value="1. ต่อสัญญา">1. ต่อสัญญา</option>
+                      <option value="2. ไม่ต่อสัญญา">2. ไม่ต่อสัญญา</option>
+                      <option value="3. ลาออก">3. ลาออก</option>
+                    </select>
+                  </div>
+                </div>
+
+                <!-- ฟอร์มย่อยกรณีเลือก 1. ต่อสัญญา -->
+                <div id="d70ContractRenewBox" style="display:none; margin-top:8px; padding:9px 10px; background:#dcfce7; border:1px solid #86efac; border-radius:6px;">
+                  <div style="font-size:12px; font-weight:bold; color:#166534; margin-bottom:6px;">
+                    🔄 รายละเอียดการต่อสัญญารอบใหม่ (เมื่อกดบันทึก ระบบจะเก็บสัญญารอบเดิมเข้าประวัติ <code>personnel_orders</code> และอัปเดตวันสัญญารอบใหม่พร้อมรีเซ็ตสถานะเป็นปกติ)
+                  </div>
+                  <div style="display:grid; grid-template-columns:repeat(auto-fit, minmax(180px, 1fr)); gap:8px;">
+                    <div>
+                      <label for="d70_renew_start_date" style="font-size:12px; font-weight:bold; color:#166534; display:block; margin-bottom:2px;">วันที่เริ่มสัญญารอบใหม่ (พ.ศ.):</label>
+                      <input type="text" id="d70_renew_start_date" maxlength="20" placeholder="เช่น 2569-10-01" style="width:100%; padding:6px; font-size:12.5px; border:1px solid #22c55e; border-radius:4px; background:#fff; box-sizing:border-box;">
+                    </div>
+                    <div>
+                      <label for="d70_renew_end_date" style="font-size:12px; font-weight:bold; color:#166534; display:block; margin-bottom:2px;">วันที่สิ้นสุดสัญญารอบใหม่ (พ.ศ.):</label>
+                      <input type="text" id="d70_renew_end_date" maxlength="20" placeholder="เช่น 2570-09-30" style="width:100%; padding:6px; font-size:12.5px; border:1px solid #22c55e; border-radius:4px; background:#fff; box-sizing:border-box;">
+                    </div>
+                    <div>
+                      <label for="d70_renew_order_no" style="font-size:12px; font-weight:bold; color:#166534; display:block; margin-bottom:2px;">เลขที่คำสั่ง/สัญญาจ้างใหม่ (ถ้ามี):</label>
+                      <input type="text" id="d70_renew_order_no" placeholder="เช่น 1234/2569" style="width:100%; padding:6px; font-size:12.5px; border:1px solid #22c55e; border-radius:4px; background:#fff; box-sizing:border-box;">
+                    </div>
+                  </div>
+                </div>
+
+                <!-- ฟอร์มย่อยกรณีเลือก 2. ไม่ต่อสัญญา หรือ 3. ลาออก -->
+                <div id="d70ContractTermBox" style="display:none; margin-top:8px; padding:9px 10px; background:#fef2f2; border:1px solid #fca5a5; border-radius:6px;">
+                  <div style="font-size:12px; font-weight:bold; color:#991b1b; margin-bottom:6px;">
+                    🛑 รายละเอียดการพ้นสภาพ (ระบบจะบันทึกประวัติลง <code>personnel_orders</code>, ปรับสถานะเป็นพ้นสภาพ และปลดออกจากผังโครงสร้าง/รายงาน 21 คอลัมน์ แต่คงประวัติไว้สืบค้น)
+                  </div>
+                  <div style="display:grid; grid-template-columns:repeat(auto-fit, minmax(200px, 1fr)); gap:8px;">
+                    <div>
+                      <label for="d70_resign_date" style="font-size:12px; font-weight:bold; color:#991b1b; display:block; margin-bottom:2px;">วันที่พ้นสภาพ / วันที่มีผล (พ.ศ. YYYY-MM-DD):</label>
+                      <input type="text" id="d70_resign_date" maxlength="20" placeholder="เช่น 2569-09-30" style="width:100%; padding:6px; font-size:12.5px; border:1px solid #ef4444; border-radius:4px; background:#fff; box-sizing:border-box;">
+                    </div>
+                    <div>
+                      <label for="d70_contract_end_reason" style="font-size:12px; font-weight:bold; color:#991b1b; display:block; margin-bottom:2px;">หมายเหตุ / เหตุผล:</label>
+                      <input type="text" id="d70_contract_end_reason" placeholder="เช่น ครบกำหนดสัญญาไม่ประสงค์ต่อ / ลาออกไปศึกษาต่อ" style="width:100%; padding:6px; font-size:12.5px; border:1px solid #ef4444; border-radius:4px; background:#fff; box-sizing:border-box;">
                     </div>
                   </div>
                 </div>
@@ -1694,7 +1742,7 @@
           <!-- ประวัติคำสั่งย้าย/เลื่อนระดับรายบุคคล (เชื่อมตาราง personnel_orders) -->
           <div id="d70Tab2OrdersWrap" style="margin-top:14px; background:#f8fafc; border:1px solid #cbd5e1; border-radius:8px; padding:12px;">
             <div style="display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:6px; margin-bottom:6px; border-bottom:1px dashed #cbd5e1; padding-bottom:6px;">
-              <strong style="color:#0f766e; font-size:13.5px;">📚 ประวัติเลขที่คำสั่งย้าย / เลื่อนระดับ (จากตาราง <code>personnel_orders</code> — เรียงจากล่าสุด)</strong>
+              <strong style="color:#0f766e; font-size:13.5px;">📚 ประวัติการเลื่อนตำแหน่ง / ย้าย / ต่อสัญญาจ้าง (จากตาราง <code>personnel_orders</code> — เรียงจากล่าสุด)</strong>
               <button type="button" onclick="toggleD70ManualOrderForm('tab2')" style="background:#0f766e; color:#fff; border:none; padding:4px 10px; border-radius:4px; font-size:12px; font-weight:bold; cursor:pointer;">➕ เพิ่มประวัติคำสั่ง</button>
             </div>
             <div id="d70ManualOrderForm_tab2" style="display:none; background:#fff; border:1px solid #99f6e4; border-radius:6px; padding:10px; margin-bottom:8px;">
@@ -1702,6 +1750,9 @@
                 <select id="d70MoType_tab2" style="padding:5px; font-size:12px; border:1px solid #94a3b8; border-radius:4px;">
                   <option value="ย้ายภายในสังกัด">ย้ายภายในสังกัด</option>
                   <option value="เลื่อนระดับ">เลื่อนระดับ</option>
+                  <option value="ต่อสัญญาจ้าง">ต่อสัญญาจ้าง</option>
+                  <option value="ไม่ต่อสัญญา">ไม่ต่อสัญญา</option>
+                  <option value="ลาออก">ลาออก</option>
                   <option value="บรรจุ/รับโอน">บรรจุ/รับโอน</option>
                 </select>
                 <input type="text" id="d70MoNo_tab2" placeholder="เลขที่คำสั่ง เช่น 2524/2569" style="padding:5px; font-size:12px; border:1px solid #94a3b8; border-radius:4px;">
@@ -4637,6 +4688,9 @@
           <option value="ALL">ทุกประเภทคำสั่ง</option>
           <option value="ย้ายภายในสังกัด">ย้ายภายในสังกัด</option>
           <option value="เลื่อนระดับ">เลื่อนระดับ</option>
+          <option value="ต่อสัญญาจ้าง">ต่อสัญญาจ้าง</option>
+          <option value="ไม่ต่อสัญญา">ไม่ต่อสัญญา</option>
+          <option value="ลาออก">ลาออก</option>
           <option value="บรรจุ/รับโอน">บรรจุ/รับโอน</option>
         </select>
         <button type="button" onclick="loadPersonnelOrdersRegistry()" style="background:#1e40af; color:#fff; border:none; padding:7px 14px; border-radius:5px; font-weight:bold; font-size:13px; cursor:pointer;">🔍 ค้นหา</button>
@@ -4651,6 +4705,6 @@
   <script src="app.js?v=20261230a"></script>
   <script src="chospital_sisaket.js?v=20261225b"></script>
   <script src="manpower_plan2570.js?v=20261225b"></script>
-  <script src="data70.js?v=20261231n"></script>
+  <script src="data70.js?v=20261231o"></script>
 </BODY>
 </HTML>
