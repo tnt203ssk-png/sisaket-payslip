@@ -11670,11 +11670,11 @@ export async function onRequest(context) {
         ELSE ''
       END`;
 
-      // 1. ซิงก์ชื่อ-สกุล, ตำแหน่ง+ระดับ, เลขบัญชี, เบอร์โทร, อีเมล ลงตาราง tbmain (เทียบเลข 13 หลัก REPLACE(TRIM(...), '-', ''))
+      // 1. ซิงก์ชื่อ-สกุล, ตำแหน่ง+ระดับ, เลขบัญชี, เบอร์โทร, อีเมล ลงตาราง tbmain (เทียบเลข 13 หลัก REPLACE(TRIM(idno), '-', '') = d.cid)
       await db.query(`
         UPDATE tbmain m
         INNER JOIN personnel_data70 d
-          ON REPLACE(TRIM(m.idno), '-', '') COLLATE utf8_general_ci = REPLACE(TRIM(d.cid), '-', '') COLLATE utf8_general_ci
+          ON REPLACE(TRIM(m.idno), '-', '') COLLATE utf8_general_ci = d.cid COLLATE utf8_general_ci
         SET
           m.nname = CASE WHEN d.fullname IS NOT NULL AND TRIM(d.fullname) <> '' THEN TRIM(d.fullname) ELSE m.nname END,
           m.nposit = CASE WHEN (${posExprSql}) <> '' THEN (${posExprSql}) ELSE m.nposit END,
@@ -11685,22 +11685,12 @@ export async function onRequest(context) {
         WHERE UPPER(TRIM(d.cid)) NOT LIKE 'VAC%';
       `);
 
-      // 2. ซิงก์เลขที่บัญชีลงตาราง tbdetail
-      await db.query(`
-        UPDATE tbdetail dt
-        INNER JOIN personnel_data70 d
-          ON REPLACE(TRIM(dt.idno), '-', '') COLLATE utf8_general_ci = REPLACE(TRIM(d.cid), '-', '') COLLATE utf8_general_ci
-        SET dt.nobank = TRIM(d.bank_account)
-        WHERE UPPER(TRIM(d.cid)) NOT LIKE 'VAC%'
-          AND d.bank_account IS NOT NULL AND TRIM(d.bank_account) <> '';
-      `);
-
-      // 3. สร้างแถวในตาราง person ให้บุคลากรที่มีทั้งใน tbmain และ personnel_data70 แต่ยังไม่มีแถวใน person
+      // 2. สร้างแถวในตาราง person ให้บุคลากรที่มีทั้งใน tbmain และ personnel_data70 แต่ยังไม่มีแถวใน person
       try {
         await db.query(`
           INSERT INTO person (idno, nname, nobank, nposit, hosp1, tam1, amp1, provine1, hoscode, mbphone, email)
           SELECT
-            REPLACE(TRIM(d.cid), '-', '') AS idno,
+            d.cid AS idno,
             COALESCE(NULLIF(TRIM(d.fullname), ''), m.nname, '') AS nname,
             COALESCE(NULLIF(TRIM(d.bank_account), ''), m.nobank, '') AS nobank,
             COALESCE(NULLIF((${posExprSql}), ''), m.nposit, '') AS nposit,
@@ -11713,15 +11703,15 @@ export async function onRequest(context) {
             COALESCE(NULLIF(TRIM(d.email), ''), m.email, '') AS email
           FROM tbmain m
           INNER JOIN personnel_data70 d
-            ON REPLACE(TRIM(m.idno), '-', '') COLLATE utf8_general_ci = REPLACE(TRIM(d.cid), '-', '') COLLATE utf8_general_ci
+            ON REPLACE(TRIM(m.idno), '-', '') COLLATE utf8_general_ci = d.cid COLLATE utf8_general_ci
           LEFT JOIN person p
-            ON REPLACE(TRIM(p.idno), '-', '') COLLATE utf8_general_ci = REPLACE(TRIM(d.cid), '-', '') COLLATE utf8_general_ci
+            ON REPLACE(TRIM(p.idno), '-', '') COLLATE utf8_general_ci = d.cid COLLATE utf8_general_ci
           WHERE UPPER(TRIM(d.cid)) NOT LIKE 'VAC%'
             AND p.idno IS NULL;
         `);
       } catch (_) {}
 
-      // 4. ดึงรายชื่อหน่วยบริการ (hname) ที่ไม่ซ้ำกัน (~145 แห่ง) มาแยก hosp1 / tam1 / amp1 / hoscode 5 หลักจาก chospital_sisaket
+      // 3. ดึงรายชื่อหน่วยบริการ (hname) ที่ไม่ซ้ำกัน (~145 แห่ง) มาแยก hosp1 / tam1 / amp1 / hoscode 5 หลักจาก chospital_sisaket
       const qDistHnames = await db.query(`
         SELECT DISTINCT TRIM(hname) AS hname
         FROM personnel_data70
@@ -11729,59 +11719,60 @@ export async function onRequest(context) {
           AND TRIM(COALESCE(hname, '')) <> '';
       `);
 
-      const hospWhen = [];
-      const tamWhen = [];
-      const ampWhen = [];
-      const codeWhen = [];
+      const hmapSelects = [];
       let hospitalsMappedCount = 0;
-
       for (const row of (qDistHnames.rows || [])) {
         const rawHn = String(row.hname || '').trim();
         if (!rawHn) continue;
         const info = resolveLegacyHospitalInfo({ hname: rawHn });
-        const kEsc = sqlEsc(rawHn);
-        if (info.hosp1) hospWhen.push(`WHEN ${kEsc} THEN ${sqlEsc(info.hosp1)}`);
-        if (info.tam1) tamWhen.push(`WHEN ${kEsc} THEN ${sqlEsc(info.tam1)}`);
-        if (info.amp1) ampWhen.push(`WHEN ${kEsc} THEN ${sqlEsc(info.amp1)}`);
-        if (info.hoscode) {
-          codeWhen.push(`WHEN ${kEsc} THEN ${sqlEsc(info.hoscode)}`);
-          hospitalsMappedCount++;
-        }
+        if (info.hoscode) hospitalsMappedCount++;
+        hmapSelects.push(
+          `SELECT ${sqlEsc(rawHn)} AS hn, ${sqlEsc(info.hosp1)} AS h1, ${sqlEsc(info.tam1)} AS t1, ${sqlEsc(info.amp1)} AS a1, ${sqlEsc(info.hoscode)} AS hc`
+        );
       }
 
-      const personHospSetParts = [
-        `p.nname = CASE WHEN d.fullname IS NOT NULL AND TRIM(d.fullname) <> '' THEN TRIM(d.fullname) ELSE p.nname END`,
-        `p.nposit = CASE WHEN (${posExprSql}) <> '' THEN (${posExprSql}) ELSE p.nposit END`,
-        `p.nobank = CASE WHEN d.bank_account IS NOT NULL AND TRIM(d.bank_account) <> '' THEN TRIM(d.bank_account) ELSE p.nobank END`,
-        `p.mbphone = CASE WHEN d.phone IS NOT NULL AND TRIM(d.phone) NOT IN ('', '0', '-') AND CHAR_LENGTH(REPLACE(REPLACE(TRIM(d.phone), '-', ''), ' ', '')) >= 9 THEN REPLACE(REPLACE(TRIM(d.phone), '-', ''), ' ', '') ELSE p.mbphone END`,
-        `p.email = CASE WHEN d.email IS NOT NULL AND TRIM(d.email) <> '' THEN TRIM(d.email) ELSE p.email END`,
-        `p.provine1 = 'จ.ศรีสะเกษ'`
-      ];
-      if (hospWhen.length > 0) {
-        personHospSetParts.push(`p.hosp1 = CASE TRIM(d.hname) ${hospWhen.join(' ')} ELSE p.hosp1 END`);
-      }
-      if (tamWhen.length > 0) {
-        personHospSetParts.push(`p.tam1 = CASE TRIM(d.hname) ${tamWhen.join(' ')} ELSE p.tam1 END`);
-      }
-      if (ampWhen.length > 0) {
-        personHospSetParts.push(`p.amp1 = CASE TRIM(d.hname) ${ampWhen.join(' ')} ELSE p.amp1 END`);
-      }
-      if (codeWhen.length > 0) {
-        personHospSetParts.push(`p.hoscode = CASE TRIM(d.hname) ${codeWhen.join(' ')} ELSE p.hoscode END`);
+      // อัปเดตข้อมูลบุคคล + สังกัด รพ.สต. + รหัส 5 หลัก + ตำบล/อำเภอ ลงตาราง person ในคำสั่งเดียว
+      if (hmapSelects.length > 0) {
+        await db.query(`
+          UPDATE person p
+          INNER JOIN personnel_data70 d
+            ON REPLACE(TRIM(p.idno), '-', '') COLLATE utf8_general_ci = d.cid COLLATE utf8_general_ci
+          LEFT JOIN (${hmapSelects.join(' UNION ALL ')}) hmap
+            ON TRIM(d.hname) COLLATE utf8_general_ci = hmap.hn COLLATE utf8_general_ci
+          SET
+            p.nname = CASE WHEN d.fullname IS NOT NULL AND TRIM(d.fullname) <> '' THEN TRIM(d.fullname) ELSE p.nname END,
+            p.nposit = CASE WHEN (${posExprSql}) <> '' THEN (${posExprSql}) ELSE p.nposit END,
+            p.nobank = CASE WHEN d.bank_account IS NOT NULL AND TRIM(d.bank_account) <> '' THEN TRIM(d.bank_account) ELSE p.nobank END,
+            p.mbphone = CASE WHEN d.phone IS NOT NULL AND TRIM(d.phone) NOT IN ('', '0', '-') AND CHAR_LENGTH(REPLACE(REPLACE(TRIM(d.phone), '-', ''), ' ', '')) >= 9 THEN REPLACE(REPLACE(TRIM(d.phone), '-', ''), ' ', '') ELSE p.mbphone END,
+            p.email = CASE WHEN d.email IS NOT NULL AND TRIM(d.email) <> '' THEN TRIM(d.email) ELSE p.email END,
+            p.hosp1 = CASE WHEN hmap.h1 IS NOT NULL AND hmap.h1 <> '' THEN hmap.h1 ELSE p.hosp1 END,
+            p.tam1 = CASE WHEN hmap.t1 IS NOT NULL AND hmap.t1 <> '' THEN hmap.t1 ELSE p.tam1 END,
+            p.amp1 = CASE WHEN hmap.a1 IS NOT NULL AND hmap.a1 <> '' THEN hmap.a1 ELSE p.amp1 END,
+            p.provine1 = 'จ.ศรีสะเกษ',
+            p.hoscode = CASE WHEN hmap.hc IS NOT NULL AND hmap.hc <> '' THEN hmap.hc ELSE p.hoscode END
+          WHERE UPPER(TRIM(d.cid)) NOT LIKE 'VAC%';
+        `);
       }
 
-      await db.query(`
-        UPDATE person p
-        INNER JOIN personnel_data70 d
-          ON REPLACE(TRIM(p.idno), '-', '') COLLATE utf8_general_ci = REPLACE(TRIM(d.cid), '-', '') COLLATE utf8_general_ci
-        SET ${personHospSetParts.join(', ')}
-        WHERE UPPER(TRIM(d.cid)) NOT LIKE 'VAC%';
-      `);
+      // 4. ซิงก์เลขที่บัญชีลงตาราง tbdetail เฉพาะแถวที่เลขบัญชีเปลี่ยน (ใช้ดัชนี idno ตรงๆ เพื่อไม่ให้ช้า/Timeout)
+      if (!body.skip_tbdetail) {
+        try {
+          await db.query(`
+            UPDATE tbdetail dt
+            INNER JOIN personnel_data70 d
+              ON dt.idno COLLATE utf8_general_ci = d.cid COLLATE utf8_general_ci
+            SET dt.nobank = TRIM(d.bank_account)
+            WHERE UPPER(TRIM(d.cid)) NOT LIKE 'VAC%'
+              AND d.bank_account IS NOT NULL AND TRIM(d.bank_account) <> ''
+              AND COALESCE(TRIM(dt.nobank), '') <> TRIM(d.bank_account);
+          `);
+        } catch (_) {}
+      }
 
       const qMatched = await db.query(`
         SELECT
-          (SELECT COUNT(*) FROM tbmain m INNER JOIN personnel_data70 d ON REPLACE(TRIM(m.idno), '-', '') COLLATE utf8_general_ci = REPLACE(TRIM(d.cid), '-', '') COLLATE utf8_general_ci WHERE UPPER(TRIM(d.cid)) NOT LIKE 'VAC%') AS cnt_tbmain,
-          (SELECT COUNT(*) FROM person p INNER JOIN personnel_data70 d ON REPLACE(TRIM(p.idno), '-', '') COLLATE utf8_general_ci = REPLACE(TRIM(d.cid), '-', '') COLLATE utf8_general_ci WHERE UPPER(TRIM(d.cid)) NOT LIKE 'VAC%') AS cnt_person;
+          (SELECT COUNT(*) FROM tbmain m INNER JOIN personnel_data70 d ON REPLACE(TRIM(m.idno), '-', '') COLLATE utf8_general_ci = d.cid COLLATE utf8_general_ci WHERE UPPER(TRIM(d.cid)) NOT LIKE 'VAC%') AS cnt_tbmain,
+          (SELECT COUNT(*) FROM person p INNER JOIN personnel_data70 d ON REPLACE(TRIM(p.idno), '-', '') COLLATE utf8_general_ci = d.cid COLLATE utf8_general_ci WHERE UPPER(TRIM(d.cid)) NOT LIKE 'VAC%') AS cnt_person;
       `);
       const matchedCount = Number(qMatched.rows[0]?.cnt_tbmain || 0);
       const personSyncedCount = Number(qMatched.rows[0]?.cnt_person || 0);
