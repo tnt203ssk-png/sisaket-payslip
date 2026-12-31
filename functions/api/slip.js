@@ -15,7 +15,8 @@ const _ensuredTablesCache = {
   manpower: false,
   manpowerReplaced: false,
   facilityConfig: false,
-  v42Proposals: false
+  v42Proposals: false,
+  personnelOrders: false
 };
 
 // In-Isolate Counts Cache (5 นาที) สำหรับสถิติรวมหน้า list_data70 ลด Query ซ้ำซ้อน (#065, #082)
@@ -1745,6 +1746,100 @@ async function ensureManpowerFrameworkTable(db) {
     }
   } catch (_) {}
   _ensuredTablesCache.manpower = true;
+}
+
+// ตารางจัดเก็บประวัติเลขที่คำสั่งและวันที่สั่ง (Multi-Order History Table — รองรับไม่จำกัดรอบ #097)
+async function ensurePersonnelOrdersTable(db) {
+  if (_ensuredTablesCache.personnelOrders) return;
+  await db.query(`
+    CREATE TABLE IF NOT EXISTS personnel_orders (
+      id INT NOT NULL AUTO_INCREMENT PRIMARY KEY,
+      cid VARCHAR(20) NOT NULL,
+      fullname VARCHAR(255) NOT NULL DEFAULT '',
+      order_type VARCHAR(80) NOT NULL DEFAULT 'ย้ายภายในสังกัด',
+      order_no VARCHAR(80) NOT NULL DEFAULT '',
+      order_date VARCHAR(20) NOT NULL DEFAULT '',
+      effective_date VARCHAR(20) NOT NULL DEFAULT '',
+      old_hospname VARCHAR(255) NOT NULL DEFAULT '',
+      old_hoscode VARCHAR(20) NOT NULL DEFAULT '',
+      old_workgroup VARCHAR(120) NOT NULL DEFAULT '',
+      old_position VARCHAR(180) NOT NULL DEFAULT '',
+      old_level VARCHAR(120) NOT NULL DEFAULT '',
+      old_position_no VARCHAR(80) NOT NULL DEFAULT '',
+      new_hospname VARCHAR(255) NOT NULL DEFAULT '',
+      new_hoscode VARCHAR(20) NOT NULL DEFAULT '',
+      new_workgroup VARCHAR(120) NOT NULL DEFAULT '',
+      new_position VARCHAR(180) NOT NULL DEFAULT '',
+      new_level VARCHAR(120) NOT NULL DEFAULT '',
+      new_position_no VARCHAR(80) NOT NULL DEFAULT '',
+      salary DOUBLE NOT NULL DEFAULT 0,
+      remark TEXT,
+      created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+      UNIQUE KEY uq_po_cid_order_eff (cid, order_no, effective_date),
+      INDEX idx_po_cid (cid),
+      INDEX idx_po_order_no (order_no),
+      INDEX idx_po_effective_date (effective_date)
+    ) ENGINE=InnoDB DEFAULT CHARSET=utf8 COLLATE=utf8_general_ci;
+  `);
+  _ensuredTablesCache.personnelOrders = true;
+}
+
+async function upsertPersonnelOrderRecord(db, rec) {
+  await ensurePersonnelOrdersTable(db);
+  const cid = cleanCid13(rec.cid || '');
+  if (cid.length !== 13) return false;
+  const fullname = normalizeSpaces(rec.fullname || '');
+  const orderType = normalizeSpaces(rec.order_type || 'ย้ายภายในสังกัด') || 'ย้ายภายในสังกัด';
+  const orderNo = normalizeSpaces(rec.order_no || '');
+  const orderDate = formatThaiDateISO(rec.order_date || '') || String(rec.order_date || '').trim();
+  const effectiveDate = formatThaiDateISO(rec.effective_date || '') || String(rec.effective_date || '').trim();
+  const oldHosp = normalizeSpaces(rec.old_hospname || '');
+  const oldHoscode = String(rec.old_hoscode || '').trim();
+  const oldWg = normalizeSpaces(rec.old_workgroup || '');
+  const oldPos = normalizeSpaces(rec.old_position || '');
+  const oldLvl = normalizeSpaces(rec.old_level || '');
+  const oldPosNo = normalizeSpaces(rec.old_position_no || '');
+  const newHosp = normalizeSpaces(rec.new_hospname || '');
+  const newHoscode = String(rec.new_hoscode || '').trim();
+  const newWg = normalizeSpaces(rec.new_workgroup || '');
+  const newPos = normalizeSpaces(rec.new_position || '');
+  const newLvl = normalizeSpaces(rec.new_level || '');
+  const newPosNo = normalizeSpaces(rec.new_position_no || '');
+  const salary = Number(rec.salary || 0) || 0;
+  const remark = normalizeSpaces(rec.remark || '');
+
+  await db.query(`
+    INSERT INTO personnel_orders (
+      cid, fullname, order_type, order_no, order_date, effective_date,
+      old_hospname, old_hoscode, old_workgroup, old_position, old_level, old_position_no,
+      new_hospname, new_hoscode, new_workgroup, new_position, new_level, new_position_no,
+      salary, remark
+    ) VALUES (
+      ${sqlEsc(cid)}, ${sqlEsc(fullname)}, ${sqlEsc(orderType)}, ${sqlEsc(orderNo)}, ${sqlEsc(orderDate)}, ${sqlEsc(effectiveDate)},
+      ${sqlEsc(oldHosp)}, ${sqlEsc(oldHoscode)}, ${sqlEsc(oldWg)}, ${sqlEsc(oldPos)}, ${sqlEsc(oldLvl)}, ${sqlEsc(oldPosNo)},
+      ${sqlEsc(newHosp)}, ${sqlEsc(newHoscode)}, ${sqlEsc(newWg)}, ${sqlEsc(newPos)}, ${sqlEsc(newLvl)}, ${sqlEsc(newPosNo)},
+      ${sqlNum(salary)}, ${sqlEsc(remark)}
+    )
+    ON DUPLICATE KEY UPDATE
+      fullname = VALUES(fullname),
+      order_type = VALUES(order_type),
+      order_date = VALUES(order_date),
+      old_hospname = VALUES(old_hospname),
+      old_hoscode = VALUES(old_hoscode),
+      old_workgroup = VALUES(old_workgroup),
+      old_position = VALUES(old_position),
+      old_level = VALUES(old_level),
+      old_position_no = VALUES(old_position_no),
+      new_hospname = VALUES(new_hospname),
+      new_hoscode = VALUES(new_hoscode),
+      new_workgroup = VALUES(new_workgroup),
+      new_position = VALUES(new_position),
+      new_level = VALUES(new_level),
+      new_position_no = VALUES(new_position_no),
+      salary = VALUES(salary),
+      remark = VALUES(remark);
+  `);
+  return true;
 }
 
 // ตารางกำหนดขนาดหน่วยบริการถาวร (Dynamic Facility Size Override S/M/L #091)
@@ -11582,6 +11677,33 @@ export async function onRequest(context) {
             `);
           } catch (_) {}
 
+          // บันทึกประวัติคำสั่งเลื่อนระดับลงตาราง personnel_orders อัตโนมัติ (#097)
+          try {
+            const hospInfoPromo = resolveLegacyHospitalInfo({ hname: targetRow.hname || '' });
+            await upsertPersonnelOrderRecord(db, {
+              cid: targetRow.cid,
+              fullname: targetRow.fullname,
+              order_type: 'เลื่อนระดับ',
+              order_no: orderNo,
+              order_date: orderDate,
+              effective_date: effectiveDate,
+              old_hospname: normalizeSpaces(targetRow.hname || ''),
+              old_hoscode: hospInfoPromo.hoscode,
+              old_workgroup: normalizeSpaces(targetRow.work_group || ''),
+              old_position: prevPos,
+              old_level: prevLevel,
+              old_position_no: prevPosNo,
+              new_hospname: normalizeSpaces(targetRow.hname || ''),
+              new_hoscode: hospInfoPromo.hoscode,
+              new_workgroup: normalizeSpaces(targetRow.work_group || ''),
+              new_position: finalTargetPos,
+              new_level: targetLevel,
+              new_position_no: finalPosNo,
+              salary: nextSalary,
+              remark: levelDowngradePrevented ? `คงระดับเดิม ${prevLevel} (Non-Downgrade)` : `เลื่อนระดับตามคำสั่ง ที่ ${orderNo}`
+            });
+          } catch (_) {}
+
           updatedCount++;
         }
 
@@ -11646,6 +11768,647 @@ export async function onRequest(context) {
         matched_list: matchedList,
         not_found_list: notFoundList,
         warnings
+      }), { headers: corsHeaders });
+    }
+
+    // ========================================================================
+    // Admin Action (#097): Two-Pass Cross-Table Transfer Engine (ย้ายตำแหน่งเชื่อมโยงครบ 4 ตาราง)
+    // 1) personnel_data70  2) manpower_framework  3) tbmain & person  4) personnel_orders
+    // ========================================================================
+    if (action === 'bulk_transfer_order') {
+      await ensureAdminUsersTable(db);
+      await ensureData70Table(db);
+      await ensureManpowerFrameworkTable(db);
+      await ensureFacilityConfigTable(db);
+      await ensurePersonnelOrdersTable(db);
+      await ensureAdminAuditLogTable(db);
+      const auth = await requireAdminAuth(db, body, url, corsHeaders);
+      if (!auth.ok) {
+        db.close();
+        return auth.response;
+      }
+
+      const items = Array.isArray(body.items) ? body.items : [];
+      if (items.length === 0) {
+        db.close();
+        return new Response(JSON.stringify({ success: false, message: 'ไม่พบรายการบุคลากรสำหรับนำเข้าคำสั่งย้าย' }), { status: 400, headers: corsHeaders });
+      }
+      if (items.length > 35) {
+        db.close();
+        return new Response(JSON.stringify({ success: false, message: 'กรุณาแบ่งส่งข้อมูลไม่เกิน 35 รายการต่อรอบ' }), { status: 400, headers: corsHeaders });
+      }
+
+      const dryRun = Boolean(body.dry_run);
+      const orderNo = normalizeSpaces(body.order_no || '2524/2569');
+      const orderDate = formatThaiDateISO(body.order_date || '2569-12-29') || '2569-12-29';
+      const orderType = normalizeSpaces(body.order_type || 'ย้ายภายในสังกัด') || 'ย้ายภายในสังกัด';
+      const defaultEffDate = formatThaiDateISO(body.effective_date || '2570-01-04') || '2570-01-04';
+
+      const stripTitleAndSpaces = (rawName) => {
+        let s = normalizeSpaces(rawName || '');
+        if (!s) return '';
+        s = s
+          .replace(/^ว่าที่\s*(?:ร้อยตรีหญิง|ร้อยตรี|ร\.?ต\.?หญิง|ร\.?ต\.?|รต\.?หญิง|รต\.?)\s*/i, '')
+          .replace(/^(?:นางสาว|น\.ส\.|นาง|นาย|ดร\.|ทพ\.|ทพญ\.|ภก\.|ภญ\.|นพ\.|พญ\.)\s*/i, '')
+          .replace(/\s+/g, '');
+        return s;
+      };
+      const extractSurname = (rawName) => {
+        const s = normalizeSpaces(rawName || '');
+        const parts = s.split(' ').filter(Boolean);
+        return parts.length >= 2 ? parts[parts.length - 1] : '';
+      };
+      const calcBigramSim = (a, b) => {
+        const s1 = String(a || '');
+        const s2 = String(b || '');
+        if (!s1 || !s2) return 0;
+        if (s1 === s2) return 1;
+        if (s1.length < 2 || s2.length < 2) return s1 === s2 ? 1 : 0;
+        const m1 = new Map();
+        for (let i = 0; i < s1.length - 1; i++) {
+          const bg = s1.slice(i, i + 2);
+          m1.set(bg, (m1.get(bg) || 0) + 1);
+        }
+        let inter = 0;
+        for (let i = 0; i < s2.length - 1; i++) {
+          const bg = s2.slice(i, i + 2);
+          const cnt = m1.get(bg) || 0;
+          if (cnt > 0) { inter++; m1.set(bg, cnt - 1); }
+        }
+        return (2 * inter) / ((s1.length - 1) + (s2.length - 1));
+      };
+      const isSimilarName = (a, b) => {
+        const ca = stripTitleAndSpaces(a);
+        const cb = stripTitleAndSpaces(b);
+        if (!ca || !cb) return false;
+        if (ca === cb) return true;
+        const sa = extractSurname(a);
+        const sb = extractSurname(b);
+        if (sa && sb && sa === sb) {
+          const fa = ca.slice(0, Math.max(1, ca.length - sa.length));
+          const fb = cb.slice(0, Math.max(1, cb.length - sb.length));
+          if (calcBigramSim(fa, fb) >= 0.45) return true;
+        }
+        return calcBigramSim(ca, cb) >= 0.62;
+      };
+
+      // Phase 1: ดึงดัชนีบุคลากรน้ำหนักเบา + ดัชนี รพ.สต. (sml_seq, hname, sml_size, hoscode)
+      const qAllActive = await db.query(`
+        SELECT cid, sml_seq, hname, sml_size, fullname, position_no, personnel_type,
+               COALESCE(employment_status, '') AS employment_status
+        FROM personnel_data70
+        WHERE UPPER(TRIM(cid)) NOT LIKE 'VAC%';
+      `);
+      const qHospList = await db.query(`
+        SELECT sml_seq, TRIM(hname) AS hname, MAX(UPPER(TRIM(COALESCE(sml_size, 'S')))) AS sml_size
+        FROM personnel_data70
+        WHERE sml_seq >= 1 AND TRIM(COALESCE(hname, '')) <> ''
+        GROUP BY sml_seq, TRIM(hname);
+      `);
+      const fcOverrides = await loadFacilitySizeOverridesMap(db, []);
+
+      const hospByCode = new Map();
+      const hospEntries = [];
+      for (const hr of (qHospList.rows || [])) {
+        const seq = Number(hr.sml_seq || 0);
+        const hn = normalizeSpaces(hr.hname || '');
+        if (!seq || !hn) continue;
+        const ov = fcOverrides.get(seq);
+        const sz = (ov && ov.sml_size) || String(hr.sml_size || 'S').trim().toUpperCase();
+        const leg = resolveLegacyHospitalInfo({ hname: hn });
+        const entry = { sml_seq: seq, hname: hn, sml_size: sz, hoscode: leg.hoscode, hosp1: leg.hosp1, tam1: leg.tam1, amp1: leg.amp1 };
+        hospEntries.push(entry);
+        if (leg.hoscode && !hospByCode.has(leg.hoscode)) hospByCode.set(leg.hoscode, entry);
+      }
+
+      const resolveTargetHospital = (rawHospText) => {
+        const txt = normalizeSpaces(rawHospText || '');
+        if (!txt) return null;
+        const leg = resolveLegacyHospitalInfo({ hname: txt });
+        if (leg.hoscode && hospByCode.has(leg.hoscode)) {
+          return { ...hospByCode.get(leg.hoscode), hoscode: leg.hoscode };
+        }
+        const core = txt.replace(/^รพ\.สต\.|^โรงพยาบาลส่งเสริมสุขภาพตำบล/, '').replace(/(?:ต\.|ตำบล|อ\.|อำเภอ)\S+/g, '').replace(/^บ้าน/, '').replace(/\s+/g, '');
+        const ampMatch = txt.match(/(?:อ\.|อำเภอ)\s*([^\s]+)/);
+        const ampHint = ampMatch ? ampMatch[1].trim() : '';
+        let best = null;
+        for (const e of hospEntries) {
+          const eCore = e.hosp1.replace(/^รพ\.สต\.|^โรงพยาบาลส่งเสริมสุขภาพตำบล/, '').replace(/^บ้าน/, '').replace(/\s+/g, '');
+          const ampOk = !ampHint || e.amp1.includes(ampHint) || e.hname.includes(ampHint);
+          if (core && eCore && (eCore === core || eCore.includes(core) || core.includes(eCore)) && ampOk) {
+            best = e;
+            break;
+          }
+        }
+        if (best) return best;
+        return { sml_seq: 0, hname: txt, sml_size: 'S', hoscode: leg.hoscode || '', hosp1: leg.hosp1 || txt, tam1: leg.tam1 || '', amp1: leg.amp1 || '' };
+      };
+
+      const allActiveList = [];
+      const byPosKey = new Map();
+      const byCoreName = new Map();
+      for (const r of (qAllActive.rows || [])) {
+        const c13 = cleanCid13(r.cid || '');
+        if (c13.length !== 13 || isVacantPersonnelRow(r)) continue;
+        allActiveList.push(r);
+        const pk = normalizePositionNoKey(r.position_no || '');
+        if (pk) {
+          if (!byPosKey.has(pk)) byPosKey.set(pk, []);
+          byPosKey.get(pk).push(r);
+        }
+        const cn = stripTitleAndSpaces(r.fullname || '');
+        if (cn) {
+          if (!byCoreName.has(cn)) byCoreName.set(cn, []);
+          byCoreName.get(cn).push(r);
+        }
+      }
+
+      const resolvedPairs = [];
+      const notFoundList = [];
+      const warnings = [];
+      const matchedCidSet = new Set();
+
+      for (const it of items) {
+        const inputName = normalizeSpaces(it?.fullname || '');
+        const rawOldPosNo = normalizeSpaces(it?.old_position_no || '');
+        const rawNewPosNo = normalizeSpaces(it?.new_position_no || it?.position_no || '');
+        const fmtOldPosNo = rawOldPosNo ? formatPositionNumber(rawOldPosNo) : '';
+        const fmtNewPosNo = rawNewPosNo ? formatPositionNumber(rawNewPosNo) : '';
+        const oldPk = normalizePositionNoKey(fmtOldPosNo);
+        const newPk = normalizePositionNoKey(fmtNewPosNo);
+
+        let lightRow = null;
+        let matchedBy = '';
+        if (inputName) {
+          const cn = stripTitleAndSpaces(inputName);
+          const hits = cn ? (byCoreName.get(cn) || []) : [];
+          if (hits.length === 1) { lightRow = hits[0]; matchedBy = 'fullname'; }
+          else if (hits.length > 1) {
+            const pHit = hits.find((h) => {
+              const hpk = normalizePositionNoKey(h.position_no || '');
+              return (oldPk && hpk === oldPk) || (newPk && hpk === newPk);
+            });
+            lightRow = pHit || hits[0];
+            matchedBy = 'fullname';
+          }
+        }
+        if (!lightRow && oldPk && byPosKey.has(oldPk)) {
+          const hit = byPosKey.get(oldPk).find((h) => !inputName || isSimilarName(inputName, h.fullname));
+          if (hit) { lightRow = hit; matchedBy = 'old_position_no'; }
+        }
+        if (!lightRow && newPk && byPosKey.has(newPk)) {
+          const hit = byPosKey.get(newPk).find((h) => !inputName || isSimilarName(inputName, h.fullname));
+          if (hit) { lightRow = hit; matchedBy = 'new_position_no'; }
+        }
+        if (!lightRow && inputName) {
+          const simHits = allActiveList.filter((h) => isSimilarName(inputName, h.fullname));
+          if (simHits.length === 1) { lightRow = simHits[0]; matchedBy = 'fullname_fuzzy'; }
+        }
+
+        if (!lightRow) {
+          notFoundList.push({
+            fullname: inputName,
+            old_position_no: fmtOldPosNo,
+            new_position_no: fmtNewPosNo,
+            new_hospname: normalizeSpaces(it?.new_hospname || '')
+          });
+          continue;
+        }
+
+        const targetHosp = resolveTargetHospital(it?.new_hospname || '');
+        matchedCidSet.add(lightRow.cid);
+        resolvedPairs.push({
+          cid: lightRow.cid,
+          matchedBy,
+          inputName,
+          oldPosNameIn: normalizeSpaces(it?.old_position || ''),
+          oldLevelIn: normalizeSpaces(it?.old_level || ''),
+          oldPosNoIn: fmtOldPosNo,
+          oldHospIn: normalizeSpaces(it?.old_hospname || ''),
+          oldWgIn: normalizeWorkGroupNullable(it?.old_workgroup || '') || normalizeSpaces(it?.old_workgroup || ''),
+          newPosName: normalizeSpaces(it?.new_position || ''),
+          newLevel: normalizeSpaces(it?.new_level || ''),
+          newPosNo: fmtNewPosNo,
+          newWg: normalizeWorkGroupNullable(it?.new_workgroup || '') || normalizeSpaces(it?.new_workgroup || '') || 'กลุ่มเวชปฏิบัติครอบครัว',
+          targetHosp,
+          orderSalary: Number(String(it?.salary || it?.new_salary || 0).replace(/,/g, '')) || 0,
+          effectiveDate: formatThaiDateISO(it?.effective_date || '') || defaultEffDate,
+          remark: normalizeSpaces(it?.remark || '')
+        });
+      }
+
+      // Phase 2: ดึงข้อมูลเต็มเฉพาะ CID ที่จับคู่ได้
+      const fullByCid = new Map();
+      if (matchedCidSet.size > 0) {
+        const chgCols = [];
+        for (let i = 1; i <= 14; i++) chgCols.push(`change_date_${i}`, `change_pos_${i}`, `change_level_${i}`);
+        const inSql = Array.from(matchedCidSet).map((c) => sqlEsc(c)).join(', ');
+        const qFull = await db.query(`
+          SELECT cid, sml_seq, hname, sml_size, fullname, current_position, current_level, work_group,
+                 position_no, position_history, salary, total_income, bank_account, phone, email,
+                 ${chgCols.join(', ')}
+          FROM personnel_data70
+          WHERE cid IN (${inSql});
+        `);
+        for (const r of (qFull.rows || [])) fullByCid.set(r.cid, r);
+      }
+
+      // ========== PASS 1 (รอบที่ 1): ปลดตำแหน่งเดิมออกจาก manpower_framework ให้เป็น [ อัตราว่าง ] ==========
+      let vacatedSlotsCount = 0;
+      if (!dryRun && resolvedPairs.length > 0) {
+        for (const pair of resolvedPairs) {
+          const cur = fullByCid.get(pair.cid);
+          if (!cur) continue;
+          const vacRemark = `ว่าง (${normalizeSpaces(cur.fullname || pair.inputName)} ย้ายตามคำสั่ง ที่ ${orderNo} มีผล ${pair.effectiveDate})`.slice(0, 255);
+          await db.query(`
+            UPDATE manpower_framework
+            SET assigned_cid = '',
+                remark = ${sqlEsc(vacRemark)}
+            WHERE REPLACE(TRIM(assigned_cid), '-', '') COLLATE utf8_general_ci = ${sqlEsc(pair.cid)} COLLATE utf8_general_ci;
+          `);
+          vacatedSlotsCount++;
+        }
+      }
+
+      // ========== PASS 2 (รอบที่ 2): บรรจุตำแหน่งใหม่ + ซิงค์ครบ 4 ตาราง ==========
+      const matchedList = [];
+      let updatedCount = 0;
+      for (const pair of resolvedPairs) {
+        const cur = fullByCid.get(pair.cid);
+        if (!cur) continue;
+
+        const oldHnameDb = normalizeSpaces(cur.hname || '');
+        const oldHospInfo = resolveLegacyHospitalInfo({ hname: pair.oldHospIn || oldHnameDb });
+        const oldPosDb = normalizeSpaces(cur.current_position || '');
+        const oldLvlDb = normalizeSpaces(cur.current_level || '');
+        const oldWgDb = normalizeSpaces(cur.work_group || '');
+        const oldPosNoDb = formatPositionNumber(cur.position_no || '');
+
+        const finalHosp = pair.targetHosp || { sml_seq: Number(cur.sml_seq || 0), hname: oldHnameDb, sml_size: String(cur.sml_size || 'S'), hoscode: oldHospInfo.hoscode };
+        const finalSmlSeq = Number(finalHosp.sml_seq || cur.sml_seq || 0);
+        const finalHname = finalHosp.hname || oldHnameDb;
+        const finalSmlSize = String(finalHosp.sml_size || cur.sml_size || 'S').trim().toUpperCase();
+        const finalPos = pair.newPosName || oldPosDb;
+        const finalLevel = pair.newLevel || oldLvlDb;
+        const finalWg = pair.newWg || oldWgDb || 'กลุ่มเวชปฏิบัติครอบครัว';
+        const finalPosNo = pair.newPosNo || oldPosNoDb;
+
+        const oldSalary = Number(cur.salary || 0);
+        const oldTotalIncome = Number(cur.total_income || 0);
+        const shouldUpgradeSalary = pair.orderSalary > oldSalary;
+        const nextSalary = shouldUpgradeSalary ? pair.orderSalary : oldSalary;
+        const nextTotalIncome = shouldUpgradeSalary ? (oldTotalIncome + (pair.orderSalary - oldSalary)) : oldTotalIncome;
+
+        // หาช่องประวัติ change_date_1..14 ที่ว่าง (กันซ้ำ)
+        let histExists = false;
+        let histSlotIdx = 0;
+        for (let i = 1; i <= 14; i++) {
+          const cd = formatThaiDateISO(cur[`change_date_${i}`] || '');
+          const cp = normalizeSpaces(cur[`change_pos_${i}`] || '');
+          const cl = normalizeSpaces(cur[`change_level_${i}`] || '');
+          if (cd === pair.effectiveDate && cp === finalPos && cl === finalLevel) { histExists = true; break; }
+          if (!histSlotIdx && (!cd || !cp || cp === 'ยังไม่ได้ปรับเปลี่ยนตำแหน่ง')) histSlotIdx = i;
+        }
+
+        const prevHistText = String(cur.position_history || '').trim();
+        const histTag = `ที่ ${orderNo}`;
+        const histEntry = `[${orderDate}] ย้ายตามคำสั่ง อบจ.ศรีสะเกษ ที่ ${orderNo} ลว. ${orderDate} (มีผล ${pair.effectiveDate}): ${pair.oldHospIn || oldHnameDb} (${pair.oldPosNoIn || oldPosNoDb}) → ${finalHname} [${finalWg}] ${finalPos}${finalLevel} เลขที่ ${finalPosNo}`;
+        const nextHistText = prevHistText.includes(histTag)
+          ? prevHistText
+          : (prevHistText ? `${prevHistText} | ${histEntry}` : histEntry);
+
+        if (!dryRun) {
+          // 1) อัปเดตตาราง personnel_data70
+          const sets = [
+            `sml_seq = ${finalSmlSeq}`,
+            `hname = ${sqlEsc(finalHname)}`,
+            `sml_size = ${sqlEsc(finalSmlSize)}`,
+            `facility_size = ${sqlEsc(finalSmlSize)}`,
+            `current_position = ${sqlEsc(finalPos)}`,
+            `current_level = ${sqlEsc(finalLevel)}`,
+            `work_group = ${sqlEsc(finalWg)}`,
+            `position_no = ${sqlEsc(finalPosNo)}`,
+            `position_history = ${sqlEsc(nextHistText)}`
+          ];
+          if (shouldUpgradeSalary) {
+            sets.push(`salary = ${sqlNum(nextSalary)}`, `total_income = ${sqlNum(nextTotalIncome)}`);
+          }
+          if (!histExists && histSlotIdx >= 1 && histSlotIdx <= 14) {
+            sets.push(
+              `change_date_${histSlotIdx} = ${sqlEsc(pair.effectiveDate)}`,
+              `change_pos_${histSlotIdx} = ${sqlEsc(finalPos)}`,
+              `change_level_${histSlotIdx} = ${sqlEsc(finalLevel)}`
+            );
+          }
+          await db.query(`UPDATE personnel_data70 SET ${sets.join(', ')} WHERE cid = ${sqlEsc(cur.cid)};`);
+
+          // ลบแถวอัตราว่าง VAC% ที่มีเลขตำแหน่งตรงกับเลขตำแหน่งใหม่ใน รพ.สต. ใหม่
+          if (finalSmlSeq >= 1 && finalPosNo) {
+            const cleanNewKey = finalPosNo.replace(/[-\s]/g, '');
+            try {
+              await db.query(`
+                DELETE FROM personnel_data70
+                WHERE sml_seq = ${finalSmlSeq}
+                  AND UPPER(TRIM(cid)) LIKE 'VAC%'
+                  AND REPLACE(TRIM(COALESCE(position_no, '')), '-', '') = ${sqlEsc(cleanNewKey)};
+              `);
+            } catch (_) {}
+          }
+
+          // 2) บรรจุเข้าช่องตำแหน่งใหม่ในตาราง manpower_framework ของ รพ.สต. ใหม่
+          if (finalSmlSeq >= 1) {
+            const cleanNewKey = finalPosNo ? finalPosNo.replace(/[-\s]/g, '').toLowerCase() : '';
+            let boundSlotId = 0;
+            if (cleanNewKey) {
+              const qMatchSlot = await db.query(`
+                SELECT id FROM manpower_framework
+                WHERE sml_seq = ${finalSmlSeq}
+                  AND (
+                    LOWER(REPLACE(REPLACE(TRIM(COALESCE(new_position_no, '')), '-', ''), ' ', '')) = ${sqlEsc(cleanNewKey)}
+                    OR LOWER(REPLACE(REPLACE(TRIM(COALESCE(old_position_no, '')), '-', ''), ' ', '')) = ${sqlEsc(cleanNewKey)}
+                  )
+                ORDER BY CASE WHEN TRIM(COALESCE(assigned_cid, '')) = '' THEN 0 ELSE 1 END, id ASC
+                LIMIT 1;
+              `);
+              boundSlotId = Number((qMatchSlot.rows && qMatchSlot.rows[0] && qMatchSlot.rows[0].id) || 0);
+            }
+            if (!boundSlotId) {
+              const qVacWg = await db.query(`
+                SELECT id FROM manpower_framework
+                WHERE sml_seq = ${finalSmlSeq}
+                  AND TRIM(COALESCE(assigned_cid, '')) = ''
+                  AND work_group = ${sqlEsc(finalWg)}
+                ORDER BY CASE WHEN framework_position = ${sqlEsc(finalPos)} THEN 0 ELSE 1 END, slot_order ASC
+                LIMIT 1;
+              `);
+              boundSlotId = Number((qVacWg.rows && qVacWg.rows[0] && qVacWg.rows[0].id) || 0);
+            }
+            if (boundSlotId > 0) {
+              await db.query(`
+                UPDATE manpower_framework
+                SET assigned_cid = ${sqlEsc(cur.cid)},
+                    work_group = ${sqlEsc(finalWg)},
+                    framework_position = ${sqlEsc(finalPos)},
+                    framework_level = ${sqlEsc(finalLevel)},
+                    new_position_no = ${sqlEsc(finalPosNo)},
+                    remark = ''
+                WHERE id = ${boundSlotId};
+              `);
+            } else {
+              const qMaxOrd = await db.query(`SELECT COALESCE(MAX(slot_order), 0) AS mx FROM manpower_framework WHERE sml_seq = ${finalSmlSeq};`);
+              const nextOrd = Number((qMaxOrd.rows && qMaxOrd.rows[0] && qMaxOrd.rows[0].mx) || 0) + 1;
+              await db.query(`
+                INSERT INTO manpower_framework (sml_seq, hname, sml_size, slot_order, work_group, framework_position, framework_level, old_position_no, new_position_no, assigned_cid, remark)
+                VALUES (
+                  ${finalSmlSeq}, ${sqlEsc(finalHname)}, ${sqlEsc(finalSmlSize)}, ${nextOrd},
+                  ${sqlEsc(finalWg)}, ${sqlEsc(finalPos)}, ${sqlEsc(finalLevel)},
+                  ${sqlEsc(finalPosNo)}, ${sqlEsc(finalPosNo)}, ${sqlEsc(cur.cid)},
+                  ${sqlEsc(`ย้ายเข้าตามคำสั่ง ที่ ${orderNo}`)}
+                );
+              `);
+            }
+          }
+
+          // 3) ซิงค์ไปยัง tbmain และ person (พร้อม hoscode 5 หลัก, tam1, amp1 จาก chospital_sisaket)
+          const normP = normPhone(cur.phone || '');
+          await syncData70ToLegacyTables(db, {
+            cid: cur.cid,
+            fullname: cur.fullname,
+            hname: finalHname,
+            hoscode: finalHosp.hoscode || '',
+            current_position: finalPos,
+            current_level: finalLevel,
+            bank_account: cur.bank_account || '',
+            email: cur.email || ''
+          }, normP);
+
+          // 4) บันทึกประวัติลงตาราง personnel_orders (กันซ้ำด้วย cid + order_no + effective_date)
+          await upsertPersonnelOrderRecord(db, {
+            cid: cur.cid,
+            fullname: cur.fullname,
+            order_type: orderType,
+            order_no: orderNo,
+            order_date: orderDate,
+            effective_date: pair.effectiveDate,
+            old_hospname: pair.oldHospIn || oldHnameDb,
+            old_hoscode: oldHospInfo.hoscode || '',
+            old_workgroup: pair.oldWgIn || oldWgDb,
+            old_position: pair.oldPosNameIn || oldPosDb,
+            old_level: pair.oldLevelIn || oldLvlDb,
+            old_position_no: pair.oldPosNoIn || oldPosNoDb,
+            new_hospname: finalHname,
+            new_hoscode: finalHosp.hoscode || '',
+            new_workgroup: finalWg,
+            new_position: finalPos,
+            new_level: finalLevel,
+            new_position_no: finalPosNo,
+            salary: nextSalary,
+            remark: pair.remark || `ย้ายตามคำสั่ง อบจ.ศรีสะเกษ ที่ ${orderNo}`
+          });
+
+          updatedCount++;
+        }
+
+        matchedList.push({
+          cid: cur.cid,
+          db_fullname: normalizeSpaces(cur.fullname || ''),
+          input_fullname: pair.inputName,
+          matched_by: pair.matchedBy,
+          old_sml_seq: Number(cur.sml_seq || 0),
+          old_hospname: pair.oldHospIn || oldHnameDb,
+          old_position_no: pair.oldPosNoIn || oldPosNoDb,
+          new_sml_seq: finalSmlSeq,
+          new_hospname: finalHname,
+          new_hoscode: finalHosp.hoscode || '',
+          new_workgroup: finalWg,
+          new_position: finalPos,
+          new_level: finalLevel,
+          new_position_no: finalPosNo,
+          old_salary: oldSalary,
+          new_salary: nextSalary,
+          salary_upgraded: shouldUpgradeSalary,
+          effective_date: pair.effectiveDate
+        });
+      }
+
+      if (!dryRun && (Number(body.total_chunks || 1) <= 1 || Number(body.chunk_index || 1) >= Number(body.total_chunks || 1))) {
+        const totalUpdLog = Number(body.total_updated_so_far || 0) + updatedCount;
+        await writeAuditLog(db, {
+          actorCid: auth.adminCid,
+          actorName: auth.status?.fullname || '',
+          actorRole: auth.status?.role || 'admin',
+          actionType: 'BULK_TRANSFER_ORDER',
+          targetCid: 'BATCH_TRANSFER',
+          targetName: `คำสั่งย้าย ที่ ${orderNo} ลว. ${orderDate} (${totalUpdLog} ราย)`,
+          changedFields: `Two-Pass Transfer เชื่อมโยง 4 ตาราง (personnel_data70, manpower_framework, tbmain/person, personnel_orders) สำเร็จ ${totalUpdLog} ราย | ปลดช่องเดิม ${vacatedSlotsCount} ช่อง`,
+          ipAddress: clientIp
+        });
+      }
+
+      db.close();
+      return new Response(JSON.stringify({
+        success: true,
+        dry_run: dryRun,
+        order_no: orderNo,
+        order_date: orderDate,
+        order_type: orderType,
+        total_input: items.length,
+        matched_count: matchedList.length,
+        updated_count: dryRun ? matchedList.length : updatedCount,
+        vacated_slots_count: vacatedSlotsCount,
+        not_found_count: notFoundList.length,
+        matched_list: matchedList,
+        not_found_list: notFoundList,
+        warnings
+      }), { headers: corsHeaders });
+    }
+
+    // Read/List personnel_orders (รองรับดูรายบุคคลในแท็บ 2/4 และทะเบียนประวัติคำสั่งทั้งหมด)
+    if (action === 'list_personnel_orders') {
+      await ensurePersonnelOrdersTable(db);
+      await ensureAdminUsersTable(db);
+      const actorCid = extractActorCid(body, url);
+      const targetCid = cleanCid13(body.cid || url.searchParams.get('cid') || '');
+      const status = await getAdminStatus(db, actorCid);
+      if (!status.isAdmin && (!targetCid || targetCid !== actorCid)) {
+        db.close();
+        return new Response(JSON.stringify({ success: false, message: '⛔ ไม่มีสิทธิ์เข้าถึงทะเบียนประวัติคำสั่ง' }), { status: 403, headers: corsHeaders });
+      }
+
+      const conds = [];
+      if (targetCid.length === 13) {
+        conds.push(`cid = ${sqlEsc(targetCid)}`);
+      }
+      const orderType = normalizeSpaces(body.order_type || url.searchParams.get('order_type') || '');
+      if (orderType && orderType !== 'ALL') {
+        conds.push(`order_type = ${sqlEsc(orderType)}`);
+      }
+      const orderNoFilter = normalizeSpaces(body.order_no || url.searchParams.get('order_no') || '');
+      if (orderNoFilter) {
+        conds.push(`order_no LIKE ${sqlEsc(`%${orderNoFilter}%`)}`);
+      }
+      const kw = normalizeSpaces(body.keyword || url.searchParams.get('keyword') || '');
+      if (kw) {
+        const lk = sqlEsc(`%${kw}%`);
+        conds.push(`(cid LIKE ${lk} OR fullname LIKE ${lk} OR order_no LIKE ${lk} OR old_hospname LIKE ${lk} OR new_hospname LIKE ${lk} OR old_position_no LIKE ${lk} OR new_position_no LIKE ${lk})`);
+      }
+      const limit = Math.min(500, Math.max(10, Number(body.limit || url.searchParams.get('limit') || 250)));
+      const whereSql = conds.length > 0 ? `WHERE ${conds.join(' AND ')}` : '';
+      const qRows = await db.query(`
+        SELECT id, cid, fullname, order_type, order_no, order_date, effective_date,
+               old_hospname, old_hoscode, old_workgroup, old_position, old_level, old_position_no,
+               new_hospname, new_hoscode, new_workgroup, new_position, new_level, new_position_no,
+               salary, remark, created_at
+        FROM personnel_orders
+        ${whereSql}
+        ORDER BY effective_date DESC, order_date DESC, id DESC
+        LIMIT ${limit};
+      `);
+      db.close();
+      return new Response(JSON.stringify({
+        success: true,
+        count: (qRows.rows || []).length,
+        rows: qRows.rows || []
+      }), { headers: corsHeaders });
+    }
+
+    // Admin Action: เพิ่ม/แก้ไขประวัติคำสั่งรายบรรทัดใน personnel_orders
+    if (action === 'save_personnel_order') {
+      await ensureAdminUsersTable(db);
+      const auth = await requireAdminAuth(db, body, url, corsHeaders);
+      if (!auth.ok) {
+        db.close();
+        return auth.response;
+      }
+      const rec = body.record || body;
+      const cid = cleanCid13(rec.cid || '');
+      if (cid.length !== 13 || !normalizeSpaces(rec.order_no || '')) {
+        db.close();
+        return new Response(JSON.stringify({ success: false, message: 'กรุณาระบุเลขประจำตัวประชาชน 13 หลัก และเลขที่คำสั่งให้ครบถ้วน' }), { status: 400, headers: corsHeaders });
+      }
+      await upsertPersonnelOrderRecord(db, rec);
+      db.close();
+      return new Response(JSON.stringify({ success: true, message: 'บันทึกประวัติคำสั่งลงตาราง personnel_orders สำเร็จ' }), { headers: corsHeaders });
+    }
+
+    // Admin Action: ลบประวัติคำสั่งรายบรรทัดใน personnel_orders
+    if (action === 'delete_personnel_order') {
+      await ensureAdminUsersTable(db);
+      await ensurePersonnelOrdersTable(db);
+      const auth = await requireAdminAuth(db, body, url, corsHeaders);
+      if (!auth.ok) {
+        db.close();
+        return auth.response;
+      }
+      const id = Number(body.id || 0);
+      if (!id) {
+        db.close();
+        return new Response(JSON.stringify({ success: false, message: 'ไม่พบรหัสแถวประวัติคำสั่งที่ต้องการลบ' }), { status: 400, headers: corsHeaders });
+      }
+      await db.query(`DELETE FROM personnel_orders WHERE id = ${id};`);
+      db.close();
+      return new Response(JSON.stringify({ success: true, deleted_id: id, message: 'ลบรายการประวัติคำสั่งเรียบร้อยแล้ว' }), { headers: corsHeaders });
+    }
+
+    // Admin Action: ซิงค์ประวัติคำสั่งเลื่อนระดับ 2614/2569 และ 2540/2569 จาก personnel_data70.position_history เข้าตาราง personnel_orders
+    if (action === 'backfill_promotion_orders_to_history') {
+      await ensureAdminUsersTable(db);
+      await ensurePersonnelOrdersTable(db);
+      const auth = await requireAdminAuth(db, body, url, corsHeaders);
+      if (!auth.ok) {
+        db.close();
+        return auth.response;
+      }
+      const qPromos = await db.query(`
+        SELECT cid, fullname, hname, work_group, current_position, current_level, position_no, salary, position_history
+        FROM personnel_data70
+        WHERE UPPER(TRIM(cid)) NOT LIKE 'VAC%'
+          AND (position_history LIKE '%2614/2569%' OR position_history LIKE '%2540/2569%');
+      `);
+      let synced2614 = 0;
+      let synced2540 = 0;
+      for (const r of (qPromos.rows || [])) {
+        const hist = String(r.position_history || '');
+        const hInfo = resolveLegacyHospitalInfo({ hname: r.hname || '' });
+        for (const cfg of [
+          { no: '2614/2569', date: '2569-11-26', lvl: 'ชำนาญการพิเศษ', defEff: '2569-10-01' },
+          { no: '2540/2569', date: '2569-11-06', lvl: 'ชำนาญการ', defEff: '2569-09-09' }
+        ]) {
+          if (!hist.includes(cfg.no)) continue;
+          const mEff = hist.match(new RegExp(`ที่\\s*${cfg.no.replace('/', '\\/')}[^|]*มีผล\\s*(\\d{4}-\\d{2}-\\d{2})`));
+          const eff = (mEff && mEff[1]) ? mEff[1] : cfg.defEff;
+          await upsertPersonnelOrderRecord(db, {
+            cid: r.cid,
+            fullname: r.fullname,
+            order_type: 'เลื่อนระดับ',
+            order_no: cfg.no,
+            order_date: cfg.date,
+            effective_date: eff,
+            old_hospname: normalizeSpaces(r.hname || ''),
+            old_hoscode: hInfo.hoscode || '',
+            old_workgroup: normalizeSpaces(r.work_group || ''),
+            old_position: normalizeSpaces(r.current_position || ''),
+            old_level: cfg.lvl === 'ชำนาญการพิเศษ' ? 'ชำนาญการ' : 'ปฏิบัติการ',
+            old_position_no: formatPositionNumber(r.position_no || ''),
+            new_hospname: normalizeSpaces(r.hname || ''),
+            new_hoscode: hInfo.hoscode || '',
+            new_workgroup: normalizeSpaces(r.work_group || ''),
+            new_position: normalizeSpaces(r.current_position || ''),
+            new_level: cfg.lvl,
+            new_position_no: formatPositionNumber(r.position_no || ''),
+            salary: Number(r.salary || 0),
+            remark: `เลื่อนระดับ${cfg.lvl} ตามคำสั่ง อบจ.ศรีสะเกษ ที่ ${cfg.no}`
+          });
+          if (cfg.no === '2614/2569') synced2614++;
+          else synced2540++;
+        }
+      }
+      db.close();
+      return new Response(JSON.stringify({
+        success: true,
+        synced_2614: synced2614,
+        synced_2540: synced2540,
+        total_synced: synced2614 + synced2540
       }), { headers: corsHeaders });
     }
 

@@ -4976,6 +4976,9 @@ function populateData70Form(r) {
   clearAllD70DateErrors();
   document.getElementById('d70_seq_no').value = r.seq_no || 0;
   document.getElementById('d70_cid').value = r.cid || '';
+  if (typeof loadPersonOrdersHistoryForModal === 'function') {
+    loadPersonOrdersHistoryForModal(r.cid || '');
+  }
   document.getElementById('d70_fullname').value = normalizeFullnameSpaces(r.fullname || '');
   const stdBirth = formatThaiDateISO(r.birth_date || '');
   const stdTransfer = formatThaiDateISO(r.transfer_date || '');
@@ -24588,3 +24591,537 @@ async function runBulkPromotionOrderBatch(dryRun) {
   }
 }
 window.runBulkPromotionOrderBatch = runBulkPromotionOrderBatch;
+
+// ============================================================================
+// #097: นำเข้าคำสั่งย้ายตำแหน่ง (Two-Pass Transfer เชื่อมโยงครบ 4 ตาราง)
+// และทะเบียนประวัติคำสั่งย้าย/เลื่อนระดับ (personnel_orders)
+// ============================================================================
+let bulkTransferParsedItems = [];
+let bulkTransferFileName = '';
+let poRegistryLastRows = [];
+
+function openBulkTransferOrderModal() {
+  if (!hasData70AdminPermission()) {
+    alert('⛔ เฉพาะผู้ดูแลระบบเท่านั้นที่มีสิทธิ์นำเข้าคำสั่งย้ายตำแหน่ง');
+    return;
+  }
+  const modal = document.getElementById('bulkTransferOrderModal');
+  if (modal) modal.style.display = 'flex';
+}
+window.openBulkTransferOrderModal = openBulkTransferOrderModal;
+
+function closeBulkTransferOrderModal() {
+  const modal = document.getElementById('bulkTransferOrderModal');
+  if (modal) modal.style.display = 'none';
+}
+window.closeBulkTransferOrderModal = closeBulkTransferOrderModal;
+
+function parseBulkTransferOrderRows(rows, defaults) {
+  const out = [];
+  if (!Array.isArray(rows) || rows.length === 0) return out;
+  const cleanCell = (v) => (typeof cleanExcelTextValue === 'function' ? cleanExcelTextValue(v) : String(v == null ? '' : v).trim());
+  const normHdr = (v) => cleanCell(v).replace(/\s+/g, '').toLowerCase();
+
+  let headerRowIdx = -1;
+  let cName = -1, cOldPos = -1, cOldLvl = -1, cOldPosNo = -1, cOldHosp = -1, cOldWg = -1;
+  let cNewPos = -1, cNewLvl = -1, cNewPosNo = -1, cNewHosp = -1, cNewWg = -1, cSal = -1, cEff = -1, cRem = -1;
+
+  for (let r = 0; r < Math.min(rows.length, 8); r++) {
+    const row = Array.isArray(rows[r]) ? rows[r] : [];
+    let fName = -1, fOldPos = -1, fOldLvl = -1, fOldPosNo = -1, fOldHosp = -1, fOldWg = -1;
+    let fNewPos = -1, fNewLvl = -1, fNewPosNo = -1, fNewHosp = -1, fNewWg = -1, fSal = -1, fEff = -1, fRem = -1;
+    for (let c = 0; c < row.length; c++) {
+      const h = normHdr(row[c]);
+      if (!h) continue;
+      if (fName < 0 && (h === 'fullname' || h.includes('ชื่อ-สกุล') || h.includes('ชื่อสกุล'))) fName = c;
+      else if (fOldPosNo < 0 && (h === 'old_position_no' || h.includes('เลขที่ตำแหน่งเดิม') || h.includes('เลขตำแหน่งเดิม'))) fOldPosNo = c;
+      else if (fNewPosNo < 0 && (h === 'new_position_no' || h.includes('เลขที่ตำแหน่งใหม่') || h.includes('เลขตำแหน่งใหม่'))) fNewPosNo = c;
+      else if (fOldPos < 0 && (h === 'old_position' || h.includes('ตำแหน่งเดิม'))) fOldPos = c;
+      else if (fNewPos < 0 && (h === 'new_position' || h.includes('ตำแหน่งใหม่'))) fNewPos = c;
+      else if (fOldLvl < 0 && (h === 'old_level' || h.includes('ระดับเดิม'))) fOldLvl = c;
+      else if (fNewLvl < 0 && (h === 'new_level' || h.includes('ระดับใหม่'))) fNewLvl = c;
+      else if (fOldHosp < 0 && (h === 'old_hospname' || h.includes('สังกัดเดิม') || h.includes('รพ.สต.เดิม'))) fOldHosp = c;
+      else if (fNewHosp < 0 && (h === 'new_hospname' || h.includes('สังกัดใหม่') || h.includes('รพ.สต.ใหม่'))) fNewHosp = c;
+      else if (fOldWg < 0 && (h === 'old_workgroup' || h.includes('กลุ่มงานเดิม'))) fOldWg = c;
+      else if (fNewWg < 0 && (h === 'new_workgroup' || h.includes('กลุ่มงานใหม่'))) fNewWg = c;
+      else if (fSal < 0 && (h === 'salary' || h.includes('เงินเดือน'))) fSal = c;
+      else if (fEff < 0 && (h === 'effective_date' || h.includes('มีผล') || h.includes('วันที่'))) fEff = c;
+      else if (fRem < 0 && (h === 'remark' || h.includes('หมายเหตุ'))) fRem = c;
+    }
+    if (fName >= 0 || fNewPosNo >= 0 || fOldPosNo >= 0) {
+      headerRowIdx = r;
+      cName = fName; cOldPos = fOldPos; cOldLvl = fOldLvl; cOldPosNo = fOldPosNo; cOldHosp = fOldHosp; cOldWg = fOldWg;
+      cNewPos = fNewPos; cNewLvl = fNewLvl; cNewPosNo = fNewPosNo; cNewHosp = fNewHosp; cNewWg = fNewWg;
+      cSal = fSal; cEff = fEff; cRem = fRem;
+      break;
+    }
+  }
+
+  const startRow = headerRowIdx >= 0 ? headerRowIdx + 1 : 0;
+  const defEff = (defaults && defaults.effective_date) || '2570-01-04';
+  for (let r = startRow; r < rows.length; r++) {
+    const row = Array.isArray(rows[r]) ? rows[r] : [];
+    if (row.length === 0) continue;
+    const fullname = normalizeFullnameSpaces(cName >= 0 ? cleanCell(row[cName]) : cleanCell(row[1]));
+    const oldPosNo = cOldPosNo >= 0 ? cleanCell(row[cOldPosNo]) : '';
+    const newPosNo = cNewPosNo >= 0 ? cleanCell(row[cNewPosNo]) : '';
+    const newHosp = normalizeFullnameSpaces(cNewHosp >= 0 ? cleanCell(row[cNewHosp]) : '');
+    if (!fullname && !oldPosNo && !newPosNo) continue;
+    out.push({
+      fullname,
+      old_position: normalizeFullnameSpaces(cOldPos >= 0 ? cleanCell(row[cOldPos]) : ''),
+      old_level: normalizeFullnameSpaces(cOldLvl >= 0 ? cleanCell(row[cOldLvl]) : ''),
+      old_position_no: oldPosNo,
+      old_hospname: normalizeFullnameSpaces(cOldHosp >= 0 ? cleanCell(row[cOldHosp]) : ''),
+      old_workgroup: normalizeFullnameSpaces(cOldWg >= 0 ? cleanCell(row[cOldWg]) : ''),
+      new_position: normalizeFullnameSpaces(cNewPos >= 0 ? cleanCell(row[cNewPos]) : ''),
+      new_level: normalizeFullnameSpaces(cNewLvl >= 0 ? cleanCell(row[cNewLvl]) : ''),
+      new_position_no: newPosNo,
+      new_hospname: newHosp,
+      new_workgroup: normalizeFullnameSpaces(cNewWg >= 0 ? cleanCell(row[cNewWg]) : ''),
+      salary: Number((cSal >= 0 ? cleanCell(row[cSal]) : '').replace(/,/g, '')) || 0,
+      effective_date: (cEff >= 0 ? formatThaiDateISO(cleanCell(row[cEff])) : '') || defEff,
+      remark: normalizeFullnameSpaces(cRem >= 0 ? cleanCell(row[cRem]) : '')
+    });
+  }
+  return out;
+}
+
+function handleBulkTransferOrderFile(event) {
+  const inputEl = event && event.target ? event.target : null;
+  const file = inputEl && inputEl.files ? inputEl.files[0] : null;
+  if (!file) return;
+
+  const rawFileName = String(file.name || '').trim();
+  const rawMime = String(file.type || '').toLowerCase();
+  const isPdfFile = /\.pdf$/i.test(rawFileName) || rawMime === 'application/pdf';
+  const isAllowedExt = /\.(xlsx|xls|csv)$/i.test(rawFileName);
+
+  const stEl = document.getElementById('bulkTransferStatus');
+  const resEl = document.getElementById('bulkTransferResultWrap');
+  const btnDry = document.getElementById('btnBulkTransferDryRun');
+  const btnCommit = document.getElementById('btnBulkTransferCommit');
+
+  if (isPdfFile || !isAllowedExt) {
+    if (inputEl) inputEl.value = '';
+    bulkTransferParsedItems = [];
+    bulkTransferFileName = '';
+    if (btnDry) { btnDry.disabled = true; btnDry.style.opacity = '0.6'; }
+    if (btnCommit) { btnCommit.disabled = true; btnCommit.style.opacity = '0.6'; }
+    const msg = isPdfFile
+      ? `⛔ ไม่อนุญาตให้อัปโหลดไฟล์ .pdf (${rawFileName}) ในหน้าต่างคำสั่งย้าย เพื่อป้องกันตัวอักษรต่างดาวและ HTTP 503 — กรุณาใช้ไฟล์ Excel (.xlsx / .xls) หรือ CSV (.csv) เท่านั้น`
+      : `⛔ รองรับเฉพาะไฟล์ Excel (.xlsx, .xls) หรือ CSV (.csv) เท่านั้น ไม่รองรับไฟล์ "${rawFileName}"`;
+    if (stEl) {
+      stEl.style.display = 'block';
+      stEl.style.background = '#fef2f2';
+      stEl.style.borderColor = '#f87171';
+      stEl.style.color = '#991b1b';
+      stEl.innerHTML = `<b>${escapeHtml(msg)}</b>`;
+    }
+    if (resEl) resEl.innerHTML = `<div style="color:#991b1b; padding:8px; background:#fef2f2; border-radius:6px;">${escapeHtml(msg)}</div>`;
+    alert(msg);
+    return;
+  }
+
+  if (typeof XLSX === 'undefined') {
+    alert('ไม่พบไลบรารี SheetJS (XLSX) กรุณารีเฟรชหน้าเว็บแล้วลองใหม่');
+    return;
+  }
+  if (/2524/.test(rawFileName)) {
+    const noEl = document.getElementById('bulkTransferOrderNo');
+    const dtEl = document.getElementById('bulkTransferOrderDate');
+    const efEl = document.getElementById('bulkTransferEffDate');
+    if (noEl) noEl.value = '2524/2569';
+    if (dtEl) dtEl.value = '2569-12-29';
+    if (efEl) efEl.value = '2570-01-04';
+  }
+
+  bulkTransferFileName = rawFileName;
+  const reader = new FileReader();
+  reader.onload = function (e) {
+    try {
+      const data = new Uint8Array(e.target.result);
+      const wb = XLSX.read(data, { type: 'array', raw: false });
+      const ws = wb.Sheets[wb.SheetNames[0]];
+      const rows = XLSX.utils.sheet_to_json(ws, { header: 1, defval: '' });
+      const defEff = document.getElementById('bulkTransferEffDate')?.value?.trim() || '2570-01-04';
+      bulkTransferParsedItems = parseBulkTransferOrderRows(rows, { effective_date: defEff });
+      const cnt = bulkTransferParsedItems.length;
+      if (btnDry) { btnDry.disabled = cnt === 0; btnDry.style.opacity = cnt === 0 ? '0.6' : '1'; }
+      if (btnCommit) { btnCommit.disabled = cnt === 0; btnCommit.style.opacity = cnt === 0 ? '0.6' : '1'; }
+      if (stEl) {
+        stEl.style.display = 'block';
+        stEl.style.background = cnt > 0 ? '#f0fdfa' : '#fef2f2';
+        stEl.style.borderColor = cnt > 0 ? '#5eead4' : '#fca5a5';
+        stEl.style.color = cnt > 0 ? '#115e59' : '#991b1b';
+        stEl.innerHTML = cnt > 0
+          ? `✅ อ่านไฟล์ <b>${escapeHtml(bulkTransferFileName)}</b> สำเร็จ: พบรายการคำสั่งย้าย <b>${cnt}</b> รายการ`
+          : `❌ ไม่พบรายการคำสั่งย้ายในไฟล์ <b>${escapeHtml(bulkTransferFileName)}</b>`;
+      }
+      if (resEl && cnt > 0) {
+        resEl.innerHTML = `<table width="100%" cellspacing="0" cellpadding="4" style="border-collapse:collapse; background:#fff; font-size:12px;">
+          <thead>
+            <tr style="background:#ccfbf1; color:#115e59;">
+              <th style="border:1px solid #cbd5e1; width:34px;">#</th>
+              <th style="border:1px solid #cbd5e1; text-align:left;">ชื่อ-สกุล</th>
+              <th style="border:1px solid #cbd5e1; text-align:left;">สังกัดเดิม / เลขเดิม</th>
+              <th style="border:1px solid #cbd5e1; text-align:left;">สังกัดใหม่ / กลุ่มงานใหม่ / เลขใหม่</th>
+              <th style="border:1px solid #cbd5e1;">เงินเดือน / มีผล</th>
+            </tr>
+          </thead>
+          <tbody>
+            ${bulkTransferParsedItems.slice(0, 35).map((it, i) => `
+              <tr>
+                <td align="center" style="border:1px solid #cbd5e1;">${i + 1}</td>
+                <td style="border:1px solid #cbd5e1;"><b>${escapeHtml(it.fullname)}</b><div style="font-size:11px; color:#64748b;">${escapeHtml((it.new_position || it.old_position) + ' ' + (it.new_level || it.old_level))}</div></td>
+                <td style="border:1px solid #cbd5e1;">${escapeHtml(it.old_hospname || '-')}<div style="font-size:11px; color:#64748b; font-family:Consolas, monospace;">${escapeHtml(it.old_position_no || '-')}</div></td>
+                <td style="border:1px solid #cbd5e1;"><b style="color:#0f766e;">${escapeHtml(it.new_hospname || '-')}</b><div style="font-size:11px; color:#475569;">${escapeHtml(it.new_workgroup || '-')} | <span style="font-family:Consolas, monospace;">${escapeHtml(it.new_position_no || '-')}</span></div></td>
+                <td align="center" style="border:1px solid #cbd5e1;">${it.salary > 0 ? it.salary.toLocaleString('th-TH') : '-'}<div style="font-size:11px; color:#475569;">${escapeHtml(it.effective_date || '-')}</div></td>
+              </tr>
+            `).join('')}
+          </tbody>
+        </table>`;
+      }
+    } catch (err) {
+      alert('❌ อ่านไฟล์ไม่สำเร็จ: ' + (err && err.message ? err.message : String(err)));
+    }
+  };
+  reader.readAsArrayBuffer(file);
+}
+window.handleBulkTransferOrderFile = handleBulkTransferOrderFile;
+
+async function runBulkTransferOrderBatch(dryRun) {
+  if (!hasData70AdminPermission()) { alert('⛔ เฉพาะผู้ดูแลระบบเท่านั้น'); return; }
+  if (!bulkTransferParsedItems || bulkTransferParsedItems.length === 0) {
+    alert('กรุณาเลือกไฟล์บัญชีแนบท้ายคำสั่งย้ายก่อน');
+    return;
+  }
+  const orderNo = document.getElementById('bulkTransferOrderNo')?.value?.trim() || '2524/2569';
+  const orderDate = formatThaiDateISO(document.getElementById('bulkTransferOrderDate')?.value?.trim() || '2569-12-29') || '2569-12-29';
+  const orderType = document.getElementById('bulkTransferOrderType')?.value || 'ย้ายภายในสังกัด';
+  const defEff = formatThaiDateISO(document.getElementById('bulkTransferEffDate')?.value?.trim() || '2570-01-04') || '2570-01-04';
+
+  if (!dryRun) {
+    const ok = confirm(
+      `ยืนยันประมวลผลคำสั่งย้าย ที่ ${orderNo} (ลว. ${orderDate}) จำนวน ${bulkTransferParsedItems.length} รายการ\n` +
+      `เชื่อมโยงครบ 4 ตาราง (personnel_data70, manpower_framework, tbmain/person, personnel_orders) ทันทีหรือไม่?`
+    );
+    if (!ok) return;
+  }
+
+  const stEl = document.getElementById('bulkTransferStatus');
+  const resEl = document.getElementById('bulkTransferResultWrap');
+  const btnDry = document.getElementById('btnBulkTransferDryRun');
+  const btnCommit = document.getElementById('btnBulkTransferCommit');
+  if (btnDry) btnDry.disabled = true;
+  if (btnCommit) btnCommit.disabled = true;
+
+  try {
+    if (stEl) {
+      stEl.style.display = 'block';
+      stEl.style.background = '#eff6ff';
+      stEl.style.borderColor = '#93c5fd';
+      stEl.style.color = '#1e3a8a';
+      stEl.innerHTML = `⏳ กำลัง${dryRun ? 'ตรวจสอบจับคู่ (Dry-Run)' : 'ประมวลผลย้ายแบบ 2 ขั้นตอน (4 ตาราง)'} ${bulkTransferParsedItems.length} รายการ...`;
+    }
+    const res = await apiPost({
+      action: 'bulk_transfer_order',
+      requester_cid: getActiveActorCid(),
+      admin_cid: getActiveActorCid(),
+      dry_run: Boolean(dryRun),
+      order_no: orderNo,
+      order_date: orderDate,
+      order_type: orderType,
+      effective_date: defEff,
+      items: bulkTransferParsedItems
+    });
+    if (!res || !res.success) throw new Error((res && res.message) || 'ประมวลผลคำสั่งย้ายไม่สำเร็จ');
+
+    const matched = res.matched_list || [];
+    const notFound = res.not_found_list || [];
+    if (stEl) {
+      stEl.style.background = dryRun ? '#fefce8' : '#dcfce7';
+      stEl.style.borderColor = dryRun ? '#fde047' : '#86efac';
+      stEl.style.color = dryRun ? '#854d0e' : '#166534';
+      stEl.innerHTML = `${dryRun ? '🔍 ผลตรวจสอบคำสั่งย้าย (Dry-Run)' : '✅ ย้ายตำแหน่งและซิงค์ครบ 4 ตารางสำเร็จ'}: จับคู่สำเร็จ <b>${matched.length}</b> ราย | ไม่พบ <b>${notFound.length}</b> ราย`;
+    }
+    if (resEl) {
+      let html = '';
+      if (notFound.length > 0) {
+        html += `<div style="margin-bottom:8px; padding:8px; background:#fef2f2; border:1px solid #fca5a5; border-radius:6px; color:#991b1b;">
+          <b>⚠️ ไม่พบในฐานข้อมูล (${notFound.length} ราย):</b>
+          ${notFound.map((nf, i) => `<div style="font-size:12px;">${i + 1}. ${escapeHtml(nf.fullname)} | ${escapeHtml(nf.old_position_no || '-')} → ${escapeHtml(nf.new_hospname || '-')}</div>`).join('')}
+        </div>`;
+      }
+      if (matched.length > 0) {
+        html += `<table width="100%" cellspacing="0" cellpadding="4" style="border-collapse:collapse; background:#fff; font-size:12px;">
+          <thead>
+            <tr style="background:#dcfce7; color:#14532d;">
+              <th style="border:1px solid #cbd5e1; width:34px;">#</th>
+              <th style="border:1px solid #cbd5e1; text-align:left;">ชื่อ-สกุล</th>
+              <th style="border:1px solid #cbd5e1; text-align:left;">สังกัดเดิม → สังกัดใหม่ (hoscode)</th>
+              <th style="border:1px solid #cbd5e1;">ตำแหน่ง / กลุ่มงาน / เลขตำแหน่งใหม่</th>
+              <th style="border:1px solid #cbd5e1;">เงินเดือน / มีผล</th>
+            </tr>
+          </thead>
+          <tbody>
+            ${matched.map((m, i) => `
+              <tr>
+                <td align="center" style="border:1px solid #cbd5e1;">${i + 1}</td>
+                <td style="border:1px solid #cbd5e1;"><b>${escapeHtml(m.db_fullname)}</b><div style="font-size:10.5px; color:#64748b;">${escapeHtml(m.cid)}</div></td>
+                <td style="border:1px solid #cbd5e1;">${escapeHtml(m.old_hospname || '-')} → <b style="color:#0f766e;">${escapeHtml(m.new_hospname)}</b> <span style="font-size:11px; color:#475569;">(${escapeHtml(m.new_hoscode || '-')})</span></td>
+                <td style="border:1px solid #cbd5e1;">${escapeHtml(m.new_position)} ${escapeHtml(m.new_level)}<div style="font-size:11px; color:#475569;">${escapeHtml(m.new_workgroup)} | <code>${escapeHtml(m.new_position_no)}</code></div></td>
+                <td align="right" style="border:1px solid #cbd5e1;">${m.salary_upgraded ? `<b style="color:#15803d;">${m.old_salary.toLocaleString('th-TH')} → ${m.new_salary.toLocaleString('th-TH')}</b>` : m.old_salary.toLocaleString('th-TH')}<div style="font-size:11px; color:#475569;">${escapeHtml(m.effective_date)}</div></td>
+              </tr>
+            `).join('')}
+          </tbody>
+        </table>`;
+      }
+      resEl.innerHTML = html;
+    }
+    if (!dryRun && matched.length > 0) {
+      if (typeof smlSurvey21State !== 'undefined') smlSurvey21State.loadedScopeKey = '';
+      if (typeof loadAdminData70List === 'function') loadAdminData70List();
+    }
+  } catch (err) {
+    if (stEl) {
+      stEl.style.background = '#fef2f2';
+      stEl.style.borderColor = '#fca5a5';
+      stEl.style.color = '#991b1b';
+      stEl.innerHTML = `❌ เกิดข้อผิดพลาด: ${escapeHtml(err && err.message ? err.message : String(err))}`;
+    }
+  } finally {
+    if (btnDry) btnDry.disabled = false;
+    if (btnCommit) btnCommit.disabled = false;
+  }
+}
+window.runBulkTransferOrderBatch = runBulkTransferOrderBatch;
+
+function toggleD70ManualOrderForm(suffix) {
+  const el = document.getElementById(`d70ManualOrderForm_${suffix}`);
+  if (!el) return;
+  el.style.display = el.style.display === 'none' ? 'block' : 'none';
+}
+window.toggleD70ManualOrderForm = toggleD70ManualOrderForm;
+
+async function loadPersonOrdersHistoryForModal(cid) {
+  const cleanCid = String(cid || '').replace(/[^0-9]/g, '');
+  const el2 = document.getElementById('d70PersonOrdersList_tab2');
+  const el4 = document.getElementById('d70PersonOrdersList_tab4');
+  if (cleanCid.length !== 13) {
+    const emptyMsg = '<span style="color:#64748b;">กรุณาบันทึกเลขประจำตัวประชาชน 13 หลักก่อนดูประวัติคำสั่ง</span>';
+    if (el2) el2.innerHTML = emptyMsg;
+    if (el4) el4.innerHTML = emptyMsg;
+    return;
+  }
+  try {
+    const res = await apiPost({
+      action: 'list_personnel_orders',
+      requester_cid: getActiveActorCid(),
+      admin_cid: getActiveActorCid(),
+      cid: cleanCid,
+      limit: 50
+    });
+    const rows = (res && res.success && Array.isArray(res.rows)) ? res.rows : [];
+    const html = renderPersonOrdersHistoryHtml(rows, cleanCid);
+    if (el2) el2.innerHTML = html;
+    if (el4) el4.innerHTML = html;
+  } catch (_) {}
+}
+window.loadPersonOrdersHistoryForModal = loadPersonOrdersHistoryForModal;
+
+function renderPersonOrdersHistoryHtml(rows, cid) {
+  if (!rows || rows.length === 0) {
+    return '<div style="color:#64748b; padding:4px 0;">ยังไม่มีประวัติคำสั่งย้าย/เลื่อนระดับในตาราง <code>personnel_orders</code></div>';
+  }
+  const canEdit = hasData70AdminPermission();
+  return `<div style="overflow-x:auto;"><table width="100%" cellspacing="0" cellpadding="4" style="border-collapse:collapse; background:#fff; font-size:11.5px;">
+    <thead>
+      <tr style="background:#e2e8f0; color:#1e293b;">
+        <th style="border:1px solid #cbd5e1;">มีผล / คำสั่ง</th>
+        <th style="border:1px solid #cbd5e1;">ประเภท</th>
+        <th style="border:1px solid #cbd5e1; text-align:left;">เดิม → ใหม่</th>
+        <th style="border:1px solid #cbd5e1;">เลขตำแหน่งใหม่</th>
+        <th style="border:1px solid #cbd5e1;">เงินเดือน</th>
+        ${canEdit ? '<th style="border:1px solid #cbd5e1; width:44px;">ลบ</th>' : ''}
+      </tr>
+    </thead>
+    <tbody>
+      ${rows.map((r) => `
+        <tr>
+          <td align="center" style="border:1px solid #cbd5e1; white-space:nowrap;"><b>${escapeHtml(r.effective_date || '-')}</b><div style="font-size:10.5px; color:#475569;">ที่ ${escapeHtml(r.order_no || '-')} (${escapeHtml(r.order_date || '-')})</div></td>
+          <td align="center" style="border:1px solid #cbd5e1;"><span style="background:${r.order_type === 'เลื่อนระดับ' ? '#fef3c7' : '#ccfbf1'}; color:${r.order_type === 'เลื่อนระดับ' ? '#92400e' : '#115e59'}; padding:2px 6px; border-radius:4px; font-weight:bold;">${escapeHtml(r.order_type || '-')}</span></td>
+          <td style="border:1px solid #cbd5e1;">${escapeHtml(r.old_hospname || '-')} → <b style="color:#0f766e;">${escapeHtml(r.new_hospname || '-')}</b><div style="font-size:10.5px; color:#475569;">${escapeHtml(r.new_position || '')} ${escapeHtml(r.new_level || '')} ${r.new_workgroup ? `(${escapeHtml(r.new_workgroup)})` : ''}</div></td>
+          <td align="center" style="border:1px solid #cbd5e1; font-family:Consolas, monospace;">${escapeHtml(r.new_position_no || '-')}</td>
+          <td align="right" style="border:1px solid #cbd5e1;">${Number(r.salary || 0) > 0 ? Number(r.salary).toLocaleString('th-TH') : '-'}</td>
+          ${canEdit ? `<td align="center" style="border:1px solid #cbd5e1;"><button type="button" onclick="deletePersonOrderRow(${Number(r.id || 0)}, '${escapeHtml(cid)}')" style="background:#fee2e2; color:#b91c1c; border:1px solid #fca5a5; padding:2px 6px; border-radius:4px; cursor:pointer; font-size:11px;">🗑️</button></td>` : ''}
+        </tr>
+      `).join('')}
+    </tbody>
+  </table></div>`;
+}
+
+async function saveD70ManualOrderForm(suffix) {
+  if (!hasData70AdminPermission()) { alert('⛔ เฉพาะผู้ดูแลระบบเท่านั้น'); return; }
+  const cid = String(document.getElementById('d70_cid')?.value || '').replace(/[^0-9]/g, '');
+  const fullname = document.getElementById('d70_fullname')?.value?.trim() || '';
+  const order_no = document.getElementById(`d70MoNo_${suffix}`)?.value?.trim() || '';
+  if (cid.length !== 13 || !order_no) {
+    alert('กรุณาระบุเลข 13 หลักและเลขที่คำสั่งให้ครบถ้วน');
+    return;
+  }
+  const posRaw = document.getElementById(`d70MoNewPos_${suffix}`)?.value?.trim() || '';
+  const res = await apiPost({
+    action: 'save_personnel_order',
+    requester_cid: getActiveActorCid(),
+    admin_cid: getActiveActorCid(),
+    record: {
+      cid,
+      fullname,
+      order_type: document.getElementById(`d70MoType_${suffix}`)?.value || 'ย้ายภายในสังกัด',
+      order_no,
+      order_date: document.getElementById(`d70MoDate_${suffix}`)?.value?.trim() || '',
+      effective_date: document.getElementById(`d70MoEff_${suffix}`)?.value?.trim() || '',
+      old_hospname: document.getElementById(`d70MoOldHosp_${suffix}`)?.value?.trim() || '',
+      new_hospname: document.getElementById(`d70MoNewHosp_${suffix}`)?.value?.trim() || '',
+      new_position: posRaw,
+      new_position_no: document.getElementById(`d70MoNewPosNo_${suffix}`)?.value?.trim() || '',
+      salary: Number(document.getElementById(`d70MoSalary_${suffix}`)?.value || 0) || 0,
+      remark: document.getElementById(`d70MoRemark_${suffix}`)?.value?.trim() || ''
+    }
+  });
+  if (res && res.success) {
+    toggleD70ManualOrderForm(suffix);
+    loadPersonOrdersHistoryForModal(cid);
+  } else {
+    alert((res && res.message) || 'บันทึกประวัติคำสั่งไม่สำเร็จ');
+  }
+}
+window.saveD70ManualOrderForm = saveD70ManualOrderForm;
+
+async function deletePersonOrderRow(id, cid) {
+  if (!hasData70AdminPermission()) return;
+  if (!confirm('ยืนยันลบรายการประวัติคำสั่งนี้หรือไม่?')) return;
+  const res = await apiPost({
+    action: 'delete_personnel_order',
+    requester_cid: getActiveActorCid(),
+    admin_cid: getActiveActorCid(),
+    id
+  });
+  if (res && res.success) {
+    if (cid) loadPersonOrdersHistoryForModal(cid);
+    const regModal = document.getElementById('personnelOrdersRegistryModal');
+    if (regModal && regModal.style.display === 'flex') loadPersonnelOrdersRegistry();
+  }
+}
+window.deletePersonOrderRow = deletePersonOrderRow;
+
+function openPersonnelOrdersRegistryModal(initialKeyword) {
+  if (!hasData70AdminPermission()) {
+    alert('⛔ เฉพาะผู้ดูแลระบบเท่านั้นที่มีสิทธิ์เข้าถึงทะเบียนประวัติคำสั่งทั้งหมด');
+    return;
+  }
+  const modal = document.getElementById('personnelOrdersRegistryModal');
+  if (modal) modal.style.display = 'flex';
+  const kwEl = document.getElementById('poRegKeyword');
+  if (kwEl && typeof initialKeyword === 'string') kwEl.value = initialKeyword;
+  loadPersonnelOrdersRegistry();
+}
+window.openPersonnelOrdersRegistryModal = openPersonnelOrdersRegistryModal;
+
+function closePersonnelOrdersRegistryModal() {
+  const modal = document.getElementById('personnelOrdersRegistryModal');
+  if (modal) modal.style.display = 'none';
+}
+window.closePersonnelOrdersRegistryModal = closePersonnelOrdersRegistryModal;
+
+async function loadPersonnelOrdersRegistry() {
+  const sumEl = document.getElementById('poRegSummary');
+  const wrapEl = document.getElementById('poRegTableWrap');
+  const kw = document.getElementById('poRegKeyword')?.value?.trim() || '';
+  const typ = document.getElementById('poRegType')?.value || 'ALL';
+  if (sumEl) sumEl.textContent = '⏳ กำลังโหลดทะเบียนประวัติคำสั่ง...';
+  try {
+    const res = await apiPost({
+      action: 'list_personnel_orders',
+      requester_cid: getActiveActorCid(),
+      admin_cid: getActiveActorCid(),
+      keyword: kw,
+      order_type: typ,
+      limit: 300
+    });
+    const rows = (res && res.success && Array.isArray(res.rows)) ? res.rows : [];
+    poRegistryLastRows = rows;
+    if (sumEl) sumEl.textContent = `📚 พบประวัติคำสั่งทั้งหมด ${rows.length} รายการ`;
+    if (wrapEl) {
+      if (rows.length === 0) {
+        wrapEl.innerHTML = '<div style="padding:18px; text-align:center; color:#64748b;">ไม่พบประวัติคำสั่งที่ตรงกับเงื่อนไข</div>';
+        return;
+      }
+      wrapEl.innerHTML = `<table width="100%" cellspacing="0" cellpadding="5" style="border-collapse:collapse; font-size:12px;">
+        <thead>
+          <tr style="background:#1e40af; color:#fff;">
+            <th style="border:1px solid #cbd5e1; width:34px;">#</th>
+            <th style="border:1px solid #cbd5e1;">เลขที่คำสั่ง / ลว. / มีผล</th>
+            <th style="border:1px solid #cbd5e1;">ประเภท</th>
+            <th style="border:1px solid #cbd5e1; text-align:left;">ชื่อ-สกุล / CID</th>
+            <th style="border:1px solid #cbd5e1; text-align:left;">สังกัดเดิม → สังกัดใหม่</th>
+            <th style="border:1px solid #cbd5e1; text-align:left;">ตำแหน่ง / กลุ่มงาน / เลขตำแหน่งใหม่</th>
+            <th style="border:1px solid #cbd5e1;">เงินเดือน</th>
+            <th style="border:1px solid #cbd5e1; width:44px;">ลบ</th>
+          </tr>
+        </thead>
+        <tbody>
+          ${rows.map((r, i) => `
+            <tr style="background:${i % 2 === 0 ? '#fff' : '#f8fafc'};">
+              <td align="center" style="border:1px solid #cbd5e1;">${i + 1}</td>
+              <td align="center" style="border:1px solid #cbd5e1; white-space:nowrap;"><b>${escapeHtml(r.order_no || '-')}</b><div style="font-size:11px; color:#475569;">ลว. ${escapeHtml(r.order_date || '-')} | มีผล ${escapeHtml(r.effective_date || '-')}</div></td>
+              <td align="center" style="border:1px solid #cbd5e1;"><span style="background:${r.order_type === 'เลื่อนระดับ' ? '#fef3c7' : '#ccfbf1'}; color:${r.order_type === 'เลื่อนระดับ' ? '#92400e' : '#115e59'}; padding:2px 6px; border-radius:4px; font-weight:bold;">${escapeHtml(r.order_type || '-')}</span></td>
+              <td style="border:1px solid #cbd5e1;"><b>${escapeHtml(r.fullname || '-')}</b><div style="font-size:11px; color:#64748b; font-family:Consolas, monospace;">${escapeHtml(r.cid || '')}</div></td>
+              <td style="border:1px solid #cbd5e1;">${escapeHtml(r.old_hospname || '-')} → <b style="color:#0f766e;">${escapeHtml(r.new_hospname || '-')}</b></td>
+              <td style="border:1px solid #cbd5e1;">${escapeHtml(r.new_position || '')} ${escapeHtml(r.new_level || '')}<div style="font-size:11px; color:#475569;">${escapeHtml(r.new_workgroup || '-')} | <code>${escapeHtml(r.new_position_no || '-')}</code></div></td>
+              <td align="right" style="border:1px solid #cbd5e1;">${Number(r.salary || 0) > 0 ? Number(r.salary).toLocaleString('th-TH') : '-'}</td>
+              <td align="center" style="border:1px solid #cbd5e1;"><button type="button" onclick="deletePersonOrderRow(${Number(r.id || 0)}, '')" style="background:#fee2e2; color:#b91c1c; border:1px solid #fca5a5; padding:2px 6px; border-radius:4px; cursor:pointer;">🗑️</button></td>
+            </tr>
+          `).join('')}
+        </tbody>
+      </table>`;
+    }
+  } catch (err) {
+    if (sumEl) sumEl.textContent = '❌ โหลดข้อมูลไม่สำเร็จ: ' + (err && err.message ? err.message : String(err));
+  }
+}
+window.loadPersonnelOrdersRegistry = loadPersonnelOrdersRegistry;
+
+function exportPersonnelOrdersRegistryExcel() {
+  if (typeof XLSX === 'undefined') { alert('ไม่พบไลบรารี SheetJS (XLSX)'); return; }
+  if (!poRegistryLastRows || poRegistryLastRows.length === 0) { alert('ไม่มีข้อมูลสำหรับส่งออก'); return; }
+  const data = poRegistryLastRows.map((r, i) => ({
+    'ลำดับ': i + 1,
+    'ประเภทคำสั่ง': r.order_type || '',
+    'เลขที่คำสั่ง': r.order_no || '',
+    'ลงวันที่': r.order_date || '',
+    'วันที่มีผล': r.effective_date || '',
+    'เลขประจำตัวประชาชน': r.cid || '',
+    'ชื่อ-สกุล': r.fullname || '',
+    'สังกัดเดิม': r.old_hospname || '',
+    'รหัส รพ.สต.เดิม': r.old_hoscode || '',
+    'กลุ่มงานเดิม': r.old_workgroup || '',
+    'ตำแหน่งเดิม': r.old_position || '',
+    'ระดับเดิม': r.old_level || '',
+    'เลขตำแหน่งเดิม': r.old_position_no || '',
+    'สังกัดใหม่': r.new_hospname || '',
+    'รหัส รพ.สต.ใหม่': r.new_hoscode || '',
+    'กลุ่มงานใหม่': r.new_workgroup || '',
+    'ตำแหน่งใหม่': r.new_position || '',
+    'ระดับใหม่': r.new_level || '',
+    'เลขตำแหน่งใหม่': r.new_position_no || '',
+    'เงินเดือน': Number(r.salary || 0),
+    'หมายเหตุ': r.remark || ''
+  }));
+  const ws = XLSX.utils.json_to_sheet(data);
+  const wb = XLSX.utils.book_new();
+  XLSX.utils.book_append_sheet(wb, ws, 'ทะเบียนประวัติคำสั่ง');
+  XLSX.writeFile(wb, `ทะเบียนประวัติคำสั่งย้ายและเลื่อนระดับ_${new Date().toISOString().slice(0, 10)}.xlsx`);
+}
+window.exportPersonnelOrdersRegistryExcel = exportPersonnelOrdersRegistryExcel;

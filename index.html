@@ -1691,6 +1691,36 @@
               </div>
             </div>
           </div>
+          <!-- ประวัติคำสั่งย้าย/เลื่อนระดับรายบุคคล (เชื่อมตาราง personnel_orders) -->
+          <div id="d70Tab2OrdersWrap" style="margin-top:14px; background:#f8fafc; border:1px solid #cbd5e1; border-radius:8px; padding:12px;">
+            <div style="display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:6px; margin-bottom:6px; border-bottom:1px dashed #cbd5e1; padding-bottom:6px;">
+              <strong style="color:#0f766e; font-size:13.5px;">📚 ประวัติเลขที่คำสั่งย้าย / เลื่อนระดับ (จากตาราง <code>personnel_orders</code> — เรียงจากล่าสุด)</strong>
+              <button type="button" onclick="toggleD70ManualOrderForm('tab2')" style="background:#0f766e; color:#fff; border:none; padding:4px 10px; border-radius:4px; font-size:12px; font-weight:bold; cursor:pointer;">➕ เพิ่มประวัติคำสั่ง</button>
+            </div>
+            <div id="d70ManualOrderForm_tab2" style="display:none; background:#fff; border:1px solid #99f6e4; border-radius:6px; padding:10px; margin-bottom:8px;">
+              <div style="display:grid; grid-template-columns:repeat(auto-fit, minmax(150px, 1fr)); gap:6px; margin-bottom:6px;">
+                <select id="d70MoType_tab2" style="padding:5px; font-size:12px; border:1px solid #94a3b8; border-radius:4px;">
+                  <option value="ย้ายภายในสังกัด">ย้ายภายในสังกัด</option>
+                  <option value="เลื่อนระดับ">เลื่อนระดับ</option>
+                  <option value="บรรจุ/รับโอน">บรรจุ/รับโอน</option>
+                </select>
+                <input type="text" id="d70MoNo_tab2" placeholder="เลขที่คำสั่ง เช่น 2524/2569" style="padding:5px; font-size:12px; border:1px solid #94a3b8; border-radius:4px;">
+                <input type="text" id="d70MoDate_tab2" placeholder="ลงวันที่ เช่น 2569-12-29" style="padding:5px; font-size:12px; border:1px solid #94a3b8; border-radius:4px;">
+                <input type="text" id="d70MoEff_tab2" placeholder="มีผล เช่น 2570-01-04" style="padding:5px; font-size:12px; border:1px solid #94a3b8; border-radius:4px;">
+                <input type="text" id="d70MoOldHosp_tab2" placeholder="สังกัดเดิม" style="padding:5px; font-size:12px; border:1px solid #94a3b8; border-radius:4px;">
+                <input type="text" id="d70MoNewHosp_tab2" placeholder="สังกัดใหม่" style="padding:5px; font-size:12px; border:1px solid #94a3b8; border-radius:4px;">
+                <input type="text" id="d70MoNewPos_tab2" placeholder="ตำแหน่ง/ระดับใหม่" style="padding:5px; font-size:12px; border:1px solid #94a3b8; border-radius:4px;">
+                <input type="text" id="d70MoNewPosNo_tab2" placeholder="เลขตำแหน่งใหม่" style="padding:5px; font-size:12px; border:1px solid #94a3b8; border-radius:4px;">
+                <input type="number" id="d70MoSalary_tab2" placeholder="เงินเดือน" style="padding:5px; font-size:12px; border:1px solid #94a3b8; border-radius:4px;">
+                <input type="text" id="d70MoRemark_tab2" placeholder="หมายเหตุ" style="padding:5px; font-size:12px; border:1px solid #94a3b8; border-radius:4px;">
+              </div>
+              <div style="display:flex; gap:6px; justify-content:flex-end;">
+                <button type="button" onclick="saveD70ManualOrderForm('tab2')" style="background:#15803d; color:#fff; border:none; padding:5px 12px; border-radius:4px; font-size:12px; font-weight:bold; cursor:pointer;">💾 บันทึกคำสั่ง</button>
+                <button type="button" onclick="toggleD70ManualOrderForm('tab2')" style="background:#e2e8f0; color:#334155; border:none; padding:5px 10px; border-radius:4px; font-size:12px; cursor:pointer;">ยกเลิก</button>
+              </div>
+            </div>
+            <div id="d70PersonOrdersList_tab2" style="font-size:12px; color:#475569;">ยังไม่มีประวัติคำสั่งในระบบ</div>
+          </div>
         </div>
 
         <!-- ============================================================== -->
@@ -1733,6 +1763,14 @@
         <!-- แท็บ 4: ประวัติการเปลี่ยนตำแหน่งและระดับ ครั้งที่ 1 - 14 -->
         <!-- ============================================================== -->
         <div id="d70TabPanel4" style="display:none;">
+          <!-- ทะเบียนประวัติคำสั่งรายบุคคล (เชื่อมตาราง personnel_orders — เรียงจากล่าสุด) -->
+          <div id="d70Tab4OrdersWrap" style="margin-bottom:12px; background:#f0fdfa; border:1px solid #5eead4; border-radius:8px; padding:10px 12px;">
+            <div style="display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:6px; margin-bottom:6px;">
+              <strong style="color:#0f766e; font-size:13.5px;">📚 ประวัติคำสั่งย้าย / เลื่อนระดับ (ตาราง <code>personnel_orders</code> — ไม่จำกัดรอบ)</strong>
+              <button type="button" onclick="openPersonnelOrdersRegistryModal(document.getElementById('d70_cid')?.value || '')" style="background:#0f766e; color:#fff; border:none; padding:4px 10px; border-radius:4px; font-size:12px; font-weight:bold; cursor:pointer;">🔍 เปิดทะเบียนคำสั่งเต็ม</button>
+            </div>
+            <div id="d70PersonOrdersList_tab4" style="font-size:12px; color:#475569;">ยังไม่มีประวัติคำสั่งในระบบ</div>
+          </div>
           <div id="d70Tab4ContentWrap">
             <div id="d70Tab4RestrictedBanner" style="display:none; margin-bottom:10px; padding:9px 12px; background:#e2e8f0; border:1px solid #94a3b8; border-radius:6px; color:#475569; font-size:13px; font-weight:bold;">
               🔒 เฉพาะข้าราชการ/ลูกจ้างประจำ — ปิดการบันทึกประวัติการเปลี่ยนตำแหน่งและระดับ (ครั้งที่ 1 ถึง 14) สำหรับ พ.ก.ส. และลูกจ้างชั่วคราวเงินบำรุง
@@ -1917,6 +1955,12 @@
             </button>
             <button type="button" onclick="openBulkPromotionOrderModal()" style="background:#b45309; color:#fff; border:none; padding:5px 11px; border-radius:5px; font-weight:bold; font-size:12px; cursor:pointer; white-space:nowrap;" title="อัปโหลดบัญชีแนบท้ายคำสั่งเลื่อนระดับ (CSV/Excel) เพื่อปรับระดับปัจจุบัน, เลขตำแหน่ง, ประวัติการเลื่อนระดับ และซิงค์ไปยังผังโครงสร้างองค์กรอัตโนมัติ">
               📜 นำเข้า/อัปเดตระดับจากคำสั่งเลื่อนระดับ (จับคู่เลขตำแหน่ง / ชื่อ-สกุล)
+            </button>
+            <button type="button" onclick="openBulkTransferOrderModal()" style="background:#0f766e; color:#fff; border:none; padding:5px 11px; border-radius:5px; font-weight:bold; font-size:12px; cursor:pointer; white-space:nowrap;" title="นำเข้าบัญชีแนบท้ายคำสั่งย้ายตำแหน่ง (Two-Pass Transfer เชื่อมโยงครบ 4 ตาราง: personnel_data70, manpower_framework, tbmain/person, personnel_orders)">
+              🚚 นำเข้าคำสั่งย้ายตำแหน่ง (เชื่อมโยงทุกตาราง)
+            </button>
+            <button type="button" onclick="openPersonnelOrdersRegistryModal()" style="background:#1e40af; color:#fff; border:none; padding:5px 11px; border-radius:5px; font-weight:bold; font-size:12px; cursor:pointer; white-space:nowrap;" title="เปิดดู ค้นหา และส่งออก Excel ทะเบียนประวัติคำสั่งย้าย/เลื่อนระดับทั้งหมด (personnel_orders)">
+              📚 ทะเบียนประวัติคำสั่งย้าย/เลื่อนระดับทั้งหมด
             </button>
             <button type="button" id="btnConfirmImportD70" onclick="confirmImportData70Batch()" style="display:none; background:#15803d; color:#fff; border:none; padding:6px 14px; border-radius:5px; font-weight:bold; font-size:12.5px; cursor:pointer;">
               🚀 ยืนยันนำเข้าข้อมูลลงฐานข้อมูล personnel_data70
@@ -4504,9 +4548,109 @@
     </div>
   </div>
 
+  <!-- MODAL (#097): นำเข้าคำสั่งย้ายตำแหน่ง (Two-Pass เชื่อมโยงครบ 4 ตาราง) -->
+  <!-- ================================================================== -->
+  <div id="bulkTransferOrderModal" style="display:none; position:fixed; inset:0; background:rgba(15,23,42,0.72); z-index:10069; justify-content:center; align-items:center; padding:14px;">
+    <div style="background:#fff; width:100%; max-width:1040px; max-height:92vh; overflow:auto; border-radius:10px; box-shadow:0 20px 50px rgba(0,0,0,0.35); padding:18px 20px; font-family:Tahoma, sans-serif; border:2px solid #0f766e;">
+      <div style="display:flex; justify-content:space-between; align-items:center; border-bottom:2px solid #0f766e; padding-bottom:10px; margin-bottom:12px;">
+        <div>
+          <h3 style="margin:0; color:#0f766e; font-size:17px;">🚚 นำเข้าคำสั่งย้ายตำแหน่ง (Two-Pass Transfer เชื่อมโยงครบ 4 ตาราง)</h3>
+          <div style="font-size:12px; color:#475569; margin-top:3px;">
+            รอบที่ 1 ปลดช่องเดิมใน <code>manpower_framework</code> เป็นอัตราว่าง → รอบที่ 2 ย้ายลง รพ.สต. ใหม่พร้อมซิงค์ <code>personnel_data70</code>, <code>manpower_framework</code>, <code>tbmain/person</code> และบันทึกประวัติลง <code>personnel_orders</code>
+          </div>
+        </div>
+        <button type="button" onclick="closeBulkTransferOrderModal()" style="border:none; background:#f1f5f9; padding:6px 12px; border-radius:5px; cursor:pointer; font-weight:bold;">✕</button>
+      </div>
+
+      <div style="background:#f0fdfa; border:1px solid #5eead4; border-radius:8px; padding:12px; margin-bottom:12px;">
+        <div style="display:grid; grid-template-columns:repeat(auto-fit, minmax(180px, 1fr)); gap:10px; margin-bottom:10px;">
+          <div>
+            <label for="bulkTransferOrderNo" style="display:block; font-size:12px; font-weight:bold; color:#115e59; margin-bottom:3px;">เลขที่คำสั่ง:</label>
+            <input type="text" id="bulkTransferOrderNo" value="2524/2569" placeholder="เช่น 2524/2569" style="width:100%; box-sizing:border-box; padding:6px 8px; border:1px solid #14b8a6; border-radius:5px; font-size:13px;">
+          </div>
+          <div>
+            <label for="bulkTransferOrderDate" style="display:block; font-size:12px; font-weight:bold; color:#115e59; margin-bottom:3px;">ลงวันที่ (พ.ศ. YYYY-MM-DD):</label>
+            <input type="text" id="bulkTransferOrderDate" value="2569-12-29" placeholder="เช่น 2569-12-29" style="width:100%; box-sizing:border-box; padding:6px 8px; border:1px solid #14b8a6; border-radius:5px; font-size:13px;">
+          </div>
+          <div>
+            <label for="bulkTransferOrderType" style="display:block; font-size:12px; font-weight:bold; color:#115e59; margin-bottom:3px;">ประเภทคำสั่ง:</label>
+            <select id="bulkTransferOrderType" style="width:100%; padding:6px 8px; border:1px solid #14b8a6; border-radius:5px; font-size:13px; background:#fff;">
+              <option value="ย้ายภายในสังกัด" selected>ย้ายภายในสังกัด</option>
+              <option value="บรรจุ/รับโอน">บรรจุ/รับโอน</option>
+            </select>
+          </div>
+          <div>
+            <label for="bulkTransferEffDate" style="display:block; font-size:12px; font-weight:bold; color:#115e59; margin-bottom:3px;">วันที่มีผลเริ่มต้น:</label>
+            <input type="text" id="bulkTransferEffDate" value="2570-01-04" placeholder="เช่น 2570-01-04" style="width:100%; box-sizing:border-box; padding:6px 8px; border:1px solid #14b8a6; border-radius:5px; font-size:13px;">
+          </div>
+        </div>
+        <div style="margin-bottom:10px; display:flex; flex-wrap:wrap; align-items:center; gap:8px; padding:8px 10px; background:#ccfbf1; border:1px dashed #0d9488; border-radius:6px;">
+          <span style="font-size:12px; font-weight:bold; color:#115e59;">📥 ดาวน์โหลดไฟล์ต้นแบบคำสั่งย้าย (.xlsx):</span>
+          <a href="templates/Template_Transfer_Order_2524_2569.xlsx" download="คำสั่งย้าย_2524_2569_(11ราย).xlsx" style="display:inline-flex; align-items:center; gap:4px; background:#ffffff; color:#0f766e; border:1px solid #0d9488; padding:5px 10px; border-radius:5px; font-weight:bold; font-size:12px; text-decoration:none; cursor:pointer;">
+            📊 ตัวอย่าง คำสั่งย้าย 2524/2569 (11 ราย).xlsx
+          </a>
+        </div>
+        <div>
+          <label for="bulkTransferFileInput" style="display:block; font-size:12.5px; font-weight:bold; color:#115e59; margin-bottom:4px;">📂 เลือกไฟล์บัญชีแนบท้ายคำสั่งย้าย (เฉพาะ Excel .xlsx, .xls หรือ .csv เท่านั้น):</label>
+          <input type="file" id="bulkTransferFileInput" accept=".xlsx,.xls,.csv" onchange="handleBulkTransferOrderFile(event)" style="width:100%; background:#fff; border:1px solid #0d9488; padding:6px; border-radius:5px; font-size:12.5px; box-sizing:border-box;">
+          <div style="margin-top:4px; font-size:11.5px; color:#b91c1c; font-weight:bold;">
+            🚫 ห้ามอัปโหลดไฟล์ <code>.pdf</code> ในหน้าต่างนี้ (ระบบจะบล็อกทันทีเพื่อป้องกันตัวอักษรต่างดาวและ HTTP 503 — กรุณาใช้ไฟล์ <code>.xlsx / .xls / .csv</code> เท่านั้น)
+          </div>
+        </div>
+      </div>
+
+      <div id="bulkTransferStatus" style="display:none; margin-bottom:10px; padding:10px 12px; border-radius:6px; font-size:13px; background:#eff6ff; border:1px solid #93c5fd; color:#1e3a8a;"></div>
+
+      <div style="display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:8px; margin-bottom:10px;">
+        <div style="display:flex; gap:8px; flex-wrap:wrap;">
+          <button type="button" id="btnBulkTransferDryRun" onclick="runBulkTransferOrderBatch(true)" disabled style="background:#0284c7; color:#fff; border:none; padding:8px 14px; border-radius:6px; font-weight:bold; font-size:13px; cursor:pointer; opacity:0.6;">
+            🔍 ตรวจสอบจับคู่ก่อนย้าย (Dry-Run)
+          </button>
+          <button type="button" id="btnBulkTransferCommit" onclick="runBulkTransferOrderBatch(false)" disabled style="background:#0f766e; color:#fff; border:none; padding:8px 16px; border-radius:6px; font-weight:bold; font-size:13px; cursor:pointer; opacity:0.6;">
+            ✅ ยืนยันย้ายตำแหน่งและซิงค์ครบ 4 ตาราง
+          </button>
+        </div>
+        <button type="button" onclick="closeBulkTransferOrderModal()" style="background:#e2e8f0; color:#334155; border:none; padding:8px 14px; border-radius:6px; font-weight:bold; font-size:13px; cursor:pointer;">ปิดหน้าต่าง</button>
+      </div>
+
+      <div id="bulkTransferResultWrap" style="max-height:420px; overflow:auto; border:1px solid #cbd5e1; border-radius:6px; padding:10px; background:#f8fafc; font-size:12.5px; color:#334155;">
+        กรุณาเลือกไฟล์ Excel/CSV บัญชีแนบท้ายคำสั่งย้าย เพื่อเริ่มตรวจสอบและประมวลผลแบบ 2 ขั้นตอน
+      </div>
+    </div>
+  </div>
+
+  <!-- MODAL (#097): ทะเบียนประวัติคำสั่งย้าย/เลื่อนระดับทั้งหมด (personnel_orders) -->
+  <!-- ================================================================== -->
+  <div id="personnelOrdersRegistryModal" style="display:none; position:fixed; inset:0; background:rgba(15,23,42,0.72); z-index:10070; justify-content:center; align-items:center; padding:14px;">
+    <div style="background:#fff; width:100%; max-width:1180px; max-height:92vh; overflow:auto; border-radius:10px; box-shadow:0 20px 50px rgba(0,0,0,0.35); padding:18px 20px; font-family:Tahoma, sans-serif; border:2px solid #1e40af;">
+      <div style="display:flex; justify-content:space-between; align-items:center; border-bottom:2px solid #1e40af; padding-bottom:10px; margin-bottom:12px;">
+        <div>
+          <h3 style="margin:0; color:#1e3a8a; font-size:17px;">📚 ทะเบียนประวัติคำสั่งย้าย / เลื่อนระดับทั้งหมด (<code>personnel_orders</code>)</h3>
+          <div style="font-size:12px; color:#475569; margin-top:3px;">จัดเก็บประวัติคำสั่งไม่จำกัดรอบ (One-to-Many) ค้นหาตามเลขที่คำสั่ง ชื่อบุคคล รพ.สต. และส่งออก Excel (.xlsx) ได้ทันที</div>
+        </div>
+        <button type="button" onclick="closePersonnelOrdersRegistryModal()" style="border:none; background:#f1f5f9; padding:6px 12px; border-radius:5px; cursor:pointer; font-weight:bold;">✕</button>
+      </div>
+
+      <div style="display:flex; flex-wrap:wrap; gap:8px; align-items:center; margin-bottom:10px; background:#eff6ff; padding:10px; border-radius:6px; border:1px solid #bfdbfe;">
+        <input type="text" id="poRegKeyword" onkeydown="if(event.key==='Enter'){ event.preventDefault(); loadPersonnelOrdersRegistry(); }" placeholder="ค้นหา ชื่อ-สกุล / เลขที่คำสั่ง (เช่น 2524/2569) / รพ.สต. / เลขตำแหน่ง..." style="flex:1; min-width:220px; padding:7px 10px; border:1px solid #93c5fd; border-radius:5px; font-size:13px;">
+        <select id="poRegType" onchange="loadPersonnelOrdersRegistry()" style="padding:7px 10px; border:1px solid #93c5fd; border-radius:5px; font-size:13px; background:#fff;">
+          <option value="ALL">ทุกประเภทคำสั่ง</option>
+          <option value="ย้ายภายในสังกัด">ย้ายภายในสังกัด</option>
+          <option value="เลื่อนระดับ">เลื่อนระดับ</option>
+          <option value="บรรจุ/รับโอน">บรรจุ/รับโอน</option>
+        </select>
+        <button type="button" onclick="loadPersonnelOrdersRegistry()" style="background:#1e40af; color:#fff; border:none; padding:7px 14px; border-radius:5px; font-weight:bold; font-size:13px; cursor:pointer;">🔍 ค้นหา</button>
+        <button type="button" onclick="exportPersonnelOrdersRegistryExcel()" style="background:#15803d; color:#fff; border:none; padding:7px 14px; border-radius:5px; font-weight:bold; font-size:13px; cursor:pointer;">📊 ส่งออก Excel (.xlsx)</button>
+      </div>
+
+      <div id="poRegSummary" style="font-size:12.5px; color:#1e3a8a; font-weight:bold; margin-bottom:8px;">กำลังโหลดข้อมูล...</div>
+      <div id="poRegTableWrap" style="max-height:520px; overflow:auto; border:1px solid #cbd5e1; border-radius:6px; background:#fff;"></div>
+    </div>
+  </div>
+
   <script src="app.js?v=20261230a"></script>
   <script src="chospital_sisaket.js?v=20261225b"></script>
   <script src="manpower_plan2570.js?v=20261225b"></script>
-  <script src="data70.js?v=20261231m"></script>
+  <script src="data70.js?v=20261231n"></script>
 </BODY>
 </HTML>
