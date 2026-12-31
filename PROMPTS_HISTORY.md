@@ -1737,3 +1737,24 @@
 - **ผลการตรวจสอบ (Verification):**
   - ผ่าน V8 Syntax Check ครบ 5 ไฟล์ (`V8_ALL_5_OK=True`), Public IP Scan = `0`
   - ตรวจสอบดาวน์โหลดไฟล์ตัวอย่างทั้ง 2 ไฟล์ผ่าน Cloudflare Pages จริง (`HTTP 200`) และ Read-Back `get_data70` ยืนยันข้อมูลจริงครบถ้วน
+
+
+---
+
+## #096 — ระบบ Auto-Sync สังกัด รพ.สต. / รหัสสถานพยาบาล 5 หลัก / ตำบล / อำเภอ / ตำแหน่ง ครบทุกฟิลด์จาก `personnel_data70` → `tbmain` & `person` + One-Time Full Sync (825 คน / 147 แห่ง) + ปุ่มซิงค์ 2 หน้าต่าง + กฎข้อ 39
+- **วันที่/เวลา:** 2026-12-31 16:22 (+07:00)
+- **สาเหตุที่พบ:**
+  1. `syncData70ToLegacyTables()` เดิมคงค่า `hoscode` เก่าไว้เมื่อย้ายสังกัด (`ELSE hoscode`), ไม่ได้ Upsert แถวใหม่ใน `person` หากยังไม่มีแถว, ไม่ได้เติม `tam1`/`amp1` สำรองจาก `chospital_sisaket.js` และไม่ได้อัปเดต `person.nname`/`person.nposit`/`person.nobank`
+  2. `action === 'sync_all_data70_to_tbmain'` เดิมอัปเดตเฉพาะ `tbmain` (`nname`, `nposit`, `nobank`, `mbphone`, `email`) โดยไม่ได้อัปเดตสังกัด รพ.สต., ตำบล, อำเภอ และรหัส 5 หลัก (`hosp1`, `tam1`, `amp1`, `hoscode`) ในตาราง `person` เลย ส่งผลให้ผู้ย้ายสังกัด (เช่น `นายไตรภพ วงษ์ปลั่ง`) ยังค้างสังกัดเดิมเป็น `กองสาธารณสุข อบจ.ศรีสะเกษ` (`hoscode = 00000`)
+- **ไฟล์ที่แก้ไข:**
+  - `functions/api/slip.js`:
+    - เพิ่ม `resolveLegacyHospitalInfo()` (เชื่อม `chospital_sisaket.js` + `SISAKET_DIST_CODE_TO_NAME` แยก `hosp1`, `tam1`, `amp1`, `provine1 = 'จ.ศรีสะเกษ'`, `hoscode` 5 หลัก)
+    - อัปเกรด `syncData70ToLegacyTables()` ให้จับคู่ด้วย `REPLACE(TRIM(idno), '-', '') = cid`, อัปเดต `tbmain` ครบ (`nname`, `nposit`, `nobank`, `mbphone`, `email`, `dayup`), Upsert `person` ครบทุกฟิลด์ (`nname`, `nposit`, `nobank`, `hosp1`, `tam1`, `amp1`, `provine1`, `hoscode` ทับรหัสเดิมทันทีเมื่อย้ายสังกัด, `mbphone`, `email`) และ `tbdetail` — ทำงานอัตโนมัติใน `save_data70`, `import_data70_batch` และอัปเดต `person.nposit` เพิ่มใน `bulk_update_promotion_order`
+    - อัปเกรด `sync_all_data70_to_tbmain` ด้วย Indexed Join + Derived Table `hmap` (`UNION ALL` ~147 แห่ง) ซิงค์ทั้ง `tbmain`, `person` (Upsert + อัปเดตสังกัด/ตำบล/อำเภอ/รหัส 5 หลักครบ) และ `tbdetail` (เฉพาะแถวที่เลขบัญชีเปลี่ยน) ภายใน ~6.5 วินาที (ไม่ Timeout)
+  - `index.html`: เพิ่ม/อัปเดตปุ่ม **"🔄 ซิงค์สังกัด/ตำแหน่งจาก data70 → tbmain"** ทั้งหน้า `data70` (`#btnSyncAllD70ToMain`) และหน้าต่างจัดการ `tbmain` (`#btnPmSyncAllD70ToMain`) + อัปเดต Cache Busting เป็น `data70.js?v=20261231m`
+  - `data70.js`: อัปเกรด `syncAllData70ToTbmain()` / `executeSyncAllData70ToTbmain()` ให้ล็อก/คืนสถานะทั้ง 2 ปุ่ม และรีเฟรชตาราง `tbmain` อัตโนมัติหลังซิงค์เสร็จ
+  - `.antigravityrules`: เพิ่ม **กฎข้อที่ 39 (`Data70 to Tbmain Real-Time Sync Rule`)**
+- **ผลการซิงค์ฐานข้อมูลจริงและการตรวจสอบ (Verification):**
+  - ผ่าน V8 Syntax Check ครบ 5 ไฟล์ (`V8_ALL_5_OK=True`), Public IP Scan = `0`
+  - รัน One-Time Full Sync (`sync_all_data70_to_tbmain`) สำเร็จภายใน **6.57 วินาที**: ซิงค์ครบ **`825` คน** ในทั้ง `tbmain` และ `person` ครอบคลุม **`147` หน่วยบริการ**
+  - ยืนยันผล Read-Back ของ **`นายไตรภพ วงษ์ปลั่ง`** (`3330500924840`) ผ่าน `tbmain_person_search`: อัปเดตจาก `กองสาธารณสุข อบจ.ศรีสะเกษ / ต.หนองไผ่ / อ.เมืองศรีสะเกษ / 00000` → **`รพ.สต.บ้านนิคมซอยกลาง / ต.หนองฉลอง / อ.ขุขันธ์ / จ.ศรีสะเกษ / hoscode: 03373`** และตำแหน่ง **`เจ้าพนักงานสาธารณสุข ชำนาญงาน`** ถูกต้อง 100%
