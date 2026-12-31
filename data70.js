@@ -25656,19 +25656,177 @@ function matchRpstHeaderToFieldKey(rawHeader) {
   return '';
 }
 
+function cleanRpstPersonNameParts(raw) {
+  let s = String(raw || '')
+    .replace(/[\u200B-\u200D\uFEFF\u00AD]/g, '')
+    .replace(/\([^)]*\)/g, ' ')
+    .replace(/（[^）]*）/g, ' ')
+    .replace(/\s+/g, ' ')
+    .trim();
+  const prefixRe = /^(?:ว่าที่\s*(?:ร้อยตรีหญิง|ร้อยตรี|ร\.?ต\.?หญิง|ร\.?ต\.?)\s*|นางสาว|นาวสาว|น\.?ส\.?|นาง|นาย|ดร\.?|ทพ\.?|ทพญ\.?|ภก\.?|ภญ\.?|นพ\.?|พญ\.?)\s*/i;
+  let guard = 0;
+  while (prefixRe.test(s) && guard < 4) {
+    s = s.replace(prefixRe, '').trim();
+    guard++;
+  }
+  s = s.replace(/\./g, '').replace(/\s+/g, ' ').trim();
+  const parts = s ? s.split(' ') : [];
+  const compact = s.replace(/\s+/g, '');
+  const phonetic = compact
+    .replace(/ฎ/g, 'ฏ')
+    .replace(/ซ/g, 'ช')
+    .replace(/[์่้๊๋]/g, '')
+    .replace(/ล$/g, 'น');
+  return {
+    full: s,
+    compact,
+    phonetic,
+    first: parts[0] || '',
+    last: parts.length > 1 ? parts[parts.length - 1] : ''
+  };
+}
+
+function rpstLevenshtein(a, b) {
+  if (a === b) return 0;
+  if (!a) return b.length;
+  if (!b) return a.length;
+  const m = a.length;
+  const n = b.length;
+  let prev = new Array(n + 1);
+  let curr = new Array(n + 1);
+  for (let j = 0; j <= n; j++) prev[j] = j;
+  for (let i = 1; i <= m; i++) {
+    curr[0] = i;
+    const ca = a.charCodeAt(i - 1);
+    for (let j = 1; j <= n; j++) {
+      const cost = ca === b.charCodeAt(j - 1) ? 0 : 1;
+      curr[j] = Math.min(prev[j] + 1, curr[j - 1] + 1, prev[j - 1] + cost);
+    }
+    const tmp = prev; prev = curr; curr = tmp;
+  }
+  return prev[n];
+}
+
+const RPST_LEGACY_HOSP_ALIAS_SEQ = [
+  { pattern: /แชรไปร|แซรไปร/, seq: 7 },
+  { pattern: /ภูมิซรอล|เฉลิมพระเกียรติ/, seq: 37 },
+  { pattern: /เสลานาก๊อก/, seq: 57 },
+  { pattern: /นากกเขียบ/, seq: 82 },
+  { pattern: /หนองสังข์.*(?:ศรีสำราญ|วังหิน)/, seq: 85 },
+  { pattern: /เจ้าทุ่ง/, seq: 86 },
+  { pattern: /อ[ีี่]หล่ำ/, seq: 96 },
+  { pattern: /บ้านกอก.*(?:โพนเขวา|เมือง)/, seq: 108 },
+  { pattern: /ลุมพุก.*(?:ตองปิด|น้ำเกลี้ยง)/, seq: 114 }
+];
+
+function resolveRpstHospitalFromHeader(rawHeader) {
+  const rawH = String(rawHeader || '')
+    .replace(/[\u200B-\u200D\uFEFF]/g, '')
+    .replace(/\s+/g, ' ')
+    .trim()
+    .replace(/^รพสต\./, 'รพ.สต.');
+  if (!rawH) return { sml_seq: 0, hospname: '' };
+
+  for (const al of RPST_LEGACY_HOSP_ALIAS_SEQ) {
+    if (al.pattern.test(rawH)) {
+      const dh = DATA70_HOSPITALS.find((h) => Number(h.sml_seq) === al.seq);
+      if (dh) return { sml_seq: Number(dh.sml_seq), hospname: dh.hname };
+    }
+  }
+
+  const normBase = (s) => String(s || '')
+    .replace(/\s+/g, '')
+    .replace(/^(?:รพ\.?สต\.?|โรงพยาบาลส่งเสริมสุขภาพตำบล|สถานีอนามัยเฉลิมพระเกียรติฯ?|สถานีอนามัย|สอ\.|สอน\.)/g, '')
+    .split(/ต\.|อ\./)[0]
+    .replace(/^บ้าน/, '');
+  const extField = (s, prefix) => {
+    const m = String(s || '').match(new RegExp(prefix + '\\.\\s*([^\\s]+)'));
+    return m ? m[1].replace(/เมืองศรีสะเกษ/g, 'เมือง').replace(/โพธ์/g, 'โพธิ์') : '';
+  };
+
+  const bBase = normBase(rawH);
+  const bTambon = extField(rawH, 'ต');
+  const bAmphur = extField(rawH, 'อ');
+
+  let best = null;
+  let bestScore = 0;
+  for (const h of DATA70_HOSPITALS) {
+    const hBase = normBase(h.hname);
+    const hTambon = extField(h.hname, 'ต');
+    const hAmphur = extField(h.hname, 'อ');
+    let score = 0;
+    if (bBase && hBase && bBase === hBase) score += 20;
+    else if (bBase && hBase && (bBase.includes(hBase) || hBase.includes(bBase))) score += 10;
+    if (bTambon && hTambon) {
+      if (bTambon === hTambon || bTambon.includes(hTambon) || hTambon.includes(bTambon)) score += 14;
+      else score -= 12;
+    }
+    if (bAmphur && hAmphur) {
+      if (bAmphur === hAmphur || bAmphur.includes(hAmphur) || hAmphur.includes(bAmphur)) score += 14;
+      else score -= 25;
+    }
+    if (score >= 18 && score > bestScore) {
+      bestScore = score;
+      best = h;
+    }
+  }
+  if (best) return { sml_seq: Number(best.sml_seq), hospname: best.hname };
+  return { sml_seq: 0, hospname: rawH };
+}
+
 function parseRpstMonthlyPayrollWorkbook(wb) {
   const targetSheetName = wb.SheetNames.find((n) => n.trim() === 'รพ.สต.') || wb.SheetNames[0];
   const ws = wb.Sheets[targetSheetName];
   const matrix = XLSX.utils.sheet_to_json(ws, { header: 1, defval: '' });
 
   const nameToD70 = new Map();
-  const stripN = (s) => normalizeFullnameSpaces(s || '').replace(/^(?:ว่าที่\s*(?:ร้อยตรีหญิง|ร้อยตรี|ร\.?ต\.?หญิง|ร\.?ต\.?)\s*|นางสาว|น\.ส\.|นาง|นาย|ดร\.|ทพ\.|ทพญ\.|ภก\.|ภญ\.|นพ\.|พญ\.)\s*/i, '').replace(/\s+/g, '');
+  const phoneticToD70 = new Map();
+  const d70Prepared = [];
   if (Array.isArray(adminData70List)) {
     for (const d of adminData70List) {
-      const k = stripN(d.fullname || '');
-      if (k && !nameToD70.has(k)) nameToD70.set(k, d);
+      const fn = String(d.fullname || '').trim();
+      if (!fn || fn.includes('ว่าง')) continue;
+      const p = cleanRpstPersonNameParts(fn);
+      if (!p.compact) continue;
+      if (!nameToD70.has(p.compact)) nameToD70.set(p.compact, d);
+      if (p.phonetic && !phoneticToD70.has(p.phonetic)) phoneticToD70.set(p.phonetic, d);
+      d70Prepared.push({ d, p, seq: Number(d.sml_seq || 0) });
     }
   }
+
+  const findD70Match = (rawFullname, curSeq) => {
+    const p = cleanRpstPersonNameParts(rawFullname);
+    if (!p.compact) return null;
+    if (nameToD70.has(p.compact)) return nameToD70.get(p.compact);
+    if (p.phonetic && phoneticToD70.has(p.phonetic)) return phoneticToD70.get(p.phonetic);
+
+    // Fuzzy fallback: เปรียบเทียบใน รพ.สต. เดียวกันก่อน หรือใช้นามสกุลตรงกัน + ชื่อใกล้เคียง (Levenshtein <= 2)
+    let bestHit = null;
+    let bestScore = 999;
+    for (const item of d70Prepared) {
+      const sameSeq = curSeq > 0 && item.seq === curSeq;
+      const distFull = rpstLevenshtein(p.phonetic, item.p.phonetic);
+      if (sameSeq && distFull <= 3) {
+        const sc = distFull;
+        if (sc < bestScore) { bestScore = sc; bestHit = item.d; }
+        continue;
+      }
+      if (p.last && item.p.last && (p.last === item.p.last || rpstLevenshtein(p.last, item.p.last) <= 1)) {
+        const distFirst = rpstLevenshtein(p.first, item.p.first);
+        if (distFirst <= 2) {
+          const sc = distFirst + (sameSeq ? 0 : 1.5);
+          if (sc < bestScore) { bestScore = sc; bestHit = item.d; }
+        }
+      } else if (p.first && item.p.first && p.first === item.p.first && p.last && item.p.last) {
+        const distLast = rpstLevenshtein(p.last, item.p.last);
+        if (distLast <= 2) {
+          const sc = distLast + (sameSeq ? 0 : 1.5);
+          if (sc < bestScore) { bestScore = sc; bestHit = item.d; }
+        }
+      }
+    }
+    return bestHit;
+  };
 
   const parsedRows = [];
   const blocks = [];
@@ -25689,7 +25847,7 @@ function parseRpstMonthlyPayrollWorkbook(wb) {
       if (v > 0) sheetGrandNet = v;
       continue;
     }
-    if (/^รวมฎีกา/.test(c0)) {
+    if (/^(?:รวมฎีกา|รวม$)/.test(c0)) {
       if (curBlock) {
         const incCol = currentColMap && currentColMap.total_income !== undefined ? currentColMap.total_income : 10;
         const netCol = currentColMap && currentColMap.net_pay !== undefined ? currentColMap.net_pay : 40;
@@ -25713,11 +25871,11 @@ function parseRpstMonthlyPayrollWorkbook(wb) {
         colMap.legal_execution = 16;
       }
       currentColMap = colMap;
-      const rawH = String(nextRow[0] ?? '').trim().replace(/^รพสต\./, 'รพ.สต.');
+      const rawH = String(nextRow[0] ?? '').trim();
       if (rawH) {
-        currentHosp = rawH;
-        const dh = DATA70_HOSPITALS.find((h) => rawH.includes(h.short_name.replace(/^รพ\.สต\./, '')) || h.hname.includes(rawH.replace(/^รพ\.สต\./, '').split(' ')[0]));
-        currentSmlSeq = dh ? Number(dh.sml_seq) : 0;
+        const hMatch = resolveRpstHospitalFromHeader(rawH);
+        currentHosp = hMatch.hospname;
+        currentSmlSeq = hMatch.sml_seq;
         curBlock = { hospname: currentHosp, sml_seq: currentSmlSeq, count: 0, sum_income: 0, sum_deduct: 0, sum_net: 0, sheet_income: 0, sheet_net: 0 };
         blocks.push(curBlock);
       }
@@ -25725,14 +25883,24 @@ function parseRpstMonthlyPayrollWorkbook(wb) {
       continue;
     }
 
+    // รองรับกรณีบล็อก รพ.สต. ที่ไม่มีแถวหัวตาราง "ที่ / ชื่อ - สกุล" อยู่ด้านบน (เช่น รพสต.บ้านพรานเหนือ แถว 1152)
+    if (currentColMap && /^(?:รพ\.?สต\.|สถานีอนามัย|สอ\.|สอน\.|โรงพยาบาลส่งเสริม)/.test(c0) && !c1) {
+      const hMatch = resolveRpstHospitalFromHeader(c0);
+      currentHosp = hMatch.hospname;
+      currentSmlSeq = hMatch.sml_seq;
+      curBlock = { hospname: currentHosp, sml_seq: currentSmlSeq, count: 0, sum_income: 0, sum_deduct: 0, sum_net: 0, sheet_income: 0, sheet_net: 0 };
+      blocks.push(curBlock);
+      continue;
+    }
+
     // แถวรายชื่อบุคลากร (คอลัมน์ 0 เป็นตัวเลขลำดับ และคอลัมน์ 1 เป็นชื่อ-สกุล)
     if (currentColMap && /^\d+$/.test(c0) && c1.length >= 3) {
-      const fullname = normalizeFullnameSpaces(c1);
-      const dHit = nameToD70.get(stripN(fullname));
+      const fullname = normalizeFullnameSpaces(c1.replace(/[\u200B-\u200D\uFEFF]/g, '').replace(/^นาวสาว\s*/i, 'นางสาว'));
+      const dHit = findD70Match(fullname, currentSmlSeq);
       const item = {
         row_order: Number(c0),
         cid: dHit ? String(dHit.cid || '').replace(/[^0-9]/g, '') : '',
-        fullname,
+        fullname: dHit && dHit.fullname ? normalizeFullnameSpaces(String(dHit.fullname).replace(/[\u200B-\u200D\uFEFF]/g, '')) : fullname,
         sml_seq: currentSmlSeq || (dHit ? Number(dHit.sml_seq || 0) : 0),
         hospname: currentHosp || (dHit ? String(dHit.hname || '') : ''),
         remark: String(row[currentColMap.remark] ?? '').trim()
