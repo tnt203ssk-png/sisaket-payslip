@@ -1,6 +1,6 @@
 import net from 'node:net';
 import tls from 'node:tls';
-import { resolveHoscodeFromChospital } from './chospital_sisaket.js';
+import { resolveHoscodeFromChospital, SISAKET_DIST_NAME_TO_CODE } from './chospital_sisaket.js';
 
 // In-Isolate Schema Cache ป้องกันการรัน DDL/Migration ซ้ำซ้อนบนทุก Request (สาเหตุของ Cloudflare Worker HTTP 503 Timeout)
 const _ensuredTablesCache = {
@@ -6067,6 +6067,53 @@ function splitHnameParts(hname) {
   return { hosp1: full, tam1: '', amp1: '' };
 }
 
+const SISAKET_DIST_CODE_TO_NAME = (() => {
+  const out = {};
+  for (const [name, code] of Object.entries(SISAKET_DIST_NAME_TO_CODE || {})) {
+    if (!out[code] || name.length > out[code].length) {
+      out[code] = name;
+    }
+  }
+  return out;
+})();
+
+function resolveLegacyHospitalInfo(rec) {
+  const hname = normalizeSpaces((rec && (rec.hname || rec.hospname || rec.hosp1)) || '');
+  const parts = splitHnameParts(hname);
+  let hosp1 = parts.hosp1 || '';
+  let tam1 = parts.tam1 || '';
+  let amp1 = parts.amp1 || '';
+
+  const resolved = resolveHoscodeFromChospital({
+    hoscode: (rec && rec.hoscode) || '',
+    hosp1,
+    hname,
+    tam1,
+    amp1
+  });
+  const hoscode = String((resolved && resolved.hoscode) || '').trim();
+
+  if (!tam1 && resolved && resolved.hosname) {
+    const mTam = String(resolved.hosname).match(/(?:ตำบล|ต\.)\s*([^\s,]+)/);
+    if (mTam && mTam[1]) tam1 = `ต.${mTam[1].trim()}`;
+  }
+  if (!amp1 && resolved && resolved.distcode && SISAKET_DIST_CODE_TO_NAME[resolved.distcode]) {
+    amp1 = `อ.${SISAKET_DIST_CODE_TO_NAME[resolved.distcode]}`;
+  }
+  if (tam1 && !/^(ต\.|ตำบล)/.test(tam1)) tam1 = `ต.${tam1}`;
+  if (amp1 && !/^(อ\.|อำเภอ)/.test(amp1)) amp1 = `อ.${amp1}`;
+  if (tam1.startsWith('ตำบล')) tam1 = 'ต.' + tam1.slice(4).trim();
+  if (amp1.startsWith('อำเภอ')) amp1 = 'อ.' + amp1.slice(5).trim();
+
+  return {
+    hosp1,
+    tam1,
+    amp1,
+    provine1: 'จ.ศรีสะเกษ',
+    hoscode: /^\d{5}$/.test(hoscode) ? hoscode : ''
+  };
+}
+
 async function syncData70ToLegacyTables(db, rec, normP) {
   const cid = String(rec.cid || '').replace(/[^0-9]/g, '').trim();
   if (cid.length !== 13) return false;
@@ -6075,50 +6122,63 @@ async function syncData70ToLegacyTables(db, rec, normP) {
   const fullPos = buildFullPosition(rec.current_position, rec.current_level);
   const bankAcc = String(rec.bank_account || '').trim();
   const rawEmail = String(rec.email || '').trim();
-  const hname = normalizeSpaces(rec.hname || '');
-  const { hosp1, tam1, amp1 } = splitHnameParts(hname);
+  const phoneClean = normP && normP.length >= 9 ? normP : '';
+  const { hosp1, tam1, amp1, provine1, hoscode } = resolveLegacyHospitalInfo(rec);
 
-  // 1. อัปเดตตาราง tbmain (เทียบเลข 13 หลัก idno = cid)
+  // 1. อัปเดตตาราง tbmain (เทียบเลข 13 หลัก REPLACE(TRIM(idno), '-', '') = cid)
   const tbMainSets = [];
   if (normFullname) tbMainSets.push(`nname = ${sqlEsc(normFullname)}`);
   if (fullPos) tbMainSets.push(`nposit = ${sqlEsc(fullPos)}`);
   if (bankAcc) tbMainSets.push(`nobank = ${sqlEsc(bankAcc)}`);
-  if (normP && normP.length >= 9) tbMainSets.push(`mbphone = ${sqlEsc(normP)}`);
+  if (phoneClean) tbMainSets.push(`mbphone = ${sqlEsc(phoneClean)}`);
   if (rawEmail) tbMainSets.push(`email = ${sqlEsc(rawEmail)}`);
 
+  let existsInTbmain = false;
   if (tbMainSets.length > 0) {
+    tbMainSets.push('dayup = NOW()');
     await db.query(`
       UPDATE tbmain
       SET ${tbMainSets.join(', ')}
-      WHERE TRIM(idno) COLLATE utf8_general_ci = ${sqlEsc(cid)} COLLATE utf8_general_ci;
+      WHERE REPLACE(TRIM(idno), '-', '') COLLATE utf8_general_ci = ${sqlEsc(cid)} COLLATE utf8_general_ci;
     `);
   }
+  try {
+    const qM = await db.query(`SELECT 1 AS ok FROM tbmain WHERE REPLACE(TRIM(idno), '-', '') COLLATE utf8_general_ci = ${sqlEsc(cid)} COLLATE utf8_general_ci LIMIT 1;`);
+    existsInTbmain = Boolean(qM.rows && qM.rows.length > 0);
+  } catch {}
 
-  // 2. อัปเดตตาราง person (ชื่อ รพ.สต. hosp1, tam1, amp1, hoscode จาก chospital.sql, เบอร์โทร, อีเมล)
-  const resolvedHospCode = resolveHoscodeFromChospital({
-    hoscode: rec.hoscode || '',
-    hosp1,
-    hname,
-    tam1,
-    amp1
-  }).hoscode;
+  // 2. อัปเดตหรือเพิ่มแถวในตาราง person (ชื่อ-สกุล, ตำแหน่ง, สังกัด รพ.สต. hosp1, tam1, amp1, provine1, hoscode 5 หลักจาก chospital_sisaket, เบอร์โทร, อีเมล)
   const personSets = [];
+  if (normFullname) personSets.push(`nname = ${sqlEsc(normFullname)}`);
+  if (fullPos) personSets.push(`nposit = ${sqlEsc(fullPos)}`);
+  if (bankAcc) personSets.push(`nobank = ${sqlEsc(bankAcc)}`);
   if (hosp1) personSets.push(`hosp1 = ${sqlEsc(hosp1)}`);
   if (tam1) personSets.push(`tam1 = ${sqlEsc(tam1)}`);
   if (amp1) personSets.push(`amp1 = ${sqlEsc(amp1)}`);
-  if (resolvedHospCode) {
-    personSets.push(`hoscode = CASE WHEN TRIM(IFNULL(hoscode, '')) IN ('', '00000') OR CHAR_LENGTH(TRIM(IFNULL(hoscode, ''))) < 5 THEN ${sqlEsc(resolvedHospCode)} ELSE hoscode END`);
-  }
-  if (normP && normP.length >= 9) personSets.push(`mbphone = ${sqlEsc(normP)}`);
+  if (hosp1 || tam1 || amp1) personSets.push(`provine1 = ${sqlEsc(provine1)}`);
+  if (hoscode) personSets.push(`hoscode = ${sqlEsc(hoscode)}`);
+  if (phoneClean) personSets.push(`mbphone = ${sqlEsc(phoneClean)}`);
   if (rawEmail) personSets.push(`email = ${sqlEsc(rawEmail)}`);
 
   if (personSets.length > 0) {
     try {
-      await db.query(`
-        UPDATE person
-        SET ${personSets.join(', ')}
-        WHERE TRIM(idno) COLLATE utf8_general_ci = ${sqlEsc(cid)} COLLATE utf8_general_ci;
-      `);
+      const qP = await db.query(`SELECT 1 AS ok FROM person WHERE REPLACE(TRIM(idno), '-', '') COLLATE utf8_general_ci = ${sqlEsc(cid)} COLLATE utf8_general_ci LIMIT 1;`);
+      if (qP.rows && qP.rows.length > 0) {
+        await db.query(`
+          UPDATE person
+          SET ${personSets.join(', ')}
+          WHERE REPLACE(TRIM(idno), '-', '') COLLATE utf8_general_ci = ${sqlEsc(cid)} COLLATE utf8_general_ci;
+        `);
+      } else if (existsInTbmain && (hosp1 || normFullname)) {
+        await db.query(`
+          INSERT INTO person (idno, nname, nobank, nposit, hosp1, tam1, amp1, provine1, hoscode, mbphone, email)
+          VALUES (
+            ${sqlEsc(cid)}, ${sqlEsc(normFullname)}, ${sqlEsc(bankAcc)}, ${sqlEsc(fullPos)},
+            ${sqlEsc(hosp1)}, ${sqlEsc(tam1)}, ${sqlEsc(amp1)}, ${sqlEsc(provine1)},
+            ${sqlEsc(hoscode)}, ${sqlEsc(phoneClean)}, ${sqlEsc(rawEmail)}
+          );
+        `);
+      }
     } catch {}
   }
 
@@ -6128,7 +6188,7 @@ async function syncData70ToLegacyTables(db, rec, normP) {
       await db.query(`
         UPDATE tbdetail
         SET nobank = ${sqlEsc(bankAcc)}
-        WHERE TRIM(idno) COLLATE utf8_general_ci = ${sqlEsc(cid)} COLLATE utf8_general_ci;
+        WHERE REPLACE(TRIM(idno), '-', '') COLLATE utf8_general_ci = ${sqlEsc(cid)} COLLATE utf8_general_ci;
       `);
     } catch {}
   }
@@ -11507,12 +11567,18 @@ export async function onRequest(context) {
             } catch (_) {}
           }
 
-          // ซิงค์ตำแหน่งเต็มลง tbmain (non-fatal)
+          // ซิงค์ตำแหน่งเต็มลง tbmain และ person (non-fatal)
           try {
+            const fullPosPromo = `${finalTargetPos}${finalLevel}`;
             await db.query(`
               UPDATE tbmain
-              SET nposit = ${sqlEsc(`${finalTargetPos}${finalLevel}`)}
-              WHERE TRIM(idno) COLLATE utf8_general_ci = ${sqlEsc(targetRow.cid)} COLLATE utf8_general_ci;
+              SET nposit = ${sqlEsc(fullPosPromo)}, dayup = NOW()
+              WHERE REPLACE(TRIM(idno), '-', '') COLLATE utf8_general_ci = ${sqlEsc(targetRow.cid)} COLLATE utf8_general_ci;
+            `);
+            await db.query(`
+              UPDATE person
+              SET nposit = ${sqlEsc(fullPosPromo)}
+              WHERE REPLACE(TRIM(idno), '-', '') COLLATE utf8_general_ci = ${sqlEsc(targetRow.cid)} COLLATE utf8_general_ci;
             `);
           } catch (_) {}
 
@@ -11591,41 +11657,134 @@ export async function onRequest(context) {
         return auth.response;
       }
       await ensureData70Table(db);
-      // ซิงก์ข้อมูลจาก personnel_data70 ทั้งหมดลงตาราง tbmain, person และ tbdetail โดยเทียบเลขประจำตัวประชาชน 13 หลัก (idno = cid)
+
+      const posExprSql = `CASE
+        WHEN d.current_position IS NOT NULL AND TRIM(d.current_position) <> ''
+        THEN CASE
+          WHEN d.current_level IS NOT NULL AND TRIM(d.current_level) <> ''
+               AND TRIM(d.current_level) NOT IN ('ยังไม่ได้เลื่อนระดับ', 'ยังไม่ได้ปรับระดับ', 'ไม่มี')
+               AND REPLACE(TRIM(d.current_position), 'ฏิ', 'ฎิ') NOT LIKE CONCAT('%', REPLACE(TRIM(d.current_level), 'ฏิ', 'ฎิ'))
+          THEN CONCAT(TRIM(d.current_position), ' ', TRIM(d.current_level))
+          ELSE TRIM(d.current_position)
+        END
+        ELSE ''
+      END`;
+
+      // 1. ซิงก์ชื่อ-สกุล, ตำแหน่ง+ระดับ, เลขบัญชี, เบอร์โทร, อีเมล ลงตาราง tbmain (เทียบเลข 13 หลัก REPLACE(TRIM(...), '-', ''))
       await db.query(`
         UPDATE tbmain m
-        INNER JOIN personnel_data70 d ON TRIM(m.idno) COLLATE utf8_general_ci = TRIM(d.cid) COLLATE utf8_general_ci
+        INNER JOIN personnel_data70 d
+          ON REPLACE(TRIM(m.idno), '-', '') COLLATE utf8_general_ci = REPLACE(TRIM(d.cid), '-', '') COLLATE utf8_general_ci
         SET
           m.nname = CASE WHEN d.fullname IS NOT NULL AND TRIM(d.fullname) <> '' THEN TRIM(d.fullname) ELSE m.nname END,
-          m.nposit = CASE
-            WHEN d.current_position IS NOT NULL AND TRIM(d.current_position) <> ''
-            THEN CASE
-              WHEN d.current_level IS NOT NULL AND TRIM(d.current_level) <> ''
-                   AND TRIM(d.current_level) NOT IN ('ยังไม่ได้เลื่อนระดับ', 'ยังไม่ได้ปรับระดับ', 'ไม่มี')
-                   AND REPLACE(TRIM(d.current_position), 'ฏิ', 'ฎิ') NOT LIKE CONCAT('%', REPLACE(TRIM(d.current_level), 'ฏิ', 'ฎิ'))
-              THEN CONCAT(TRIM(d.current_position), ' ', TRIM(d.current_level))
-              ELSE TRIM(d.current_position)
-            END
-            ELSE m.nposit
-          END,
+          m.nposit = CASE WHEN (${posExprSql}) <> '' THEN (${posExprSql}) ELSE m.nposit END,
           m.nobank = CASE WHEN d.bank_account IS NOT NULL AND TRIM(d.bank_account) <> '' THEN TRIM(d.bank_account) ELSE m.nobank END,
           m.mbphone = CASE WHEN d.phone IS NOT NULL AND TRIM(d.phone) NOT IN ('', '0', '-') AND CHAR_LENGTH(REPLACE(REPLACE(TRIM(d.phone), '-', ''), ' ', '')) >= 9 THEN REPLACE(REPLACE(TRIM(d.phone), '-', ''), ' ', '') ELSE m.mbphone END,
-          m.email = CASE WHEN d.email IS NOT NULL AND TRIM(d.email) <> '' THEN TRIM(d.email) ELSE m.email END;
+          m.email = CASE WHEN d.email IS NOT NULL AND TRIM(d.email) <> '' THEN TRIM(d.email) ELSE m.email END,
+          m.dayup = NOW()
+        WHERE UPPER(TRIM(d.cid)) NOT LIKE 'VAC%';
       `);
 
+      // 2. ซิงก์เลขที่บัญชีลงตาราง tbdetail
       await db.query(`
         UPDATE tbdetail dt
-        INNER JOIN personnel_data70 d ON TRIM(dt.idno) COLLATE utf8_general_ci = TRIM(d.cid) COLLATE utf8_general_ci
+        INNER JOIN personnel_data70 d
+          ON REPLACE(TRIM(dt.idno), '-', '') COLLATE utf8_general_ci = REPLACE(TRIM(d.cid), '-', '') COLLATE utf8_general_ci
         SET dt.nobank = TRIM(d.bank_account)
-        WHERE d.bank_account IS NOT NULL AND TRIM(d.bank_account) <> '';
+        WHERE UPPER(TRIM(d.cid)) NOT LIKE 'VAC%'
+          AND d.bank_account IS NOT NULL AND TRIM(d.bank_account) <> '';
+      `);
+
+      // 3. สร้างแถวในตาราง person ให้บุคลากรที่มีทั้งใน tbmain และ personnel_data70 แต่ยังไม่มีแถวใน person
+      try {
+        await db.query(`
+          INSERT INTO person (idno, nname, nobank, nposit, hosp1, tam1, amp1, provine1, hoscode, mbphone, email)
+          SELECT
+            REPLACE(TRIM(d.cid), '-', '') AS idno,
+            COALESCE(NULLIF(TRIM(d.fullname), ''), m.nname, '') AS nname,
+            COALESCE(NULLIF(TRIM(d.bank_account), ''), m.nobank, '') AS nobank,
+            COALESCE(NULLIF((${posExprSql}), ''), m.nposit, '') AS nposit,
+            '' AS hosp1,
+            '' AS tam1,
+            '' AS amp1,
+            'จ.ศรีสะเกษ' AS provine1,
+            '' AS hoscode,
+            CASE WHEN d.phone IS NOT NULL AND TRIM(d.phone) NOT IN ('', '0', '-') AND CHAR_LENGTH(REPLACE(REPLACE(TRIM(d.phone), '-', ''), ' ', '')) >= 9 THEN REPLACE(REPLACE(TRIM(d.phone), '-', ''), ' ', '') ELSE COALESCE(m.mbphone, '') END AS mbphone,
+            COALESCE(NULLIF(TRIM(d.email), ''), m.email, '') AS email
+          FROM tbmain m
+          INNER JOIN personnel_data70 d
+            ON REPLACE(TRIM(m.idno), '-', '') COLLATE utf8_general_ci = REPLACE(TRIM(d.cid), '-', '') COLLATE utf8_general_ci
+          LEFT JOIN person p
+            ON REPLACE(TRIM(p.idno), '-', '') COLLATE utf8_general_ci = REPLACE(TRIM(d.cid), '-', '') COLLATE utf8_general_ci
+          WHERE UPPER(TRIM(d.cid)) NOT LIKE 'VAC%'
+            AND p.idno IS NULL;
+        `);
+      } catch (_) {}
+
+      // 4. ดึงรายชื่อหน่วยบริการ (hname) ที่ไม่ซ้ำกัน (~145 แห่ง) มาแยก hosp1 / tam1 / amp1 / hoscode 5 หลักจาก chospital_sisaket
+      const qDistHnames = await db.query(`
+        SELECT DISTINCT TRIM(hname) AS hname
+        FROM personnel_data70
+        WHERE UPPER(TRIM(cid)) NOT LIKE 'VAC%'
+          AND TRIM(COALESCE(hname, '')) <> '';
+      `);
+
+      const hospWhen = [];
+      const tamWhen = [];
+      const ampWhen = [];
+      const codeWhen = [];
+      let hospitalsMappedCount = 0;
+
+      for (const row of (qDistHnames.rows || [])) {
+        const rawHn = String(row.hname || '').trim();
+        if (!rawHn) continue;
+        const info = resolveLegacyHospitalInfo({ hname: rawHn });
+        const kEsc = sqlEsc(rawHn);
+        if (info.hosp1) hospWhen.push(`WHEN ${kEsc} THEN ${sqlEsc(info.hosp1)}`);
+        if (info.tam1) tamWhen.push(`WHEN ${kEsc} THEN ${sqlEsc(info.tam1)}`);
+        if (info.amp1) ampWhen.push(`WHEN ${kEsc} THEN ${sqlEsc(info.amp1)}`);
+        if (info.hoscode) {
+          codeWhen.push(`WHEN ${kEsc} THEN ${sqlEsc(info.hoscode)}`);
+          hospitalsMappedCount++;
+        }
+      }
+
+      const personHospSetParts = [
+        `p.nname = CASE WHEN d.fullname IS NOT NULL AND TRIM(d.fullname) <> '' THEN TRIM(d.fullname) ELSE p.nname END`,
+        `p.nposit = CASE WHEN (${posExprSql}) <> '' THEN (${posExprSql}) ELSE p.nposit END`,
+        `p.nobank = CASE WHEN d.bank_account IS NOT NULL AND TRIM(d.bank_account) <> '' THEN TRIM(d.bank_account) ELSE p.nobank END`,
+        `p.mbphone = CASE WHEN d.phone IS NOT NULL AND TRIM(d.phone) NOT IN ('', '0', '-') AND CHAR_LENGTH(REPLACE(REPLACE(TRIM(d.phone), '-', ''), ' ', '')) >= 9 THEN REPLACE(REPLACE(TRIM(d.phone), '-', ''), ' ', '') ELSE p.mbphone END`,
+        `p.email = CASE WHEN d.email IS NOT NULL AND TRIM(d.email) <> '' THEN TRIM(d.email) ELSE p.email END`,
+        `p.provine1 = 'จ.ศรีสะเกษ'`
+      ];
+      if (hospWhen.length > 0) {
+        personHospSetParts.push(`p.hosp1 = CASE TRIM(d.hname) ${hospWhen.join(' ')} ELSE p.hosp1 END`);
+      }
+      if (tamWhen.length > 0) {
+        personHospSetParts.push(`p.tam1 = CASE TRIM(d.hname) ${tamWhen.join(' ')} ELSE p.tam1 END`);
+      }
+      if (ampWhen.length > 0) {
+        personHospSetParts.push(`p.amp1 = CASE TRIM(d.hname) ${ampWhen.join(' ')} ELSE p.amp1 END`);
+      }
+      if (codeWhen.length > 0) {
+        personHospSetParts.push(`p.hoscode = CASE TRIM(d.hname) ${codeWhen.join(' ')} ELSE p.hoscode END`);
+      }
+
+      await db.query(`
+        UPDATE person p
+        INNER JOIN personnel_data70 d
+          ON REPLACE(TRIM(p.idno), '-', '') COLLATE utf8_general_ci = REPLACE(TRIM(d.cid), '-', '') COLLATE utf8_general_ci
+        SET ${personHospSetParts.join(', ')}
+        WHERE UPPER(TRIM(d.cid)) NOT LIKE 'VAC%';
       `);
 
       const qMatched = await db.query(`
-        SELECT COUNT(*) AS cnt
-        FROM tbmain m
-        INNER JOIN personnel_data70 d ON TRIM(m.idno) COLLATE utf8_general_ci = TRIM(d.cid) COLLATE utf8_general_ci;
+        SELECT
+          (SELECT COUNT(*) FROM tbmain m INNER JOIN personnel_data70 d ON REPLACE(TRIM(m.idno), '-', '') COLLATE utf8_general_ci = REPLACE(TRIM(d.cid), '-', '') COLLATE utf8_general_ci WHERE UPPER(TRIM(d.cid)) NOT LIKE 'VAC%') AS cnt_tbmain,
+          (SELECT COUNT(*) FROM person p INNER JOIN personnel_data70 d ON REPLACE(TRIM(p.idno), '-', '') COLLATE utf8_general_ci = REPLACE(TRIM(d.cid), '-', '') COLLATE utf8_general_ci WHERE UPPER(TRIM(d.cid)) NOT LIKE 'VAC%') AS cnt_person;
       `);
-      const matchedCount = Number(qMatched.rows[0]?.cnt || 0);
+      const matchedCount = Number(qMatched.rows[0]?.cnt_tbmain || 0);
+      const personSyncedCount = Number(qMatched.rows[0]?.cnt_person || 0);
 
       await writeAuditLog(db, {
         actorCid: auth.adminCid,
@@ -11633,8 +11792,8 @@ export async function onRequest(context) {
         actorRole: auth.status?.role || 'admin',
         actionType: 'SYNC_TBMAIN',
         targetCid: 'BATCH',
-        targetName: `ซิงก์ข้อมูลลงใบแจ้งเงินเดือน (${matchedCount} คน)`,
-        changedFields: `ซิงก์ข้อมูลจาก personnel_data70 ลงตาราง tbmain และ tbdetail (ชื่อ-สกุล, ตำแหน่ง, เลขบัญชี, เบอร์โทร, อีเมล) สำเร็จจำนวน ${matchedCount} คน`,
+        targetName: `ซิงก์สังกัด/ตำแหน่งจาก data70 → tbmain & person (${matchedCount} คน)`,
+        changedFields: `ซิงก์ข้อมูลครบทุกฟิลด์ (ชื่อ-สกุล, สังกัด รพ.สต., รหัส 5 หลัก chospital ${hospitalsMappedCount} แห่ง, ตำบล, อำเภอ, ตำแหน่ง+ระดับ, เลขบัญชี, เบอร์โทร, อีเมล) จาก personnel_data70 ลง tbmain (${matchedCount} คน), person (${personSyncedCount} คน) และ tbdetail`,
         ipAddress: clientIp
       });
 
@@ -11642,7 +11801,9 @@ export async function onRequest(context) {
       return new Response(JSON.stringify({
         success: true,
         matched_count: matchedCount,
-        message: `ซิงก์ข้อมูลจาก personnel_data70 ลงตาราง tbmain และ tbdetail (เทียบเลข 13 หลักตรงกัน) สำเร็จ จำนวน ${matchedCount} คน!`
+        person_synced_count: personSyncedCount,
+        hospitals_mapped_count: hospitalsMappedCount,
+        message: `ซิงก์ข้อมูลสังกัด รพ.สต., รหัสสถานพยาบาล 5 หลัก (${hospitalsMappedCount} แห่ง), ตำบล, อำเภอ, ตำแหน่ง, เบอร์โทร และอีเมล จาก personnel_data70 ลงตาราง tbmain (${matchedCount} คน) และ person (${personSyncedCount} คน) สำเร็จครบถ้วน!`
       }), { headers: corsHeaders });
     }
 

@@ -1834,8 +1834,8 @@
               </a>
             </div>
           </div>
-          <button type="button" id="btnSyncAllD70ToMain" onclick="syncAllData70ToTbmain()" style="background:#7c3aed; color:#fff; border:none; padding:6px 12px; border-radius:5px; font-weight:bold; font-size:12.5px; cursor:pointer;">
-            🔄 ซิงก์ข้อมูลทั้งหมดลงใบแจ้งเงินเดือน (tbmain)
+          <button type="button" id="btnSyncAllD70ToMain" onclick="syncAllData70ToTbmain()" style="background:#7c3aed; color:#fff; border:none; padding:6px 12px; border-radius:5px; font-weight:bold; font-size:12.5px; cursor:pointer;" title="ซิงก์ชื่อ-สกุล สังกัด รพ.สต. รหัสสถานพยาบาล 5 หลัก ตำบล อำเภอ ตำแหน่ง เลขบัญชี เบอร์โทร และอีเมล จาก personnel_data70 ลงตาราง tbmain และ person ทั้งระบบ">
+            🔄 ซิงค์สังกัด/ตำแหน่งจาก data70 → tbmain
           </button>
           <button type="button" onclick="openPersonManagerModal()" style="background:#2563eb; color:#fff; border:none; padding:6px 12px; border-radius:5px; font-weight:bold; font-size:12.5px; cursor:pointer;">
             ➕ เพิ่ม/แก้ไขบุคลากรจากเลข 13 หลัก
@@ -3066,6 +3066,9 @@
           <a href="templates/Template_Import_TBMain_Person.xlsx" download="Template_Import_TBMain_Person.xlsx" style="display:inline-flex; align-items:center; background:#dcfce7; color:#166534; border:1px solid #86efac; padding:7px 12px; border-radius:4px; font-weight:bold; font-size:13px; text-decoration:none; cursor:pointer; white-space:nowrap;" title="ดาวน์โหลดไฟล์ Excel ต้นแบบสำหรับนำเข้าข้อมูลบุคลากร (tbmain + person)">
             📥 โหลดไฟล์ต้นแบบ (.xlsx)
           </a>
+          <button type="button" id="btnPmSyncAllD70ToMain" onclick="syncAllData70ToTbmain()" style="background:#0d9488; color:#fff; border:none; padding:8px 13px; border-radius:4px; font-weight:bold; font-size:13px; cursor:pointer; white-space:nowrap;" title="ซิงก์สังกัด รพ.สต. รหัสสถานพยาบาล 5 หลัก ตำบล อำเภอ ตำแหน่ง เบอร์โทร และอีเมล จาก personnel_data70 ลงตาราง tbmain และ person ทั้งระบบ">
+            🔄 ซิงค์สังกัด/ตำแหน่งจาก data70 → tbmain
+          </button>
         </div>
         <button type="button" onclick="closePersonManagerModal()" style="border:none; background:#f1f5f9; color:#334155; padding:7px 12px; border-radius:4px; cursor:pointer; font-weight:bold; font-size:14px;">✕</button>
       </div>
@@ -4504,6 +4507,6 @@
   <script src="app.js?v=20261230a"></script>
   <script src="chospital_sisaket.js?v=20261225b"></script>
   <script src="manpower_plan2570.js?v=20261225b"></script>
-  <script src="data70.js?v=20261231l"></script>
+  <script src="data70.js?v=20261231m"></script>
 </BODY>
 </HTML>

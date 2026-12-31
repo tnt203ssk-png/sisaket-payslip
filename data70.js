@@ -5825,38 +5825,46 @@ function syncAllData70ToTbmain() {
     return;
   }
   openPreActionBackupModal({
-    title: '⚠️ สำรองข้อมูลก่อนซิงก์ข้อมูลลงใบแจ้งเงินเดือน (tbmain)',
-    description: 'ระบบกำลังจะซิงก์ข้อมูลชื่อ-สกุล ตำแหน่ง เลขบัญชี เบอร์โทร และอีเมลจากตาราง <b>personnel_data70</b> ทับลงในตาราง <b>tbmain</b> และ <b>tbdetail</b> ทั้งระบบ แนะนำให้ดาวน์โหลดไฟล์สำรองข้อมูลเก็บไว้ก่อนดำเนินการ',
-    reasonLabel: 'สำรองข้อมูลก่อนซิงก์ข้อมูลลง tbmain',
-    proceedText: '🔄 ยืนยันซิงก์ข้อมูลลง tbmain',
+    title: '⚠️ สำรองข้อมูลก่อนซิงก์สังกัด/ตำแหน่งจาก data70 → tbmain',
+    description: 'ระบบกำลังจะซิงก์ข้อมูลชื่อ-สกุล, สังกัด รพ.สต., รหัสสถานพยาบาล 5 หลัก (chospital), ตำบล, อำเภอ, ตำแหน่ง+ระดับ, เลขบัญชี, เบอร์โทร และอีเมล จากตาราง <b>personnel_data70</b> ลงในตาราง <b>tbmain</b>, <b>person</b> และ <b>tbdetail</b> ทั้งระบบ แนะนำให้ดาวน์โหลดไฟล์สำรองข้อมูลเก็บไว้ก่อนดำเนินการ',
+    reasonLabel: 'สำรองข้อมูลก่อนซิงก์สังกัด/ตำแหน่งจาก data70 → tbmain',
+    proceedText: '🔄 ยืนยันซิงก์สังกัด/ตำแหน่งลง tbmain',
     onProceed: executeSyncAllData70ToTbmain
   });
 }
+window.syncAllData70ToTbmain = syncAllData70ToTbmain;
 
 async function executeSyncAllData70ToTbmain() {
   if (!hasData70AdminPermission()) {
     alert('⛔ ไม่มีสิทธิ์เข้าถึงเมนูนี้ เฉพาะผู้ดูแลระบบเท่านั้น');
     return;
   }
-  const btn = document.getElementById('btnSyncAllD70ToMain');
-  if (btn) {
-    btn.disabled = true;
-    btn.textContent = '⏳ กำลังซิงก์ข้อมูลทั้งหมดลง tbmain...';
+  const btns = [
+    document.getElementById('btnSyncAllD70ToMain'),
+    document.getElementById('btnPmSyncAllD70ToMain')
+  ].filter(Boolean);
+  for (const b of btns) {
+    b.disabled = true;
+    b.textContent = '⏳ กำลังซิงก์สังกัด/ตำแหน่งลง tbmain...';
   }
   try {
     const actorCid = getActiveActorCid();
     const res = await apiPost({ action: 'sync_all_data70_to_tbmain', requester_cid: actorCid, admin_cid: actorCid });
     if (res && res.success) {
       alert('✅ ' + res.message);
+      const pmModal = document.getElementById('personManagerModal');
+      if (pmModal && pmModal.style.display && pmModal.style.display !== 'none' && typeof searchPersonManagerList === 'function') {
+        searchPersonManagerList();
+      }
     } else {
       alert((res && res.message) || 'ซิงก์ข้อมูลไม่สำเร็จ');
     }
   } catch (err) {
     alert('เกิดข้อผิดพลาด: ' + err.message);
   } finally {
-    if (btn) {
-      btn.disabled = false;
-      btn.textContent = '🔄 ซิงก์ข้อมูลทั้งหมดลงใบแจ้งเงินเดือน (tbmain)';
+    for (const b of btns) {
+      b.disabled = false;
+      b.textContent = '🔄 ซิงค์สังกัด/ตำแหน่งจาก data70 → tbmain';
     }
   }
 }

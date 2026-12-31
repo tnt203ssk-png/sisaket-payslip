@@ -593,3 +593,15 @@
     - แสดงยอดกรอบรวมตามจริงทั้งบนหน้าเว็บและในไฟล์ส่งออก Word (`.docx`) เช่น `กรอบมาตรฐาน M 12 อัตรา` หรือ `กรอบปรับปรุง 13 อัตรา (มาตรฐาน M 12 + เพิ่มพิเศษ 1)`
 
 
+
+
+39. **Data70 to Tbmain Real-Time Sync Rule (`#096` — กฎซิงค์ข้อมูลสังกัด รพ.สต. และตำแหน่งจาก `personnel_data70` ไปยัง `tbmain` และ `person` แบบอัตโนมัติทันที):**
+  - ทุกครั้งที่มีการ **เพิ่ม แก้ไข หรือย้ายสังกัด** บุคลากรใน `personnel_data70` (ทั้งรายบุคคลใน `save_data70`, นำเข้าแบบกลุ่มใน `import_data70_batch`, และอัปเดตคำสั่งเลื่อนระดับใน `bulk_update_promotion_order`) ระบบต้องอัปเดตข้อมูลที่เชื่อมโยงด้วยเลขประจำตัวประชาชน 13 หลัก (`REPLACE(TRIM(cid), '-', '')`) ไปยังตาราง **`tbmain`** และ **`person`** แบบอัตโนมัติทันที ได้แก่:
+    - ชื่อ-สกุล (`fullname` → `nname`)
+    - ชื่อ รพ.สต. / สถานพยาบาล (`hname` → `person.hosp1`)
+    - รหัสสถานพยาบาล 5 หลัก (`hoscode` ดึงจาก `chospital_sisaket.js` → `person.hoscode` โดยอัปเดตทับรหัสเดิมทันทีเมื่อย้ายสังกัด ห้ามคงรหัสหน่วยบริการเดิมไว้)
+    - ตำบล (`tam1`) และ อำเภอ (`amp1`) และจังหวัด (`จ.ศรีสะเกษ`) ดึงจาก `hname` และ `chospital_sisaket.js` → `person.tam1`, `person.amp1`, `person.provine1`
+    - ตำแหน่งและระดับ (`current_position + current_level` → `tbmain.nposit`, `person.nposit`)
+    - เบอร์โทรศัพท์ (`phone` → `mbphone`) และอีเมล (`email` → `email`) ทั้งใน `tbmain` และ `person` (เฉพาะกรณีมีค่า)
+  - หากบุคลากรมีแถวอยู่ใน `tbmain` แต่ยังไม่มีแถวใน `person` ให้ระบบ `INSERT` แถวใน `person` อัตโนมัติ (Upsert)
+  - คงปุ่ม **"🔄 ซิงค์สังกัด/ตำแหน่งจาก data70 → tbmain"** (`action=sync_all_data70_to_tbmain`) ไว้ครบทั้งหน้า `data70` (`#btnSyncAllD70ToMain`) และหน้าต่างจัดการ `tbmain` (`#btnPmSyncAllD70ToMain`) เพื่อให้ผู้ดูแลระบบสั่งซิงค์ย้อนหลังทั้งระบบได้ทุกเมื่อ
