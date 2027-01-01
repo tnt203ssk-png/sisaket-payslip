@@ -8263,12 +8263,336 @@ function formatBudgetThaiDateSlash(rawVal) {
   return `${dy}/${mo}/${yr}`;
 }
 
-function buildBudgetSalaryWorkbook(rows, xlsxLib) {
+function normalizeRetroThaiSlashDateClient(rawVal) {
+  const s = String(rawVal || '').trim();
+  if (!s) return '';
+  // Excel serial date number (e.g. 45677)
+  if (/^\d{5}(\.\d+)?$/.test(s)) {
+    const serial = Number(s);
+    if (serial > 20000 && serial < 90000) {
+      const utcMs = Math.round((serial - 25569) * 86400000);
+      const d = new Date(utcMs);
+      if (!isNaN(d.getTime())) {
+        const dd = String(d.getUTCDate()).padStart(2, '0');
+        const mm = String(d.getUTCMonth() + 1).padStart(2, '0');
+        const yyyyBe = d.getUTCFullYear() + 543;
+        return `${dd}/${mm}/${yyyyBe}`;
+      }
+    }
+  }
+  const mSlash = s.match(/^(\d{1,2})[\/\-](\d{1,2})[\/\-](\d{4})$/);
+  if (mSlash) {
+    const dd = Number(mSlash[1]);
+    const mm = Number(mSlash[2]);
+    let yyyy = Number(mSlash[3]);
+    if (yyyy < 2400) yyyy += 543;
+    if (mm >= 1 && mm <= 12 && dd >= 1 && dd <= 31) {
+      return `${String(dd).padStart(2, '0')}/${String(mm).padStart(2, '0')}/${yyyy}`;
+    }
+  }
+  const mIso = s.match(/^(\d{4})[\/\-](\d{1,2})[\/\-](\d{1,2})$/);
+  if (mIso) {
+    let yyyy = Number(mIso[1]);
+    const mm = Number(mIso[2]);
+    const dd = Number(mIso[3]);
+    if (yyyy < 2400) yyyy += 543;
+    if (mm >= 1 && mm <= 12 && dd >= 1 && dd <= 31) {
+      return `${String(dd).padStart(2, '0')}/${String(mm).padStart(2, '0')}/${yyyy}`;
+    }
+  }
+  const iso = formatThaiDateISO(s);
+  if (iso && /^\d{4}-\d{2}-\d{2}$/.test(iso)) {
+    const [y, m, d] = iso.split('-');
+    return `${d}/${m}/${y}`;
+  }
+  return s;
+}
+
+function parseRetroThaiDateToUtcMsClient(slashStr) {
+  const norm = normalizeRetroThaiSlashDateClient(slashStr);
+  const m = norm.match(/^(\d{2})\/(\d{2})\/(\d{4})$/);
+  if (!m) return null;
+  const dd = Number(m[1]);
+  const mm = Number(m[2]);
+  const yyyyBe = Number(m[3]);
+  const yyyyCe = yyyyBe >= 2400 ? yyyyBe - 543 : yyyyBe;
+  const dt = Date.UTC(yyyyCe, mm - 1, dd);
+  return Number.isFinite(dt) ? dt : null;
+}
+
+function getDefaultRetroRatesByLevelClient(posLevel) {
+  const lvl = String(posLevel || '').replace(/\s+/g, '');
+  if (lvl.includes('ชำนาญการพิเศษ')) {
+    return { old_academic_rate: 3500, new_academic_rate: 5600, old_monthly_allowance: 0, new_monthly_allowance: 5600 };
+  }
+  if (lvl.includes('ชำนาญการ')) {
+    return { old_academic_rate: 0, new_academic_rate: 3500, old_monthly_allowance: 0, new_monthly_allowance: 0 };
+  }
+  if (lvl.includes('เชี่ยวชาญ')) {
+    return { old_academic_rate: 5600, new_academic_rate: 9900, old_monthly_allowance: 5600, new_monthly_allowance: 9900 };
+  }
+  return { old_academic_rate: 0, new_academic_rate: 0, old_monthly_allowance: 0, new_monthly_allowance: 0 };
+}
+
+function computeRetroAllowanceRowClient(row) {
+  const oldE = Number(row.old_academic_rate || 0) || 0;
+  const newF = Number(row.new_academic_rate || 0) || 0;
+  const oldG = Number(row.old_monthly_allowance || 0) || 0;
+  const newH = Number(row.new_monthly_allowance || 0) || 0;
+  const effM = normalizeRetroThaiSlashDateClient(row.effective_date || '');
+  const cutN = normalizeRetroThaiSlashDateClient(row.cutoff_date || '30/09/2569') || '30/09/2569';
+  const msM = parseRetroThaiDateToUtcMsClient(effM);
+  const msN = parseRetroThaiDateToUtcMsClient(cutN);
+  const daysO = (msM !== null && msN !== null && msN > msM)
+    ? Math.max(0, Math.round((msN - msM) / 86400000))
+    : 0;
+  const diffAcademicMonth = roundBudget2(newF - oldE);
+  const diffAcademicDay = diffAcademicMonth / 30;
+  const diffAllowMonth = roundBudget2(newH - oldG);
+  const diffAllowDay = diffAllowMonth / 30;
+  const retroP = roundBudget2(daysO * diffAcademicDay);
+  const retroQ = roundBudget2(daysO * diffAllowDay);
+  return {
+    old_academic_rate: roundBudget2(oldE),
+    new_academic_rate: roundBudget2(newF),
+    old_monthly_allowance: roundBudget2(oldG),
+    new_monthly_allowance: roundBudget2(newH),
+    diff_academic_month: diffAcademicMonth,
+    diff_academic_day: roundBudget2(diffAcademicDay),
+    diff_allow_month: diffAllowMonth,
+    diff_allow_day: roundBudget2(diffAllowDay),
+    effective_date: effM,
+    cutoff_date: cutN,
+    retro_days: daysO,
+    retro_academic_total: retroP,
+    retro_allowance_total: retroQ
+  };
+}
+
+// สร้างชีตที่ 2 "คำนวณตกเบิกวิทยฐานะ" (17 คอลัมน์ A-Q พร้อมสูตรคำนวณ Excel)
+function buildRetroAllowanceWorksheet(retroRows, xlsxLib, budgetYear = 2571) {
+  const X = xlsxLib || (typeof XLSX !== 'undefined' ? XLSX : null);
+  if (!X) throw new Error('ไม่พบไลบรารี SheetJS (XLSX)');
+
+  const list = Array.isArray(retroRows) ? retroRows : [];
+  const startRow = 9; // Excel row 9 (1-based) ตามแบบฟอร์ม 755VK
+  const endRow = list.length > 0 ? (startRow + list.length - 1) : startRow;
+  const totalRow = endRow + 1;
+  const ws = {};
+
+  const setCell = (r1, c0, cellObj) => {
+    const ref = X.utils.encode_cell({ r: r1 - 1, c: c0 });
+    ws[ref] = cellObj;
+  };
+  const setText = (r1, c0, val, forceAt = false) => {
+    const obj = { t: 's', v: String(val ?? '') };
+    if (forceAt) obj.z = '@';
+    setCell(r1, c0, obj);
+  };
+  const setNum = (r1, c0, val, fmt = '#,##0.00') => {
+    const n = Number(val || 0);
+    setCell(r1, c0, { t: 'n', v: Number.isFinite(n) ? n : 0, z: fmt });
+  };
+  const setFormula = (r1, c0, formulaNoEq, cachedVal, fmt = '#,##0.00') => {
+    const n = Number(cachedVal || 0);
+    setCell(r1, c0, { t: 'n', f: formulaNoEq, v: Number.isFinite(n) ? n : 0, z: fmt });
+  };
+
+  // ส่วนหัวแบบฟอร์ม (Rows 1-4)
+  setText(1, 0, `แบบฟอร์มประกอบคำของบประมาณรายจ่ายประจำปีงบประมาณ พ.ศ. ${budgetYear}`);
+  setText(2, 0, 'การคิดเงินตกเบิกวิทยฐานะและค่าตอบแทนรายเดือน (เชื่อมโยงแบบฟอร์ม 755VK)');
+  setText(3, 0, 'กรณีที่มีคำสั่งอนุมัติผลงานประเมินแล้ว (คำสั่งเลื่อนระดับ 2614/2569, 2540/2569 และรายการที่บันทึกในระบบ)');
+  setText(4, 0, 'หน่วยงาน (อปท.) : องค์การบริหารส่วนจังหวัดศรีสะเกษ');
+
+  // หัวตาราง 4 ชั้น (Rows 5-8) ครบทั้ง 17 คอลัมน์ A (0) ถึง Q (16)
+  setText(5, 0, 'ลำดับที่ (A)');
+  setText(5, 1, 'รายชื่อ (ระบุให้เหมือนกับชื่อนามสกุลในชีตคำนวณเงินเดือน) (B)');
+  setText(5, 2, 'ตำแหน่งที่ได้รับการเลื่อนวิทยฐานะแล้ว');
+  setText(5, 4, 'ค่าวิทยฐานะ (E) - (F)');
+  setText(5, 6, 'ค่าตอบแทนรายเดือน (G) - (H)');
+  setText(5, 8, 'คำนวณตกเบิกวิทยฐานะและค่าตอบแทนรายเดือน');
+
+  setText(6, 8, 'ส่วนต่างค่าวิทยฐานะ (บาท) (I) - (J)');
+  setText(6, 10, 'ส่วนต่างค่าตอบแทนรายเดือน (บาท) (K) - (L)');
+  setText(6, 12, 'วันที่มีผลบังคับใช้ (ตย. 01/01/2568) (M)');
+  setText(6, 13, 'สิ้นปีงบประมาณ/เริ่มรับจาก อบจ. (N)');
+  setText(6, 14, 'คำนวณเวลา (วัน) (O) = (N) - (M)');
+  setText(6, 15, 'เงินตกเบิกที่พึงได้รับ (P) - (Q)');
+
+  setText(7, 2, 'ชื่อตำแหน่ง (C)');
+  setText(7, 3, 'ประเภท/ระดับ (D)');
+  setText(7, 4, 'เดิม (E)');
+  setText(7, 5, 'ใหม่ (F)');
+  setText(7, 6, 'เดิม (G)');
+  setText(7, 7, 'ใหม่ (H)');
+  setText(7, 8, 'ต่อเดือน (I) = (F) - (E)');
+  setText(7, 9, 'ต่อวัน (J) = (I)/30');
+  setText(7, 10, 'ต่อเดือน (K) = (H) - (G)');
+  setText(7, 11, 'ต่อวัน (L) = (K)/30');
+  setText(7, 15, 'วิทยฐานะ (P) = (O) x (J)');
+  setText(7, 16, 'ค่าตอบแทนรายเดือน (Q) = (O) x (L)');
+
+  setText(8, 4, '(1)');
+  setText(8, 5, '(2)');
+  setText(8, 6, '(3)');
+  setText(8, 7, '(4)');
+  setText(8, 8, '(5) = (2) - (1)');
+  setText(8, 9, '(6) = (5)/30');
+  setText(8, 10, '(7) = (4) - (3)');
+  setText(8, 11, '(8) = (7)/30');
+  setText(8, 12, '(9)');
+  setText(8, 13, '(10)');
+  setText(8, 14, '(11) = (10) - (9)');
+  setText(8, 15, '(12) = (11) x (6)');
+  setText(8, 16, '(13) = (11) x (8)');
+
+  let sumE = 0, sumF = 0, sumG = 0, sumH = 0, sumI = 0, sumK = 0, sumP = 0, sumQ = 0;
+
+  if (list.length === 0) {
+    // สร้างแถวว่าง 1 แถวเพื่อให้สูตร SUMIF จากชีต 1 อ้างอิงได้ไม่ error
+    setNum(startRow, 0, 1, '#,##0');
+    setText(startRow, 1, '');
+    setText(startRow, 2, '');
+    setText(startRow, 3, '');
+    setNum(startRow, 4, 0);
+    setNum(startRow, 5, 0);
+    setNum(startRow, 6, 0);
+    setNum(startRow, 7, 0);
+    setFormula(startRow, 8, `F${startRow}-E${startRow}`, 0);
+    setFormula(startRow, 9, `I${startRow}/30`, 0);
+    setFormula(startRow, 10, `H${startRow}-G${startRow}`, 0);
+    setFormula(startRow, 11, `K${startRow}/30`, 0);
+    setText(startRow, 12, '', true);
+    setText(startRow, 13, '30/09/2569', true);
+    setFormula(startRow, 14, `IF(AND(M${startRow}<>"",N${startRow}<>""),MAX(0,DATE(RIGHT(N${startRow},4)-543,MID(N${startRow},4,2),LEFT(N${startRow},2))-DATE(RIGHT(M${startRow},4)-543,MID(M${startRow},4,2),LEFT(M${startRow},2))),0)`, 0, '#,##0');
+    setFormula(startRow, 15, `ROUND(O${startRow}*J${startRow},2)`, 0);
+    setFormula(startRow, 16, `ROUND(O${startRow}*L${startRow},2)`, 0);
+  } else {
+    list.forEach((item, idx) => {
+      const r = startRow + idx;
+      const calc = computeRetroAllowanceRowClient(item);
+      const levelLabel = mapBudgetLevelLabel(item.pos_level || '');
+
+      setNum(r, 0, idx + 1, '#,##0');
+      setText(r, 1, String(item.fullname || '').replace(/\s+/g, ' ').trim());
+      setText(r, 2, String(item.pos_name || '').replace(/\s+/g, ' ').trim());
+      setText(r, 3, levelLabel);
+      setNum(r, 4, calc.old_academic_rate);
+      setNum(r, 5, calc.new_academic_rate);
+      setNum(r, 6, calc.old_monthly_allowance);
+      setNum(r, 7, calc.new_monthly_allowance);
+      setFormula(r, 8, `F${r}-E${r}`, calc.diff_academic_month);
+      setFormula(r, 9, `I${r}/30`, calc.diff_academic_day);
+      setFormula(r, 10, `H${r}-G${r}`, calc.diff_allow_month);
+      setFormula(r, 11, `K${r}/30`, calc.diff_allow_day);
+      setText(r, 12, calc.effective_date, true);
+      setText(r, 13, calc.cutoff_date, true);
+      setFormula(
+        r,
+        14,
+        `IF(AND(M${r}<>"",N${r}<>""),MAX(0,DATE(RIGHT(N${r},4)-543,MID(N${r},4,2),LEFT(N${r},2))-DATE(RIGHT(M${r},4)-543,MID(M${r},4,2),LEFT(M${r},2))),0)`,
+        calc.retro_days,
+        '#,##0'
+      );
+      setFormula(r, 15, `ROUND(O${r}*J${r},2)`, calc.retro_academic_total);
+      setFormula(r, 16, `ROUND(O${r}*L${r},2)`, calc.retro_allowance_total);
+
+      sumE = roundBudget2(sumE + calc.old_academic_rate);
+      sumF = roundBudget2(sumF + calc.new_academic_rate);
+      sumG = roundBudget2(sumG + calc.old_monthly_allowance);
+      sumH = roundBudget2(sumH + calc.new_monthly_allowance);
+      sumI = roundBudget2(sumI + calc.diff_academic_month);
+      sumK = roundBudget2(sumK + calc.diff_allow_month);
+      sumP = roundBudget2(sumP + calc.retro_academic_total);
+      sumQ = roundBudget2(sumQ + calc.retro_allowance_total);
+    });
+  }
+
+  // แถวรวมทั้งสิ้นด้านล่าง
+  setText(totalRow, 0, 'รวมทั้งสิ้น');
+  setFormula(totalRow, 1, `COUNTA(B${startRow}:B${endRow})`, list.length, '#,##0');
+  setFormula(totalRow, 4, `SUM(E${startRow}:E${endRow})`, sumE);
+  setFormula(totalRow, 5, `SUM(F${startRow}:F${endRow})`, sumF);
+  setFormula(totalRow, 6, `SUM(G${startRow}:G${endRow})`, sumG);
+  setFormula(totalRow, 7, `SUM(H${startRow}:H${endRow})`, sumH);
+  setFormula(totalRow, 8, `SUM(I${startRow}:I${endRow})`, sumI);
+  setFormula(totalRow, 10, `SUM(K${startRow}:K${endRow})`, sumK);
+  setFormula(totalRow, 15, `SUM(P${startRow}:P${endRow})`, sumP);
+  setFormula(totalRow, 16, `SUM(Q${startRow}:Q${endRow})`, sumQ);
+
+  ws['!ref'] = X.utils.encode_range({ s: { r: 0, c: 0 }, e: { r: totalRow - 1, c: 16 } });
+  ws['!merges'] = [
+    'A1:Q1', 'A2:Q2', 'A3:Q3', 'A4:Q4',
+    'A5:A8', 'B5:B8', 'C5:D6', 'E5:F6', 'G5:H6', 'I5:Q5',
+    'I6:J6', 'K6:L6', 'M6:M7', 'N6:N7', 'O6:O7', 'P6:Q6'
+  ].map((rng) => X.utils.decode_range(rng));
+  ws['!cols'] = [
+    { wch: 9 },  // A
+    { wch: 28 }, // B
+    { wch: 26 }, // C
+    { wch: 24 }, // D
+    { wch: 12 }, // E
+    { wch: 12 }, // F
+    { wch: 12 }, // G
+    { wch: 12 }, // H
+    { wch: 13 }, // I
+    { wch: 12 }, // J
+    { wch: 13 }, // K
+    { wch: 12 }, // L
+    { wch: 14 }, // M
+    { wch: 14 }, // N
+    { wch: 12 }, // O
+    { wch: 16 }, // P
+    { wch: 16 }  // Q
+  ];
+
+  return {
+    worksheet: ws,
+    startRow,
+    endRow,
+    summary: {
+      count: list.length,
+      totalAcademic: sumP,
+      totalAllowance: sumQ,
+      grandTotal: roundBudget2(sumP + sumQ)
+    }
+  };
+}
+
+function buildBudgetSalaryWorkbook(rows, xlsxLib, retroRows = [], budgetYear = 2571) {
   const X = xlsxLib || (typeof XLSX !== 'undefined' ? XLSX : null);
   if (!X) throw new Error('ไม่พบไลบรารี SheetJS (XLSX)');
 
   // กรองตัดแถว "อัตราว่าง" ออกทั้งหมด และจัดเรียงตามกฎมาตรฐานกลาง (รพ.สต. -> ผอ. -> กลุ่มงาน -> มีเลขตำแหน่ง -> รอเลขตำแหน่ง)
   const dataRows = sortPersonnelForReport(filterActivePersonnelForExport(Array.isArray(rows) ? rows : []));
+  const retroList = Array.isArray(retroRows) ? retroRows : [];
+  const retroSheetResult = buildRetroAllowanceWorksheet(retroList, X, budgetYear);
+  const retroStartRow = retroSheetResult.startRow;
+  const retroEndRow = retroSheetResult.endRow;
+
+  // สร้างแผนที่สำหรับดึงยอดตกเบิก (cached value) จับคู่ด้วย CID ก่อน แล้ว fallback ชื่อ-สกุล
+  const retroByCid = new Map();
+  const retroByName = new Map();
+  for (const rr of retroList) {
+    const calc = computeRetroAllowanceRowClient(rr);
+    const cidKey = String(rr.cid || '').replace(/\D/g, '');
+    const nameKey = String(rr.fullname || '').replace(/\s+/g, '').trim();
+    if (cidKey.length === 13) {
+      const prev = retroByCid.get(cidKey) || { z: 0, aa: 0 };
+      retroByCid.set(cidKey, {
+        z: roundBudget2(prev.z + calc.retro_academic_total),
+        aa: roundBudget2(prev.aa + calc.retro_allowance_total)
+      });
+    }
+    if (nameKey) {
+      const prevN = retroByName.get(nameKey) || { z: 0, aa: 0 };
+      retroByName.set(nameKey, {
+        z: roundBudget2(prevN.z + calc.retro_academic_total),
+        aa: roundBudget2(prevN.aa + calc.retro_allowance_total)
+      });
+    }
+  }
+
   const startDataRow = 13; // Excel row 13 (1-based) ตามแบบฟอร์ม 755VK_5_1_07
   const endDataRow = Math.max(startDataRow, startDataRow + dataRows.length - 1);
   const ws = {};
@@ -8418,9 +8742,19 @@ function buildBudgetSalaryWorkbook(rows, xlsxLib) {
     const ch11 = Number(rec.ch11_allowance || 0) || 0;
     const posAllow = Number(rec.position_allowance || 0) || 0;
     const monthlyAllow = Number(rec.allowance || 0) || 0;
-    const colX = 0, colY = 0, colZ = 0, colAA = 0;
+    const colX = 0, colY = 0;
 
-    const abVal = roundBudget2(((salTotal + gpf + gsj + psr + pts + ch10 + ch11 + posAllow + monthlyAllow + colX) * 12) + (colY + colZ + colAA));
+    // เชื่อมยอดตกเบิกจากชีต "คำนวณตกเบิกวิทยฐานะ" (retro_allowance_calc)
+    const recCidClean = String(rec.cid || '').replace(/\D/g, '');
+    const recNameKey = fullname.replace(/\s+/g, '').trim();
+    const matchedRetro = (recCidClean.length === 13 && retroByCid.get(recCidClean))
+      || (recNameKey && retroByName.get(recNameKey))
+      || { z: 0, aa: 0 };
+    const colZ = roundBudget2(matchedRetro.z || 0);
+    const colAA = roundBudget2(matchedRetro.aa || 0);
+
+    // AB = เงินเดือน + ส่วนควบทั้งปี (12 เดือน) + ค่าประเมินผลงาน (Y) (ไม่รวม Z/AA เพื่อไม่ให้นับซ้ำกับ BB ใน BC = BA + BB)
+    const abVal = roundBudget2(((salTotal + gpf + gsj + psr + pts + ch10 + ch11 + posAllow + monthlyAllow + colX) * 12) + colY);
 
     const ae = 0, af = 0, ag = 0, ah = 0, ai = 0, aj = 0;
     const akVal = roundBudget2((ai + aj) * 12);
@@ -8476,9 +8810,9 @@ function buildBudgetSalaryWorkbook(rows, xlsxLib) {
     setNum(r, 22, monthlyAllow);
     setNum(r, 23, colX);
     setNum(r, 24, colY);
-    setNum(r, 25, colZ);
-    setNum(r, 26, colAA);
-    setFormula(r, 27, `((O${r}+SUM(P${r}:X${r}))*12)+SUM(Y${r}:AA${r})`, abVal);
+    setFormula(r, 25, `SUMIF('คำนวณตกเบิกวิทยฐานะ'!$B$${retroStartRow}:$B$${retroEndRow},E${r},'คำนวณตกเบิกวิทยฐานะ'!$P$${retroStartRow}:$P$${retroEndRow})`, colZ);
+    setFormula(r, 26, `SUMIF('คำนวณตกเบิกวิทยฐานะ'!$B$${retroStartRow}:$B$${retroEndRow},E${r},'คำนวณตกเบิกวิทยฐานะ'!$Q$${retroStartRow}:$Q$${retroEndRow})`, colAA);
+    setFormula(r, 27, `((O${r}+SUM(P${r}:X${r}))*12)+Y${r}`, abVal);
 
     // AC–AL: พนักงานจ้าง/อื่นๆ และรวมเงินเดือน
     setText(r, 28, 'โปรดเลือก');
@@ -8582,6 +8916,7 @@ function buildBudgetSalaryWorkbook(rows, xlsxLib) {
 
   const wb = X.utils.book_new();
   X.utils.book_append_sheet(wb, ws, 'คำนวณเงินเดือน(รพ.สต.)');
+  X.utils.book_append_sheet(wb, retroSheetResult.worksheet, 'คำนวณตกเบิกวิทยฐานะ');
   return {
     workbook: wb,
     summary: {
@@ -8590,6 +8925,11 @@ function buildBudgetSalaryWorkbook(rows, xlsxLib) {
       totalCivilAnnual: totalsByCol[27],
       totalHouseRentAnnual: totalsByCol[41],
       totalChildTuition: totalsByCol[51],
+      totalRetroAcademic: totalsByCol[25],
+      totalRetroAllowance: totalsByCol[26],
+      totalRetroAll: totalsByCol[53],
+      retroSheetCount: retroSheetResult.summary.count,
+      retroSheetGrandTotal: retroSheetResult.summary.grandTotal,
       grandTotalAnnual: totalsByCol[54],
       grandTotalRounded
     }
@@ -8737,10 +9077,13 @@ async function exportBudgetSalaryExcel(mode = 'both') {
   }
   try {
     const actorCid = getActiveActorCid();
+    const selRetroYearEl = document.getElementById('retroBudgetYearSelect');
+    const reqBudgetYear = selRetroYearEl ? (Number(selRetroYearEl.value || 2571) || 2571) : 2571;
     const res = await apiPost({
       action: 'export_budget_salary_data',
       requester_cid: actorCid,
       admin_cid: actorCid,
+      budget_year: reqBudgetYear,
       mask_cid: shouldMaskExcelCid()
     });
     if (!res || !res.success) {
@@ -8749,6 +9092,8 @@ async function exportBudgetSalaryExcel(mode = 'both') {
     }
     const rows = res.rows || [];
     const tempRows = res.temp_rows || [];
+    const retroRows = res.retro_rows || [];
+    const retroBudgetYear = Number(res.retro_budget_year || reqBudgetYear) || 2571;
     const todayIso = new Date(Date.now() + (7 * 60 * 60 * 1000)).toISOString().slice(0, 10);
     const filenameCivil = res.filename_civil || `755VKรพสต_คำนวณเงินเดือน_${todayIso}_ข้าราชการ_ลูกจ้างประจำ.xlsx`;
     const filenameTemp = res.filename_temp || `755VKรพสต_คำนวณเงินเดือน_${todayIso}_พกส_ลูกจ้างชั่วคราว.xlsx`;
@@ -8756,11 +9101,13 @@ async function exportBudgetSalaryExcel(mode = 'both') {
     const summaryLines = [];
 
     if ((mode === 'civil' || mode === 'both') && rows.length > 0) {
-      const { workbook, summary } = buildBudgetSalaryWorkbook(rows, XLSX);
+      const { workbook, summary } = buildBudgetSalaryWorkbook(rows, XLSX, retroRows, retroBudgetYear);
       XLSX.writeFile(workbook, filenameCivil);
       summaryLines.push(
-        `🏛️ ไฟล์ที่ 1 (ข้าราชการ / ลูกจ้างประจำ): ${filenameCivil}\n` +
-        `   • จำนวน ${summary.rowCount.toLocaleString('th-TH')} คน | เงินเดือน ณ 1 ต.ค. 69: ${summary.totalSalaryMonthly.toLocaleString('th-TH', { minimumFractionDigits: 2, maximumFractionDigits: 2 })} บาท | รวมทั้งปี: ${summary.grandTotalAnnual.toLocaleString('th-TH', { minimumFractionDigits: 2, maximumFractionDigits: 2 })} บาท`
+        `🏛️ ไฟล์ที่ 1 (ข้าราชการ / ลูกจ้างประจำ — 2 ชีตเชื่อมสูตร 755VK): ${filenameCivil}\n` +
+        `   • ชีต 1 คำนวณเงินเดือน(รพ.สต.): ${summary.rowCount.toLocaleString('th-TH')} คน | เงินเดือน ณ 1 ต.ค. 69: ${summary.totalSalaryMonthly.toLocaleString('th-TH', { minimumFractionDigits: 2, maximumFractionDigits: 2 })} บาท\n` +
+        `   • ชีต 2 คำนวณตกเบิกวิทยฐานะ (ปีงบ ${retroBudgetYear}): ${summary.retroSheetCount.toLocaleString('th-TH')} รายการ | เชื่อมลง Z+AA (BB): ${summary.totalRetroAll.toLocaleString('th-TH', { minimumFractionDigits: 2, maximumFractionDigits: 2 })} บาท\n` +
+        `   • รวมงบประมาณทั้งปี (BC = BA + BB): ${summary.grandTotalAnnual.toLocaleString('th-TH', { minimumFractionDigits: 2, maximumFractionDigits: 2 })} บาท`
       );
     }
 
@@ -26549,3 +26896,564 @@ async function submitEditVacantSlotForm(e) {
   }
 }
 window.submitEditVacantSlotForm = submitEditVacantSlotForm;
+
+// ============================================================================
+// ส่วนที่ 24: ระบบคำนวณเงินตกเบิกวิทยฐานะ/ค่าตอบแทนรายเดือน (ชีต คำนวณตกเบิกวิทยฐานะ)
+// เชื่อมโยงกับแบบฟอร์ม 755VK (ตาราง retro_allowance_calc) (#110)
+// ============================================================================
+let _retroAllowanceRows = [];
+let _retroAllowanceDirty = false;
+
+function setRetroAllowanceStatus(msg, type = 'info') {
+  const el = document.getElementById('retroAllowanceStatusMsg');
+  if (!el) return;
+  if (!msg) {
+    el.style.display = 'none';
+    el.textContent = '';
+    return;
+  }
+  const palette = {
+    info: { bg: '#eff6ff', border: '#93c5fd', color: '#1e40af' },
+    success: { bg: '#f0fdf4', border: '#86efac', color: '#166534' },
+    warn: { bg: '#fffbeb', border: '#fcd34d', color: '#92400e' },
+    error: { bg: '#fef2f2', border: '#fca5a5', color: '#991b1b' }
+  }[type] || { bg: '#eff6ff', border: '#93c5fd', color: '#1e40af' };
+  el.style.display = 'block';
+  el.style.background = palette.bg;
+  el.style.border = `1px solid ${palette.border}`;
+  el.style.color = palette.color;
+  el.textContent = msg;
+}
+
+function getRetroBudgetYear() {
+  const sel = document.getElementById('retroBudgetYearSelect');
+  return Number(sel?.value || 2571) || 2571;
+}
+
+function openRetroAllowanceModal() {
+  if (!hasData70AdminPermission()) {
+    alert('⛔ ไม่มีสิทธิ์เข้าถึงเมนูนี้ เฉพาะผู้ดูแลระบบเท่านั้น');
+    return;
+  }
+  const modal = document.getElementById('retroAllowanceModal');
+  if (!modal) return;
+  modal.style.display = 'block';
+  setRetroAllowanceStatus('');
+  loadRetroAllowanceList();
+}
+window.openRetroAllowanceModal = openRetroAllowanceModal;
+
+function closeRetroAllowanceModal() {
+  if (_retroAllowanceDirty && !confirm('มีการแก้ไขข้อมูลตกเบิกที่ยังไม่ได้กดบันทึก ต้องการปิดหน้าต่างนี้หรือไม่?')) {
+    return;
+  }
+  const modal = document.getElementById('retroAllowanceModal');
+  if (modal) modal.style.display = 'none';
+}
+window.closeRetroAllowanceModal = closeRetroAllowanceModal;
+
+async function loadRetroAllowanceList() {
+  const tbody = document.getElementById('retroAllowanceTableBody');
+  if (tbody) {
+    tbody.innerHTML = '<tr><td colspan="15" style="text-align:center; padding:24px; color:#64748b;">⏳ กำลังโหลดข้อมูลคำนวณตกเบิกวิทยฐานะ...</td></tr>';
+  }
+  try {
+    const actorCid = getActiveActorCid();
+    const budgetYear = getRetroBudgetYear();
+    const res = await apiPost({
+      action: 'list_retro_allowance',
+      requester_cid: actorCid,
+      admin_cid: actorCid,
+      budget_year: budgetYear
+    });
+    if (!res || !res.success) {
+      setRetroAllowanceStatus((res && res.message) || 'ไม่สามารถโหลดข้อมูลได้', 'error');
+      _retroAllowanceRows = [];
+    } else {
+      _retroAllowanceRows = (res.rows || []).map((r) => ({
+        ...r,
+        ...computeRetroAllowanceRowClient(r)
+      }));
+      _retroAllowanceDirty = false;
+    }
+    renderRetroAllowanceTable();
+  } catch (err) {
+    setRetroAllowanceStatus('เกิดข้อผิดพลาดในการโหลดข้อมูล: ' + err.message, 'error');
+  }
+}
+window.loadRetroAllowanceList = loadRetroAllowanceList;
+
+function updateRetroAllowanceKpis() {
+  let sumAcademic = 0;
+  let sumAllow = 0;
+  for (const r of _retroAllowanceRows) {
+    const c = computeRetroAllowanceRowClient(r);
+    sumAcademic = roundBudget2(sumAcademic + c.retro_academic_total);
+    sumAllow = roundBudget2(sumAllow + c.retro_allowance_total);
+  }
+  const grand = roundBudget2(sumAcademic + sumAllow);
+  const fmt = (n) => Number(n || 0).toLocaleString('th-TH', { minimumFractionDigits: 2, maximumFractionDigits: 2 }) + ' บาท';
+  const elCnt = document.getElementById('retroKpiCount');
+  const elAc = document.getElementById('retroKpiAcademic');
+  const elAl = document.getElementById('retroKpiAllowance');
+  const elGr = document.getElementById('retroKpiGrandTotal');
+  if (elCnt) elCnt.textContent = `${_retroAllowanceRows.length.toLocaleString('th-TH')} คน`;
+  if (elAc) elAc.textContent = fmt(sumAcademic);
+  if (elAl) elAl.textContent = fmt(sumAllow);
+  if (elGr) elGr.textContent = fmt(grand);
+}
+
+function renderRetroAllowanceTable() {
+  const tbody = document.getElementById('retroAllowanceTableBody');
+  if (!tbody) return;
+  const q = String(document.getElementById('retroSearchInput')?.value || '').trim().toLowerCase();
+  const lvlFilter = String(document.getElementById('retroLevelFilter')?.value || '').trim();
+  const ordFilter = String(document.getElementById('retroOrderFilter')?.value || '').trim();
+
+  updateRetroAllowanceKpis();
+
+  const indexed = _retroAllowanceRows.map((row, idx) => ({ row, idx })).filter(({ row }) => {
+    if (lvlFilter) {
+      const rl = String(row.pos_level || '');
+      if (lvlFilter === 'ชำนาญการ' && (rl.includes('ชำนาญการพิเศษ') || !rl.includes('ชำนาญการ'))) return false;
+      if (lvlFilter === 'ชำนาญการพิเศษ' && !rl.includes('ชำนาญการพิเศษ')) return false;
+    }
+    if (ordFilter && !String(row.order_no || '').includes(ordFilter)) return false;
+    if (q) {
+      const hay = `${row.fullname || ''} ${row.cid || ''} ${row.hospname || ''} ${row.pos_name || ''} ${row.pos_level || ''} ${row.order_no || ''}`.toLowerCase();
+      if (!hay.includes(q)) return false;
+    }
+    return true;
+  });
+
+  if (indexed.length === 0) {
+    tbody.innerHTML = '<tr><td colspan="15" style="text-align:center; padding:26px; color:#64748b;">ยังไม่มีรายการคำนวณตกเบิกในปีงบประมาณนี้ — กดปุ่ม <b>⚡ ดึงรายชื่อผู้เลื่อนระดับจากคำสั่ง 2614/2569 และ 2540/2569</b> หรือ <b>📥 นำเข้า Excel</b></td></tr>';
+    return;
+  }
+
+  const esc = (s) => String(s ?? '').replace(/&/g, '&amp;').replace(/"/g, '&quot;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
+  const fmt2 = (n) => Number(n || 0).toLocaleString('th-TH', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+
+  tbody.innerHTML = indexed.map(({ row, idx }, dispIdx) => {
+    const c = computeRetroAllowanceRowClient(row);
+    const lvlStr = String(row.pos_level || '');
+    const selLvl = lvlStr.includes('ชำนาญการพิเศษ')
+      ? 'ชำนาญการพิเศษ'
+      : (lvlStr.includes('ชำนาญการ') ? 'ชำนาญการ' : (lvlStr.includes('เชี่ยวชาญ') ? 'เชี่ยวชาญ' : lvlStr));
+
+    return `
+      <tr id="retroRow_${idx}" style="border-bottom:1px solid #e2e8f0; background:${dispIdx % 2 === 0 ? '#ffffff' : '#f8fafc'};">
+        <td style="padding:5px; text-align:center; border-right:1px solid #e2e8f0; font-weight:bold; color:#475569;">${dispIdx + 1}</td>
+        <td style="padding:4px 5px; border-right:1px solid #e2e8f0;">
+          <input type="text" value="${esc(row.fullname)}" placeholder="ชื่อ - นามสกุล" oninput="onRetroFieldInput(${idx}, 'fullname', this.value)" style="width:100%; box-sizing:border-box; padding:3px 5px; font-size:12px; font-weight:bold; border:1px solid #cbd5e1; border-radius:4px; margin-bottom:2px;">
+          <input type="text" value="${esc(row.cid)}" placeholder="เลขบัตร 13 หลัก" oninput="onRetroFieldInput(${idx}, 'cid', this.value)" style="width:100%; box-sizing:border-box; padding:2px 5px; font-size:11px; color:#475569; border:1px solid #e2e8f0; border-radius:4px;">
+        </td>
+        <td style="padding:4px 5px; border-right:1px solid #e2e8f0;">
+          <input type="text" value="${esc(row.pos_name)}" placeholder="ชื่อตำแหน่ง" oninput="onRetroFieldInput(${idx}, 'pos_name', this.value)" style="width:100%; box-sizing:border-box; padding:3px 5px; font-size:11.5px; border:1px solid #cbd5e1; border-radius:4px; margin-bottom:2px;">
+          <input type="text" value="${esc(row.hospname)}" placeholder="สังกัด รพ.สต." oninput="onRetroFieldInput(${idx}, 'hospname', this.value)" style="width:100%; box-sizing:border-box; padding:2px 5px; font-size:11px; color:#475569; border:1px solid #e2e8f0; border-radius:4px;">
+        </td>
+        <td style="padding:4px 5px; border-right:1px solid #e2e8f0;">
+          <select onchange="onRetroLevelChange(${idx}, this.value)" style="width:100%; padding:4px; font-size:12px; border:1px solid #cbd5e1; border-radius:4px; font-weight:bold; color:#0f172a;">
+            <option value="ชำนาญการ" ${selLvl === 'ชำนาญการ' ? 'selected' : ''}>ชำนาญการ (0→3,500)</option>
+            <option value="ชำนาญการพิเศษ" ${selLvl === 'ชำนาญการพิเศษ' ? 'selected' : ''}>ชำนาญการพิเศษ (3,500→5,600)</option>
+            <option value="เชี่ยวชาญ" ${selLvl === 'เชี่ยวชาญ' ? 'selected' : ''}>เชี่ยวชาญ (5,600→9,900)</option>
+            <option value="อื่นๆ" ${!['ชำนาญการ', 'ชำนาญการพิเศษ', 'เชี่ยวชาญ'].includes(selLvl) ? 'selected' : ''}>กำหนดเอง</option>
+          </select>
+        </td>
+        <td style="padding:4px; border-right:1px solid #e2e8f0;">
+          <input type="text" value="${esc(row.order_no)}" placeholder="2614/2569" oninput="onRetroFieldInput(${idx}, 'order_no', this.value)" style="width:100%; box-sizing:border-box; padding:4px; font-size:11.5px; text-align:center; border:1px solid #cbd5e1; border-radius:4px;">
+        </td>
+        <td style="padding:4px; border-right:1px solid #e2e8f0;">
+          <input type="number" step="0.01" id="retroE_${idx}" value="${c.old_academic_rate}" oninput="onRetroFieldInput(${idx}, 'old_academic_rate', this.value)" style="width:100%; box-sizing:border-box; padding:4px; font-size:12px; text-align:right; border:1px solid #93c5fd; border-radius:4px;">
+        </td>
+        <td style="padding:4px; border-right:1px solid #e2e8f0;">
+          <input type="number" step="0.01" id="retroF_${idx}" value="${c.new_academic_rate}" oninput="onRetroFieldInput(${idx}, 'new_academic_rate', this.value)" style="width:100%; box-sizing:border-box; padding:4px; font-size:12px; text-align:right; border:1px solid #93c5fd; border-radius:4px; font-weight:bold;">
+        </td>
+        <td style="padding:4px; border-right:1px solid #e2e8f0;">
+          <input type="number" step="0.01" id="retroG_${idx}" value="${c.old_monthly_allowance}" oninput="onRetroFieldInput(${idx}, 'old_monthly_allowance', this.value)" style="width:100%; box-sizing:border-box; padding:4px; font-size:12px; text-align:right; border:1px solid #86efac; border-radius:4px;">
+        </td>
+        <td style="padding:4px; border-right:1px solid #e2e8f0;">
+          <input type="number" step="0.01" id="retroH_${idx}" value="${c.new_monthly_allowance}" oninput="onRetroFieldInput(${idx}, 'new_monthly_allowance', this.value)" style="width:100%; box-sizing:border-box; padding:4px; font-size:12px; text-align:right; border:1px solid #86efac; border-radius:4px; font-weight:bold;">
+        </td>
+        <td style="padding:4px; border-right:1px solid #e2e8f0; background:#fffbeb;">
+          <input type="text" id="retroM_${idx}" value="${esc(row.effective_date || '')}" placeholder="01/01/2568" oninput="onRetroFieldInput(${idx}, 'effective_date', this.value)" style="width:100%; box-sizing:border-box; padding:4px; font-size:12px; text-align:center; border:1px solid #f59e0b; border-radius:4px; font-weight:bold;">
+        </td>
+        <td style="padding:4px; border-right:1px solid #e2e8f0; background:#fffbeb;">
+          <input type="text" id="retroN_${idx}" value="${esc(row.cutoff_date || '30/09/2569')}" placeholder="30/09/2569" oninput="onRetroFieldInput(${idx}, 'cutoff_date', this.value)" style="width:100%; box-sizing:border-box; padding:4px; font-size:12px; text-align:center; border:1px solid #f59e0b; border-radius:4px;">
+        </td>
+        <td id="retroO_${idx}" style="padding:5px 6px; text-align:right; border-right:1px solid #e2e8f0; font-weight:bold; color:#334155; background:#f1f5f9;">${c.retro_days.toLocaleString('th-TH')}</td>
+        <td id="retroP_${idx}" style="padding:5px 6px; text-align:right; border-right:1px solid #e2e8f0; font-weight:bold; color:#1d4ed8; background:#eff6ff;">${fmt2(c.retro_academic_total)}</td>
+        <td id="retroQ_${idx}" style="padding:5px 6px; text-align:right; border-right:1px solid #e2e8f0; font-weight:bold; color:#15803d; background:#f0fdf4;">${fmt2(c.retro_allowance_total)}</td>
+        <td style="padding:4px; text-align:center;">
+          <button type="button" onclick="deleteRetroAllowanceRow(${idx})" title="ลบรายการนี้" style="background:#fee2e2; color:#dc2626; border:1px solid #fca5a5; border-radius:4px; padding:3px 7px; cursor:pointer; font-weight:bold;">🗑️</button>
+        </td>
+      </tr>
+    `;
+  }).join('');
+}
+window.renderRetroAllowanceTable = renderRetroAllowanceTable;
+
+function recalcRetroRowDom(idx) {
+  const row = _retroAllowanceRows[idx];
+  if (!row) return;
+  const c = computeRetroAllowanceRowClient(row);
+  row.retro_days = c.retro_days;
+  row.retro_academic_total = c.retro_academic_total;
+  row.retro_allowance_total = c.retro_allowance_total;
+
+  const fmt2 = (n) => Number(n || 0).toLocaleString('th-TH', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+  const elO = document.getElementById(`retroO_${idx}`);
+  const elP = document.getElementById(`retroP_${idx}`);
+  const elQ = document.getElementById(`retroQ_${idx}`);
+  if (elO) elO.textContent = c.retro_days.toLocaleString('th-TH');
+  if (elP) elP.textContent = fmt2(c.retro_academic_total);
+  if (elQ) elQ.textContent = fmt2(c.retro_allowance_total);
+  updateRetroAllowanceKpis();
+}
+
+function onRetroFieldInput(idx, field, value) {
+  const row = _retroAllowanceRows[idx];
+  if (!row) return;
+  if (['old_academic_rate', 'new_academic_rate', 'old_monthly_allowance', 'new_monthly_allowance'].includes(field)) {
+    row[field] = Number(value || 0) || 0;
+  } else {
+    row[field] = String(value ?? '');
+  }
+  _retroAllowanceDirty = true;
+  recalcRetroRowDom(idx);
+}
+window.onRetroFieldInput = onRetroFieldInput;
+
+function onRetroLevelChange(idx, newLevel) {
+  const row = _retroAllowanceRows[idx];
+  if (!row) return;
+  row.pos_level = newLevel;
+  if (newLevel !== 'อื่นๆ') {
+    const rates = getDefaultRetroRatesByLevelClient(newLevel);
+    row.old_academic_rate = rates.old_academic_rate;
+    row.new_academic_rate = rates.new_academic_rate;
+    row.old_monthly_allowance = rates.old_monthly_allowance;
+    row.new_monthly_allowance = rates.new_monthly_allowance;
+    const elE = document.getElementById(`retroE_${idx}`);
+    const elF = document.getElementById(`retroF_${idx}`);
+    const elG = document.getElementById(`retroG_${idx}`);
+    const elH = document.getElementById(`retroH_${idx}`);
+    if (elE) elE.value = rates.old_academic_rate;
+    if (elF) elF.value = rates.new_academic_rate;
+    if (elG) elG.value = rates.old_monthly_allowance;
+    if (elH) elH.value = rates.new_monthly_allowance;
+  }
+  _retroAllowanceDirty = true;
+  recalcRetroRowDom(idx);
+}
+window.onRetroLevelChange = onRetroLevelChange;
+
+function applyBatchRetroCutoffDate() {
+  const raw = document.getElementById('retroBatchCutoffInput')?.value?.trim() || '30/09/2569';
+  const norm = normalizeRetroThaiSlashDateClient(raw);
+  if (!/^\d{2}\/\d{2}\/\d{4}$/.test(norm)) {
+    alert('กรุณากรอกวันที่รูปแบบ DD/MM/YYYY พ.ศ. เช่น 30/09/2569');
+    return;
+  }
+  _retroAllowanceRows.forEach((r) => {
+    r.cutoff_date = norm;
+    Object.assign(r, computeRetroAllowanceRowClient(r));
+  });
+  _retroAllowanceDirty = true;
+  renderRetroAllowanceTable();
+  setRetroAllowanceStatus(`ปรับวันสิ้นงบ (N) เป็น ${norm} ให้ครบทุกแถวแล้ว (อย่าลืมกดปุ่ม "💾 บันทึกทั้งหมดลงฐานข้อมูล")`, 'warn');
+}
+window.applyBatchRetroCutoffDate = applyBatchRetroCutoffDate;
+
+function addRetroAllowanceRow() {
+  const cutoff = normalizeRetroThaiSlashDateClient(document.getElementById('retroBatchCutoffInput')?.value || '30/09/2569') || '30/09/2569';
+  const newRow = {
+    id: 0,
+    budget_year: getRetroBudgetYear(),
+    cid: '',
+    fullname: '',
+    hoscode: '',
+    hospname: '',
+    pos_name: '',
+    pos_level: 'ชำนาญการ',
+    order_no: '',
+    old_academic_rate: 0,
+    new_academic_rate: 3500,
+    old_monthly_allowance: 0,
+    new_monthly_allowance: 0,
+    effective_date: '',
+    cutoff_date: cutoff,
+    retro_days: 0,
+    retro_academic_total: 0,
+    retro_allowance_total: 0,
+    remark: ''
+  };
+  _retroAllowanceRows.unshift(newRow);
+  _retroAllowanceDirty = true;
+  renderRetroAllowanceTable();
+}
+window.addRetroAllowanceRow = addRetroAllowanceRow;
+
+async function deleteRetroAllowanceRow(idx) {
+  const row = _retroAllowanceRows[idx];
+  if (!row) return;
+  if (!confirm(`ต้องการลบรายการ "${row.fullname || '(แถวว่าง)'}" ออกจากตารางคำนวณตกเบิกหรือไม่?`)) return;
+  if (row.id > 0 || row.cid) {
+    try {
+      const actorCid = getActiveActorCid();
+      await apiPost({
+        action: 'delete_retro_allowance',
+        requester_cid: actorCid,
+        admin_cid: actorCid,
+        id: row.id || 0,
+        budget_year: getRetroBudgetYear(),
+        cid: row.cid || ''
+      });
+    } catch (_) {}
+  }
+  _retroAllowanceRows.splice(idx, 1);
+  renderRetroAllowanceTable();
+  setRetroAllowanceStatus('ลบรายการเรียบร้อยแล้ว', 'info');
+}
+window.deleteRetroAllowanceRow = deleteRetroAllowanceRow;
+
+async function pullRetroAllowanceFromPromoOrders() {
+  const btn = document.getElementById('btnPullRetroPromoOrders');
+  const origText = btn ? btn.textContent : '';
+  if (btn) {
+    btn.disabled = true;
+    btn.textContent = '⏳ กำลังดึงรายชื่อจากคำสั่ง 2614/2569 และ 2540/2569...';
+  }
+  try {
+    const actorCid = getActiveActorCid();
+    const budgetYear = getRetroBudgetYear();
+    const cutoff = normalizeRetroThaiSlashDateClient(document.getElementById('retroBatchCutoffInput')?.value || '30/09/2569') || '30/09/2569';
+    const res = await apiPost({
+      action: 'pull_retro_from_promo_orders',
+      requester_cid: actorCid,
+      admin_cid: actorCid,
+      budget_year: budgetYear,
+      cutoff_date: cutoff
+    });
+    if (!res || !res.success) {
+      setRetroAllowanceStatus((res && res.message) || 'ไม่สามารถดึงรายชื่อได้', 'error');
+      return;
+    }
+    setRetroAllowanceStatus(`✅ ${res.message}`, 'success');
+    await loadRetroAllowanceList();
+  } catch (err) {
+    setRetroAllowanceStatus('เกิดข้อผิดพลาด: ' + err.message, 'error');
+  } finally {
+    if (btn) {
+      btn.disabled = false;
+      btn.textContent = origText;
+    }
+  }
+}
+window.pullRetroAllowanceFromPromoOrders = pullRetroAllowanceFromPromoOrders;
+
+async function saveAllRetroAllowanceRows() {
+  const validRows = _retroAllowanceRows.filter((r) => String(r.fullname || '').trim() !== '');
+  if (validRows.length === 0) {
+    alert('ยังไม่มีรายการที่มีชื่อ-นามสกุลสำหรับบันทึก');
+    return;
+  }
+  const btn = document.getElementById('btnSaveAllRetroAllowance');
+  const origText = btn ? btn.textContent : '';
+  if (btn) {
+    btn.disabled = true;
+    btn.textContent = '⏳ กำลังบันทึก...';
+  }
+  try {
+    const actorCid = getActiveActorCid();
+    const budgetYear = getRetroBudgetYear();
+    const res = await apiPost({
+      action: 'save_retro_allowance_batch',
+      requester_cid: actorCid,
+      admin_cid: actorCid,
+      budget_year: budgetYear,
+      rows: validRows
+    });
+    if (!res || !res.success) {
+      setRetroAllowanceStatus((res && res.message) || 'บันทึกไม่สำเร็จ', 'error');
+      return;
+    }
+    _retroAllowanceDirty = false;
+    setRetroAllowanceStatus(`✅ ${res.message} — พร้อมเชื่อมโยงเข้าปุ่มส่งออก 755VK ทันที`, 'success');
+    await loadRetroAllowanceList();
+  } catch (err) {
+    setRetroAllowanceStatus('เกิดข้อผิดพลาดในการบันทึก: ' + err.message, 'error');
+  } finally {
+    if (btn) {
+      btn.disabled = false;
+      btn.textContent = origText;
+    }
+  }
+}
+window.saveAllRetroAllowanceRows = saveAllRetroAllowanceRows;
+
+async function handleRetroAllowanceImportFile(event) {
+  const input = event?.target;
+  const file = input?.files?.[0];
+  if (!file) return;
+  const fileName = String(file.name || '').toLowerCase();
+  if (fileName.endsWith('.pdf')) {
+    alert('⛔ ระบบไม่รองรับไฟล์ .pdf กรุณาแปลงหรือใช้ไฟล์ Excel (.xlsx / .xls) หรือ .csv เท่านั้น');
+    input.value = '';
+    return;
+  }
+  if (typeof XLSX === 'undefined') {
+    alert('ไม่พบไลบรารี SheetJS (XLSX) กรุณารีเฟรชหน้าเว็บแล้วลองใหม่');
+    input.value = '';
+    return;
+  }
+  try {
+    const buf = await file.arrayBuffer();
+    const wb = XLSX.read(buf, { type: 'array', raw: false });
+    // เลือกชีตที่มีคำว่า "ตกเบิก" ก่อน ถ้าไม่มีใช้ชีตแรก
+    const targetSheetName = wb.SheetNames.find((n) => n.includes('ตกเบิก')) || wb.SheetNames[0];
+    const ws = wb.Sheets[targetSheetName];
+    const aoa = XLSX.utils.sheet_to_json(ws, { header: 1, defval: '' });
+
+    const defaultCutoff = normalizeRetroThaiSlashDateClient(document.getElementById('retroBatchCutoffInput')?.value || '30/09/2569') || '30/09/2569';
+    const imported = [];
+
+    // ตรวจหาว่ามีคอลัมน์ซ่อน E (รูปแบบต้นฉบับ 755VK ที่มี 18 คอลัมน์) หรือรูปแบบมาตรฐาน 17 คอลัมน์ A-Q
+    let headerRowIdx = -1;
+    let colIdx = { fullname: 1, pos_name: 2, pos_level: 3, old_ac: 4, new_ac: 5, old_al: 6, new_al: 7, eff: 12, cut: 13, cid: -1, order_no: -1, hospname: -1 };
+    for (let r = 0; r < Math.min(12, aoa.length); r++) {
+      const rowTexts = (aoa[r] || []).map((v) => String(v || '').replace(/\s+/g, ' ').trim());
+      const joined = rowTexts.join(' | ');
+      if (joined.includes('รายชื่อ') || joined.includes('ชื่อ-นามสกุล') || joined.includes('ชื่อ - นามสกุล') || joined.includes('fullname')) {
+        headerRowIdx = r;
+        // ตรวจสอบแถวถัดไป (ถ้าเป็นหัวตารางหลายชั้นแบบ 755VK)
+        const nextRowTexts = (aoa[r + 2] || aoa[r + 1] || []).map((v) => String(v || '').replace(/\s+/g, ' ').trim());
+        const combinedHeaders = rowTexts.map((t, i) => `${t} ${nextRowTexts[i] || ''}`.trim());
+        // ตรวจว่าคอลัมน์ E (index 4) ว่างหรือเป็นสูตรเชื่อมชื่อ (แบบต้นฉบับ 755VK)
+        const hasHiddenColE = combinedHeaders[5] && (combinedHeaders[5].includes('เดิม') || combinedHeaders[5].includes('(E)')) && !combinedHeaders[4].includes('เดิม');
+        if (hasHiddenColE) {
+          colIdx = { fullname: 1, pos_name: 2, pos_level: 3, old_ac: 5, new_ac: 6, old_al: 7, new_al: 8, eff: 13, cut: 14, cid: -1, order_no: -1, hospname: -1 };
+        } else {
+          combinedHeaders.forEach((h, i) => {
+            if (/ชื่อ.?สกุล|รายชื่อ|fullname/i.test(h)) colIdx.fullname = i;
+            else if (/เลขบัตร|cid|13\s*หลัก/i.test(h)) colIdx.cid = i;
+            else if (/รพ\.สต|หน่วยบริการ|hospname/i.test(h)) colIdx.hospname = i;
+            else if (/เลข.*คำสั่ง|order_no/i.test(h)) colIdx.order_no = i;
+            else if (/ชื่อตำแหน่ง|ตำแหน่ง|pos_name/i.test(h) && !/ระดับ/.test(h)) colIdx.pos_name = i;
+            else if (/ประเภท\/ระดับ|ระดับ|pos_level/i.test(h)) colIdx.pos_level = i;
+            else if (/วิทยฐานะ.*เดิม|old_academic|\(E\)/i.test(h)) colIdx.old_ac = i;
+            else if (/วิทยฐานะ.*ใหม่|new_academic|\(F\)/i.test(h)) colIdx.new_ac = i;
+            else if (/ตอบแทน.*เดิม|old_monthly|\(G\)/i.test(h)) colIdx.old_al = i;
+            else if (/ตอบแทน.*ใหม่|new_monthly|\(H\)/i.test(h)) colIdx.new_al = i;
+            else if (/มีผล|effective|\(M\)/i.test(h)) colIdx.eff = i;
+            else if (/สิ้นปี|cutoff|เริ่มรับ|\(N\)/i.test(h)) colIdx.cut = i;
+          });
+        }
+        break;
+      }
+    }
+
+    const startScanRow = headerRowIdx >= 0 ? headerRowIdx + 1 : 0;
+    const parseNum = (v) => {
+      const cleaned = String(v ?? '').replace(/,/g, '').replace(/[^\d.\-]/g, '').trim();
+      const n = Number(cleaned);
+      return Number.isFinite(n) ? n : 0;
+    };
+
+    for (let r = startScanRow; r < aoa.length; r++) {
+      const row = aoa[r] || [];
+      const fullname = String(row[colIdx.fullname] || '').replace(/\s+/g, ' ').trim();
+      if (!fullname || /^(ลำดับ|รายชื่อ|ชื่อ|รวมทั้งสิ้น|\(1\)|\(B\))/i.test(fullname)) continue;
+      if (fullname.length < 4) continue;
+
+      const posName = String(row[colIdx.pos_name] || '').replace(/\s+/g, ' ').trim();
+      const posLevelRaw = String(row[colIdx.pos_level] || '').replace(/\s+/g, ' ').trim();
+      const posLevel = posLevelRaw.includes('ชำนาญการพิเศษ')
+        ? 'ชำนาญการพิเศษ'
+        : (posLevelRaw.includes('ชำนาญการ') ? 'ชำนาญการ' : (posLevelRaw.includes('เชี่ยวชาญ') ? 'เชี่ยวชาญ' : posLevelRaw));
+      const defRates = getDefaultRetroRatesByLevelClient(posLevel);
+
+      const rawOldAc = parseNum(row[colIdx.old_ac]);
+      const rawNewAc = parseNum(row[colIdx.new_ac]);
+      const rawOldAl = parseNum(row[colIdx.old_al]);
+      const rawNewAl = parseNum(row[colIdx.new_al]);
+      const hasExplicitRates = (rawOldAc > 0 || rawNewAc > 0 || rawOldAl > 0 || rawNewAl > 0);
+
+      const effDate = normalizeRetroThaiSlashDateClient(row[colIdx.eff] || '');
+      const cutDate = normalizeRetroThaiSlashDateClient(row[colIdx.cut] || defaultCutoff) || defaultCutoff;
+
+      const item = {
+        id: 0,
+        budget_year: getRetroBudgetYear(),
+        cid: colIdx.cid >= 0 ? String(row[colIdx.cid] || '').replace(/\D/g, '') : '',
+        fullname,
+        hoscode: '',
+        hospname: colIdx.hospname >= 0 ? String(row[colIdx.hospname] || '').trim() : '',
+        pos_name: posName,
+        pos_level: posLevel || 'ชำนาญการ',
+        order_no: colIdx.order_no >= 0 ? String(row[colIdx.order_no] || '').trim() : '',
+        old_academic_rate: hasExplicitRates ? rawOldAc : defRates.old_academic_rate,
+        new_academic_rate: hasExplicitRates ? rawNewAc : defRates.new_academic_rate,
+        old_monthly_allowance: hasExplicitRates ? rawOldAl : defRates.old_monthly_allowance,
+        new_monthly_allowance: hasExplicitRates ? rawNewAl : defRates.new_monthly_allowance,
+        effective_date: effDate,
+        cutoff_date: cutDate,
+        remark: `นำเข้าจากไฟล์ ${file.name}`
+      };
+      imported.push({ ...item, ...computeRetroAllowanceRowClient(item) });
+    }
+
+    if (imported.length === 0) {
+      setRetroAllowanceStatus('ไม่พบข้อมูลรายชื่อที่สามารถนำเข้าได้ในไฟล์นี้ กรุณาตรวจสอบคอลัมน์รายชื่อ', 'warn');
+      return;
+    }
+
+    // ผสานเข้าตารางปัจจุบัน (ถ้าชื่อหรือ CID ซ้ำให้อัปเดตแถวเดิม)
+    const byKey = new Map();
+    _retroAllowanceRows.forEach((r, i) => {
+      const k = (r.cid && r.cid.length === 13) ? `CID:${r.cid}` : `NAME:${String(r.fullname || '').replace(/\s+/g, '')}`;
+      byKey.set(k, i);
+    });
+    let added = 0;
+    let updated = 0;
+    for (const item of imported) {
+      const kCid = (item.cid && item.cid.length === 13) ? `CID:${item.cid}` : '';
+      const kName = `NAME:${String(item.fullname || '').replace(/\s+/g, '')}`;
+      const matchIdx = (kCid && byKey.has(kCid)) ? byKey.get(kCid) : (byKey.has(kName) ? byKey.get(kName) : -1);
+      if (matchIdx >= 0) {
+        _retroAllowanceRows[matchIdx] = { ..._retroAllowanceRows[matchIdx], ...item };
+        updated++;
+      } else {
+        _retroAllowanceRows.push(item);
+        added++;
+      }
+    }
+    _retroAllowanceDirty = true;
+    renderRetroAllowanceTable();
+    setRetroAllowanceStatus(`✅ นำเข้าจาก "${file.name}" (ชีต "${targetSheetName}") สำเร็จ: เพิ่มใหม่ ${added} รายการ, อัปเดต ${updated} รายการ — กรุณาตรวจสอบแล้วกด "💾 บันทึกทั้งหมดลงฐานข้อมูล"`, 'success');
+  } catch (err) {
+    setRetroAllowanceStatus('เกิดข้อผิดพลาดในการอ่านไฟล์นำเข้า: ' + err.message, 'error');
+  } finally {
+    input.value = '';
+  }
+}
+window.handleRetroAllowanceImportFile = handleRetroAllowanceImportFile;
+
+function exportRetroAllowanceStandaloneExcel() {
+  if (typeof XLSX === 'undefined') {
+    alert('ไม่พบไลบรารี SheetJS (XLSX)');
+    return;
+  }
+  const budgetYear = getRetroBudgetYear();
+  const { worksheet, summary } = buildRetroAllowanceWorksheet(_retroAllowanceRows, XLSX, budgetYear);
+  const wb = XLSX.utils.book_new();
+  XLSX.utils.book_append_sheet(wb, worksheet, 'คำนวณตกเบิกวิทยฐานะ');
+  const todayIso = new Date(Date.now() + (7 * 60 * 60 * 1000)).toISOString().slice(0, 10);
+  const filename = `755VK_คำนวณตกเบิกวิทยฐานะ_ปีงบ${budgetYear}_${todayIso}.xlsx`;
+  XLSX.writeFile(wb, filename);
+  setRetroAllowanceStatus(
+    `📤 ส่งออกไฟล์ "${filename}" สำเร็จ (${summary.count} รายการ | รวมตกเบิกวิทยฐานะ ${summary.totalAcademic.toLocaleString('th-TH', { minimumFractionDigits: 2 })} บาท | รวมตกเบิกตอบแทน ${summary.totalAllowance.toLocaleString('th-TH', { minimumFractionDigits: 2 })} บาท)`,
+    'success'
+  );
+}
+window.exportRetroAllowanceStandaloneExcel = exportRetroAllowanceStandaloneExcel;

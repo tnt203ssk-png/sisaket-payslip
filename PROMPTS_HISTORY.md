@@ -1951,3 +1951,16 @@
   - `data70.js`: อัปเดต `renderNormalizePositionNoResult` แสดงการ์ดสรุปแยกอัตราครองตำแหน่ง/อัตราว่างครบทั้ง 2 ตาราง พร้อมตารางรายการที่ยังไม่มีเลขตำแหน่งและปุ่ม `✏️ แก้ไข` / `🏛️ เปิดกรอบ` ทันที
 - **ผลการตรวจสอบ (Verification):**
   - ผ่าน V8 Syntax Check ครบ 5 ไฟล์ (`V8_ALL_5_OK=True`), Public IP Scan = `0` และ Push ขึ้น `origin/main` เรียบร้อยแล้ว
+
+
+---
+
+## #110 — สร้างระบบ "คำนวณเงินตกเบิกวิทยฐานะ/ค่าตอบแทนรายเดือน (ชีตคำนวณตกเบิกวิทยฐานะ)" เชื่อมโยงแบบฟอร์ม 755VK แบบ 2 ชีตสูตรเชื่อมกัน
+- **วันที่/เวลา:** 2027-01-01 16:43 (+07:00)
+- **ไฟล์ที่แก้ไข:**
+  - `functions/api/slip.js`: เพิ่มตาราง `retro_allowance_calc` ผ่าน `_ensuredTablesCache.retroAllowanceCalc`, ฟังก์ชันคำนวณ `computeRetroAllowanceFields` / `getDefaultRetroRatesByLevel`, 4 API ใหม่ (`list_retro_allowance`, `save_retro_allowance_batch`, `delete_retro_allowance`, `pull_retro_from_promo_orders` ดึงจากคำสั่ง `2614/2569` & `2540/2569`) และอัปเกรด `export_budget_salary_data` ให้ส่ง `retro_rows` + `retro_budget_year` กลับไปด้วย
+  - `index.html`: เพิ่มปุ่ม **"🧮 คำนวณตกเบิกวิทยฐานะ (เชื่อม 755VK)"** (`#btnOpenRetroAllowanceModal`), Modal `#retroAllowanceModal` พร้อม KPI Cards, ตัวเลือกปีงบประมาณ, ตารางแก้ไขคำนวณ Real-Time A–Q และอัปเดต Cache Busting เป็น `data70.js?v=20270101a`
+  - `data70.js`: เพิ่มโมดูลคำนวณตกเบิกวิทยฐานะแบบ Real-Time (`ชำนาญการ` 0→3,500 / 0→0, `ชำนาญการพิเศษ` 3,500→5,600 / 0→5,600, `O = N - M`, `P = O*(F-E)/30`, `Q = O*(H-G)/30`), ปุ่มดึงคำสั่ง 2614/2569 & 2540/2569, นำเข้า Excel/CSV (บล็อก PDF), ส่งออก Excel เดี่ยว และอัปเกรด `buildBudgetSalaryWorkbook` สร้างไฟล์ 755VK 2 ชีต (`คำนวณเงินเดือน(รพ.สต.)` A–BC เชื่อมสูตร `SUMIF` ลงคอลัมน์ `Z`, `AA`, `BB = Z + AA` + ชีต `คำนวณตกเบิกวิทยฐานะ` A–Q)
+  - `.antigravityrules`: เพิ่มกฎข้อ 46 **755VK Retroactive Allowance & Salary Budget Export Rule**
+- **ผลการตรวจสอบ (Verification):**
+  - ผ่าน V8 Syntax Check ครบ 5 ไฟล์ (`V8_ALL_5_OK=True`), Public IP Scan = `0` และ Push ขึ้น `origin/main` เรียบร้อยแล้ว

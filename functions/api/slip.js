@@ -19,7 +19,8 @@ const _ensuredTablesCache = {
   personnelOrders: false,
   facilityOverrides: false,
   terminatedArchive: false,
-  monthlyPayrollRpst: false
+  monthlyPayrollRpst: false,
+  retroAllowanceCalc: false
 };
 
 // In-Isolate Counts Cache (5 นาที) สำหรับสถิติรวมหน้า list_data70 ลด Query ซ้ำซ้อน (#065, #082)
@@ -1893,6 +1894,126 @@ async function ensureMonthlyPayrollRpstTable(db) {
     ) ENGINE=InnoDB DEFAULT CHARSET=utf8 COLLATE=utf8_general_ci;
   `);
   _ensuredTablesCache.monthlyPayrollRpst = true;
+}
+
+// ตารางคำนวณเงินตกเบิกวิทยฐานะและค่าตอบแทนรายเดือน (เชื่อมแบบฟอร์ม 755VK) (#110)
+async function ensureRetroAllowanceCalcTable(db) {
+  if (_ensuredTablesCache.retroAllowanceCalc) return;
+  await db.query(`
+    CREATE TABLE IF NOT EXISTS retro_allowance_calc (
+      id INT NOT NULL AUTO_INCREMENT PRIMARY KEY,
+      budget_year INT NOT NULL DEFAULT 2571,
+      cid VARCHAR(32) NOT NULL,
+      fullname VARCHAR(255) NOT NULL DEFAULT '',
+      hoscode VARCHAR(20) NOT NULL DEFAULT '',
+      hospname VARCHAR(255) NOT NULL DEFAULT '',
+      pos_name VARCHAR(255) NOT NULL DEFAULT '',
+      pos_level VARCHAR(120) NOT NULL DEFAULT '',
+      order_no VARCHAR(100) NOT NULL DEFAULT '',
+      old_academic_rate DECIMAL(12,2) NOT NULL DEFAULT 0.00,
+      new_academic_rate DECIMAL(12,2) NOT NULL DEFAULT 0.00,
+      old_monthly_allowance DECIMAL(12,2) NOT NULL DEFAULT 0.00,
+      new_monthly_allowance DECIMAL(12,2) NOT NULL DEFAULT 0.00,
+      effective_date VARCHAR(20) NOT NULL DEFAULT '',
+      cutoff_date VARCHAR(20) NOT NULL DEFAULT '30/09/2569',
+      retro_days INT NOT NULL DEFAULT 0,
+      retro_academic_total DECIMAL(12,2) NOT NULL DEFAULT 0.00,
+      retro_allowance_total DECIMAL(12,2) NOT NULL DEFAULT 0.00,
+      remark TEXT,
+      updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
+      UNIQUE KEY uq_retro_by_cid (budget_year, cid),
+      INDEX idx_retro_by (budget_year),
+      INDEX idx_retro_cid (cid),
+      INDEX idx_retro_order (order_no)
+    ) ENGINE=InnoDB DEFAULT CHARSET=utf8 COLLATE=utf8_general_ci;
+  `);
+  _ensuredTablesCache.retroAllowanceCalc = true;
+}
+
+function normalizeRetroThaiSlashDate(rawVal) {
+  const s = String(rawVal || '').trim();
+  if (!s) return '';
+  // รูปแบบ DD/MM/YYYY หรือ D/M/YYYY
+  const mSlash = s.match(/^(\d{1,2})[\/\-](\d{1,2})[\/\-](\d{4})$/);
+  if (mSlash) {
+    const dd = Number(mSlash[1]);
+    const mm = Number(mSlash[2]);
+    let yyyy = Number(mSlash[3]);
+    if (yyyy < 2400) yyyy += 543;
+    if (mm >= 1 && mm <= 12 && dd >= 1 && dd <= 31) {
+      return `${String(dd).padStart(2, '0')}/${String(mm).padStart(2, '0')}/${yyyy}`;
+    }
+  }
+  // รูปแบบ YYYY-MM-DD (ISO พ.ศ. หรือ ค.ศ.)
+  const mIso = s.match(/^(\d{4})[\/\-](\d{1,2})[\/\-](\d{1,2})$/);
+  if (mIso) {
+    let yyyy = Number(mIso[1]);
+    const mm = Number(mIso[2]);
+    const dd = Number(mIso[3]);
+    if (yyyy < 2400) yyyy += 543;
+    if (mm >= 1 && mm <= 12 && dd >= 1 && dd <= 31) {
+      return `${String(dd).padStart(2, '0')}/${String(mm).padStart(2, '0')}/${yyyy}`;
+    }
+  }
+  const iso = formatThaiDateISO(s);
+  if (iso && /^\d{4}-\d{2}-\d{2}$/.test(iso)) {
+    const [y, m, d] = iso.split('-');
+    return `${d}/${m}/${y}`;
+  }
+  return s;
+}
+
+function parseRetroThaiDateToUtcMs(slashStr) {
+  const norm = normalizeRetroThaiSlashDate(slashStr);
+  const m = norm.match(/^(\d{2})\/(\d{2})\/(\d{4})$/);
+  if (!m) return null;
+  const dd = Number(m[1]);
+  const mm = Number(m[2]);
+  const yyyyBe = Number(m[3]);
+  const yyyyCe = yyyyBe >= 2400 ? yyyyBe - 543 : yyyyBe;
+  const dt = Date.UTC(yyyyCe, mm - 1, dd);
+  return Number.isFinite(dt) ? dt : null;
+}
+
+function computeRetroAllowanceFields(row) {
+  const oldE = Number(row.old_academic_rate || 0) || 0;
+  const newF = Number(row.new_academic_rate || 0) || 0;
+  const oldG = Number(row.old_monthly_allowance || 0) || 0;
+  const newH = Number(row.new_monthly_allowance || 0) || 0;
+  const effM = normalizeRetroThaiSlashDate(row.effective_date || '');
+  const cutN = normalizeRetroThaiSlashDate(row.cutoff_date || '30/09/2569') || '30/09/2569';
+  const msM = parseRetroThaiDateToUtcMs(effM);
+  const msN = parseRetroThaiDateToUtcMs(cutN);
+  const daysO = (msM !== null && msN !== null && msN > msM)
+    ? Math.max(0, Math.round((msN - msM) / 86400000))
+    : 0;
+  const retroP = Math.round(((daysO * ((newF - oldE) / 30)) + Number.EPSILON) * 100) / 100;
+  const retroQ = Math.round(((daysO * ((newH - oldG) / 30)) + Number.EPSILON) * 100) / 100;
+  return {
+    old_academic_rate: Math.round(oldE * 100) / 100,
+    new_academic_rate: Math.round(newF * 100) / 100,
+    old_monthly_allowance: Math.round(oldG * 100) / 100,
+    new_monthly_allowance: Math.round(newH * 100) / 100,
+    effective_date: effM,
+    cutoff_date: cutN,
+    retro_days: daysO,
+    retro_academic_total: retroP,
+    retro_allowance_total: retroQ
+  };
+}
+
+function getDefaultRetroRatesByLevel(posLevel) {
+  const lvl = String(posLevel || '').replace(/\s+/g, '');
+  if (lvl.includes('ชำนาญการพิเศษ')) {
+    return { old_academic_rate: 3500, new_academic_rate: 5600, old_monthly_allowance: 0, new_monthly_allowance: 5600 };
+  }
+  if (lvl.includes('ชำนาญการ')) {
+    return { old_academic_rate: 0, new_academic_rate: 3500, old_monthly_allowance: 0, new_monthly_allowance: 0 };
+  }
+  if (lvl.includes('เชี่ยวชาญ')) {
+    return { old_academic_rate: 5600, new_academic_rate: 9900, old_monthly_allowance: 5600, new_monthly_allowance: 9900 };
+  }
+  return { old_academic_rate: 0, new_academic_rate: 0, old_monthly_allowance: 0, new_monthly_allowance: 0 };
 }
 
 // ตารางจัดเก็บประวัติผู้พ้นสภาพกลุ่มลูกจ้างชั่วคราว/พ.ก.ส. แยกต่างหาก (#100)
@@ -13786,6 +13907,7 @@ export async function onRequest(context) {
     if (action === 'export_budget_salary_data') {
       await ensureAdminUsersTable(db);
       await ensureData70Table(db);
+      await ensureRetroAllowanceCalcTable(db);
       await ensureAdminAuditLogTable(db);
       const auth = await requireAdminAuth(db, body, url, corsHeaders);
       if (!auth.ok) {
@@ -13913,6 +14035,49 @@ export async function onRequest(context) {
         };
       });
 
+      // ดึงข้อมูลคำนวณตกเบิกวิทยฐานะ/ค่าตอบแทนรายเดือน (ชีตที่ 2 ของแบบฟอร์ม 755VK)
+      const requestedBudgetYear = Number(body.budget_year || 2571) || 2571;
+      let retroBudgetYear = requestedBudgetYear;
+      let qRetro = await db.query(`
+        SELECT id, budget_year, cid, fullname, hoscode, hospname, pos_name, pos_level, order_no,
+               old_academic_rate, new_academic_rate, old_monthly_allowance, new_monthly_allowance,
+               effective_date, cutoff_date, retro_days, retro_academic_total, retro_allowance_total, remark
+        FROM retro_allowance_calc
+        WHERE budget_year = ?
+        ORDER BY id ASC;
+      `, [retroBudgetYear]);
+      if ((!qRetro.rows || qRetro.rows.length === 0) && !body.budget_year) {
+        const qLatestBy = await db.query(`SELECT MAX(budget_year) AS max_by FROM retro_allowance_calc;`);
+        const maxBy = Number(qLatestBy.rows?.[0]?.max_by || 0);
+        if (maxBy > 0 && maxBy !== retroBudgetYear) {
+          retroBudgetYear = maxBy;
+          qRetro = await db.query(`
+            SELECT id, budget_year, cid, fullname, hoscode, hospname, pos_name, pos_level, order_no,
+                   old_academic_rate, new_academic_rate, old_monthly_allowance, new_monthly_allowance,
+                   effective_date, cutoff_date, retro_days, retro_academic_total, retro_allowance_total, remark
+            FROM retro_allowance_calc
+            WHERE budget_year = ?
+            ORDER BY id ASC;
+          `, [retroBudgetYear]);
+        }
+      }
+      const retroRows = (qRetro.rows || []).map((rr) => {
+        const calc = computeRetroAllowanceFields(rr);
+        return {
+          id: Number(rr.id || 0),
+          budget_year: Number(rr.budget_year || retroBudgetYear),
+          cid: effectiveMaskCidBudget ? maskCidPdpa(rr.cid) : cleanCid13(rr.cid),
+          fullname: normalizeSpaces(rr.fullname || ''),
+          hoscode: String(rr.hoscode || '').trim(),
+          hospname: normalizeHospitalShortPrefix(rr.hospname || ''),
+          pos_name: normalizeSpaces(rr.pos_name || ''),
+          pos_level: normalizeSpaces(rr.pos_level || ''),
+          order_no: normalizeSpaces(rr.order_no || ''),
+          ...calc,
+          remark: String(rr.remark || '').trim()
+        };
+      });
+
       const actorDisplayName = auth.status?.fullname || await resolvePersonNameByCid(db, auth.adminCid, auth.adminCid);
       await writeAuditLog(db, {
         actorCid: auth.adminCid,
@@ -13921,7 +14086,7 @@ export async function onRequest(context) {
         actionType: 'BACKUP_DATABASE',
         targetCid: 'BATCH',
         targetName: filenameCivil,
-        changedFields: `ส่งออกแบบฟอร์มคำนวณเงินเดือน (รพ.สต.) แยก 2 ประเภท | ข้าราชการ/ลูกจ้างประจำ: ${rows.length} คน | พ.ก.ส./ลูกจ้างชั่วคราว: ${tempRows.length} คน`,
+        changedFields: `ส่งออกแบบฟอร์มคำนวณเงินเดือน (รพ.สต.) แยก 2 ประเภท | ข้าราชการ/ลูกจ้างประจำ: ${rows.length} คน | ตกเบิกวิทยฐานะ: ${retroRows.length} คน | พ.ก.ส./ลูกจ้างชั่วคราว: ${tempRows.length} คน`,
         ipAddress: clientIp
       });
 
@@ -13933,8 +14098,345 @@ export async function onRequest(context) {
         filename_temp: filenameTemp,
         total_rows: rows.length,
         total_temp_rows: tempRows.length,
+        total_retro_rows: retroRows.length,
+        retro_budget_year: retroBudgetYear,
         rows,
-        temp_rows: tempRows
+        temp_rows: tempRows,
+        retro_rows: retroRows
+      }), { headers: corsHeaders });
+    }
+
+    // ========================================================================
+    // 14B. ระบบคำนวณเงินตกเบิกวิทยฐานะ/ค่าตอบแทนรายเดือน (retro_allowance_calc)
+    //      เชื่อมโยงกับแบบฟอร์ม 755VK (ชีต คำนวณตกเบิกวิทยฐานะ) (#110)
+    // ========================================================================
+    if (action === 'list_retro_allowance') {
+      await ensureAdminUsersTable(db);
+      await ensureRetroAllowanceCalcTable(db);
+      const auth = await requireAdminAuth(db, body, url, corsHeaders);
+      if (!auth.ok) {
+        db.close();
+        return auth.response;
+      }
+      const budgetYear = Number(body.budget_year || 2571) || 2571;
+      const qList = await db.query(`
+        SELECT id, budget_year, cid, fullname, hoscode, hospname, pos_name, pos_level, order_no,
+               old_academic_rate, new_academic_rate, old_monthly_allowance, new_monthly_allowance,
+               effective_date, cutoff_date, retro_days, retro_academic_total, retro_allowance_total, remark, updated_at
+        FROM retro_allowance_calc
+        WHERE budget_year = ?
+        ORDER BY id ASC;
+      `, [budgetYear]);
+      const rows = (qList.rows || []).map((r) => {
+        const calc = computeRetroAllowanceFields(r);
+        return {
+          id: Number(r.id || 0),
+          budget_year: Number(r.budget_year || budgetYear),
+          cid: cleanCid13(r.cid || ''),
+          fullname: normalizeSpaces(r.fullname || ''),
+          hoscode: String(r.hoscode || '').trim(),
+          hospname: normalizeHospitalShortPrefix(r.hospname || ''),
+          pos_name: normalizeSpaces(r.pos_name || ''),
+          pos_level: normalizeSpaces(r.pos_level || ''),
+          order_no: normalizeSpaces(r.order_no || ''),
+          ...calc,
+          remark: String(r.remark || '').trim(),
+          updated_at: r.updated_at || ''
+        };
+      });
+      const sumAcademic = Math.round(rows.reduce((s, x) => s + x.retro_academic_total, 0) * 100) / 100;
+      const sumAllow = Math.round(rows.reduce((s, x) => s + x.retro_allowance_total, 0) * 100) / 100;
+      db.close();
+      return new Response(JSON.stringify({
+        success: true,
+        budget_year: budgetYear,
+        rows,
+        summary: {
+          count: rows.length,
+          total_academic: sumAcademic,
+          total_allowance: sumAllow,
+          grand_total: Math.round((sumAcademic + sumAllow) * 100) / 100
+        }
+      }), { headers: corsHeaders });
+    }
+
+    if (action === 'save_retro_allowance_batch') {
+      await ensureAdminUsersTable(db);
+      await ensureRetroAllowanceCalcTable(db);
+      await ensureAdminAuditLogTable(db);
+      const auth = await requireAdminAuth(db, body, url, corsHeaders);
+      if (!auth.ok) {
+        db.close();
+        return auth.response;
+      }
+      const budgetYear = Number(body.budget_year || 2571) || 2571;
+      const items = Array.isArray(body.rows) ? body.rows : [];
+      if (items.length === 0) {
+        db.close();
+        return new Response(JSON.stringify({ success: false, message: 'ไม่มีรายการสำหรับบันทึก' }), { headers: corsHeaders });
+      }
+      let savedCount = 0;
+      for (let i = 0; i < items.length; i++) {
+        const it = items[i] || {};
+        const fullname = normalizeSpaces(it.fullname || '');
+        if (!fullname) continue;
+        let cid = cleanCid13(it.cid || '');
+        if (!cid) {
+          // กรณีนำเข้าจากไฟล์ที่ไม่มีเลขบัตร 13 หลัก ให้ลองค้นหาจาก personnel_data70 ด้วยชื่อ-สกุล
+          const qFind = await db.query(
+            `SELECT cid, hname, current_position, current_level FROM personnel_data70 WHERE REPLACE(TRIM(fullname), ' ', '') = ? AND UPPER(TRIM(cid)) NOT LIKE 'VAC%' LIMIT 1;`,
+            [fullname.replace(/\s+/g, '')]
+          );
+          if (qFind.rows && qFind.rows[0] && qFind.rows[0].cid) {
+            cid = cleanCid13(qFind.rows[0].cid);
+          } else {
+            // สร้างคีย์ชั่วคราวที่ไม่ชนกับ CID 13 หลัก
+            cid = `RETRO_${budgetYear}_${String(i + 1).padStart(4, '0')}_${fullname.slice(0, 12).replace(/\s+/g, '')}`;
+          }
+        }
+        const calc = computeRetroAllowanceFields(it);
+        const hospname = normalizeHospitalShortPrefix(it.hospname || '');
+        let hoscode = String(it.hoscode || '').trim();
+        if (!hoscode && hospname) {
+          const hInfo = resolveLegacyHospitalInfo({ hname: hospname });
+          hoscode = hInfo.hoscode || '';
+        }
+        await db.query(`
+          INSERT INTO retro_allowance_calc (
+            budget_year, cid, fullname, hoscode, hospname, pos_name, pos_level, order_no,
+            old_academic_rate, new_academic_rate, old_monthly_allowance, new_monthly_allowance,
+            effective_date, cutoff_date, retro_days, retro_academic_total, retro_allowance_total, remark
+          ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+          ON DUPLICATE KEY UPDATE
+            fullname = VALUES(fullname),
+            hoscode = VALUES(hoscode),
+            hospname = VALUES(hospname),
+            pos_name = VALUES(pos_name),
+            pos_level = VALUES(pos_level),
+            order_no = VALUES(order_no),
+            old_academic_rate = VALUES(old_academic_rate),
+            new_academic_rate = VALUES(new_academic_rate),
+            old_monthly_allowance = VALUES(old_monthly_allowance),
+            new_monthly_allowance = VALUES(new_monthly_allowance),
+            effective_date = VALUES(effective_date),
+            cutoff_date = VALUES(cutoff_date),
+            retro_days = VALUES(retro_days),
+            retro_academic_total = VALUES(retro_academic_total),
+            retro_allowance_total = VALUES(retro_allowance_total),
+            remark = VALUES(remark);
+        `, [
+          budgetYear, cid, fullname, hoscode, hospname,
+          normalizeSpaces(it.pos_name || ''),
+          normalizeSpaces(it.pos_level || ''),
+          normalizeSpaces(it.order_no || ''),
+          calc.old_academic_rate, calc.new_academic_rate,
+          calc.old_monthly_allowance, calc.new_monthly_allowance,
+          calc.effective_date, calc.cutoff_date,
+          calc.retro_days, calc.retro_academic_total, calc.retro_allowance_total,
+          String(it.remark || '').trim()
+        ]);
+        savedCount++;
+      }
+
+      const actorDisplayName = auth.status?.fullname || await resolvePersonNameByCid(db, auth.adminCid, auth.adminCid);
+      await writeAuditLog(db, {
+        actorCid: auth.adminCid,
+        actorName: actorDisplayName,
+        actorRole: auth.status?.role || 'admin',
+        actionType: 'UPDATE_DATA70',
+        targetCid: `RETRO_${budgetYear}`,
+        targetName: `retro_allowance_calc (${budgetYear})`,
+        changedFields: `บันทึกข้อมูลคำนวณตกเบิกวิทยฐานะ/ค่าตอบแทนรายเดือน ปีงบ ${budgetYear} จำนวน ${savedCount} รายการ`,
+        ipAddress: clientIp
+      });
+
+      db.close();
+      return new Response(JSON.stringify({
+        success: true,
+        budget_year: budgetYear,
+        saved_count: savedCount,
+        message: `บันทึกข้อมูลคำนวณตกเบิกวิทยฐานะปีงบ ${budgetYear} สำเร็จ ${savedCount} รายการ`
+      }), { headers: corsHeaders });
+    }
+
+    if (action === 'delete_retro_allowance') {
+      await ensureAdminUsersTable(db);
+      await ensureRetroAllowanceCalcTable(db);
+      await ensureAdminAuditLogTable(db);
+      const auth = await requireAdminAuth(db, body, url, corsHeaders);
+      if (!auth.ok) {
+        db.close();
+        return auth.response;
+      }
+      const id = Number(body.id || 0);
+      const budgetYear = Number(body.budget_year || 2571) || 2571;
+      const cid = String(body.cid || '').trim();
+      if (id > 0) {
+        await db.query(`DELETE FROM retro_allowance_calc WHERE id = ?;`, [id]);
+      } else if (cid) {
+        await db.query(`DELETE FROM retro_allowance_calc WHERE budget_year = ? AND cid = ?;`, [budgetYear, cid]);
+      } else {
+        db.close();
+        return new Response(JSON.stringify({ success: false, message: 'ไม่พบรหัสรายการที่ต้องการลบ' }), { headers: corsHeaders });
+      }
+      const actorDisplayName = auth.status?.fullname || await resolvePersonNameByCid(db, auth.adminCid, auth.adminCid);
+      await writeAuditLog(db, {
+        actorCid: auth.adminCid,
+        actorName: actorDisplayName,
+        actorRole: auth.status?.role || 'admin',
+        actionType: 'UPDATE_DATA70',
+        targetCid: cid || String(id),
+        targetName: `retro_allowance_calc (${budgetYear})`,
+        changedFields: `ลบรายการคำนวณตกเบิกวิทยฐานะ id=${id} cid=${cid || '-'} ปีงบ ${budgetYear}`,
+        ipAddress: clientIp
+      });
+      db.close();
+      return new Response(JSON.stringify({ success: true, message: 'ลบรายการเรียบร้อยแล้ว' }), { headers: corsHeaders });
+    }
+
+    if (action === 'pull_retro_from_promo_orders') {
+      await ensureAdminUsersTable(db);
+      await ensureData70Table(db);
+      await ensurePersonnelOrdersTable(db);
+      await ensureRetroAllowanceCalcTable(db);
+      await ensureAdminAuditLogTable(db);
+      const auth = await requireAdminAuth(db, body, url, corsHeaders);
+      if (!auth.ok) {
+        db.close();
+        return auth.response;
+      }
+      const budgetYear = Number(body.budget_year || 2571) || 2571;
+      const defaultCutoff = normalizeRetroThaiSlashDate(body.cutoff_date || '30/09/2569') || '30/09/2569';
+      const candidateMap = new Map();
+
+      // แหล่งที่ 1: ดึงจากตาราง personnel_orders (คำสั่ง 2614/2569 และ 2540/2569)
+      const qOrders = await db.query(`
+        SELECT o.cid, o.fullname, o.order_no, o.effective_date, o.new_hospname, o.new_hoscode,
+               o.new_position, o.new_level, o.remark,
+               d.hname AS d70_hname, d.current_position AS d70_pos, d.current_level AS d70_lvl
+        FROM personnel_orders o
+        LEFT JOIN personnel_data70 d ON REPLACE(TRIM(o.cid), '-', '') COLLATE utf8_general_ci = REPLACE(TRIM(d.cid), '-', '') COLLATE utf8_general_ci
+        WHERE (o.order_no LIKE '%2614/2569%' OR o.order_no LIKE '%2540/2569%')
+          AND UPPER(TRIM(o.cid)) NOT LIKE 'VAC%'
+        ORDER BY o.id ASC;
+      `);
+      for (const r of (qOrders.rows || [])) {
+        const cid = cleanCid13(r.cid || '');
+        if (!cid) continue;
+        const orderNo = normalizeSpaces(r.order_no || '');
+        const is2614 = orderNo.includes('2614/2569');
+        const posLevel = normalizeSpaces(r.new_level || r.d70_lvl || (is2614 ? 'ชำนาญการพิเศษ' : 'ชำนาญการ'));
+        const hospname = normalizeHospitalShortPrefix(r.new_hospname || r.d70_hname || '');
+        const hInfo = resolveLegacyHospitalInfo({ hname: hospname });
+        candidateMap.set(cid, {
+          cid,
+          fullname: normalizeSpaces(r.fullname || ''),
+          hoscode: String(r.new_hoscode || hInfo.hoscode || '').trim(),
+          hospname,
+          pos_name: normalizeSpaces(r.new_position || r.d70_pos || ''),
+          pos_level: posLevel,
+          order_no: is2614 ? '2614/2569' : '2540/2569',
+          effective_date: normalizeRetroThaiSlashDate(r.effective_date || (is2614 ? '01/10/2569' : '09/09/2569')),
+          cutoff_date: defaultCutoff,
+          remark: normalizeSpaces(r.remark || `ดึงจากคำสั่งเลื่อนระดับ ${is2614 ? '2614/2569' : '2540/2569'}`)
+        });
+      }
+
+      // แหล่งที่ 2: ดึงเสริมจาก personnel_data70.position_history (กรณีที่ยังไม่ได้ซิงค์ลง personnel_orders)
+      const qD70 = await db.query(`
+        SELECT cid, fullname, hname, current_position, current_level, position_history
+        FROM personnel_data70
+        WHERE UPPER(TRIM(cid)) NOT LIKE 'VAC%'
+          AND TRIM(COALESCE(employment_status, '')) NOT IN ('เสียชีวิต', 'ย้ายไปต่างจังหวัด', 'ย้ายไปหน่วยงานอื่น', 'เกษียณอายุ')
+          AND (position_history LIKE '%2614/2569%' OR position_history LIKE '%2540/2569%');
+      `);
+      for (const r of (qD70.rows || [])) {
+        const cid = cleanCid13(r.cid || '');
+        if (!cid || candidateMap.has(cid)) continue;
+        const hist = String(r.position_history || '');
+        const is2614 = hist.includes('2614/2569');
+        const orderNo = is2614 ? '2614/2569' : '2540/2569';
+        const mEff = hist.match(new RegExp(`ที่\\s*${orderNo.replace('/', '\\/')}[^|]*มีผล\\s*(\\d{4}-\\d{2}-\\d{2}|\\d{1,2}\\/\\d{1,2}\\/\\d{4})`));
+        const rawEff = (mEff && mEff[1]) ? mEff[1] : (is2614 ? '01/10/2569' : '09/09/2569');
+        const hospname = normalizeHospitalShortPrefix(r.hname || '');
+        const hInfo = resolveLegacyHospitalInfo({ hname: hospname });
+        candidateMap.set(cid, {
+          cid,
+          fullname: normalizeSpaces(r.fullname || ''),
+          hoscode: hInfo.hoscode || '',
+          hospname,
+          pos_name: normalizeSpaces(r.current_position || ''),
+          pos_level: normalizeSpaces(r.current_level || (is2614 ? 'ชำนาญการพิเศษ' : 'ชำนาญการ')),
+          order_no: orderNo,
+          effective_date: normalizeRetroThaiSlashDate(rawEff),
+          cutoff_date: defaultCutoff,
+          remark: `ดึงจากประวัติคำสั่ง ${orderNo}`
+        });
+      }
+
+      // เช็กรายการที่มีอยู่แล้วในปีงบนี้ เพื่อไม่เขียนทับวันที่/อัตราที่ผู้ใช้ปรับแก้ไขไว้แล้ว
+      const qExisting = await db.query(`SELECT cid FROM retro_allowance_calc WHERE budget_year = ?;`, [budgetYear]);
+      const existingSet = new Set((qExisting.rows || []).map((x) => cleanCid13(x.cid || '')));
+
+      let insertedCount = 0;
+      let skippedExisting = 0;
+      let count2614 = 0;
+      let count2540 = 0;
+
+      for (const item of candidateMap.values()) {
+        if (item.order_no.includes('2614/2569')) count2614++;
+        else if (item.order_no.includes('2540/2569')) count2540++;
+
+        if (existingSet.has(item.cid)) {
+          skippedExisting++;
+          continue;
+        }
+        const rates = getDefaultRetroRatesByLevel(item.pos_level);
+        const calc = computeRetroAllowanceFields({
+          ...rates,
+          effective_date: item.effective_date,
+          cutoff_date: item.cutoff_date
+        });
+        await db.query(`
+          INSERT INTO retro_allowance_calc (
+            budget_year, cid, fullname, hoscode, hospname, pos_name, pos_level, order_no,
+            old_academic_rate, new_academic_rate, old_monthly_allowance, new_monthly_allowance,
+            effective_date, cutoff_date, retro_days, retro_academic_total, retro_allowance_total, remark
+          ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?);
+        `, [
+          budgetYear, item.cid, item.fullname, item.hoscode, item.hospname,
+          item.pos_name, item.pos_level, item.order_no,
+          calc.old_academic_rate, calc.new_academic_rate,
+          calc.old_monthly_allowance, calc.new_monthly_allowance,
+          calc.effective_date, calc.cutoff_date,
+          calc.retro_days, calc.retro_academic_total, calc.retro_allowance_total,
+          item.remark
+        ]);
+        insertedCount++;
+      }
+
+      const actorDisplayName = auth.status?.fullname || await resolvePersonNameByCid(db, auth.adminCid, auth.adminCid);
+      await writeAuditLog(db, {
+        actorCid: auth.adminCid,
+        actorName: actorDisplayName,
+        actorRole: auth.status?.role || 'admin',
+        actionType: 'UPDATE_DATA70',
+        targetCid: `RETRO_${budgetYear}`,
+        targetName: `pull_retro_from_promo_orders`,
+        changedFields: `ดึงรายชื่อผู้เลื่อนระดับคำสั่ง 2614/2569 (${count2614} คน) และ 2540/2569 (${count2540} คน) เพิ่มใหม่ ${insertedCount} คน (มีอยู่แล้ว ${skippedExisting} คน)`,
+        ipAddress: clientIp
+      });
+
+      db.close();
+      return new Response(JSON.stringify({
+        success: true,
+        budget_year: budgetYear,
+        total_found: candidateMap.size,
+        inserted_count: insertedCount,
+        skipped_existing: skippedExisting,
+        count_2614: count2614,
+        count_2540: count2540,
+        message: `พบรายชื่อจากคำสั่ง 2614/2569 (${count2614} คน) และ 2540/2569 (${count2540} คน) | เพิ่มเข้าตารางใหม่ ${insertedCount} คน (คงข้อมูลเดิม ${skippedExisting} คน)`
       }), { headers: corsHeaders });
     }
 

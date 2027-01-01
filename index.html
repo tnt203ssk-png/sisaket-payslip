@@ -1970,20 +1970,26 @@
           <button type="button" onclick="exportData70Excel()" style="background:#16a34a; color:#fff; border:none; padding:6px 12px; border-radius:5px; font-weight:bold; font-size:12.5px; cursor:pointer;">
             📊 ส่งออกไฟล์ Excel (.xlsx)
           </button>
+          <button type="button" id="btnOpenRetroAllowanceModal" onclick="openRetroAllowanceModal()" style="background:#b45309; color:#fff; border:none; padding:6px 12px; border-radius:5px; font-weight:bold; font-size:12.5px; cursor:pointer;" title="คำนวณเงินตกเบิกวิทยฐานะและค่าตอบแทนรายเดือน (ชีต คำนวณตกเบิกวิทยฐานะ A-Q) เชื่อมโยงสูตรเข้าแบบฟอร์ม 755VK อัตโนมัติ">
+            🧮 คำนวณตกเบิกวิทยฐานะ (เชื่อม 755VK)
+          </button>
           <div style="position:relative; display:inline-block;">
-            <button type="button" id="btnExportBudgetSalaryExcel" onclick="toggleBudgetSalaryExportMenu(event)" style="background:#0f766e; color:#fff; border:none; padding:6px 12px; border-radius:5px; font-weight:bold; font-size:12.5px; cursor:pointer;" title="เลือกส่งออกไฟล์คำนวณเงินเดือนแยก 2 ประเภท (1. ข้าราชการ/ลูกจ้างประจำ และ 2. พ.ก.ส./ลูกจ้างชั่วคราวเงินบำรุง)">
+            <button type="button" id="btnExportBudgetSalaryExcel" onclick="toggleBudgetSalaryExportMenu(event)" style="background:#0f766e; color:#fff; border:none; padding:6px 12px; border-radius:5px; font-weight:bold; font-size:12.5px; cursor:pointer;" title="เลือกส่งออกไฟล์คำนวณเงินเดือนแยก 2 ประเภท (1. ข้าราชการ/ลูกจ้างประจำ 2 ชีตเชื่อมสูตรตกเบิก 755VK และ 2. พ.ก.ส./ลูกจ้างชั่วคราวเงินบำรุง)">
               📑 ส่งออกคำนวณเงินเดือน (รพ.สต.) - ข้อมูลจริง ▾
             </button>
-            <div id="budgetSalaryExportMenu" style="display:none; position:absolute; top:calc(100% + 4px); right:0; z-index:10099; min-width:305px; background:#ffffff; border:1px solid #0d9488; border-radius:7px; box-shadow:0 8px 22px rgba(15,23,42,0.22); padding:6px;">
-              <div style="font-size:11.5px; font-weight:bold; color:#0f766e; padding:3px 6px 5px; border-bottom:1px solid #e2e8f0; margin-bottom:4px;">เลือกไฟล์คำนวณเงินเดือน (แยก 2 ประเภทบุคลากร):</div>
+            <div id="budgetSalaryExportMenu" style="display:none; position:absolute; top:calc(100% + 4px); right:0; z-index:10099; min-width:340px; background:#ffffff; border:1px solid #0d9488; border-radius:7px; box-shadow:0 8px 22px rgba(15,23,42,0.22); padding:6px;">
+              <div style="font-size:11.5px; font-weight:bold; color:#0f766e; padding:3px 6px 5px; border-bottom:1px solid #e2e8f0; margin-bottom:4px;">เลือกไฟล์คำนวณเงินเดือน (แบบฟอร์ม 755VK แยก 2 ประเภท):</div>
               <button type="button" onclick="exportBudgetSalaryExcel('both')" style="display:block; width:100%; text-align:left; background:#f0fdfa; color:#0f766e; border:1px solid #5eead4; padding:7px 9px; border-radius:5px; font-size:12.5px; font-weight:bold; cursor:pointer; margin-bottom:4px;">
-                📦 ส่งออกแยก 2 ไฟล์พร้อมกัน (ไฟล์ 1 + ไฟล์ 2)
+                📦 ส่งออกแยก 2 ไฟล์พร้อมกัน (ไฟล์ 1 [2 ชีต 755VK] + ไฟล์ 2)
               </button>
               <button type="button" onclick="exportBudgetSalaryExcel('civil')" style="display:block; width:100%; text-align:left; background:#eff6ff; color:#1e40af; border:1px solid #93c5fd; padding:7px 9px; border-radius:5px; font-size:12px; font-weight:bold; cursor:pointer; margin-bottom:4px;">
-                🏛️ ไฟล์ที่ 1: ข้าราชการ / ลูกจ้างประจำ (55 คอลัมน์ .xlsx)
+                🏛️ ไฟล์ที่ 1: ข้าราชการ / ลูกจ้างประจำ (2 ชีต: เงินเดือน A–BC + ตกเบิก A–Q)
               </button>
-              <button type="button" onclick="exportBudgetSalaryExcel('temp')" style="display:block; width:100%; text-align:left; background:#f0fdf4; color:#166534; border:1px solid #86efac; padding:7px 9px; border-radius:5px; font-size:12px; font-weight:bold; cursor:pointer;">
+              <button type="button" onclick="exportBudgetSalaryExcel('temp')" style="display:block; width:100%; text-align:left; background:#f0fdf4; color:#166534; border:1px solid #86efac; padding:7px 9px; border-radius:5px; font-size:12px; font-weight:bold; cursor:pointer; margin-bottom:4px;">
                 🩺 ไฟล์ที่ 2: พ.ก.ส. / ลูกจ้างชั่วคราวเงินบำรุง (.xlsx)
+              </button>
+              <button type="button" onclick="document.getElementById('budgetSalaryExportMenu').style.display='none'; openRetroAllowanceModal();" style="display:block; width:100%; text-align:left; background:#fffbeb; color:#92400e; border:1px solid #fcd34d; padding:7px 9px; border-radius:5px; font-size:12px; font-weight:bold; cursor:pointer;">
+                🧮 เปิดหน้าต่างคำนวณตกเบิกวิทยฐานะ (เชื่อมชีต 2 ของ 755VK)
               </button>
             </div>
           </div>
@@ -4958,9 +4964,136 @@
     </div>
   </div>
 
+  <!-- Modal คำนวณเงินตกเบิกวิทยฐานะและค่าตอบแทนรายเดือน (ชีต คำนวณตกเบิกวิทยฐานะ เชื่อม 755VK) (#110) -->
+  <div id="retroAllowanceModal" style="display:none; position:fixed; inset:0; background:rgba(15,23,42,0.68); z-index:10120; overflow-y:auto; padding:14px;">
+    <div style="max-width:1420px; margin:0 auto; background:#ffffff; border-radius:12px; box-shadow:0 20px 50px rgba(0,0,0,0.35); overflow:hidden; display:flex; flex-direction:column;">
+      <!-- Header -->
+      <div style="background:linear-gradient(135deg,#92400e,#b45309,#d97706); color:#fff; padding:14px 18px; display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:10px;">
+        <div>
+          <div style="font-size:17px; font-weight:bold;">🧮 คำนวณตกเบิกวิทยฐานะ / ค่าตอบแทนรายเดือน (เชื่อมแบบฟอร์ม 755VK)</div>
+          <div style="font-size:12px; opacity:0.95; margin-top:2px;">
+            คำนวณอัตโนมัติแบบ Real-Time: <b>ชำนาญการ</b> (วิทยฐานะ 0→3,500, ตอบแทน 0→0) | <b>ชำนาญการพิเศษ</b> (วิทยฐานะ 3,500→5,600, ตอบแทน 0→5,600) | O = N − M | P = O × (F−E)/30 | Q = O × (H−G)/30
+          </div>
+        </div>
+        <div style="display:flex; align-items:center; gap:8px;">
+          <label for="retroBudgetYearSelect" style="font-size:12.5px; font-weight:bold;">ปีงบประมาณ:</label>
+          <select id="retroBudgetYearSelect" onchange="loadRetroAllowanceList()" style="padding:5px 10px; border-radius:6px; border:1px solid #fcd34d; font-weight:bold; font-size:13px; color:#78350f; background:#fffbeb;">
+            <option value="2569">2569</option>
+            <option value="2570">2570</option>
+            <option value="2571" selected>2571</option>
+            <option value="2572">2572</option>
+          </select>
+          <button type="button" onclick="closeRetroAllowanceModal()" style="background:rgba(255,255,255,0.2); color:#fff; border:1px solid rgba(255,255,255,0.4); padding:6px 12px; border-radius:6px; font-weight:bold; cursor:pointer;">✕ ปิด</button>
+        </div>
+      </div>
+
+      <!-- Body -->
+      <div style="padding:14px 16px;">
+        <!-- KPI Cards -->
+        <div style="display:grid; grid-template-columns:repeat(auto-fit, minmax(210px, 1fr)); gap:10px; margin-bottom:12px;">
+          <div style="background:#fffbeb; border:1px solid #fcd34d; border-radius:8px; padding:10px 12px;">
+            <div style="font-size:11.5px; color:#92400e; font-weight:bold;">จำนวนผู้มีสิทธิเบิกตกเบิก</div>
+            <div id="retroKpiCount" style="font-size:20px; font-weight:bold; color:#78350f; margin-top:2px;">0 คน</div>
+          </div>
+          <div style="background:#eff6ff; border:1px solid #93c5fd; border-radius:8px; padding:10px 12px;">
+            <div style="font-size:11.5px; color:#1e40af; font-weight:bold;">รวมตกเบิกวิทยฐานะ (คอลัมน์ P → Z)</div>
+            <div id="retroKpiAcademic" style="font-size:20px; font-weight:bold; color:#1d4ed8; margin-top:2px;">0.00 บาท</div>
+          </div>
+          <div style="background:#f0fdf4; border:1px solid #86efac; border-radius:8px; padding:10px 12px;">
+            <div style="font-size:11.5px; color:#166534; font-weight:bold;">รวมตกเบิกค่าตอบแทนรายเดือน (คอลัมน์ Q → AA)</div>
+            <div id="retroKpiAllowance" style="font-size:20px; font-weight:bold; color:#15803d; margin-top:2px;">0.00 บาท</div>
+          </div>
+          <div style="background:#fdf2f8; border:1px solid #f9a8d4; border-radius:8px; padding:10px 12px;">
+            <div style="font-size:11.5px; color:#9d174d; font-weight:bold;">รวมเงินตกเบิกทั้งสิ้น (BB = Z + AA)</div>
+            <div id="retroKpiGrandTotal" style="font-size:20px; font-weight:bold; color:#be185d; margin-top:2px;">0.00 บาท</div>
+          </div>
+        </div>
+
+        <!-- Action Toolbar -->
+        <div style="display:flex; flex-wrap:wrap; gap:7px; align-items:center; justify-content:space-between; background:#f8fafc; border:1px solid #e2e8f0; border-radius:8px; padding:10px 12px; margin-bottom:10px;">
+          <div style="display:flex; flex-wrap:wrap; gap:7px; align-items:center;">
+            <button type="button" id="btnPullRetroPromoOrders" onclick="pullRetroAllowanceFromPromoOrders()" style="background:#7c3aed; color:#fff; border:none; padding:7px 12px; border-radius:6px; font-weight:bold; font-size:12.5px; cursor:pointer;" title="ดึงรายชื่อผู้เลื่อนระดับจากคำสั่ง 2614/2569 (ชำนาญการพิเศษ) และ 2540/2569 (ชำนาญการ) เข้าตารางอัตโนมัติ">
+              ⚡ ดึงรายชื่อผู้เลื่อนระดับจากคำสั่ง 2614/2569 และ 2540/2569
+            </button>
+            <button type="button" onclick="addRetroAllowanceRow()" style="background:#2563eb; color:#fff; border:none; padding:7px 12px; border-radius:6px; font-weight:bold; font-size:12.5px; cursor:pointer;">
+              ➕ เพิ่มแถวใหม่
+            </button>
+            <button type="button" onclick="document.getElementById('retroAllowanceImportFile').click()" style="background:#0284c7; color:#fff; border:none; padding:7px 12px; border-radius:6px; font-weight:bold; font-size:12.5px; cursor:pointer;">
+              📥 นำเข้า Excel (.xlsx/.csv)
+            </button>
+            <input type="file" id="retroAllowanceImportFile" accept=".xlsx,.xls,.csv" style="display:none;" onchange="handleRetroAllowanceImportFile(event)">
+            <button type="button" onclick="exportRetroAllowanceStandaloneExcel()" style="background:#16a34a; color:#fff; border:none; padding:7px 12px; border-radius:6px; font-weight:bold; font-size:12.5px; cursor:pointer;">
+              📤 ส่งออก Excel (.xlsx)
+            </button>
+            <button type="button" onclick="exportBudgetSalaryExcel('civil')" style="background:#0f766e; color:#fff; border:none; padding:7px 12px; border-radius:6px; font-weight:bold; font-size:12.5px; cursor:pointer;" title="ส่งออกไฟล์ 755VK แบบ 2 ชีตเชื่อมสูตรกัน (คำนวณเงินเดือน รพ.สต. + คำนวณตกเบิกวิทยฐานะ)">
+              📑 ส่งออก 755VK (2 ชีตเชื่อมสูตร)
+            </button>
+          </div>
+          <div style="display:flex; gap:7px; align-items:center;">
+            <button type="button" id="btnSaveAllRetroAllowance" onclick="saveAllRetroAllowanceRows()" style="background:#d97706; color:#fff; border:none; padding:7px 16px; border-radius:6px; font-weight:bold; font-size:13px; cursor:pointer; box-shadow:0 2px 6px rgba(217,119,6,0.35);">
+              💾 บันทึกทั้งหมดลงฐานข้อมูล
+            </button>
+          </div>
+        </div>
+
+        <!-- Search & Batch Cutoff Bar -->
+        <div style="display:flex; flex-wrap:wrap; gap:8px; align-items:center; justify-content:space-between; margin-bottom:10px;">
+          <div style="display:flex; flex-wrap:wrap; gap:8px; align-items:center;">
+            <input type="text" id="retroSearchInput" placeholder="🔍 ค้นหาชื่อ-สกุล / เลขบัตร / รพ.สต. / เลขคำสั่ง..." oninput="renderRetroAllowanceTable()" style="width:280px; padding:6px 10px; font-size:12.5px; border:1px solid #cbd5e1; border-radius:6px;">
+            <select id="retroLevelFilter" onchange="renderRetroAllowanceTable()" style="padding:6px 10px; font-size:12.5px; border:1px solid #cbd5e1; border-radius:6px;">
+              <option value="">ทุกระดับ</option>
+              <option value="ชำนาญการพิเศษ">ชำนาญการพิเศษ</option>
+              <option value="ชำนาญการ">ชำนาญการ</option>
+            </select>
+            <select id="retroOrderFilter" onchange="renderRetroAllowanceTable()" style="padding:6px 10px; font-size:12.5px; border:1px solid #cbd5e1; border-radius:6px;">
+              <option value="">ทุกเลขคำสั่ง</option>
+              <option value="2614/2569">คำสั่ง 2614/2569</option>
+              <option value="2540/2569">คำสั่ง 2540/2569</option>
+            </select>
+          </div>
+          <div style="display:flex; gap:6px; align-items:center; font-size:12px; color:#475569;">
+            <span>กำหนดวันสิ้นงบ (N) ทั้งหมด:</span>
+            <input type="text" id="retroBatchCutoffInput" value="30/09/2569" placeholder="DD/MM/YYYY" style="width:98px; padding:4px 7px; border:1px solid #cbd5e1; border-radius:5px; font-size:12px; text-align:center;">
+            <button type="button" onclick="applyBatchRetroCutoffDate()" style="background:#e2e8f0; color:#1e293b; border:1px solid #cbd5e1; padding:4px 9px; border-radius:5px; font-size:12px; font-weight:bold; cursor:pointer;">ใช้กับทุกแถว</button>
+          </div>
+        </div>
+
+        <div id="retroAllowanceStatusMsg" style="display:none; padding:8px 12px; border-radius:6px; font-size:12.5px; margin-bottom:10px;"></div>
+
+        <!-- Editable Table A-Q -->
+        <div style="overflow-x:auto; max-height:56vh; border:1px solid #cbd5e1; border-radius:8px;">
+          <table style="width:100%; border-collapse:collapse; font-size:12px; min-width:1360px;">
+            <thead style="position:sticky; top:0; z-index:2; background:#1e293b; color:#fff;">
+              <tr>
+                <th style="padding:7px 5px; border:1px solid #334155; text-align:center; width:36px;">ลำดับ<br>(A)</th>
+                <th style="padding:7px 6px; border:1px solid #334155; min-width:170px;">ชื่อ-นามสกุล (B) / CID</th>
+                <th style="padding:7px 6px; border:1px solid #334155; min-width:135px;">ตำแหน่ง (C) / รพ.สต.</th>
+                <th style="padding:7px 6px; border:1px solid #334155; min-width:128px;">ประเภท/ระดับ (D)</th>
+                <th style="padding:7px 4px; border:1px solid #334155; text-align:center; width:82px;">คำสั่ง</th>
+                <th style="padding:7px 4px; border:1px solid #334155; text-align:center; width:74px; background:#1e3a8a;">วิทยฐานะเดิม<br>(E)</th>
+                <th style="padding:7px 4px; border:1px solid #334155; text-align:center; width:74px; background:#1e3a8a;">วิทยฐานะใหม่<br>(F)</th>
+                <th style="padding:7px 4px; border:1px solid #334155; text-align:center; width:74px; background:#14532d;">ตอบแทนเดิม<br>(G)</th>
+                <th style="padding:7px 4px; border:1px solid #334155; text-align:center; width:74px; background:#14532d;">ตอบแทนใหม่<br>(H)</th>
+                <th style="padding:7px 4px; border:1px solid #334155; text-align:center; width:96px; background:#78350f;">วันมีผล (M)<br>DD/MM/YYYY</th>
+                <th style="padding:7px 4px; border:1px solid #334155; text-align:center; width:96px; background:#78350f;">วันสิ้นงบ (N)<br>DD/MM/YYYY</th>
+                <th style="padding:7px 5px; border:1px solid #334155; text-align:right; width:56px; background:#475569;">วัน<br>(O)</th>
+                <th style="padding:7px 6px; border:1px solid #334155; text-align:right; width:96px; background:#1d4ed8;">ตกเบิกวิทยฐานะ<br>(P)</th>
+                <th style="padding:7px 6px; border:1px solid #334155; text-align:right; width:96px; background:#15803d;">ตกเบิกตอบแทน<br>(Q)</th>
+                <th style="padding:7px 5px; border:1px solid #334155; text-align:center; width:44px;">ลบ</th>
+              </tr>
+            </thead>
+            <tbody id="retroAllowanceTableBody">
+              <tr><td colspan="15" style="text-align:center; padding:24px; color:#64748b;">กำลังโหลดข้อมูล...</td></tr>
+            </tbody>
+          </table>
+        </div>
+      </div>
+    </div>
+  </div>
+
   <script src="app.js?v=20261231b"></script>
   <script src="chospital_sisaket.js?v=20261231a"></script>
   <script src="manpower_plan2570.js?v=20261225b"></script>
-  <script src="data70.js?v=20261231y"></script>
+  <script src="data70.js?v=20270101a"></script>
 </BODY>
 </HTML>
