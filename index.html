@@ -591,6 +591,9 @@
                   <button type="button" id="btnOpenTempStaffMain" onclick="if(typeof safeOpenMainTempStaffModal==='function'){safeOpenMainTempStaffModal(event);}else if(typeof openTempMaintenanceStaffEntry==='function'){openTempMaintenanceStaffEntry();}else{alert('⚠️ ระบบกำลังโหลดโมดูลบันทึกข้อมูล พ.ก.ส./ลูกจ้างชั่วคราว กรุณากดรีเฟรชหน้าเว็บ หรือเปิดผ่าน Chrome / Safari แล้วลองใหม่อีกครั้งครับ');}" style="position:relative; z-index:21; pointer-events:auto; background:linear-gradient(135deg,#0f766e,#14b8a6); color:#ffffff; border:1px solid #0d9488; padding:8px 14px; border-radius:6px; font-size:13.5px; font-weight:bold; cursor:pointer; margin-left:4px; margin-top:4px; box-shadow:0 2px 6px rgba(13,148,136,0.25);">
                     🧑‍⚕️ บันทึกข้อมูล พ.ก.ส. / ลูกจ้างชั่วคราวเงินบำรุง
                   </button>
+                  <button type="button" id="btnOpenMemberRetroAllowanceMain" onclick="if(typeof openRetroAllowanceModal==='function'){openRetroAllowanceModal(true);}else{alert('⚠️ ระบบกำลังโหลดโมดูลคำนวณตกเบิกวิทยฐานะ กรุณากดรีเฟรชหน้าเว็บแล้วลองใหม่อีกครั้งครับ');}" style="position:relative; z-index:21; pointer-events:auto; background:linear-gradient(135deg,#6d28d9,#2563eb); color:#ffffff; border:1px solid #4c1d95; padding:8px 15px; border-radius:6px; font-size:13.5px; font-weight:bold; cursor:pointer; margin-left:4px; margin-top:4px; box-shadow:0 2px 8px rgba(109,40,217,0.32);">
+                    🧮 บันทึก/คำนวณเงินตกเบิกวิทยฐานะ (755VK)
+                  </button>
                   <button type="button" id="btnOpenAdminData70Main" onclick="openAdminData70Modal()" style="display:none; background:#f0fdf4; color:#15803d; border:1px solid #86efac; padding:8px 14px; border-radius:6px; font-size:13.5px; font-weight:bold; cursor:pointer; margin-left:4px;">
                     🗂️ จัดการฐานข้อมูลบุคลากร (data70)
                   </button>
@@ -4968,10 +4971,10 @@
   <div id="retroAllowanceModal" style="display:none; position:fixed; inset:0; background:rgba(15,23,42,0.68); z-index:10120; overflow-y:auto; padding:14px;">
     <div style="max-width:1420px; margin:0 auto; background:#ffffff; border-radius:12px; box-shadow:0 20px 50px rgba(0,0,0,0.35); overflow:hidden; display:flex; flex-direction:column;">
       <!-- Header -->
-      <div style="background:linear-gradient(135deg,#92400e,#b45309,#d97706); color:#fff; padding:14px 18px; display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:10px;">
+      <div id="retroModalHeaderBar" style="background:linear-gradient(135deg,#92400e,#b45309,#d97706); color:#fff; padding:14px 18px; display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:10px;">
         <div>
-          <div style="font-size:17px; font-weight:bold;">🧮 คำนวณตกเบิกวิทยฐานะ / ค่าตอบแทนรายเดือน (เชื่อมแบบฟอร์ม 755VK)</div>
-          <div style="font-size:12px; opacity:0.95; margin-top:2px;">
+          <div id="retroModalTitle" style="font-size:17px; font-weight:bold;">🧮 คำนวณตกเบิกวิทยฐานะ / ค่าตอบแทนรายเดือน (เชื่อมแบบฟอร์ม 755VK)</div>
+          <div id="retroModalSubtitle" style="font-size:12px; opacity:0.95; margin-top:2px;">
             คำนวณอัตโนมัติแบบ Real-Time: <b>ชำนาญการ</b> (วิทยฐานะ 0→3,500, ตอบแทน 0→0) | <b>ชำนาญการพิเศษ</b> (วิทยฐานะ 3,500→5,600, ตอบแทน 0→5,600) | O = N − M | P = O × (F−E)/30 | Q = O × (H−G)/30
           </div>
         </div>
@@ -4989,10 +4992,20 @@
 
       <!-- Body -->
       <div style="padding:14px 16px;">
+        <!-- Member Info Banner (แสดงเฉพาะโหมดสมาชิกทั่วไป) -->
+        <div id="retroMemberInfoBanner" style="display:none; background:linear-gradient(135deg,#f5f3ff,#eff6ff); border:1.5px solid #8b5cf6; border-radius:8px; padding:10px 14px; margin-bottom:12px; font-size:12.5px; color:#3b0764;">
+          <div style="font-weight:bold; font-size:13.5px; color:#5b21b6; margin-bottom:3px;">
+            👤 โหมดสมาชิกทั่วไป (บันทึกข้อมูลตกเบิกวิทยฐานะของตนเอง) — <span id="retroMemberProfileText">-</span>
+          </div>
+          <div style="color:#4c1d95;">
+            ระบบล็อกชื่อ-สกุล / เลขบัตร / ตำแหน่ง / ระดับ ตามข้อมูลของคุณโดยอัตโนมัติ คุณสามารถกด <b>"+ เพิ่มรายการตกเบิกของฉัน"</b> (เพิ่มได้หลายคำสั่ง), เลือกอัตรา (E–H), กรอกวันที่มีผล (M) และวันสิ้นงบ/วันที่เริ่มรับจาก อบจ. (N) แล้วกด <b>"💾 บันทึกข้อมูลตกเบิกของฉัน"</b> เพื่อส่งเข้าระบบให้แอดมินรวมส่งออก 755VK ทั้งจังหวัดทันที
+          </div>
+        </div>
+
         <!-- KPI Cards -->
         <div style="display:grid; grid-template-columns:repeat(auto-fit, minmax(210px, 1fr)); gap:10px; margin-bottom:12px;">
           <div style="background:#fffbeb; border:1px solid #fcd34d; border-radius:8px; padding:10px 12px;">
-            <div style="font-size:11.5px; color:#92400e; font-weight:bold;">จำนวนผู้มีสิทธิเบิกตกเบิก</div>
+            <div id="retroKpiCountLabel" style="font-size:11.5px; color:#92400e; font-weight:bold;">จำนวนผู้มีสิทธิเบิกตกเบิก</div>
             <div id="retroKpiCount" style="font-size:20px; font-weight:bold; color:#78350f; margin-top:2px;">0 คน</div>
           </div>
           <div style="background:#eff6ff; border:1px solid #93c5fd; border-radius:8px; padding:10px 12px;">
@@ -5015,17 +5028,17 @@
             <button type="button" id="btnPullRetroPromoOrders" onclick="pullRetroAllowanceFromPromoOrders()" style="background:#7c3aed; color:#fff; border:none; padding:7px 12px; border-radius:6px; font-weight:bold; font-size:12.5px; cursor:pointer;" title="ดึงรายชื่อผู้เลื่อนระดับจากคำสั่ง 2614/2569 (ชำนาญการพิเศษ) และ 2540/2569 (ชำนาญการ) เข้าตารางอัตโนมัติ">
               ⚡ ดึงรายชื่อผู้เลื่อนระดับจากคำสั่ง 2614/2569 และ 2540/2569
             </button>
-            <button type="button" onclick="addRetroAllowanceRow()" style="background:#2563eb; color:#fff; border:none; padding:7px 12px; border-radius:6px; font-weight:bold; font-size:12.5px; cursor:pointer;">
+            <button type="button" id="btnAddRetroRow" onclick="addRetroAllowanceRow()" style="background:#2563eb; color:#fff; border:none; padding:7px 12px; border-radius:6px; font-weight:bold; font-size:12.5px; cursor:pointer;">
               ➕ เพิ่มแถวใหม่
             </button>
-            <button type="button" onclick="document.getElementById('retroAllowanceImportFile').click()" style="background:#0284c7; color:#fff; border:none; padding:7px 12px; border-radius:6px; font-weight:bold; font-size:12.5px; cursor:pointer;">
+            <button type="button" id="btnImportRetroExcel" onclick="document.getElementById('retroAllowanceImportFile').click()" style="background:#0284c7; color:#fff; border:none; padding:7px 12px; border-radius:6px; font-weight:bold; font-size:12.5px; cursor:pointer;">
               📥 นำเข้า Excel (.xlsx/.csv)
             </button>
             <input type="file" id="retroAllowanceImportFile" accept=".xlsx,.xls,.csv" style="display:none;" onchange="handleRetroAllowanceImportFile(event)">
-            <button type="button" onclick="exportRetroAllowanceStandaloneExcel()" style="background:#16a34a; color:#fff; border:none; padding:7px 12px; border-radius:6px; font-weight:bold; font-size:12.5px; cursor:pointer;">
+            <button type="button" id="btnExportRetroExcel" onclick="exportRetroAllowanceStandaloneExcel()" style="background:#16a34a; color:#fff; border:none; padding:7px 12px; border-radius:6px; font-weight:bold; font-size:12.5px; cursor:pointer;">
               📤 ส่งออก Excel (.xlsx)
             </button>
-            <button type="button" onclick="exportBudgetSalaryExcel('civil')" style="background:#0f766e; color:#fff; border:none; padding:7px 12px; border-radius:6px; font-weight:bold; font-size:12.5px; cursor:pointer;" title="ส่งออกไฟล์ 755VK แบบ 2 ชีตเชื่อมสูตรกัน (คำนวณเงินเดือน รพ.สต. + คำนวณตกเบิกวิทยฐานะ)">
+            <button type="button" id="btnExportRetro755VK" onclick="exportBudgetSalaryExcel('civil')" style="background:#0f766e; color:#fff; border:none; padding:7px 12px; border-radius:6px; font-weight:bold; font-size:12.5px; cursor:pointer;" title="ส่งออกไฟล์ 755VK แบบ 2 ชีตเชื่อมสูตรกัน (คำนวณเงินเดือน รพ.สต. + คำนวณตกเบิกวิทยฐานะ)">
               📑 ส่งออก 755VK (2 ชีตเชื่อมสูตร)
             </button>
           </div>
@@ -5036,8 +5049,8 @@
           </div>
         </div>
 
-        <!-- Search & Batch Cutoff Bar -->
-        <div style="display:flex; flex-wrap:wrap; gap:8px; align-items:center; justify-content:space-between; margin-bottom:10px;">
+        <!-- Search & Batch Cutoff Bar (เฉพาะโหมดแอดมิน) -->
+        <div id="retroAdminToolsBar" style="display:flex; flex-wrap:wrap; gap:8px; align-items:center; justify-content:space-between; margin-bottom:10px;">
           <div style="display:flex; flex-wrap:wrap; gap:8px; align-items:center;">
             <input type="search" id="retroSearchInput" name="retro_filter_kw" autocomplete="off" placeholder="🔍 ค้นหาชื่อ-สกุล / เลขบัตร / รพ.สต. / เลขคำสั่ง..." oninput="renderRetroAllowanceTable()" style="width:280px; padding:6px 10px; font-size:12.5px; border:1px solid #cbd5e1; border-radius:6px;">
             <select id="retroLevelFilter" onchange="renderRetroAllowanceTable()" style="padding:6px 10px; font-size:12.5px; border:1px solid #cbd5e1; border-radius:6px;">
@@ -5051,7 +5064,7 @@
               <option value="2540/2569">คำสั่ง 2540/2569</option>
             </select>
           </div>
-          <div style="display:flex; gap:6px; align-items:center; font-size:12px; color:#475569;">
+          <div id="retroBatchCutoffWrap" style="display:flex; gap:6px; align-items:center; font-size:12px; color:#475569;">
             <span>กำหนดวันสิ้นงบ (N) ทั้งหมด:</span>
             <input type="text" id="retroBatchCutoffInput" value="30/09/2569" placeholder="DD/MM/YYYY" style="width:98px; padding:4px 7px; border:1px solid #cbd5e1; border-radius:5px; font-size:12px; text-align:center;">
             <button type="button" onclick="applyBatchRetroCutoffDate()" style="background:#e2e8f0; color:#1e293b; border:1px solid #cbd5e1; padding:4px 9px; border-radius:5px; font-size:12px; font-weight:bold; cursor:pointer;">ใช้กับทุกแถว</button>
@@ -5094,6 +5107,6 @@
   <script src="app.js?v=20261231b"></script>
   <script src="chospital_sisaket.js?v=20261231a"></script>
   <script src="manpower_plan2570.js?v=20261225b"></script>
-  <script src="data70.js?v=20270101b"></script>
+  <script src="data70.js?v=20270101c"></script>
 </BODY>
 </HTML>

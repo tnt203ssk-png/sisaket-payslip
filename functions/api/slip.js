@@ -1896,7 +1896,7 @@ async function ensureMonthlyPayrollRpstTable(db) {
   _ensuredTablesCache.monthlyPayrollRpst = true;
 }
 
-// ตารางคำนวณเงินตกเบิกวิทยฐานะและค่าตอบแทนรายเดือน (เชื่อมแบบฟอร์ม 755VK) (#110)
+// ตารางคำนวณเงินตกเบิกวิทยฐานะและค่าตอบแทนรายเดือน (เชื่อมแบบฟอร์ม 755VK) (#110, #111)
 async function ensureRetroAllowanceCalcTable(db) {
   if (_ensuredTablesCache.retroAllowanceCalc) return;
   await db.query(`
@@ -1921,13 +1921,126 @@ async function ensureRetroAllowanceCalcTable(db) {
       retro_allowance_total DECIMAL(12,2) NOT NULL DEFAULT 0.00,
       remark TEXT,
       updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP,
-      UNIQUE KEY uq_retro_by_cid (budget_year, cid),
+      INDEX idx_retro_by_cid (budget_year, cid),
       INDEX idx_retro_by (budget_year),
       INDEX idx_retro_cid (cid),
       INDEX idx_retro_order (order_no)
     ) ENGINE=InnoDB DEFAULT CHARSET=utf8 COLLATE=utf8_general_ci;
   `);
+
+  // ตรวจสอบคอลัมน์ที่อาจขาดและปลด UNIQUE KEY uq_retro_by_cid เดิมเพื่อให้ 1 คนเพิ่มได้หลายคำสั่ง/หลายรายการ
+  try {
+    const qCols = await db.query(`SHOW COLUMNS FROM retro_allowance_calc;`);
+    const existingCols = new Set((qCols.rows || []).map((r) => String(r.Field || '').toLowerCase()));
+    const requiredCols = [
+      ['budget_year', 'INT NOT NULL DEFAULT 2571'],
+      ['cid', "VARCHAR(32) NOT NULL DEFAULT ''"],
+      ['fullname', "VARCHAR(255) NOT NULL DEFAULT ''"],
+      ['hoscode', "VARCHAR(20) NOT NULL DEFAULT ''"],
+      ['hospname', "VARCHAR(255) NOT NULL DEFAULT ''"],
+      ['pos_name', "VARCHAR(255) NOT NULL DEFAULT ''"],
+      ['pos_level', "VARCHAR(120) NOT NULL DEFAULT ''"],
+      ['order_no', "VARCHAR(100) NOT NULL DEFAULT ''"],
+      ['old_academic_rate', 'DECIMAL(12,2) NOT NULL DEFAULT 0.00'],
+      ['new_academic_rate', 'DECIMAL(12,2) NOT NULL DEFAULT 0.00'],
+      ['old_monthly_allowance', 'DECIMAL(12,2) NOT NULL DEFAULT 0.00'],
+      ['new_monthly_allowance', 'DECIMAL(12,2) NOT NULL DEFAULT 0.00'],
+      ['effective_date', "VARCHAR(20) NOT NULL DEFAULT ''"],
+      ['cutoff_date', "VARCHAR(20) NOT NULL DEFAULT '30/09/2569'"],
+      ['retro_days', 'INT NOT NULL DEFAULT 0'],
+      ['retro_academic_total', 'DECIMAL(12,2) NOT NULL DEFAULT 0.00'],
+      ['retro_allowance_total', 'DECIMAL(12,2) NOT NULL DEFAULT 0.00'],
+      ['remark', 'TEXT']
+    ];
+    for (const [colName, colDef] of requiredCols) {
+      if (!existingCols.has(colName)) {
+        try {
+          await db.query(`ALTER TABLE retro_allowance_calc ADD COLUMN ${colName} ${colDef};`);
+        } catch (_) {}
+      }
+    }
+  } catch (_) {}
+
+  try {
+    const qIdx = await db.query(`SHOW INDEX FROM retro_allowance_calc WHERE Key_name = 'uq_retro_by_cid';`);
+    if (qIdx.rows && qIdx.rows.length > 0) {
+      await db.query(`ALTER TABLE retro_allowance_calc DROP INDEX uq_retro_by_cid;`);
+    }
+  } catch (_) {}
+
   _ensuredTablesCache.retroAllowanceCalc = true;
+}
+
+// ดึงข้อมูลโปรไฟล์บุคลากรของสมาชิกที่ล็อกอิน (จาก personnel_data70 -> tbmain -> person) สำหรับโหมดสมาชิกคำนวณตกเบิก
+async function resolveRetroMemberProfile(db, rawCid) {
+  const memberCid = cleanCid13(rawCid || '');
+  if (!memberCid || memberCid.length !== 13) return null;
+
+  let fullname = '';
+  let hospname = '';
+  let hoscode = '';
+  let posName = '';
+  let posLevel = '';
+
+  try {
+    const qD70 = await db.query(`
+      SELECT cid, fullname, hname, current_position, current_level
+      FROM personnel_data70
+      WHERE REPLACE(TRIM(cid), '-', '') COLLATE utf8_general_ci = ${sqlEsc(memberCid)} COLLATE utf8_general_ci
+        AND UPPER(TRIM(cid)) NOT LIKE 'VAC%'
+      LIMIT 1;
+    `);
+    const r = qD70.rows?.[0];
+    if (r) {
+      fullname = normalizeSpaces(r.fullname || '');
+      hospname = normalizeHospitalShortPrefix(r.hname || '');
+      posName = normalizeSpaces(r.current_position || '');
+      posLevel = normalizeSpaces(r.current_level || '');
+    }
+  } catch (_) {}
+
+  if (!fullname || !posName) {
+    try {
+      const qTb = await db.query(`
+        SELECT idno, nname, nposit
+        FROM tbmain
+        WHERE REPLACE(TRIM(idno), '-', '') COLLATE utf8_general_ci = ${sqlEsc(memberCid)} COLLATE utf8_general_ci
+        LIMIT 1;
+      `);
+      const t = qTb.rows?.[0];
+      if (t) {
+        if (!fullname) fullname = normalizeSpaces(t.nname || '');
+        if (!posName) posName = normalizeSpaces(t.nposit || '');
+      }
+    } catch (_) {}
+  }
+
+  if (!hospname) {
+    try {
+      const qP = await db.query(`
+        SELECT hosp1
+        FROM person
+        WHERE REPLACE(TRIM(idno), '-', '') COLLATE utf8_general_ci = ${sqlEsc(memberCid)} COLLATE utf8_general_ci
+        LIMIT 1;
+      `);
+      const p = qP.rows?.[0];
+      if (p && p.hosp1) hospname = normalizeHospitalShortPrefix(p.hosp1 || '');
+    } catch (_) {}
+  }
+
+  if (!fullname) return null;
+  if (hospname) {
+    const hInfo = resolveLegacyHospitalInfo({ hname: hospname });
+    hoscode = hInfo.hoscode || '';
+  }
+  return {
+    cid: memberCid,
+    fullname,
+    hoscode,
+    hospname,
+    pos_name: posName,
+    pos_level: posLevel
+  };
 }
 
 function normalizeRetroThaiSlashDate(rawVal) {
@@ -14108,23 +14221,42 @@ export async function onRequest(context) {
 
     // ========================================================================
     // 14B. ระบบคำนวณเงินตกเบิกวิทยฐานะ/ค่าตอบแทนรายเดือน (retro_allowance_calc)
-    //      เชื่อมโยงกับแบบฟอร์ม 755VK (ชีต คำนวณตกเบิกวิทยฐานะ) (#110)
+    //      รองรับทั้งโหมดแอดมิน (ทั้งจังหวัด) และโหมดสมาชิกทั่วไป (เฉพาะ CID ของตนเอง) (#110, #111)
     // ========================================================================
     if (action === 'list_retro_allowance') {
       await ensureAdminUsersTable(db);
+      await ensureData70Table(db);
       await ensureRetroAllowanceCalcTable(db);
-      const auth = await requireAdminAuth(db, body, url, corsHeaders);
-      if (!auth.ok) {
-        db.close();
-        return auth.response;
-      }
+      const isMemberMode = String(body.mode || '').trim().toLowerCase() === 'member';
       const budgetYear = Math.trunc(Number(body.budget_year || 2571) || 2571);
+      let memberProfile = null;
+      let whereClause = `WHERE budget_year = ${budgetYear}`;
+
+      if (isMemberMode) {
+        const reqCid = cleanCid13(body.requester_cid || body.cid || '');
+        memberProfile = await resolveRetroMemberProfile(db, reqCid);
+        if (!memberProfile) {
+          db.close();
+          return new Response(JSON.stringify({
+            success: false,
+            message: 'ไม่พบข้อมูลบุคลากรของคุณในระบบ กรุณาเข้าสู่ระบบใหม่อีกครั้ง'
+          }), { status: 403, headers: corsHeaders });
+        }
+        whereClause += ` AND REPLACE(TRIM(cid), '-', '') COLLATE utf8_general_ci = ${sqlEsc(memberProfile.cid)} COLLATE utf8_general_ci`;
+      } else {
+        const auth = await requireAdminAuth(db, body, url, corsHeaders);
+        if (!auth.ok) {
+          db.close();
+          return auth.response;
+        }
+      }
+
       const qList = await db.query(`
         SELECT id, budget_year, cid, fullname, hoscode, hospname, pos_name, pos_level, order_no,
                old_academic_rate, new_academic_rate, old_monthly_allowance, new_monthly_allowance,
                effective_date, cutoff_date, retro_days, retro_academic_total, retro_allowance_total, remark, updated_at
         FROM retro_allowance_calc
-        WHERE budget_year = ${budgetYear}
+        ${whereClause}
         ORDER BY id ASC;
       `);
       const rows = (qList.rows || []).map((r) => {
@@ -14149,7 +14281,9 @@ export async function onRequest(context) {
       db.close();
       return new Response(JSON.stringify({
         success: true,
+        mode: isMemberMode ? 'member' : 'admin',
         budget_year: budgetYear,
+        member_profile: memberProfile,
         rows,
         summary: {
           count: rows.length,
@@ -14162,14 +14296,32 @@ export async function onRequest(context) {
 
     if (action === 'save_retro_allowance_batch') {
       await ensureAdminUsersTable(db);
+      await ensureData70Table(db);
       await ensureRetroAllowanceCalcTable(db);
       await ensureAdminAuditLogTable(db);
-      const auth = await requireAdminAuth(db, body, url, corsHeaders);
-      if (!auth.ok) {
-        db.close();
-        return auth.response;
-      }
+      const isMemberMode = String(body.mode || '').trim().toLowerCase() === 'member';
       const budgetYear = Math.trunc(Number(body.budget_year || 2571) || 2571);
+      let auth = null;
+      let memberProfile = null;
+
+      if (isMemberMode) {
+        const reqCid = cleanCid13(body.requester_cid || body.cid || '');
+        memberProfile = await resolveRetroMemberProfile(db, reqCid);
+        if (!memberProfile) {
+          db.close();
+          return new Response(JSON.stringify({
+            success: false,
+            message: 'ไม่พบสิทธิ์สมาชิกของคุณในระบบ กรุณาเข้าสู่ระบบใหม่อีกครั้ง'
+          }), { status: 403, headers: corsHeaders });
+        }
+      } else {
+        auth = await requireAdminAuth(db, body, url, corsHeaders);
+        if (!auth.ok) {
+          db.close();
+          return auth.response;
+        }
+      }
+
       const items = Array.isArray(body.rows) ? body.rows : [];
       if (items.length === 0) {
         db.close();
@@ -14178,115 +14330,171 @@ export async function onRequest(context) {
       let savedCount = 0;
       for (let i = 0; i < items.length; i++) {
         const it = items[i] || {};
-        const fullname = normalizeSpaces(it.fullname || '');
+        const rowId = Math.trunc(Number(it.id || 0));
+        const fullname = isMemberMode ? memberProfile.fullname : normalizeSpaces(it.fullname || '');
         if (!fullname) continue;
-        let cid = cleanCid13(it.cid || '');
+
+        let cid = isMemberMode ? memberProfile.cid : cleanCid13(it.cid || '');
         if (!cid) {
-          // กรณีนำเข้าจากไฟล์ที่ไม่มีเลขบัตร 13 หลัก ให้ลองค้นหาจาก personnel_data70 ด้วยชื่อ-สกุล
           const qFind = await db.query(
             `SELECT cid, hname, current_position, current_level FROM personnel_data70 WHERE REPLACE(TRIM(fullname), ' ', '') COLLATE utf8_general_ci = ${sqlEsc(fullname.replace(/\s+/g, ''))} COLLATE utf8_general_ci AND UPPER(TRIM(cid)) NOT LIKE 'VAC%' LIMIT 1;`
           );
           if (qFind.rows && qFind.rows[0] && qFind.rows[0].cid) {
             cid = cleanCid13(qFind.rows[0].cid);
           } else {
-            // สร้างคีย์ชั่วคราวที่ไม่ชนกับ CID 13 หลัก
             cid = `RETRO_${budgetYear}_${String(i + 1).padStart(4, '0')}_${fullname.slice(0, 12).replace(/\s+/g, '')}`;
           }
         }
+
         const calc = computeRetroAllowanceFields(it);
-        const hospname = normalizeHospitalShortPrefix(it.hospname || '');
-        let hoscode = String(it.hoscode || '').trim();
+        const hospname = isMemberMode ? memberProfile.hospname : normalizeHospitalShortPrefix(it.hospname || '');
+        let hoscode = isMemberMode ? memberProfile.hoscode : String(it.hoscode || '').trim();
         if (!hoscode && hospname) {
           const hInfo = resolveLegacyHospitalInfo({ hname: hospname });
           hoscode = hInfo.hoscode || '';
         }
-        await db.query(`
-          INSERT INTO retro_allowance_calc (
-            budget_year, cid, fullname, hoscode, hospname, pos_name, pos_level, order_no,
-            old_academic_rate, new_academic_rate, old_monthly_allowance, new_monthly_allowance,
-            effective_date, cutoff_date, retro_days, retro_academic_total, retro_allowance_total, remark
-          ) VALUES (
-            ${budgetYear}, ${sqlEsc(cid)}, ${sqlEsc(fullname)}, ${sqlEsc(hoscode)}, ${sqlEsc(hospname)},
-            ${sqlEsc(normalizeSpaces(it.pos_name || ''))}, ${sqlEsc(normalizeSpaces(it.pos_level || ''))}, ${sqlEsc(normalizeSpaces(it.order_no || ''))},
-            ${Number(calc.old_academic_rate || 0)}, ${Number(calc.new_academic_rate || 0)},
-            ${Number(calc.old_monthly_allowance || 0)}, ${Number(calc.new_monthly_allowance || 0)},
-            ${sqlEsc(calc.effective_date)}, ${sqlEsc(calc.cutoff_date)},
-            ${Math.trunc(Number(calc.retro_days || 0))}, ${Number(calc.retro_academic_total || 0)}, ${Number(calc.retro_allowance_total || 0)},
-            ${sqlEsc(String(it.remark || '').trim())}
-          )
-          ON DUPLICATE KEY UPDATE
-            fullname = VALUES(fullname),
-            hoscode = VALUES(hoscode),
-            hospname = VALUES(hospname),
-            pos_name = VALUES(pos_name),
-            pos_level = VALUES(pos_level),
-            order_no = VALUES(order_no),
-            old_academic_rate = VALUES(old_academic_rate),
-            new_academic_rate = VALUES(new_academic_rate),
-            old_monthly_allowance = VALUES(old_monthly_allowance),
-            new_monthly_allowance = VALUES(new_monthly_allowance),
-            effective_date = VALUES(effective_date),
-            cutoff_date = VALUES(cutoff_date),
-            retro_days = VALUES(retro_days),
-            retro_academic_total = VALUES(retro_academic_total),
-            retro_allowance_total = VALUES(retro_allowance_total),
-            remark = VALUES(remark);
-        `);
+        const posName = isMemberMode ? (memberProfile.pos_name || normalizeSpaces(it.pos_name || '')) : normalizeSpaces(it.pos_name || '');
+        const posLevel = isMemberMode ? (memberProfile.pos_level || normalizeSpaces(it.pos_level || '')) : normalizeSpaces(it.pos_level || '');
+        const orderNo = normalizeSpaces(it.order_no || '');
+        const remark = String(it.remark || '').trim();
+
+        if (rowId > 0) {
+          const ownerGuard = isMemberMode
+            ? ` AND REPLACE(TRIM(cid), '-', '') COLLATE utf8_general_ci = ${sqlEsc(memberProfile.cid)} COLLATE utf8_general_ci`
+            : '';
+          await db.query(`
+            UPDATE retro_allowance_calc
+            SET budget_year = ${budgetYear},
+                cid = ${sqlEsc(cid)},
+                fullname = ${sqlEsc(fullname)},
+                hoscode = ${sqlEsc(hoscode)},
+                hospname = ${sqlEsc(hospname)},
+                pos_name = ${sqlEsc(posName)},
+                pos_level = ${sqlEsc(posLevel)},
+                order_no = ${sqlEsc(orderNo)},
+                old_academic_rate = ${Number(calc.old_academic_rate || 0)},
+                new_academic_rate = ${Number(calc.new_academic_rate || 0)},
+                old_monthly_allowance = ${Number(calc.old_monthly_allowance || 0)},
+                new_monthly_allowance = ${Number(calc.new_monthly_allowance || 0)},
+                effective_date = ${sqlEsc(calc.effective_date)},
+                cutoff_date = ${sqlEsc(calc.cutoff_date)},
+                retro_days = ${Math.trunc(Number(calc.retro_days || 0))},
+                retro_academic_total = ${Number(calc.retro_academic_total || 0)},
+                retro_allowance_total = ${Number(calc.retro_allowance_total || 0)},
+                remark = ${sqlEsc(remark)}
+            WHERE id = ${rowId}${ownerGuard};
+          `);
+        } else {
+          await db.query(`
+            INSERT INTO retro_allowance_calc (
+              budget_year, cid, fullname, hoscode, hospname, pos_name, pos_level, order_no,
+              old_academic_rate, new_academic_rate, old_monthly_allowance, new_monthly_allowance,
+              effective_date, cutoff_date, retro_days, retro_academic_total, retro_allowance_total, remark
+            ) VALUES (
+              ${budgetYear}, ${sqlEsc(cid)}, ${sqlEsc(fullname)}, ${sqlEsc(hoscode)}, ${sqlEsc(hospname)},
+              ${sqlEsc(posName)}, ${sqlEsc(posLevel)}, ${sqlEsc(orderNo)},
+              ${Number(calc.old_academic_rate || 0)}, ${Number(calc.new_academic_rate || 0)},
+              ${Number(calc.old_monthly_allowance || 0)}, ${Number(calc.new_monthly_allowance || 0)},
+              ${sqlEsc(calc.effective_date)}, ${sqlEsc(calc.cutoff_date)},
+              ${Math.trunc(Number(calc.retro_days || 0))}, ${Number(calc.retro_academic_total || 0)}, ${Number(calc.retro_allowance_total || 0)},
+              ${sqlEsc(remark)}
+            );
+          `);
+        }
         savedCount++;
       }
 
-      const actorDisplayName = auth.status?.fullname || await resolvePersonNameByCid(db, auth.adminCid, auth.adminCid);
-      await writeAuditLog(db, {
-        actorCid: auth.adminCid,
-        actorName: actorDisplayName,
-        actorRole: auth.status?.role || 'admin',
-        actionType: 'UPDATE_DATA70',
-        targetCid: `RETRO_${budgetYear}`,
-        targetName: `retro_allowance_calc (${budgetYear})`,
-        changedFields: `บันทึกข้อมูลคำนวณตกเบิกวิทยฐานะ/ค่าตอบแทนรายเดือน ปีงบ ${budgetYear} จำนวน ${savedCount} รายการ`,
-        ipAddress: clientIp
-      });
+      if (isMemberMode) {
+        await writeAuditLog(db, {
+          actorCid: memberProfile.cid,
+          actorName: memberProfile.fullname,
+          actorRole: 'member',
+          actionType: 'UPDATE_DATA70',
+          targetCid: memberProfile.cid,
+          targetName: memberProfile.fullname,
+          changedFields: `[สมาชิกบันทึกเอง] บันทึกคำนวณตกเบิกวิทยฐานะ/ค่าตอบแทนรายเดือน ปีงบ ${budgetYear} จำนวน ${savedCount} รายการ`,
+          ipAddress: clientIp
+        });
+      } else {
+        const actorDisplayName = auth.status?.fullname || await resolvePersonNameByCid(db, auth.adminCid, auth.adminCid);
+        await writeAuditLog(db, {
+          actorCid: auth.adminCid,
+          actorName: actorDisplayName,
+          actorRole: auth.status?.role || 'admin',
+          actionType: 'UPDATE_DATA70',
+          targetCid: `RETRO_${budgetYear}`,
+          targetName: `retro_allowance_calc (${budgetYear})`,
+          changedFields: `บันทึกข้อมูลคำนวณตกเบิกวิทยฐานะ/ค่าตอบแทนรายเดือน ปีงบ ${budgetYear} จำนวน ${savedCount} รายการ`,
+          ipAddress: clientIp
+        });
+      }
 
       db.close();
       return new Response(JSON.stringify({
         success: true,
+        mode: isMemberMode ? 'member' : 'admin',
         budget_year: budgetYear,
         saved_count: savedCount,
-        message: `บันทึกข้อมูลคำนวณตกเบิกวิทยฐานะปีงบ ${budgetYear} สำเร็จ ${savedCount} รายการ`
+        message: isMemberMode
+          ? `บันทึกข้อมูลตกเบิกของคุณปีงบ ${budgetYear} สำเร็จ ${savedCount} รายการ (ส่งเข้าระบบให้แอดมินรวมส่งออก 755VK แล้ว)`
+          : `บันทึกข้อมูลคำนวณตกเบิกวิทยฐานะปีงบ ${budgetYear} สำเร็จ ${savedCount} รายการ`
       }), { headers: corsHeaders });
     }
 
     if (action === 'delete_retro_allowance') {
       await ensureAdminUsersTable(db);
+      await ensureData70Table(db);
       await ensureRetroAllowanceCalcTable(db);
       await ensureAdminAuditLogTable(db);
-      const auth = await requireAdminAuth(db, body, url, corsHeaders);
-      if (!auth.ok) {
-        db.close();
-        return auth.response;
-      }
+      const isMemberMode = String(body.mode || '').trim().toLowerCase() === 'member';
       const id = Math.trunc(Number(body.id || 0));
       const budgetYear = Math.trunc(Number(body.budget_year || 2571) || 2571);
       const cid = String(body.cid || '').trim();
-      if (id > 0) {
-        await db.query(`DELETE FROM retro_allowance_calc WHERE id = ${id};`);
-      } else if (cid) {
-        await db.query(`DELETE FROM retro_allowance_calc WHERE budget_year = ${budgetYear} AND cid = ${sqlEsc(cid)};`);
+
+      if (isMemberMode) {
+        const reqCid = cleanCid13(body.requester_cid || body.cid || '');
+        const memberProfile = await resolveRetroMemberProfile(db, reqCid);
+        if (!memberProfile || id <= 0) {
+          db.close();
+          return new Response(JSON.stringify({ success: false, message: 'ไม่มีสิทธิ์ลบรายการนี้' }), { status: 403, headers: corsHeaders });
+        }
+        await db.query(`DELETE FROM retro_allowance_calc WHERE id = ${id} AND REPLACE(TRIM(cid), '-', '') COLLATE utf8_general_ci = ${sqlEsc(memberProfile.cid)} COLLATE utf8_general_ci;`);
+        await writeAuditLog(db, {
+          actorCid: memberProfile.cid,
+          actorName: memberProfile.fullname,
+          actorRole: 'member',
+          actionType: 'UPDATE_DATA70',
+          targetCid: memberProfile.cid,
+          targetName: memberProfile.fullname,
+          changedFields: `[สมาชิก] ลบรายการคำนวณตกเบิกวิทยฐานะของตนเอง id=${id} ปีงบ ${budgetYear}`,
+          ipAddress: clientIp
+        });
       } else {
-        db.close();
-        return new Response(JSON.stringify({ success: false, message: 'ไม่พบรหัสรายการที่ต้องการลบ' }), { headers: corsHeaders });
+        const auth = await requireAdminAuth(db, body, url, corsHeaders);
+        if (!auth.ok) {
+          db.close();
+          return auth.response;
+        }
+        if (id > 0) {
+          await db.query(`DELETE FROM retro_allowance_calc WHERE id = ${id};`);
+        } else if (cid) {
+          await db.query(`DELETE FROM retro_allowance_calc WHERE budget_year = ${budgetYear} AND cid = ${sqlEsc(cid)};`);
+        } else {
+          db.close();
+          return new Response(JSON.stringify({ success: false, message: 'ไม่พบรหัสรายการที่ต้องการลบ' }), { headers: corsHeaders });
+        }
+        const actorDisplayName = auth.status?.fullname || await resolvePersonNameByCid(db, auth.adminCid, auth.adminCid);
+        await writeAuditLog(db, {
+          actorCid: auth.adminCid,
+          actorName: actorDisplayName,
+          actorRole: auth.status?.role || 'admin',
+          actionType: 'UPDATE_DATA70',
+          targetCid: cid || String(id),
+          targetName: `retro_allowance_calc (${budgetYear})`,
+          changedFields: `ลบรายการคำนวณตกเบิกวิทยฐานะ id=${id} cid=${cid || '-'} ปีงบ ${budgetYear}`,
+          ipAddress: clientIp
+        });
       }
-      const actorDisplayName = auth.status?.fullname || await resolvePersonNameByCid(db, auth.adminCid, auth.adminCid);
-      await writeAuditLog(db, {
-        actorCid: auth.adminCid,
-        actorName: actorDisplayName,
-        actorRole: auth.status?.role || 'admin',
-        actionType: 'UPDATE_DATA70',
-        targetCid: cid || String(id),
-        targetName: `retro_allowance_calc (${budgetYear})`,
-        changedFields: `ลบรายการคำนวณตกเบิกวิทยฐานะ id=${id} cid=${cid || '-'} ปีงบ ${budgetYear}`,
-        ipAddress: clientIp
-      });
       db.close();
       return new Response(JSON.stringify({ success: true, message: 'ลบรายการเรียบร้อยแล้ว' }), { headers: corsHeaders });
     }

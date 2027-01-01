@@ -26903,6 +26903,8 @@ window.submitEditVacantSlotForm = submitEditVacantSlotForm;
 // ============================================================================
 let _retroAllowanceRows = [];
 let _retroAllowanceDirty = false;
+let _retroIsMemberMode = false;
+let _retroMemberProfile = null;
 
 function setRetroAllowanceStatus(msg, type = 'info') {
   const el = document.getElementById('retroAllowanceStatusMsg');
@@ -26930,16 +26932,65 @@ function getRetroBudgetYear() {
   return Number(sel?.value || 2571) || 2571;
 }
 
-function openRetroAllowanceModal() {
-  if (!hasData70AdminPermission()) {
-    alert('⛔ ไม่มีสิทธิ์เข้าถึงเมนูนี้ เฉพาะผู้ดูแลระบบเท่านั้น');
+function applyRetroModalModeUI() {
+  const isMem = _retroIsMemberMode;
+  const headerBar = document.getElementById('retroModalHeaderBar');
+  const titleEl = document.getElementById('retroModalTitle');
+  const memberBanner = document.getElementById('retroMemberInfoBanner');
+  const kpiCountLabel = document.getElementById('retroKpiCountLabel');
+  const btnPull = document.getElementById('btnPullRetroPromoOrders');
+  const btnImport = document.getElementById('btnImportRetroExcel');
+  const btnExport755 = document.getElementById('btnExportRetro755VK');
+  const adminToolsBar = document.getElementById('retroAdminToolsBar');
+  const btnAdd = document.getElementById('btnAddRetroRow');
+  const btnSave = document.getElementById('btnSaveAllRetroAllowance');
+
+  if (headerBar) {
+    headerBar.style.background = isMem
+      ? 'linear-gradient(135deg,#4c1d95,#6d28d9,#2563eb)'
+      : 'linear-gradient(135deg,#92400e,#b45309,#d97706)';
+  }
+  if (titleEl) {
+    titleEl.textContent = isMem
+      ? '🧮 บันทึก/คำนวณเงินตกเบิกวิทยฐานะของฉัน (เชื่อมแบบฟอร์ม 755VK)'
+      : '🧮 คำนวณตกเบิกวิทยฐานะ / ค่าตอบแทนรายเดือน (เชื่อมแบบฟอร์ม 755VK)';
+  }
+  if (memberBanner) memberBanner.style.display = isMem ? 'block' : 'none';
+  if (kpiCountLabel) kpiCountLabel.textContent = isMem ? 'จำนวนรายการตกเบิกของฉัน' : 'จำนวนผู้มีสิทธิเบิกตกเบิก';
+  if (btnPull) btnPull.style.display = isMem ? 'none' : 'inline-block';
+  if (btnImport) btnImport.style.display = isMem ? 'none' : 'inline-block';
+  if (btnExport755) btnExport755.style.display = isMem ? 'none' : 'inline-block';
+  if (adminToolsBar) adminToolsBar.style.display = isMem ? 'none' : 'flex';
+  if (btnAdd) btnAdd.textContent = isMem ? '➕ เพิ่มรายการตกเบิกของฉัน' : '➕ เพิ่มแถวใหม่';
+  if (btnSave) {
+    btnSave.textContent = isMem ? '💾 บันทึกข้อมูลตกเบิกของฉัน' : '💾 บันทึกทั้งหมดลงฐานข้อมูล';
+    btnSave.style.background = isMem ? '#6d28d9' : '#d97706';
+  }
+}
+
+function openRetroAllowanceModal(isMemberMode = false) {
+  const wantMemberMode = Boolean(isMemberMode);
+  if (!wantMemberMode && !hasData70AdminPermission()) {
+    alert('⛔ ไม่มีสิทธิ์เข้าถึงโหมดผู้ดูแลระบบ');
     return;
   }
+  const actorCid = getActiveActorCid();
+  if (wantMemberMode && !actorCid) {
+    alert('⛔ กรุณาเข้าสู่ระบบก่อนใช้งานเมนูคำนวณเงินตกเบิกวิทยฐานะ');
+    return;
+  }
+  _retroIsMemberMode = wantMemberMode;
+  _retroMemberProfile = null;
   const modal = document.getElementById('retroAllowanceModal');
   if (!modal) return;
   modal.style.display = 'block';
   const searchEl = document.getElementById('retroSearchInput');
   if (searchEl) searchEl.value = '';
+  const lvlEl = document.getElementById('retroLevelFilter');
+  if (lvlEl) lvlEl.value = '';
+  const ordEl = document.getElementById('retroOrderFilter');
+  if (ordEl) ordEl.value = '';
+  applyRetroModalModeUI();
   setRetroAllowanceStatus('');
   loadRetroAllowanceList();
 }
@@ -26964,6 +27015,7 @@ async function loadRetroAllowanceList() {
     const budgetYear = getRetroBudgetYear();
     const res = await apiPost({
       action: 'list_retro_allowance',
+      mode: _retroIsMemberMode ? 'member' : 'admin',
       requester_cid: actorCid,
       admin_cid: actorCid,
       budget_year: budgetYear
@@ -26972,11 +27024,21 @@ async function loadRetroAllowanceList() {
       setRetroAllowanceStatus((res && res.message) || 'ไม่สามารถโหลดข้อมูลได้', 'error');
       _retroAllowanceRows = [];
     } else {
+      if (_retroIsMemberMode && res.member_profile) {
+        _retroMemberProfile = res.member_profile;
+        const profEl = document.getElementById('retroMemberProfileText');
+        if (profEl) {
+          profEl.textContent = `${_retroMemberProfile.fullname || '-'} (${_retroMemberProfile.cid || '-'}) | ${_retroMemberProfile.pos_name || '-'} ${_retroMemberProfile.pos_level || ''} | ${_retroMemberProfile.hospname || '-'}`;
+        }
+      }
       _retroAllowanceRows = (res.rows || []).map((r) => ({
         ...r,
         ...computeRetroAllowanceRowClient(r)
       }));
       _retroAllowanceDirty = false;
+      if (_retroIsMemberMode && _retroAllowanceRows.length > 0) {
+        setRetroAllowanceStatus(`✅ พบข้อมูลตกเบิกที่คุณบันทึกไว้แล้ว ${_retroAllowanceRows.length} รายการ (เชื่อมโยงให้แอดมินรวมส่งออก 755VK แล้ว)`, 'success');
+      }
     }
     renderRetroAllowanceTable();
   } catch (err) {
@@ -26999,7 +27061,7 @@ function updateRetroAllowanceKpis() {
   const elAc = document.getElementById('retroKpiAcademic');
   const elAl = document.getElementById('retroKpiAllowance');
   const elGr = document.getElementById('retroKpiGrandTotal');
-  if (elCnt) elCnt.textContent = `${_retroAllowanceRows.length.toLocaleString('th-TH')} คน`;
+  if (elCnt) elCnt.textContent = `${_retroAllowanceRows.length.toLocaleString('th-TH')} ${_retroIsMemberMode ? 'รายการ' : 'คน'}`;
   if (elAc) elAc.textContent = fmt(sumAcademic);
   if (elAl) elAl.textContent = fmt(sumAllow);
   if (elGr) elGr.textContent = fmt(grand);
@@ -27029,7 +27091,9 @@ function renderRetroAllowanceTable() {
   });
 
   if (indexed.length === 0) {
-    tbody.innerHTML = '<tr><td colspan="15" style="text-align:center; padding:26px; color:#64748b;">ยังไม่มีรายการคำนวณตกเบิกในปีงบประมาณนี้ — กดปุ่ม <b>⚡ ดึงรายชื่อผู้เลื่อนระดับจากคำสั่ง 2614/2569 และ 2540/2569</b> หรือ <b>📥 นำเข้า Excel</b></td></tr>';
+    tbody.innerHTML = _retroIsMemberMode
+      ? '<tr><td colspan="15" style="text-align:center; padding:26px; color:#5b21b6;">ยังไม่มีรายการตกเบิกของคุณในปีงบประมาณนี้ — กดปุ่ม <b>➕ เพิ่มรายการตกเบิกของฉัน</b> ด้านบน เพื่อกรอกอัตราและวันที่คำนวณตกเบิก</td></tr>'
+      : '<tr><td colspan="15" style="text-align:center; padding:26px; color:#64748b;">ยังไม่มีรายการคำนวณตกเบิกในปีงบประมาณนี้ — กดปุ่ม <b>⚡ ดึงรายชื่อผู้เลื่อนระดับจากคำสั่ง 2614/2569 และ 2540/2569</b> หรือ <b>📥 นำเข้า Excel</b></td></tr>';
     return;
   }
 
@@ -27043,25 +27107,37 @@ function renderRetroAllowanceTable() {
       ? 'ชำนาญการพิเศษ'
       : (lvlStr.includes('ชำนาญการ') ? 'ชำนาญการ' : (lvlStr.includes('เชี่ยวชาญ') ? 'เชี่ยวชาญ' : lvlStr));
 
-    return `
-      <tr id="retroRow_${idx}" style="border-bottom:1px solid #e2e8f0; background:${dispIdx % 2 === 0 ? '#ffffff' : '#f8fafc'};">
-        <td style="padding:5px; text-align:center; border-right:1px solid #e2e8f0; font-weight:bold; color:#475569;">${dispIdx + 1}</td>
-        <td style="padding:4px 5px; border-right:1px solid #e2e8f0;">
-          <input type="text" value="${esc(row.fullname)}" placeholder="ชื่อ - นามสกุล" oninput="onRetroFieldInput(${idx}, 'fullname', this.value)" style="width:100%; box-sizing:border-box; padding:3px 5px; font-size:12px; font-weight:bold; border:1px solid #cbd5e1; border-radius:4px; margin-bottom:2px;">
-          <input type="text" value="${esc(row.cid)}" placeholder="เลขบัตร 13 หลัก" oninput="onRetroFieldInput(${idx}, 'cid', this.value)" style="width:100%; box-sizing:border-box; padding:2px 5px; font-size:11px; color:#475569; border:1px solid #e2e8f0; border-radius:4px;">
-        </td>
-        <td style="padding:4px 5px; border-right:1px solid #e2e8f0;">
-          <input type="text" value="${esc(row.pos_name)}" placeholder="ชื่อตำแหน่ง" oninput="onRetroFieldInput(${idx}, 'pos_name', this.value)" style="width:100%; box-sizing:border-box; padding:3px 5px; font-size:11.5px; border:1px solid #cbd5e1; border-radius:4px; margin-bottom:2px;">
-          <input type="text" value="${esc(row.hospname)}" placeholder="สังกัด รพ.สต." oninput="onRetroFieldInput(${idx}, 'hospname', this.value)" style="width:100%; box-sizing:border-box; padding:2px 5px; font-size:11px; color:#475569; border:1px solid #e2e8f0; border-radius:4px;">
-        </td>
-        <td style="padding:4px 5px; border-right:1px solid #e2e8f0;">
-          <select onchange="onRetroLevelChange(${idx}, this.value)" style="width:100%; padding:4px; font-size:12px; border:1px solid #cbd5e1; border-radius:4px; font-weight:bold; color:#0f172a;">
+    const colBHtml = _retroIsMemberMode
+      ? `<div style="font-weight:bold; color:#1e293b; font-size:12px;">${esc(row.fullname || _retroMemberProfile?.fullname || '-')}</div>
+         <div style="font-size:11px; color:#64748b;">🔒 ${esc(row.cid || _retroMemberProfile?.cid || '-')}</div>`
+      : `<input type="text" value="${esc(row.fullname)}" placeholder="ชื่อ - นามสกุล" oninput="onRetroFieldInput(${idx}, 'fullname', this.value)" style="width:100%; box-sizing:border-box; padding:3px 5px; font-size:12px; font-weight:bold; border:1px solid #cbd5e1; border-radius:4px; margin-bottom:2px;">
+         <input type="text" value="${esc(row.cid)}" placeholder="เลขบัตร 13 หลัก" oninput="onRetroFieldInput(${idx}, 'cid', this.value)" style="width:100%; box-sizing:border-box; padding:2px 5px; font-size:11px; color:#475569; border:1px solid #e2e8f0; border-radius:4px;">`;
+
+    const colCHtml = _retroIsMemberMode
+      ? `<div style="font-size:11.5px; color:#1e293b; font-weight:600;">${esc(row.pos_name || _retroMemberProfile?.pos_name || '-')}</div>
+         <div style="font-size:11px; color:#64748b;">${esc(row.hospname || _retroMemberProfile?.hospname || '-')}</div>`
+      : `<input type="text" value="${esc(row.pos_name)}" placeholder="ชื่อตำแหน่ง" oninput="onRetroFieldInput(${idx}, 'pos_name', this.value)" style="width:100%; box-sizing:border-box; padding:3px 5px; font-size:11.5px; border:1px solid #cbd5e1; border-radius:4px; margin-bottom:2px;">
+         <input type="text" value="${esc(row.hospname)}" placeholder="สังกัด รพ.สต." oninput="onRetroFieldInput(${idx}, 'hospname', this.value)" style="width:100%; box-sizing:border-box; padding:2px 5px; font-size:11px; color:#475569; border:1px solid #e2e8f0; border-radius:4px;">`;
+
+    const colDHtml = _retroIsMemberMode
+      ? `<div style="font-weight:bold; color:#4c1d95; font-size:11.5px; margin-bottom:3px;">🔒 ${esc(row.pos_level || _retroMemberProfile?.pos_level || '-')}</div>
+         <div style="display:flex; gap:3px; flex-wrap:wrap;">
+           <button type="button" onclick="applyRetroRatePreset(${idx},'ชำนาญการ')" style="font-size:10px; padding:1px 5px; border-radius:3px; border:1px solid #93c5fd; background:#eff6ff; color:#1e40af; cursor:pointer;" title="ตั้งค่าอัตรา ชำนาญการ (0→3,500)">ชก.</button>
+           <button type="button" onclick="applyRetroRatePreset(${idx},'ชำนาญการพิเศษ')" style="font-size:10px; padding:1px 5px; border-radius:3px; border:1px solid #c4b5fd; background:#f5f3ff; color:#5b21b6; cursor:pointer;" title="ตั้งค่าอัตรา ชำนาญการพิเศษ (3,500→5,600, ตอบแทน 0→5,600)">ชพ.</button>
+         </div>`
+      : `<select onchange="onRetroLevelChange(${idx}, this.value)" style="width:100%; padding:4px; font-size:12px; border:1px solid #cbd5e1; border-radius:4px; font-weight:bold; color:#0f172a;">
             <option value="ชำนาญการ" ${selLvl === 'ชำนาญการ' ? 'selected' : ''}>ชำนาญการ (0→3,500)</option>
             <option value="ชำนาญการพิเศษ" ${selLvl === 'ชำนาญการพิเศษ' ? 'selected' : ''}>ชำนาญการพิเศษ (3,500→5,600)</option>
             <option value="เชี่ยวชาญ" ${selLvl === 'เชี่ยวชาญ' ? 'selected' : ''}>เชี่ยวชาญ (5,600→9,900)</option>
             <option value="อื่นๆ" ${!['ชำนาญการ', 'ชำนาญการพิเศษ', 'เชี่ยวชาญ'].includes(selLvl) ? 'selected' : ''}>กำหนดเอง</option>
-          </select>
-        </td>
+          </select>`;
+
+    return `
+      <tr id="retroRow_${idx}" style="border-bottom:1px solid #e2e8f0; background:${dispIdx % 2 === 0 ? '#ffffff' : '#f8fafc'};">
+        <td style="padding:5px; text-align:center; border-right:1px solid #e2e8f0; font-weight:bold; color:#475569;">${dispIdx + 1}</td>
+        <td style="padding:4px 5px; border-right:1px solid #e2e8f0;">${colBHtml}</td>
+        <td style="padding:4px 5px; border-right:1px solid #e2e8f0;">${colCHtml}</td>
+        <td style="padding:4px 5px; border-right:1px solid #e2e8f0;">${colDHtml}</td>
         <td style="padding:4px; border-right:1px solid #e2e8f0;">
           <input type="text" value="${esc(row.order_no)}" placeholder="2614/2569" oninput="onRetroFieldInput(${idx}, 'order_no', this.value)" style="width:100%; box-sizing:border-box; padding:4px; font-size:11.5px; text-align:center; border:1px solid #cbd5e1; border-radius:4px;">
         </td>
@@ -27167,22 +27243,46 @@ function applyBatchRetroCutoffDate() {
 }
 window.applyBatchRetroCutoffDate = applyBatchRetroCutoffDate;
 
+function applyRetroRatePreset(idx, presetLevel) {
+  const row = _retroAllowanceRows[idx];
+  if (!row) return;
+  const rates = getDefaultRetroRatesByLevelClient(presetLevel);
+  row.old_academic_rate = rates.old_academic_rate;
+  row.new_academic_rate = rates.new_academic_rate;
+  row.old_monthly_allowance = rates.old_monthly_allowance;
+  row.new_monthly_allowance = rates.new_monthly_allowance;
+  const elE = document.getElementById(`retroE_${idx}`);
+  const elF = document.getElementById(`retroF_${idx}`);
+  const elG = document.getElementById(`retroG_${idx}`);
+  const elH = document.getElementById(`retroH_${idx}`);
+  if (elE) elE.value = rates.old_academic_rate;
+  if (elF) elF.value = rates.new_academic_rate;
+  if (elG) elG.value = rates.old_monthly_allowance;
+  if (elH) elH.value = rates.new_monthly_allowance;
+  _retroAllowanceDirty = true;
+  recalcRetroRowDom(idx);
+}
+window.applyRetroRatePreset = applyRetroRatePreset;
+
 function addRetroAllowanceRow() {
   const cutoff = normalizeRetroThaiSlashDateClient(document.getElementById('retroBatchCutoffInput')?.value || '30/09/2569') || '30/09/2569';
+  const prof = _retroIsMemberMode ? _retroMemberProfile : null;
+  const defLevel = (prof && prof.pos_level) ? prof.pos_level : 'ชำนาญการ';
+  const defRates = getDefaultRetroRatesByLevelClient(defLevel);
   const newRow = {
     id: 0,
     budget_year: getRetroBudgetYear(),
-    cid: '',
-    fullname: '',
-    hoscode: '',
-    hospname: '',
-    pos_name: '',
-    pos_level: 'ชำนาญการ',
+    cid: prof ? (prof.cid || getActiveActorCid()) : '',
+    fullname: prof ? (prof.fullname || '') : '',
+    hoscode: prof ? (prof.hoscode || '') : '',
+    hospname: prof ? (prof.hospname || '') : '',
+    pos_name: prof ? (prof.pos_name || '') : '',
+    pos_level: defLevel,
     order_no: '',
-    old_academic_rate: 0,
-    new_academic_rate: 3500,
-    old_monthly_allowance: 0,
-    new_monthly_allowance: 0,
+    old_academic_rate: defRates.old_academic_rate,
+    new_academic_rate: defRates.new_academic_rate,
+    old_monthly_allowance: defRates.old_monthly_allowance,
+    new_monthly_allowance: defRates.new_monthly_allowance,
     effective_date: '',
     cutoff_date: cutoff,
     retro_days: 0,
@@ -27200,11 +27300,12 @@ async function deleteRetroAllowanceRow(idx) {
   const row = _retroAllowanceRows[idx];
   if (!row) return;
   if (!confirm(`ต้องการลบรายการ "${row.fullname || '(แถวว่าง)'}" ออกจากตารางคำนวณตกเบิกหรือไม่?`)) return;
-  if (row.id > 0 || row.cid) {
+  if (row.id > 0 || (!_retroIsMemberMode && row.cid)) {
     try {
       const actorCid = getActiveActorCid();
       await apiPost({
         action: 'delete_retro_allowance',
+        mode: _retroIsMemberMode ? 'member' : 'admin',
         requester_cid: actorCid,
         admin_cid: actorCid,
         id: row.id || 0,
@@ -27271,6 +27372,7 @@ async function saveAllRetroAllowanceRows() {
     const budgetYear = getRetroBudgetYear();
     const res = await apiPost({
       action: 'save_retro_allowance_batch',
+      mode: _retroIsMemberMode ? 'member' : 'admin',
       requester_cid: actorCid,
       admin_cid: actorCid,
       budget_year: budgetYear,
@@ -27281,7 +27383,7 @@ async function saveAllRetroAllowanceRows() {
       return;
     }
     _retroAllowanceDirty = false;
-    setRetroAllowanceStatus(`✅ ${res.message} — พร้อมเชื่อมโยงเข้าปุ่มส่งออก 755VK ทันที`, 'success');
+    setRetroAllowanceStatus(`✅ ${res.message}`, 'success');
     await loadRetroAllowanceList();
   } catch (err) {
     setRetroAllowanceStatus('เกิดข้อผิดพลาดในการบันทึก: ' + err.message, 'error');

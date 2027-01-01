@@ -1964,3 +1964,16 @@
   - `.antigravityrules`: เพิ่มกฎข้อ 46 **755VK Retroactive Allowance & Salary Budget Export Rule**
 - **ผลการตรวจสอบ (Verification):**
   - ผ่าน V8 Syntax Check ครบ 5 ไฟล์ (`V8_ALL_5_OK=True`), Public IP Scan = `0` และ Push ขึ้น `origin/main` เรียบร้อยแล้ว
+
+
+---
+
+## #111 — แก้ไขข้อผิดพลาดเชื่อมต่อฐานข้อมูล `retro_allowance_calc` และเปิดสิทธิ์สมาชิกทั่วไปบันทึก/คำนวณเงินตกเบิกวิทยฐานะของตนเอง (755VK)
+- **วันที่/เวลา:** 2027-01-01 17:18 (+07:00)
+- **ไฟล์ที่แก้ไข:**
+  - `functions/api/slip.js`: อัปเกรด `ensureRetroAllowanceCalcTable` ให้สร้างตาราง + รัน `ALTER TABLE` เพิ่มคอลัมน์ที่ขาด + ปลด `uq_retro_by_cid` เพื่อให้ 1 คนบันทึกได้หลายคำสั่ง, เพิ่ม `resolveRetroMemberProfile`, รองรับ `mode = 'member'` (กรอง/บันทึก/ลบเฉพาะ `cid` ของตนเองและล็อกชื่อ-ตำแหน่ง-ระดับตามฐานข้อมูล) และใช้ `${sqlEsc(...)}` inline ทุก Query
+  - `index.html`: เพิ่มปุ่มการ์ดสีม่วง-น้ำเงิน **"🧮 บันทึก/คำนวณเงินตกเบิกวิทยฐานะ (755VK)"** (`#btnOpenMemberRetroAllowanceMain`) บนหน้าเมนูแรกของสมาชิก (`#memberMainActionBar`), เพิ่ม `#retroMemberInfoBanner` และ ID ควบคุมโหมดสมาชิก/แอดมิน พร้อมอัปเดต Cache Busting เป็น `data70.js?v=20270101c`
+  - `data70.js`: อัปเกรด `openRetroAllowanceModal(isMemberMode)` รองรับโหมดสมาชิก (`isMemberMode = true`) ล็อกช่อง B/C/D ตามโปรไฟล์ของสมาชิก, ปุ่มลัดอัตรา `ชก.` / `ชพ.`, เพิ่ม/ลบ/บันทึกหลายคำสั่งลง `retro_allowance_calc` พร้อมซ่อนปุ่มเฉพาะแอดมินทั้งหมด
+  - `.antigravityrules`: เพิ่มกฎข้อ 47 **Member Self-Service Retroactive Allowance Entry Rule (755VK)**
+- **ผลการตรวจสอบ (Verification):**
+  - ผ่าน V8 Syntax Check ครบ 5 ไฟล์ (`V8_ALL_5_OK=True`) และ Push ขึ้น `origin/main` เรียบร้อยแล้ว
