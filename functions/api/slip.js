@@ -13578,18 +13578,19 @@ export async function onRequest(context) {
       `);
 
       const hmapSelects = [];
-      let hospitalsMappedCount = 0;
+      const mappedHoscodeSet = new Set();
       const unmappedHnames = [];
       for (const row of (qDistHnames.rows || [])) {
         const rawHn = String(row.hname || '').trim();
         if (!rawHn) continue;
         const info = resolveLegacyHospitalInfo({ hname: rawHn });
-        if (info.hoscode) hospitalsMappedCount++;
+        if (info.hoscode) mappedHoscodeSet.add(info.hoscode);
         else unmappedHnames.push(rawHn);
         hmapSelects.push(
           `SELECT ${sqlEsc(rawHn)} AS hn, ${sqlEsc(info.hosp1)} AS h1, ${sqlEsc(info.tam1)} AS t1, ${sqlEsc(info.amp1)} AS a1, ${sqlEsc(info.hoscode)} AS hc`
         );
       }
+      const hospitalsMappedCount = mappedHoscodeSet.size;
 
       // ตรวจสอบว่ารพ.สต. ลำดับ 1..145 แห่งใดที่ยังไม่มีบุคลากรคนครอง (non-VAC) ใน personnel_data70 (#115)
       const missingActiveHospitals = [];
