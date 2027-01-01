@@ -5039,7 +5039,7 @@
         <!-- Search & Batch Cutoff Bar -->
         <div style="display:flex; flex-wrap:wrap; gap:8px; align-items:center; justify-content:space-between; margin-bottom:10px;">
           <div style="display:flex; flex-wrap:wrap; gap:8px; align-items:center;">
-            <input type="text" id="retroSearchInput" placeholder="🔍 ค้นหาชื่อ-สกุล / เลขบัตร / รพ.สต. / เลขคำสั่ง..." oninput="renderRetroAllowanceTable()" style="width:280px; padding:6px 10px; font-size:12.5px; border:1px solid #cbd5e1; border-radius:6px;">
+            <input type="search" id="retroSearchInput" name="retro_filter_kw" autocomplete="off" placeholder="🔍 ค้นหาชื่อ-สกุล / เลขบัตร / รพ.สต. / เลขคำสั่ง..." oninput="renderRetroAllowanceTable()" style="width:280px; padding:6px 10px; font-size:12.5px; border:1px solid #cbd5e1; border-radius:6px;">
             <select id="retroLevelFilter" onchange="renderRetroAllowanceTable()" style="padding:6px 10px; font-size:12.5px; border:1px solid #cbd5e1; border-radius:6px;">
               <option value="">ทุกระดับ</option>
               <option value="ชำนาญการพิเศษ">ชำนาญการพิเศษ</option>
@@ -5094,6 +5094,6 @@
   <script src="app.js?v=20261231b"></script>
   <script src="chospital_sisaket.js?v=20261231a"></script>
   <script src="manpower_plan2570.js?v=20261225b"></script>
-  <script src="data70.js?v=20270101a"></script>
+  <script src="data70.js?v=20270101b"></script>
 </BODY>
 </HTML>

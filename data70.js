@@ -26938,6 +26938,8 @@ function openRetroAllowanceModal() {
   const modal = document.getElementById('retroAllowanceModal');
   if (!modal) return;
   modal.style.display = 'block';
+  const searchEl = document.getElementById('retroSearchInput');
+  if (searchEl) searchEl.value = '';
   setRetroAllowanceStatus('');
   loadRetroAllowanceList();
 }

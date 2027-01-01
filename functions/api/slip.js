@@ -14036,19 +14036,19 @@ export async function onRequest(context) {
       });
 
       // ดึงข้อมูลคำนวณตกเบิกวิทยฐานะ/ค่าตอบแทนรายเดือน (ชีตที่ 2 ของแบบฟอร์ม 755VK)
-      const requestedBudgetYear = Number(body.budget_year || 2571) || 2571;
+      const requestedBudgetYear = Math.trunc(Number(body.budget_year || 2571) || 2571);
       let retroBudgetYear = requestedBudgetYear;
       let qRetro = await db.query(`
         SELECT id, budget_year, cid, fullname, hoscode, hospname, pos_name, pos_level, order_no,
                old_academic_rate, new_academic_rate, old_monthly_allowance, new_monthly_allowance,
                effective_date, cutoff_date, retro_days, retro_academic_total, retro_allowance_total, remark
         FROM retro_allowance_calc
-        WHERE budget_year = ?
+        WHERE budget_year = ${retroBudgetYear}
         ORDER BY id ASC;
-      `, [retroBudgetYear]);
+      `);
       if ((!qRetro.rows || qRetro.rows.length === 0) && !body.budget_year) {
         const qLatestBy = await db.query(`SELECT MAX(budget_year) AS max_by FROM retro_allowance_calc;`);
-        const maxBy = Number(qLatestBy.rows?.[0]?.max_by || 0);
+        const maxBy = Math.trunc(Number(qLatestBy.rows?.[0]?.max_by || 0));
         if (maxBy > 0 && maxBy !== retroBudgetYear) {
           retroBudgetYear = maxBy;
           qRetro = await db.query(`
@@ -14056,9 +14056,9 @@ export async function onRequest(context) {
                    old_academic_rate, new_academic_rate, old_monthly_allowance, new_monthly_allowance,
                    effective_date, cutoff_date, retro_days, retro_academic_total, retro_allowance_total, remark
             FROM retro_allowance_calc
-            WHERE budget_year = ?
+            WHERE budget_year = ${retroBudgetYear}
             ORDER BY id ASC;
-          `, [retroBudgetYear]);
+          `);
         }
       }
       const retroRows = (qRetro.rows || []).map((rr) => {
@@ -14118,15 +14118,15 @@ export async function onRequest(context) {
         db.close();
         return auth.response;
       }
-      const budgetYear = Number(body.budget_year || 2571) || 2571;
+      const budgetYear = Math.trunc(Number(body.budget_year || 2571) || 2571);
       const qList = await db.query(`
         SELECT id, budget_year, cid, fullname, hoscode, hospname, pos_name, pos_level, order_no,
                old_academic_rate, new_academic_rate, old_monthly_allowance, new_monthly_allowance,
                effective_date, cutoff_date, retro_days, retro_academic_total, retro_allowance_total, remark, updated_at
         FROM retro_allowance_calc
-        WHERE budget_year = ?
+        WHERE budget_year = ${budgetYear}
         ORDER BY id ASC;
-      `, [budgetYear]);
+      `);
       const rows = (qList.rows || []).map((r) => {
         const calc = computeRetroAllowanceFields(r);
         return {
@@ -14169,7 +14169,7 @@ export async function onRequest(context) {
         db.close();
         return auth.response;
       }
-      const budgetYear = Number(body.budget_year || 2571) || 2571;
+      const budgetYear = Math.trunc(Number(body.budget_year || 2571) || 2571);
       const items = Array.isArray(body.rows) ? body.rows : [];
       if (items.length === 0) {
         db.close();
@@ -14184,8 +14184,7 @@ export async function onRequest(context) {
         if (!cid) {
           // กรณีนำเข้าจากไฟล์ที่ไม่มีเลขบัตร 13 หลัก ให้ลองค้นหาจาก personnel_data70 ด้วยชื่อ-สกุล
           const qFind = await db.query(
-            `SELECT cid, hname, current_position, current_level FROM personnel_data70 WHERE REPLACE(TRIM(fullname), ' ', '') = ? AND UPPER(TRIM(cid)) NOT LIKE 'VAC%' LIMIT 1;`,
-            [fullname.replace(/\s+/g, '')]
+            `SELECT cid, hname, current_position, current_level FROM personnel_data70 WHERE REPLACE(TRIM(fullname), ' ', '') COLLATE utf8_general_ci = ${sqlEsc(fullname.replace(/\s+/g, ''))} COLLATE utf8_general_ci AND UPPER(TRIM(cid)) NOT LIKE 'VAC%' LIMIT 1;`
           );
           if (qFind.rows && qFind.rows[0] && qFind.rows[0].cid) {
             cid = cleanCid13(qFind.rows[0].cid);
@@ -14206,7 +14205,15 @@ export async function onRequest(context) {
             budget_year, cid, fullname, hoscode, hospname, pos_name, pos_level, order_no,
             old_academic_rate, new_academic_rate, old_monthly_allowance, new_monthly_allowance,
             effective_date, cutoff_date, retro_days, retro_academic_total, retro_allowance_total, remark
-          ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+          ) VALUES (
+            ${budgetYear}, ${sqlEsc(cid)}, ${sqlEsc(fullname)}, ${sqlEsc(hoscode)}, ${sqlEsc(hospname)},
+            ${sqlEsc(normalizeSpaces(it.pos_name || ''))}, ${sqlEsc(normalizeSpaces(it.pos_level || ''))}, ${sqlEsc(normalizeSpaces(it.order_no || ''))},
+            ${Number(calc.old_academic_rate || 0)}, ${Number(calc.new_academic_rate || 0)},
+            ${Number(calc.old_monthly_allowance || 0)}, ${Number(calc.new_monthly_allowance || 0)},
+            ${sqlEsc(calc.effective_date)}, ${sqlEsc(calc.cutoff_date)},
+            ${Math.trunc(Number(calc.retro_days || 0))}, ${Number(calc.retro_academic_total || 0)}, ${Number(calc.retro_allowance_total || 0)},
+            ${sqlEsc(String(it.remark || '').trim())}
+          )
           ON DUPLICATE KEY UPDATE
             fullname = VALUES(fullname),
             hoscode = VALUES(hoscode),
@@ -14224,17 +14231,7 @@ export async function onRequest(context) {
             retro_academic_total = VALUES(retro_academic_total),
             retro_allowance_total = VALUES(retro_allowance_total),
             remark = VALUES(remark);
-        `, [
-          budgetYear, cid, fullname, hoscode, hospname,
-          normalizeSpaces(it.pos_name || ''),
-          normalizeSpaces(it.pos_level || ''),
-          normalizeSpaces(it.order_no || ''),
-          calc.old_academic_rate, calc.new_academic_rate,
-          calc.old_monthly_allowance, calc.new_monthly_allowance,
-          calc.effective_date, calc.cutoff_date,
-          calc.retro_days, calc.retro_academic_total, calc.retro_allowance_total,
-          String(it.remark || '').trim()
-        ]);
+        `);
         savedCount++;
       }
 
@@ -14268,13 +14265,13 @@ export async function onRequest(context) {
         db.close();
         return auth.response;
       }
-      const id = Number(body.id || 0);
-      const budgetYear = Number(body.budget_year || 2571) || 2571;
+      const id = Math.trunc(Number(body.id || 0));
+      const budgetYear = Math.trunc(Number(body.budget_year || 2571) || 2571);
       const cid = String(body.cid || '').trim();
       if (id > 0) {
-        await db.query(`DELETE FROM retro_allowance_calc WHERE id = ?;`, [id]);
+        await db.query(`DELETE FROM retro_allowance_calc WHERE id = ${id};`);
       } else if (cid) {
-        await db.query(`DELETE FROM retro_allowance_calc WHERE budget_year = ? AND cid = ?;`, [budgetYear, cid]);
+        await db.query(`DELETE FROM retro_allowance_calc WHERE budget_year = ${budgetYear} AND cid = ${sqlEsc(cid)};`);
       } else {
         db.close();
         return new Response(JSON.stringify({ success: false, message: 'ไม่พบรหัสรายการที่ต้องการลบ' }), { headers: corsHeaders });
@@ -14375,7 +14372,8 @@ export async function onRequest(context) {
       }
 
       // เช็กรายการที่มีอยู่แล้วในปีงบนี้ เพื่อไม่เขียนทับวันที่/อัตราที่ผู้ใช้ปรับแก้ไขไว้แล้ว
-      const qExisting = await db.query(`SELECT cid FROM retro_allowance_calc WHERE budget_year = ?;`, [budgetYear]);
+      const safeBudgetYear = Math.trunc(Number(budgetYear || 2571) || 2571);
+      const qExisting = await db.query(`SELECT cid FROM retro_allowance_calc WHERE budget_year = ${safeBudgetYear};`);
       const existingSet = new Set((qExisting.rows || []).map((x) => cleanCid13(x.cid || '')));
 
       let insertedCount = 0;
@@ -14402,16 +14400,16 @@ export async function onRequest(context) {
             budget_year, cid, fullname, hoscode, hospname, pos_name, pos_level, order_no,
             old_academic_rate, new_academic_rate, old_monthly_allowance, new_monthly_allowance,
             effective_date, cutoff_date, retro_days, retro_academic_total, retro_allowance_total, remark
-          ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?);
-        `, [
-          budgetYear, item.cid, item.fullname, item.hoscode, item.hospname,
-          item.pos_name, item.pos_level, item.order_no,
-          calc.old_academic_rate, calc.new_academic_rate,
-          calc.old_monthly_allowance, calc.new_monthly_allowance,
-          calc.effective_date, calc.cutoff_date,
-          calc.retro_days, calc.retro_academic_total, calc.retro_allowance_total,
-          item.remark
-        ]);
+          ) VALUES (
+            ${safeBudgetYear}, ${sqlEsc(item.cid)}, ${sqlEsc(item.fullname)}, ${sqlEsc(item.hoscode)}, ${sqlEsc(item.hospname)},
+            ${sqlEsc(item.pos_name)}, ${sqlEsc(item.pos_level)}, ${sqlEsc(item.order_no)},
+            ${Number(calc.old_academic_rate || 0)}, ${Number(calc.new_academic_rate || 0)},
+            ${Number(calc.old_monthly_allowance || 0)}, ${Number(calc.new_monthly_allowance || 0)},
+            ${sqlEsc(calc.effective_date)}, ${sqlEsc(calc.cutoff_date)},
+            ${Math.trunc(Number(calc.retro_days || 0))}, ${Number(calc.retro_academic_total || 0)}, ${Number(calc.retro_allowance_total || 0)},
+            ${sqlEsc(item.remark)}
+          );
+        `);
         insertedCount++;
       }
 
