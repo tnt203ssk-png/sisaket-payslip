@@ -26125,13 +26125,20 @@ function matchRpstHeaderToFieldKey(rawHeader) {
   if (h.includes('รวมจ่าย')) return 'total_deduct';
   if (h.includes('คงเหลือ')) return 'net_pay';
   if (h.includes('หมายเหตุ')) return 'remark';
+  // ตรวจคอลัมน์ "ตกเบิก..." ก่อนเสมอ เพื่อไม่ให้ "ตกเบิกเงินเดือน" ชนกับ "เงินเดือน" หรือ "ตกเบิกประจำตำแหน่ง" ชนกับ "ประจำตำแหน่ง" (#112)
+  if (h.includes('ตกเบิกเงินเดือน') || h.includes('ตกเบิกงด')) return 'retro_salary';
+  if (h.includes('ตกเบิกปจต') || h.includes('ตกเบิกประจำตำแหน่ง')) return 'retro_pos_allowance';
+  if (h.includes('เงินเดือน') && !h.includes('ตกเบิก')) return 'salary';
+  if (h.includes('ประจำตำแหน่ง') && !h.includes('ตกเบิก')) return 'position_allowance';
   for (const f of RPST_PAYROLL_INCOME_FIELDS) {
+    if (f.key === 'salary' || f.key === 'retro_salary' || f.key === 'position_allowance' || f.key === 'retro_pos_allowance') continue;
     if (f.pats.some((p) => h.includes(p.replace(/\s+/g, '').toLowerCase()))) return f.key;
   }
-  // ตรวจ รพ.สรรพสิทธิประสงค์ ก่อน อุบลฯ เพื่อไม่ให้ชนกัน
+  // ตรวจคำที่ซ้อนทับกันก่อนเสมอ (สรรพสิทธิฯ ก่อน อุบลฯ, รพช/รพ.ศก ก่อน สอ.ศก., ฌส.ศก ก่อน ฌาปนกิจ)
   if (h.includes('สรรพสิทธิ') || h.includes('สรรพสิทธิ์')) return 'coop_sappasit';
   if (h.includes('รพช')) return 'coop_rphc';
   if (h.includes('รพ.ศก')) return 'hosp_ssk';
+  if (h.includes('ฌส.ศก') || h.includes('ฌสศก')) return 'cremation_ssk';
   for (const f of RPST_PAYROLL_DEDUCT_FIELDS) {
     if (f.pats.some((p) => h.includes(p.replace(/\s+/g, '').toLowerCase()))) return f.key;
   }
@@ -26343,11 +26350,19 @@ function parseRpstMonthlyPayrollWorkbook(wb) {
     if ((c0 === 'ที่' || c1.replace(/\s+/g, '').includes('ชื่อ-สกุล')) && r + 1 < matrix.length) {
       const nextRow = Array.isArray(matrix[r + 1]) ? matrix[r + 1] : [];
       const colMap = { salary: 2, retro_salary: 3, total_income: 10, total_deduct: 39, net_pay: 40, remark: 41 };
+      const detectedKeys = new Set();
       for (let c = 2; c < Math.min(46, Math.max(row.length, nextRow.length)); c++) {
         const k1 = matchRpstHeaderToFieldKey(nextRow[c]);
         const k0 = matchRpstHeaderToFieldKey(row[c]);
         const k = k1 || k0;
-        if (k) colMap[k] = c;
+        if (k && !detectedKeys.has(k)) {
+          colMap[k] = c;
+          detectedKeys.add(k);
+        }
+      }
+      if (colMap.salary === colMap.retro_salary) {
+        colMap.salary = 2;
+        colMap.retro_salary = 3;
       }
       if (colMap.legal_execution === undefined && colMap.coop_ssk === 15 && colMap.cremation_ssk === 17) {
         colMap.legal_execution = 16;
