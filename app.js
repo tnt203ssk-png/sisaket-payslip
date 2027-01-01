@@ -733,11 +733,50 @@ function thaiBahtText(amountInput) {
   return result;
 }
 
-// Helper จัดรูปแบบชื่อ รพ.สต. โดยดึงจาก personnel_data70 (d70_hname / hname) เป็นอันดับแรก หากไม่มีจึงใช้จากตาราง person (hosp1, tam1, amp1)
+// Helper หาชื่อเต็ม รพ.สต. จากรหัส 5 หลัก (hoscode) ใน CHOSPITAL_SISAKET ป้องกันชื่อ รพ.สต. ซ้ำข้ามอำเภอ (#116)
+function resolveHospNameByHoscodeClient(rawHoscode) {
+  const hc = String(rawHoscode || '').trim();
+  if (!/^\d{5}$/.test(hc)) return '';
+  if (typeof window !== 'undefined' && Array.isArray(window.CHOSPITAL_SISAKET_ROWS)) {
+    const hit = window.CHOSPITAL_SISAKET_ROWS.find((r) => String(r[0] || '').trim() === hc);
+    if (hit) {
+      const rawName = String(hit[1] || '').trim();
+      const distCode = String(hit[2] || '').trim().padStart(2, '0');
+      let distName = '';
+      if (window.SISAKET_DIST_NAME_TO_CODE) {
+        for (const [dName, dCode] of Object.entries(window.SISAKET_DIST_NAME_TO_CODE)) {
+          if (dCode === distCode) { distName = dName; break; }
+        }
+      }
+      const shortHosp = rawName
+        .replace(/^โรงพยาบาลส่งเสริมสุขภาพตำบล\s*/, 'รพ.สต.')
+        .replace(/\s*(?:ตำบล|ต\.)[^\s,]+/g, '')
+        .trim();
+      const mTam = rawName.match(/(?:ตำบล|ต\.)\s*([^\s,]+)/);
+      const tam = mTam && mTam[1] ? `ต.${mTam[1].trim()}` : '';
+      const amp = distName ? `อ.${distName}` : '';
+      return [shortHosp || rawName, tam, amp].filter(Boolean).join(' ');
+    }
+  }
+  return '';
+}
+
+// Helper จัดรูปแบบชื่อ รพ.สต. โดยยึดลำดับความสำคัญ: 1) resolved_hospname / hoscode 5 หลัก  2) personnel_data70 (d70_hname ตาม CID 13 หลัก)  3) person (#116)
 function formatHospLocation(obj) {
   if (!obj) return '';
+  const resolvedName = String(obj.resolved_hospname || '').trim();
+  if (resolvedName) return resolvedName;
+
   const d70Hname = String(obj.d70_hname || obj.hname || '').trim();
+  const hc = String(obj.person_hoscode || obj.hoscode || '').trim();
+  const byHc = resolveHospNameByHoscodeClient(hc);
+
+  // หากมี hoscode 5 หลักที่ชัดเจนและ d70_hname ไม่ได้ระบุ ต./อ. ครบ ให้ใช้ชื่อเต็มจาก hoscode เสมอ
+  if (byHc && !(d70Hname.includes('ต.') && d70Hname.includes('อ.'))) {
+    return byHc;
+  }
   if (d70Hname) return d70Hname;
+  if (byHc) return byHc;
 
   const h = String(obj.hosp1 || '').trim();
   const t = String(obj.tam1 || '').trim();
@@ -888,7 +927,7 @@ function openRpstSlipInOfficialView(idx) {
   const posEl = document.getElementById('slipPosition');
   if (posEl) posEl.textContent = (currentMember && currentMember.nposit) || '-';
   const hospEl = document.getElementById('slipHospName');
-  if (hospEl) hospEl.textContent = r.hospname || formatHospLocation(currentMember) || '-';
+  if (hospEl) hospEl.textContent = formatHospLocation(r) || formatHospLocation(currentMember) || r.hospname || '-';
 
   document.getElementById('slipBankName').textContent = 'ธนาคารกรุงไทย จำกัด(มหาชน)';
   document.getElementById('slipOfficeName').textContent = 'องค์การบริหารส่วนจังหวัดศรีสะเกษ';
@@ -982,7 +1021,7 @@ function openMemberRpstSlipModal(idx) {
         <div style="font-size:13.5px; color:#334155;">กองสาธารณสุข องค์การบริหารส่วนจังหวัดศรีสะเกษ | ประจำเดือน <b>${mName} พ.ศ. ${r.pay_year}</b></div>
       </div>
       <div style="background:#f8fafc; border:1px solid #cbd5e1; border-radius:6px; padding:8px 12px; margin-bottom:10px; font-size:13px;">
-        <div><b>ชื่อ-สกุล:</b> ${r.fullname || (currentMember && currentMember.nname) || '-'} &nbsp;|&nbsp; <b>สังกัด:</b> ${r.hospname || '-'}</div>
+        <div><b>ชื่อ-สกุล:</b> ${r.fullname || (currentMember && currentMember.nname) || '-'} &nbsp;|&nbsp; <b>สังกัด:</b> ${formatHospLocation(r) || formatHospLocation(currentMember) || r.hospname || '-'}</div>
       </div>
       <div style="display:grid; grid-template-columns:1fr 1fr; gap:12px; margin-bottom:10px;">
         <div>

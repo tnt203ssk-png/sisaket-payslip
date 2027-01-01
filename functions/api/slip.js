@@ -1,6 +1,6 @@
 import net from 'node:net';
 import tls from 'node:tls';
-import { resolveHoscodeFromChospital, SISAKET_DIST_NAME_TO_CODE } from './chospital_sisaket.js';
+import { CHOSPITAL_SISAKET_ROWS, resolveHoscodeFromChospital, SISAKET_DIST_NAME_TO_CODE } from './chospital_sisaket.js';
 
 // In-Isolate Schema Cache ป้องกันการรัน DDL/Migration ซ้ำซ้อนบนทุก Request (สาเหตุของ Cloudflare Worker HTTP 503 Timeout)
 const _ensuredTablesCache = {
@@ -20,7 +20,8 @@ const _ensuredTablesCache = {
   facilityOverrides: false,
   terminatedArchive: false,
   monthlyPayrollRpst: false,
-  retroAllowanceCalc: false
+  retroAllowanceCalc: false,
+  fixKanLueang97: false
 };
 
 // In-Isolate Counts Cache (5 นาที) สำหรับสถิติรวมหน้า list_data70 ลด Query ซ้ำซ้อน (#065, #082)
@@ -1969,6 +1970,157 @@ async function ensureRetroAllowanceCalcTable(db) {
   } catch (_) {}
 
   _ensuredTablesCache.retroAllowanceCalc = true;
+}
+
+// Lookup ชื่อเต็ม รพ.สต. จากรหัสสถานพยาบาล 5 หลัก (CHOSPITAL_SISAKET_ROWS) เพื่อป้องกันชื่อ รพ.สต. ซ้ำข้ามอำเภอ (#116)
+const _CHOSPITAL_BY_CODE = (() => {
+  const m = new Map();
+  for (const row of (CHOSPITAL_SISAKET_ROWS || [])) {
+    const hc = String(row[0] || '').trim();
+    if (!/^\d{5}$/.test(hc)) continue;
+    const rawName = String(row[1] || '').trim();
+    const distCode = String(row[2] || '').trim().padStart(2, '0');
+    let distName = '';
+    for (const [dName, dCode] of Object.entries(SISAKET_DIST_NAME_TO_CODE || {})) {
+      if (dCode === distCode) { distName = dName; break; }
+    }
+    const shortHosp = rawName
+      .replace(/^โรงพยาบาลส่งเสริมสุขภาพตำบล\s*/, 'รพ.สต.')
+      .replace(/\s*(?:ตำบล|ต\.)[^\s,]+/g, '')
+      .trim();
+    const mTam = rawName.match(/(?:ตำบล|ต\.)\s*([^\s,]+)/);
+    const tam = mTam && mTam[1] ? `ต.${mTam[1].trim()}` : '';
+    const amp = distName ? `อ.${distName}` : '';
+    const fullName = [shortHosp || rawName, tam, amp].filter(Boolean).join(' ');
+    m.set(hc, { hoscode: hc, hosp1: shortHosp || rawName, tam1: tam, amp1: amp, fullName });
+  }
+  return m;
+})();
+
+function resolveFullHospNameByHoscode(rawHoscode) {
+  const hc = String(rawHoscode || '').trim();
+  if (!/^\d{5}$/.test(hc)) return null;
+  return _CHOSPITAL_BY_CODE.get(hc) || null;
+}
+
+// Auto-Heal หนึ่งครั้งต่อ Isolate: แก้ไขสังกัด นางสาลินี สุดเทวา และ นางสาวสุดธิดา สีหาแสน (1361000153636)
+// ให้เป็น รพ.สต.บ้านก้านเหลือง ต.ก้านเหลือง อ.อุทุมพรพิสัย (ลำดับ 97, hoscode 03431) ครบทุกตาราง (#116)
+async function ensureFixKanLueang97Data(db) {
+  if (_ensuredTablesCache.fixKanLueang97) return;
+  try {
+    const targetHname = 'รพ.สต.บ้านก้านเหลือง ต.ก้านเหลือง อ.อุทุมพรพิสัย';
+    const targetHosp1 = 'รพ.สต.บ้านก้านเหลือง';
+    const targetTam1 = 'ต.ก้านเหลือง';
+    const targetAmp1 = 'อ.อุทุมพรพิสัย';
+    const targetHoscode = '03431';
+    const targetSmlSeq = 97;
+
+    // หา CID จริงของทั้ง 2 คนจาก personnel_data70 / person / monthly_payroll_rpst
+    const cidSet = new Set(['1361000153636']);
+    try {
+      const qCids = await db.query(`
+        SELECT cid FROM personnel_data70
+        WHERE REPLACE(TRIM(cid), '-', '') = '1361000153636'
+           OR fullname LIKE '%สาลินี%สุดเทวา%'
+           OR fullname LIKE '%สุดธิดา%สีหาแสน%';
+      `);
+      for (const r of (qCids.rows || [])) {
+        const c = cleanCid13(r.cid || '');
+        if (c.length === 13) cidSet.add(c);
+      }
+    } catch (_) {}
+    try {
+      const qCidsP = await db.query(`
+        SELECT idno FROM person
+        WHERE REPLACE(TRIM(idno), '-', '') = '1361000153636'
+           OR nname LIKE '%สาลินี%สุดเทวา%'
+           OR nname LIKE '%สุดธิดา%สีหาแสน%';
+      `);
+      for (const r of (qCidsP.rows || [])) {
+        const c = cleanCid13(r.idno || '');
+        if (c.length === 13) cidSet.add(c);
+      }
+    } catch (_) {}
+
+    const cidInSql = Array.from(cidSet).map((c) => sqlEsc(c)).join(',');
+
+    // 1) personnel_data70
+    try {
+      await db.query(`
+        UPDATE personnel_data70
+        SET sml_seq = ${targetSmlSeq},
+            hname = ${sqlEsc(targetHname)}
+        WHERE REPLACE(TRIM(cid), '-', '') COLLATE utf8_general_ci IN (${cidInSql})
+           OR fullname LIKE '%สาลินี%สุดเทวา%'
+           OR fullname LIKE '%สุดธิดา%สีหาแสน%';
+      `);
+    } catch (_) {}
+
+    // 2) person
+    try {
+      await db.query(`
+        UPDATE person
+        SET hosp1 = ${sqlEsc(targetHosp1)},
+            tam1 = ${sqlEsc(targetTam1)},
+            amp1 = ${sqlEsc(targetAmp1)},
+            provine1 = 'จ.ศรีสะเกษ',
+            hoscode = ${sqlEsc(targetHoscode)}
+        WHERE REPLACE(TRIM(idno), '-', '') COLLATE utf8_general_ci IN (${cidInSql})
+           OR nname LIKE '%สาลินี%สุดเทวา%'
+           OR nname LIKE '%สุดธิดา%สีหาแสน%';
+      `);
+    } catch (_) {}
+
+    // 3) tbmain
+    try {
+      await db.query(`
+        UPDATE tbmain
+        SET dayup = NOW()
+        WHERE REPLACE(TRIM(idno), '-', '') COLLATE utf8_general_ci IN (${cidInSql})
+           OR nname LIKE '%สาลินี%สุดเทวา%'
+           OR nname LIKE '%สุดธิดา%สีหาแสน%';
+      `);
+    } catch (_) {}
+
+    // 4) monthly_payroll_rpst
+    try {
+      await ensureMonthlyPayrollRpstTable(db);
+      await db.query(`
+        UPDATE monthly_payroll_rpst
+        SET sml_seq = ${targetSmlSeq},
+            hoscode = ${sqlEsc(targetHoscode)},
+            hospname = ${sqlEsc(targetHname)}
+        WHERE REPLACE(TRIM(cid), '-', '') COLLATE utf8_general_ci IN (${cidInSql})
+           OR fullname LIKE '%สาลินี%สุดเทวา%'
+           OR fullname LIKE '%สุดธิดา%สีหาแสน%';
+      `);
+      // ซ่อมแถวอื่นใน monthly_payroll_rpst ที่ sml_seq ไม่ตรงกับ personnel_data70 (ป้องกันชื่อ รพ.สต. ซ้ำข้ามอำเภอทั้งหมด)
+      await db.query(`
+        UPDATE monthly_payroll_rpst r
+        INNER JOIN personnel_data70 d
+          ON REPLACE(TRIM(r.cid), '-', '') COLLATE utf8_general_ci = REPLACE(TRIM(d.cid), '-', '') COLLATE utf8_general_ci
+        LEFT JOIN person p
+          ON REPLACE(TRIM(r.cid), '-', '') COLLATE utf8_general_ci = REPLACE(TRIM(p.idno), '-', '') COLLATE utf8_general_ci
+        SET r.sml_seq = d.sml_seq,
+            r.hospname = TRIM(d.hname),
+            r.hoscode = CASE WHEN p.hoscode IS NOT NULL AND TRIM(p.hoscode) <> '' THEN TRIM(p.hoscode) ELSE r.hoscode END
+        WHERE d.sml_seq > 0
+          AND TRIM(COALESCE(d.hname, '')) <> ''
+          AND (r.sml_seq <> d.sml_seq OR TRIM(COALESCE(r.hospname, '')) <> TRIM(d.hname));
+      `);
+    } catch (_) {}
+
+    // 5) manpower_framework (ถ้าผูกไว้)
+    try {
+      await db.query(`
+        UPDATE manpower_framework
+        SET sml_seq = ${targetSmlSeq},
+            hname = ${sqlEsc(targetHname)}
+        WHERE REPLACE(TRIM(assigned_cid), '-', '') COLLATE utf8_general_ci IN (${cidInSql});
+      `);
+    } catch (_) {}
+  } catch (_) {}
+  _ensuredTablesCache.fixKanLueang97 = true;
 }
 
 // ดึงข้อมูลโปรไฟล์บุคลากรของสมาชิกที่ล็อกอิน (จาก personnel_data70 -> tbmain -> person) สำหรับโหมดสมาชิกคำนวณตกเบิก
@@ -6957,6 +7109,7 @@ export async function onRequest(context) {
 
     // 2. Member / Admin Login
     if (action === 'login') {
+      await ensureFixKanLueang97Data(db);
       const rawLoginId = String(body.idno || body.usnm || '').trim();
       const pass = String(body.password || body.pswd || '').trim();
       if (!rawLoginId || !pass) {
@@ -7136,8 +7289,10 @@ export async function onRequest(context) {
                COALESCE(b.namebank, 'ธนาคารกรุงไทย จำกัด(มหาชน)') AS bank_name,
                COALESCE(b.sakhabank, 'สาขาศรีสะเกษ') AS bank_branch,
                COALESCE(NULLIF(TRIM(d70.hname), ''), '') AS d70_hname,
+               COALESCE(d70.sml_seq, 0) AS d70_sml_seq,
                COALESCE(NULLIF(TRIM(d70.work_group), ''), '') AS work_group,
                COALESCE(NULLIF(TRIM(d70.position_no), ''), '') AS position_no,
+               COALESCE(NULLIF(TRIM(p.hoscode), ''), '') AS hoscode,
                COALESCE(p.hosp1, '') AS hosp1,
                COALESCE(p.tam1, '') AS tam1,
                COALESCE(p.amp1, '') AS amp1
@@ -7151,6 +7306,7 @@ export async function onRequest(context) {
         WHERE ${whereClause}
         LIMIT 1;
       `;
+      await ensureFixKanLueang97Data(db);
       let qDetail;
       try {
         qDetail = await db.query(slipDetailSql);
@@ -7168,9 +7324,20 @@ export async function onRequest(context) {
         return new Response(JSON.stringify({ success: false, message: 'ไม่พบข้อมูลใบรับรองการจ่ายเงินเดือนของเดือนที่เลือก' }), { headers: corsHeaders });
       }
 
+      const slipRow = qDetail.rows[0];
+      // ลำดับความสำคัญสังกัดหน้าสลิป (#116): 1) hoscode 5 หลักใน CHOSPITAL_SISAKET  2) personnel_data70 (cid 13 หลัก)  3) person
+      const byHc = resolveFullHospNameByHoscode(slipRow.hoscode);
+      const d70HnameClean = normalizeSpaces(slipRow.d70_hname || '');
+      slipRow.resolved_hospname = d70HnameClean || (byHc ? byHc.fullName : '');
+      if (byHc && byHc.hoscode) {
+        // ถ้า hoscode 5 หลักตรงกับอำเภอ/ตำบลใน CHOSPITAL ให้ยึดชื่อเต็มจาก hoscode (เว้นแต่ d70_hname มีชื่อเต็มครบ ต./อ. ตรงกัน)
+        const hasFullD70 = d70HnameClean.includes('ต.') && d70HnameClean.includes('อ.');
+        if (!hasFullD70) slipRow.resolved_hospname = byHc.fullName;
+      }
+
       return new Response(JSON.stringify({
         success: true,
-        slip: qDetail.rows[0]
+        slip: slipRow
       }), { headers: corsHeaders });
     }
 
@@ -21298,6 +21465,7 @@ export async function onRequest(context) {
       const needNameLookup = rowsIn.some((r) => cleanCid13(r.cid || '').length !== 13);
       const compactToMeta = new Map();
       const phoneticToMeta = new Map();
+      const cidToD70Meta = new Map();
       const preparedLookup = [];
 
       const registerCandidate = (cidRaw, fullnameRaw, smlSeqRaw, hnameRaw, hoscodeRaw, source) => {
@@ -21314,16 +21482,24 @@ export async function onRequest(context) {
           source,
           p
         };
+        if (source === 'data70' && !cidToD70Meta.has(c13)) cidToD70Meta.set(c13, rec);
         if (!compactToMeta.has(p.compact)) compactToMeta.set(p.compact, rec);
         if (p.phonetic && !phoneticToMeta.has(p.phonetic)) phoneticToMeta.set(p.phonetic, rec);
         preparedLookup.push(rec);
       };
 
+      // โหลดดัชนี personnel_data70 + person.hoscode เสมอ เพื่อยึดสังกัด/hoscode จริงตาม CID 13 หลัก ป้องกันชื่อ รพ.สต. ซ้ำข้ามอำเภอ (#116)
+      try {
+        const qD70 = await db.query(`
+          SELECT d.cid, d.fullname, d.sml_seq, d.hname, COALESCE(NULLIF(TRIM(p.hoscode), ''), '') AS p_hoscode
+          FROM personnel_data70 d
+          LEFT JOIN person p ON REPLACE(TRIM(d.cid), '-', '') COLLATE utf8_general_ci = REPLACE(TRIM(p.idno), '-', '') COLLATE utf8_general_ci
+          WHERE UPPER(TRIM(d.cid)) NOT LIKE 'VAC%';
+        `);
+        for (const r of (qD70.rows || [])) registerCandidate(r.cid, r.fullname, r.sml_seq, r.hname, r.p_hoscode, 'data70');
+      } catch (_) {}
+
       if (needNameLookup) {
-        try {
-          const qD70 = await db.query("SELECT cid, fullname, sml_seq, hname FROM personnel_data70 WHERE UPPER(TRIM(cid)) NOT LIKE 'VAC%';");
-          for (const r of (qD70.rows || [])) registerCandidate(r.cid, r.fullname, r.sml_seq, r.hname, '', 'data70');
-        } catch (_) {}
         try {
           const qTb = await db.query("SELECT idno, nname FROM tbmain WHERE TRIM(IFNULL(idno, '')) <> '' AND TRIM(IFNULL(nname, '')) <> '';");
           for (const r of (qTb.rows || [])) registerCandidate(r.idno, r.nname, 0, '', '', 'tbmain');
@@ -21390,9 +21566,16 @@ export async function onRequest(context) {
             if (!resolvedHoscode && hit.hoscode) resolvedHoscode = hit.hoscode;
           }
         }
+        // ยึดสังกัด/hoscode จริงจาก personnel_data70 ตามเลข 13 หลัก (CID) เป็นอันดับแรก ป้องกันชื่อ รพ.สต. ซ้ำข้ามอำเภอ (#116)
+        if (cid.length === 13 && cidToD70Meta.has(cid)) {
+          const d70Rec = cidToD70Meta.get(cid);
+          if (d70Rec.sml_seq > 0) smlSeq = d70Rec.sml_seq;
+          if (d70Rec.hname) hospname = d70Rec.hname;
+          if (/^\d{5}$/.test(d70Rec.hoscode || '')) resolvedHoscode = d70Rec.hoscode;
+        }
         const rowOrder = Number(r.row_order || i + 1) || (i + 1);
         const hInfo = resolveLegacyHospitalInfo({ hname: hospname, hoscode: resolvedHoscode });
-        const hoscode = String(resolvedHoscode || hInfo.hoscode || '').trim();
+        const hoscode = String((/^\d{5}$/.test(resolvedHoscode) ? resolvedHoscode : '') || hInfo.hoscode || '').trim();
 
         const numMap = {};
         let calcInc = 0;
@@ -21476,6 +21659,7 @@ export async function onRequest(context) {
     if (action === 'list_monthly_payroll_rpst') {
       await ensureMonthlyPayrollRpstTable(db);
       await ensureAdminUsersTable(db);
+      await ensureFixKanLueang97Data(db);
       const actorCid = extractActorCid(body, url);
       const targetCid = cleanCid13(body.cid || url.searchParams.get('cid') || '');
       const mode = String(body.mode || url.searchParams.get('mode') || '').trim();
@@ -21488,13 +21672,36 @@ export async function onRequest(context) {
           return new Response(JSON.stringify({ success: true, rows: [] }), { headers: corsHeaders });
         }
         const qMy = await db.query(`
-          SELECT * FROM monthly_payroll_rpst
-          WHERE cid = ${sqlEsc(lookupCid)}
-          ORDER BY pay_year DESC, pay_month DESC
+          SELECT r.*,
+                 COALESCE(NULLIF(TRIM(d70.hname), ''), '') AS d70_hname,
+                 COALESCE(d70.sml_seq, 0) AS d70_sml_seq,
+                 COALESCE(NULLIF(TRIM(p.hoscode), ''), '') AS person_hoscode,
+                 COALESCE(p.hosp1, '') AS hosp1,
+                 COALESCE(p.tam1, '') AS tam1,
+                 COALESCE(p.amp1, '') AS amp1
+          FROM monthly_payroll_rpst r
+          LEFT JOIN personnel_data70 d70 ON REPLACE(TRIM(r.cid), '-', '') COLLATE utf8_general_ci = REPLACE(TRIM(d70.cid), '-', '') COLLATE utf8_general_ci
+          LEFT JOIN person p ON REPLACE(TRIM(r.cid), '-', '') COLLATE utf8_general_ci = REPLACE(TRIM(p.idno), '-', '') COLLATE utf8_general_ci
+          WHERE r.cid = ${sqlEsc(lookupCid)}
+          ORDER BY r.pay_year DESC, r.pay_month DESC
           LIMIT 60;
         `);
+        const enrichedMyRows = (qMy.rows || []).map((row) => {
+          const effHoscode = String(row.person_hoscode || row.hoscode || '').trim();
+          const byHc = resolveFullHospNameByHoscode(effHoscode);
+          const d70Hname = normalizeSpaces(row.d70_hname || '');
+          const hasFullD70 = d70Hname.includes('ต.') && d70Hname.includes('อ.');
+          const resolvedName = (byHc && !hasFullD70)
+            ? byHc.fullName
+            : (d70Hname || (byHc ? byHc.fullName : '') || normalizeSpaces(row.hospname || ''));
+          return {
+            ...row,
+            hoscode: effHoscode || row.hoscode || '',
+            resolved_hospname: resolvedName
+          };
+        });
         db.close();
-        return new Response(JSON.stringify({ success: true, count: (qMy.rows || []).length, rows: qMy.rows || [] }), { headers: corsHeaders });
+        return new Response(JSON.stringify({ success: true, count: enrichedMyRows.length, rows: enrichedMyRows }), { headers: corsHeaders });
       }
 
       if (!status.isAdmin && (!targetCid || targetCid !== actorCid)) {

@@ -26394,12 +26394,14 @@ function parseRpstMonthlyPayrollWorkbook(wb) {
     if (currentColMap && /^\d+$/.test(c0) && c1.length >= 3) {
       const fullname = normalizeFullnameSpaces(c1.replace(/[\u200B-\u200D\uFEFF]/g, '').replace(/^นาวสาว\s*/i, 'นางสาว'));
       const dHit = findD70Match(fullname, currentSmlSeq);
+      // ยึดสังกัดจริงจาก personnel_data70 ตามเลข 13 หลัก/ชื่อ-สกุลของบุคลากรก่อนเสมอ ป้องกันชื่อ รพ.สต. ซ้ำข้ามอำเภอ (#116)
+      const useD70Hosp = Boolean(dHit && Number(dHit.sml_seq || 0) > 0 && String(dHit.hname || '').trim());
       const item = {
         row_order: Number(c0),
         cid: dHit ? String(dHit.cid || '').replace(/[^0-9]/g, '') : '',
         fullname: dHit && dHit.fullname ? normalizeFullnameSpaces(String(dHit.fullname).replace(/[\u200B-\u200D\uFEFF]/g, '')) : fullname,
-        sml_seq: currentSmlSeq || (dHit ? Number(dHit.sml_seq || 0) : 0),
-        hospname: currentHosp || (dHit ? String(dHit.hname || '') : ''),
+        sml_seq: useD70Hosp ? Number(dHit.sml_seq) : currentSmlSeq,
+        hospname: useD70Hosp ? String(dHit.hname).trim() : currentHosp,
         remark: String(row[currentColMap.remark] ?? '').trim()
       };
       let sumInc = 0;

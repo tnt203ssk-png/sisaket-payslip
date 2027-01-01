@@ -2022,3 +2022,17 @@
   - `functions/api/slip.js`: อัปเกรด `sync_all_data70_to_tbmain` ให้เก็บ `unmapped_hnames` (ชื่อ รพ.สต. ที่ไม่พบรหัส 5 หลัก) และ `missing_active_hospitals` (รพ.สต. ในลำดับ 1..145 ที่ยังไม่มีบุคลากรคนครองใน `personnel_data70`) พร้อมแนบชื่อแสดงในข้อความแจ้งเตือนทันที
 - **ผลการตรวจสอบ (Verification):**
   - ผ่าน V8 Syntax Check (`slip.js`) และ Push ขึ้น `origin/main` เรียบร้อยแล้ว
+
+
+---
+
+## #116 — แก้ไขปัญหาชื่อ รพ.สต. ซ้ำข้ามอำเภอในสลิปเงินเดือน (กรณี รพ.สต.บ้านก้านเหลือง ลำดับ 97 `hoscode=03431` กับ ลำดับ 26 `hoscode=03292`) และซ่อมข้อมูล นางสาลินี สุดเทวา / นางสาวสุดธิดา สีหาแสน (`1361000153636`) ครบทุกตาราง
+- **วันที่/เวลา:** 2027-01-01 21:28 (+07:00)
+- **ไฟล์ที่แก้ไข:**
+  - `functions/api/slip.js`: เพิ่ม `resolveFullHospNameByHoscode` (`CHOSPITAL_SISAKET_ROWS`), เพิ่ม Auto-Heal `ensureFixKanLueang97Data(db)` อัปเดตสังกัด นางสาลินี สุดเทวา และ นางสาวสุดธิดา สีหาแสน (`1361000153636`) เป็น `รพ.สต.บ้านก้านเหลือง ต.ก้านเหลือง อ.อุทุมพรพิสัย` (`sml_seq=97`, `hoscode=03431`) ครบทุกตาราง (`personnel_data70`, `person`, `tbmain`, `monthly_payroll_rpst`, `manpower_framework`) + ซ่อมแถว `monthly_payroll_rpst` ที่ `sml_seq` ไม่ตรง `personnel_data70`, อัปเกรด `slip_detail` และ `list_monthly_payroll_rpst` (`my_months`) ให้คืน `resolved_hospname` ตามลำดับ `hoscode` 5 หลัก / `personnel_data70` ตาม `cid` 13 หลัก, และอัปเกรด `import_monthly_payroll_rpst` ยึดสังกัด/`hoscode` จริงจาก `personnel_data70` ตาม `cid` ก่อนชื่อหัวตาราง
+  - `app.js`: เพิ่ม `resolveHospNameByHoscodeClient`, อัปเกรด `formatHospLocation`, `openRpstSlipInOfficialView`, และ `openMemberRpstSlipModal` ให้ยึด `resolved_hospname` / `hoscode` 5 หลัก / `d70_hname` ก่อน `r.hospname`
+  - `data70.js`: อัปเกรด `parseRpstMonthlyPayrollWorkbook` ให้ยึด `dHit.sml_seq` / `dHit.hname` จาก `personnel_data70` ก่อนชื่อหัวตาราง Excel เพื่อป้องกันชื่อ รพ.สต. ซ้ำข้ามอำเภอ
+  - `index.html`: อัปเดต Cache Busting เป็น `app.js?v=20270101f` และ `data70.js?v=20270101f`
+  - `.antigravityrules`: เพิ่มกฎข้อ 48 **Duplicate RPST Name Disambiguation by CID & Hoscode Rule**
+- **ผลการตรวจสอบ (Verification):**
+  - ผ่าน V8 Syntax Check ครบ 5 ไฟล์ (`V8_ALL_5_OK=True`) และ Push ขึ้น `origin/main` เรียบร้อยแล้ว
