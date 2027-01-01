@@ -2012,3 +2012,13 @@
   - `functions/api/slip.js`: เพิ่มขั้นตอน `1B` ใน `sync_all_data70_to_tbmain` เพื่อ `INSERT INTO tbmain` (รหัสผ่านเริ่มต้น = 4 หลักท้ายของเลข 13 หลัก, `noffice=21`, `cbank='0311'`) สำหรับผู้มีตัวตนจริงใน `personnel_data70` ที่ยังไม่มีใน `tbmain` ก่อนรันขั้นตอน `2` (`INSERT INTO person`) และ `3` (ซิงก์สังกัด/รหัส 5 หลัก) พร้อมรีเซ็ต `_data70CountsCache.tbmainCount`
 - **ผลการตรวจสอบ (Verification):**
   - ผ่าน V8 Syntax Check (`slip.js`) และ Push ขึ้น `origin/main` เรียบร้อยแล้ว
+
+
+---
+
+## #115 — เพิ่มการแสดงชื่อ รพ.สต. ที่ยังไม่พบรหัส 5 หลัก / ยังไม่มีบุคลากรคนครอง (1..145) ในข้อความแจ้งเตือนตอนซิงค์ `data70 → tbmain`
+- **วันที่/เวลา:** 2027-01-01 19:29 (+07:00)
+- **ไฟล์ที่แก้ไข:**
+  - `functions/api/slip.js`: อัปเกรด `sync_all_data70_to_tbmain` ให้เก็บ `unmapped_hnames` (ชื่อ รพ.สต. ที่ไม่พบรหัส 5 หลัก) และ `missing_active_hospitals` (รพ.สต. ในลำดับ 1..145 ที่ยังไม่มีบุคลากรคนครองใน `personnel_data70`) พร้อมแนบชื่อแสดงในข้อความแจ้งเตือนทันที
+- **ผลการตรวจสอบ (Verification):**
+  - ผ่าน V8 Syntax Check (`slip.js`) และ Push ขึ้น `origin/main` เรียบร้อยแล้ว

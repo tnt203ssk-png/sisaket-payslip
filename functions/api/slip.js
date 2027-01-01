@@ -13412,15 +13412,53 @@ export async function onRequest(context) {
 
       const hmapSelects = [];
       let hospitalsMappedCount = 0;
+      const unmappedHnames = [];
       for (const row of (qDistHnames.rows || [])) {
         const rawHn = String(row.hname || '').trim();
         if (!rawHn) continue;
         const info = resolveLegacyHospitalInfo({ hname: rawHn });
         if (info.hoscode) hospitalsMappedCount++;
+        else unmappedHnames.push(rawHn);
         hmapSelects.push(
           `SELECT ${sqlEsc(rawHn)} AS hn, ${sqlEsc(info.hosp1)} AS h1, ${sqlEsc(info.tam1)} AS t1, ${sqlEsc(info.amp1)} AS a1, ${sqlEsc(info.hoscode)} AS hc`
         );
       }
+
+      // ตรวจสอบว่ารพ.สต. ลำดับ 1..145 แห่งใดที่ยังไม่มีบุคลากรคนครอง (non-VAC) ใน personnel_data70 (#115)
+      const missingActiveHospitals = [];
+      try {
+        const qSeqStats = await db.query(`
+          SELECT sml_seq,
+                 MAX(TRIM(COALESCE(hname, ''))) AS any_hname,
+                 SUM(CASE WHEN UPPER(TRIM(cid)) NOT LIKE 'VAC%'
+                           AND TRIM(COALESCE(fullname, '')) NOT IN ('', '-', 'ว่าง', 'อัตราว่าง', 'ตำแหน่งว่าง')
+                           AND TRIM(COALESCE(fullname, '')) NOT LIKE 'อัตราว่าง%'
+                           AND TRIM(COALESCE(fullname, '')) NOT LIKE 'ตำแหน่งว่าง%'
+                     THEN 1 ELSE 0 END) AS active_cnt
+          FROM personnel_data70
+          WHERE sml_seq BETWEEN 1 AND 145
+          GROUP BY sml_seq;
+        `);
+        const seqMap = new Map();
+        for (const r of (qSeqStats.rows || [])) {
+          seqMap.set(Number(r.sml_seq), { hname: String(r.any_hname || '').trim(), active_cnt: Number(r.active_cnt || 0) });
+        }
+        // ดึงชื่อสำรองจาก manpower_framework เผื่อบางลำดับไม่มีแถวใน personnel_data70 เลย
+        let mfNameMap = new Map();
+        try {
+          const qMfH = await db.query(`SELECT sml_seq, MAX(TRIM(COALESCE(hname, ''))) AS hname FROM manpower_framework WHERE sml_seq BETWEEN 1 AND 145 GROUP BY sml_seq;`);
+          for (const r of (qMfH.rows || [])) {
+            mfNameMap.set(Number(r.sml_seq), String(r.hname || '').trim());
+          }
+        } catch (_) {}
+        for (let seq = 1; seq <= 145; seq++) {
+          const st = seqMap.get(seq);
+          if (!st || st.active_cnt === 0) {
+            const labelName = (st && st.hname) || mfNameMap.get(seq) || '(ยังไม่มีแถวใน data70)';
+            missingActiveHospitals.push(`[${seq}] ${labelName}`);
+          }
+        }
+      } catch (_) {}
 
       // อัปเดตข้อมูลบุคคล + สังกัด รพ.สต. + รหัส 5 หลัก + ตำบล/อำเภอ ลงตาราง person ในคำสั่งเดียว
       if (hmapSelects.length > 0) {
@@ -13479,6 +13517,14 @@ export async function onRequest(context) {
         ipAddress: clientIp
       });
 
+      const extraHospNotes = [];
+      if (unmappedHnames.length > 0) {
+        extraHospNotes.push(`⚠️ ชื่อ รพ.สต. ที่ยังไม่พบรหัส 5 หลัก (${unmappedHnames.length} แห่ง): ${unmappedHnames.join(', ')}`);
+      }
+      if (missingActiveHospitals.length > 0) {
+        extraHospNotes.push(`ℹ️ รพ.สต. ที่ยังไม่มีบุคลากรคนครองใน data70 (${missingActiveHospitals.length} แห่ง): ${missingActiveHospitals.join(', ')}`);
+      }
+
       db.close();
       return new Response(JSON.stringify({
         success: true,
@@ -13486,7 +13532,9 @@ export async function onRequest(context) {
         inserted_tbmain_count: insertedTbmainCount,
         person_synced_count: personSyncedCount,
         hospitals_mapped_count: hospitalsMappedCount,
-        message: `ซิงก์ข้อมูลสังกัด รพ.สต., รหัสสถานพยาบาล 5 หลัก (${hospitalsMappedCount} แห่ง), ตำบล, อำเภอ, ตำแหน่ง, เบอร์โทร และอีเมล จาก personnel_data70 ลงตาราง tbmain (${matchedCount} คน${insertedTbmainCount > 0 ? ` | เพิ่มบัญชีใหม่ ${insertedTbmainCount} คน` : ''}) และ person (${personSyncedCount} คน) สำเร็จครบถ้วน!`
+        unmapped_hnames: unmappedHnames,
+        missing_active_hospitals: missingActiveHospitals,
+        message: `ซิงก์ข้อมูลสังกัด รพ.สต., รหัสสถานพยาบาล 5 หลัก (${hospitalsMappedCount} แห่ง), ตำบล, อำเภอ, ตำแหน่ง, เบอร์โทร และอีเมล จาก personnel_data70 ลงตาราง tbmain (${matchedCount} คน${insertedTbmainCount > 0 ? ` | เพิ่มบัญชีใหม่ ${insertedTbmainCount} คน` : ''}) และ person (${personSyncedCount} คน) สำเร็จครบถ้วน!` + (extraHospNotes.length > 0 ? `\n\n${extraHospNotes.join('\n')}` : '')
       }), { headers: corsHeaders });
     }
 
