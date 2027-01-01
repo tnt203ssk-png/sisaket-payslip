@@ -13328,6 +13328,54 @@ export async function onRequest(context) {
         WHERE UPPER(TRIM(d.cid)) NOT LIKE 'VAC%';
       `);
 
+      // 1B. สร้างบัญชีผู้ใช้ในตาราง tbmain อัตโนมัติ สำหรับบุคลากรที่มีตัวตนจริงใน personnel_data70 (เลข 13 หลักจริง) แต่ยังไม่มีชื่อใน tbmain (#114)
+      let insertedTbmainCount = 0;
+      try {
+        const qMissingTb = await db.query(`
+          SELECT COUNT(*) AS cnt
+          FROM personnel_data70 d
+          LEFT JOIN tbmain m
+            ON REPLACE(TRIM(m.idno), '-', '') COLLATE utf8_general_ci = REPLACE(TRIM(d.cid), '-', '') COLLATE utf8_general_ci
+          WHERE UPPER(TRIM(d.cid)) NOT LIKE 'VAC%'
+            AND REPLACE(TRIM(d.cid), '-', '') REGEXP '^[0-9]{13}$'
+            AND TRIM(COALESCE(d.fullname, '')) NOT IN ('', '-', 'ว่าง', 'อัตราว่าง', 'ตำแหน่งว่าง')
+            AND TRIM(COALESCE(d.fullname, '')) NOT LIKE 'อัตราว่าง%'
+            AND TRIM(COALESCE(d.fullname, '')) NOT LIKE 'ตำแหน่งว่าง%'
+            AND TRIM(COALESCE(d.employment_status, '')) NOT IN ('เสียชีวิต', 'ย้ายไปต่างจังหวัด', 'ย้ายไปหน่วยงานอื่น', 'เกษียณอายุ', 'ลาออก', 'ไม่ต่อสัญญา', 'เลิกจ้าง', 'หมดสัญญา')
+            AND m.idno IS NULL;
+        `);
+        insertedTbmainCount = Number(qMissingTb.rows?.[0]?.cnt || 0);
+        if (insertedTbmainCount > 0) {
+          await db.query(`
+            INSERT INTO tbmain (nname, nobank, idno, nposit, noffice, passc, cbank, mbphone, email, dayup, chn)
+            SELECT
+              LEFT(TRIM(d.fullname), 250) AS nname,
+              COALESCE(TRIM(d.bank_account), '') AS nobank,
+              REPLACE(TRIM(d.cid), '-', '') AS idno,
+              LEFT(COALESCE(NULLIF((${posExprSql}), ''), TRIM(d.current_position), ''), 250) AS nposit,
+              21 AS noffice,
+              RIGHT(REPLACE(TRIM(d.cid), '-', ''), 4) AS passc,
+              '0311' AS cbank,
+              CASE WHEN d.phone IS NOT NULL AND TRIM(d.phone) NOT IN ('', '0', '-') AND CHAR_LENGTH(REPLACE(REPLACE(TRIM(d.phone), '-', ''), ' ', '')) >= 9 THEN REPLACE(REPLACE(TRIM(d.phone), '-', ''), ' ', '') ELSE '' END AS mbphone,
+              COALESCE(TRIM(d.email), '') AS email,
+              NOW() AS dayup,
+              0 AS chn
+            FROM personnel_data70 d
+            LEFT JOIN tbmain m
+              ON REPLACE(TRIM(m.idno), '-', '') COLLATE utf8_general_ci = REPLACE(TRIM(d.cid), '-', '') COLLATE utf8_general_ci
+            WHERE UPPER(TRIM(d.cid)) NOT LIKE 'VAC%'
+              AND REPLACE(TRIM(d.cid), '-', '') REGEXP '^[0-9]{13}$'
+              AND TRIM(COALESCE(d.fullname, '')) NOT IN ('', '-', 'ว่าง', 'อัตราว่าง', 'ตำแหน่งว่าง')
+              AND TRIM(COALESCE(d.fullname, '')) NOT LIKE 'อัตราว่าง%'
+              AND TRIM(COALESCE(d.fullname, '')) NOT LIKE 'ตำแหน่งว่าง%'
+              AND TRIM(COALESCE(d.employment_status, '')) NOT IN ('เสียชีวิต', 'ย้ายไปต่างจังหวัด', 'ย้ายไปหน่วยงานอื่น', 'เกษียณอายุ', 'ลาออก', 'ไม่ต่อสัญญา', 'เลิกจ้าง', 'หมดสัญญา')
+              AND m.idno IS NULL;
+          `);
+          _data70CountsCache.tbmainCount = null;
+          _data70CountsCache.tbmainTs = 0;
+        }
+      } catch (_) {}
+
       // 2. สร้างแถวในตาราง person ให้บุคลากรที่มีทั้งใน tbmain และ personnel_data70 แต่ยังไม่มีแถวใน person
       try {
         await db.query(`
@@ -13435,9 +13483,10 @@ export async function onRequest(context) {
       return new Response(JSON.stringify({
         success: true,
         matched_count: matchedCount,
+        inserted_tbmain_count: insertedTbmainCount,
         person_synced_count: personSyncedCount,
         hospitals_mapped_count: hospitalsMappedCount,
-        message: `ซิงก์ข้อมูลสังกัด รพ.สต., รหัสสถานพยาบาล 5 หลัก (${hospitalsMappedCount} แห่ง), ตำบล, อำเภอ, ตำแหน่ง, เบอร์โทร และอีเมล จาก personnel_data70 ลงตาราง tbmain (${matchedCount} คน) และ person (${personSyncedCount} คน) สำเร็จครบถ้วน!`
+        message: `ซิงก์ข้อมูลสังกัด รพ.สต., รหัสสถานพยาบาล 5 หลัก (${hospitalsMappedCount} แห่ง), ตำบล, อำเภอ, ตำแหน่ง, เบอร์โทร และอีเมล จาก personnel_data70 ลงตาราง tbmain (${matchedCount} คน${insertedTbmainCount > 0 ? ` | เพิ่มบัญชีใหม่ ${insertedTbmainCount} คน` : ''}) และ person (${personSyncedCount} คน) สำเร็จครบถ้วน!`
       }), { headers: corsHeaders });
     }
 

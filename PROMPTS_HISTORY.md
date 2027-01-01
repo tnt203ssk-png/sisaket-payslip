@@ -2001,3 +2001,14 @@
   - `index.html`: อัปเดต Cache Busting เป็น `data70.js?v=20270101e`
 - **ผลการตรวจสอบ (Verification):**
   - ผ่าน V8 Syntax Check (`slip.js`, `data70.js`) และ Push ขึ้น `origin/main` เรียบร้อยแล้ว
+
+
+---
+
+## #114 — อัปเกรด `sync_all_data70_to_tbmain` ให้สร้างบัญชีใน `tbmain` และ `person` อัตโนมัติสำหรับบุคลากรที่มีตัวตนใน `personnel_data70` แต่ยังไม่มีชื่อใน `tbmain`
+- **วันที่/เวลา:** 2027-01-01 18:50 (+07:00)
+- **สาเหตุ:** เดิม `sync_all_data70_to_tbmain` รันเฉพาะ `UPDATE tbmain INNER JOIN personnel_data70` ทำให้บุคลากรที่มีตัวตนใน `personnel_data70` แต่ยังไม่มีแถวใน `tbmain` (เช่น นางสาวฐานิดา วิทย์ไพศาสตร์ `3330900595185`) ไม่ถูกสร้างบัญชีใน `tbmain`/`person` จึงค้นหาไม่พบและล็อกอินดูสลิปไม่ได้
+- **ไฟล์ที่แก้ไข:**
+  - `functions/api/slip.js`: เพิ่มขั้นตอน `1B` ใน `sync_all_data70_to_tbmain` เพื่อ `INSERT INTO tbmain` (รหัสผ่านเริ่มต้น = 4 หลักท้ายของเลข 13 หลัก, `noffice=21`, `cbank='0311'`) สำหรับผู้มีตัวตนจริงใน `personnel_data70` ที่ยังไม่มีใน `tbmain` ก่อนรันขั้นตอน `2` (`INSERT INTO person`) และ `3` (ซิงก์สังกัด/รหัส 5 หลัก) พร้อมรีเซ็ต `_data70CountsCache.tbmainCount`
+- **ผลการตรวจสอบ (Verification):**
+  - ผ่าน V8 Syntax Check (`slip.js`) และ Push ขึ้น `origin/main` เรียบร้อยแล้ว
