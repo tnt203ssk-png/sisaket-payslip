@@ -26513,6 +26513,8 @@ async function commitRpstPayrollImportBatch() {
   const totalChunks = Math.ceil(rpstImportParsedRows.length / chunkSize);
   let savedTotal = 0;
   let matchedCidTotal = 0;
+  let matchedExtraTotal = 0;
+  const allUnmatched = [];
 
   try {
     for (let i = 0; i < totalChunks; i++) {
@@ -26529,13 +26531,52 @@ async function commitRpstPayrollImportBatch() {
       if (!res || !res.success) throw new Error((res && res.message) || 'นำเข้าไม่สำเร็จ');
       savedTotal += Number(res.saved_count || 0);
       matchedCidTotal += Number(res.matched_cid_count || 0);
+      matchedExtraTotal += Number(res.matched_via_extra_tables || 0);
+      if (Array.isArray(res.unmatched_list) && res.unmatched_list.length > 0) {
+        allUnmatched.push(...res.unmatched_list);
+      }
     }
     if (stEl) {
-      stEl.style.background = '#dcfce7';
-      stEl.style.color = '#166534';
-      stEl.innerHTML = `✅ นำเข้าฎีกาเงินเดือน ${payMonth}/${payYear} สำเร็จครบ <b>${savedTotal}</b> รายการ (จับคู่เลข 13 หลักอัตโนมัติ ${matchedCidTotal} คน)`;
+      stEl.style.background = allUnmatched.length > 0 ? '#fffbeb' : '#dcfce7';
+      stEl.style.color = allUnmatched.length > 0 ? '#92400e' : '#166534';
+      const extraNote = matchedExtraTotal > 0 ? ` (ค้นเสริมจาก tbmain/person ได้เพิ่ม ${matchedExtraTotal} คน)` : '';
+      let unmatchedHtml = '';
+      if (allUnmatched.length > 0) {
+        unmatchedHtml = `
+          <div style="margin-top:8px; padding:8px 10px; background:#fef2f2; border:1px solid #fca5a5; border-radius:6px; color:#991b1b;">
+            <div style="font-weight:bold; font-size:12.5px; margin-bottom:5px;">
+              ⚠️ รายชื่อที่ยังไม่พบเลข 13 หลักในทั้ง 3 ตาราง (personnel_data70 / tbmain / person) จำนวน ${allUnmatched.length} คน (บันทึกด้วยรหัสชั่วคราว NM_...):
+            </div>
+            <div style="max-height:220px; overflow-y:auto; background:#fff; border:1px solid #fecaca; border-radius:4px;">
+              <table width="100%" cellspacing="0" cellpadding="4" style="border-collapse:collapse; font-size:12px;">
+                <thead>
+                  <tr style="background:#fee2e2; color:#7f1d1d;">
+                    <th style="border:1px solid #fecaca; width:40px; text-align:center;">ที่</th>
+                    <th style="border:1px solid #fecaca; text-align:left;">ชื่อ-สกุล (ตามไฟล์ฎีกา)</th>
+                    <th style="border:1px solid #fecaca; text-align:left;">สังกัด รพ.สต.</th>
+                    <th style="border:1px solid #fecaca; text-align:right; width:100px;">รับสุทธิ</th>
+                    <th style="border:1px solid #fecaca; text-align:left; width:150px;">รหัสชั่วคราว</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  ${allUnmatched.map((u, idx) => `
+                    <tr>
+                      <td align="center" style="border:1px solid #fecaca;">${idx + 1}</td>
+                      <td style="border:1px solid #fecaca; font-weight:bold;">${escapeHtml(u.fullname || '-')}</td>
+                      <td style="border:1px solid #fecaca;">${escapeHtml(u.hospname || '-')}</td>
+                      <td align="right" style="border:1px solid #fecaca;">${Number(u.net_pay || 0).toLocaleString('th-TH', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}</td>
+                      <td style="border:1px solid #fecaca; font-family:Consolas,monospace; font-size:11px; color:#64748b;">${escapeHtml(u.fallback_cid || '-')}</td>
+                    </tr>
+                  `).join('')}
+                </tbody>
+              </table>
+            </div>
+          </div>
+        `;
+      }
+      stEl.innerHTML = `✅ นำเข้าฎีกาเงินเดือน ${payMonth}/${payYear} สำเร็จครบ <b>${savedTotal}</b> รายการ (จับคู่เลข 13 หลักอัตโนมัติ <b>${matchedCidTotal}</b> คน${extraNote}${allUnmatched.length > 0 ? ` | ยังไม่พบเลข 13 หลัก <b>${allUnmatched.length}</b> คน` : ' — ครบ 100%!'})${unmatchedHtml}`;
     }
-    alert(`✅ นำเข้าฎีกาเงินเดือน ${payMonth}/${payYear} สำเร็จครบ ${savedTotal} รายการ!`);
+    alert(`✅ นำเข้าฎีกาเงินเดือน ${payMonth}/${payYear} สำเร็จครบ ${savedTotal} รายการ!\nจับคู่เลข 13 หลักได้ ${matchedCidTotal} คน` + (allUnmatched.length > 0 ? `\n⚠️ ยังไม่พบเลข 13 หลัก ${allUnmatched.length} คน (ดูรายชื่อในกรอบแจ้งเตือนด้านบน)` : ' (ครบ 100%)'));
   } catch (err) {
     if (stEl) { stEl.style.background = '#fef2f2'; stEl.style.color = '#991b1b'; stEl.innerHTML = `❌ เกิดข้อผิดพลาด: ${escapeHtml(err.message)}`; }
   } finally {

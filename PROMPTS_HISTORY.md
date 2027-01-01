@@ -1989,3 +1989,15 @@
   - `index.html`: อัปเดต Cache Busting เป็น `data70.js?v=20270101d`
 - **ผลการตรวจสอบ (Verification):**
   - ผ่าน V8 Syntax Check (`data70.js`) + ทดสอบจับคู่หัวคอลัมน์ครบทุกช่อง (`เงินเดือน → salary (2)`, `ตกเบิกเงินเดือน → retro_salary (3)`) และ Push ขึ้น `origin/main` เรียบร้อยแล้ว
+
+
+---
+
+## #113 — อัปเกรดการจับคู่เลข 13 หลักฎีกาเงินเดือนเสริมจาก `tbmain` + `person` + Fuzzy/ตัดวงเล็บ และแสดงตารางรายชื่อผู้ที่จับคู่ไม่ติดในหน้าต่างนำเข้า
+- **วันที่/เวลา:** 2027-01-01 18:27 (+07:00)
+- **ไฟล์ที่แก้ไข:**
+  - `functions/api/slip.js`: อัปเกรด `import_monthly_payroll_rpst` ให้ค้นหาเลข 13 หลักครบ 3 ตาราง (`personnel_data70` → `tbmain` → `person`), เพิ่ม `cleanRpstServerNameParts` (ตัดวงเล็บ/คำนำหน้า/วรรณยุกต์) + `rpstServerLevenshtein` Fuzzy Match, ลบแถวรหัสชั่วคราว `NM_...` เดิมของคนที่จับคู่ได้แล้วอัตโนมัติ และส่ง `unmatched_list` + `matched_via_extra_tables` กลับหน้าเว็บ
+  - `data70.js`: อัปเกรด `commitRpstPayrollImportBatch` ให้แสดงตารางรายชื่อคนที่ยังจับคู่เลข 13 หลักไม่ติด (ชื่อ-สกุล, สังกัด รพ.สต., รับสุทธิ, รหัสชั่วคราว `NM_...`) ใต้ข้อความผลนำเข้าทันที
+  - `index.html`: อัปเดต Cache Busting เป็น `data70.js?v=20270101e`
+- **ผลการตรวจสอบ (Verification):**
+  - ผ่าน V8 Syntax Check (`slip.js`, `data70.js`) และ Push ขึ้น `origin/main` เรียบร้อยแล้ว

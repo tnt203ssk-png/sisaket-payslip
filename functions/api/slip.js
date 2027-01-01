@@ -21146,21 +21146,135 @@ export async function onRequest(context) {
         return new Response(JSON.stringify({ success: false, message: 'กรุณาแบ่งส่งข้อมูลไม่เกิน 120 รายการต่อรอบเพื่อป้องกัน Timeout' }), { status: 400, headers: corsHeaders });
       }
 
-      // ดึงดัชนีชื่อ-สกุล -> cid จาก personnel_data70 แบบน้ำหนักเบาสำหรับแถวที่ยังไม่มี cid
-      const needNameLookup = rowsIn.some((r) => cleanCid13(r.cid || '').length !== 13);
-      const nameToMeta = new Map();
-      if (needNameLookup) {
-        const stripN = (s) => normalizeSpaces(s || '').replace(/^(?:ว่าที่\s*(?:ร้อยตรีหญิง|ร้อยตรี|ร\.?ต\.?หญิง|ร\.?ต\.?)\s*|นางสาว|น\.ส\.|นาง|นาย|ดร\.|ทพ\.|ทพญ\.|ภก\.|ภญ\.|นพ\.|พญ\.)\s*/i, '').replace(/\s+/g, '');
-        const qIdx = await db.query("SELECT cid, fullname, sml_seq, hname FROM personnel_data70 WHERE UPPER(TRIM(cid)) NOT LIKE 'VAC%';");
-        for (const r of (qIdx.rows || [])) {
-          const k = stripN(r.fullname);
-          if (k && !nameToMeta.has(k)) nameToMeta.set(k, r);
+      // ดึงดัชนีชื่อ-สกุล -> cid จากทั้ง 3 ตาราง (personnel_data70 -> tbmain -> person) พร้อมตัดวงเล็บ + Fuzzy/Phonetic Match (#113)
+      const cleanRpstServerNameParts = (raw) => {
+        let s = String(raw || '')
+          .replace(/[\u200B-\u200D\uFEFF\u00AD]/g, '')
+          .replace(/\([^)]*\)/g, ' ')
+          .replace(/（[^）]*）/g, ' ')
+          .replace(/\s+/g, ' ')
+          .trim();
+        const prefixRe = /^(?:ว่าที่\s*(?:ร้อยตรีหญิง|ร้อยตรี|ร\.?ต\.?หญิง|ร\.?ต\.?)\s*|นางสาว|นาวสาว|น\.?ส\.?|นาง|นาย|ดร\.?|ทพ\.?|ทพญ\.?|ภก\.?|ภญ\.?|นพ\.?|พญ\.?)\s*/i;
+        let guard = 0;
+        while (prefixRe.test(s) && guard < 4) {
+          s = s.replace(prefixRe, '').trim();
+          guard++;
         }
+        s = s.replace(/\./g, '').replace(/\s+/g, ' ').trim();
+        const parts = s ? s.split(' ') : [];
+        const compact = s.replace(/\s+/g, '');
+        const phonetic = compact
+          .replace(/ฎ/g, 'ฏ')
+          .replace(/ซ/g, 'ช')
+          .replace(/[์่้๊๋]/g, '')
+          .replace(/ล$/g, 'น');
+        return {
+          full: s,
+          compact,
+          phonetic,
+          first: parts[0] || '',
+          last: parts.length > 1 ? parts[parts.length - 1] : ''
+        };
+      };
+
+      const rpstServerLevenshtein = (a, b) => {
+        if (a === b) return 0;
+        if (!a) return b.length;
+        if (!b) return a.length;
+        const m = a.length;
+        const n = b.length;
+        let prev = new Array(n + 1);
+        let curr = new Array(n + 1);
+        for (let j = 0; j <= n; j++) prev[j] = j;
+        for (let i = 1; i <= m; i++) {
+          curr[0] = i;
+          const ca = a.charCodeAt(i - 1);
+          for (let j = 1; j <= n; j++) {
+            const cost = ca === b.charCodeAt(j - 1) ? 0 : 1;
+            curr[j] = Math.min(prev[j] + 1, curr[j - 1] + 1, prev[j - 1] + cost);
+          }
+          const tmp = prev; prev = curr; curr = tmp;
+        }
+        return prev[n];
+      };
+
+      const needNameLookup = rowsIn.some((r) => cleanCid13(r.cid || '').length !== 13);
+      const compactToMeta = new Map();
+      const phoneticToMeta = new Map();
+      const preparedLookup = [];
+
+      const registerCandidate = (cidRaw, fullnameRaw, smlSeqRaw, hnameRaw, hoscodeRaw, source) => {
+        const c13 = cleanCid13(cidRaw || '');
+        if (c13.length !== 13) return;
+        const p = cleanRpstServerNameParts(fullnameRaw || '');
+        if (!p.compact) return;
+        const rec = {
+          cid: c13,
+          fullname: normalizeSpaces(fullnameRaw || ''),
+          sml_seq: Number(smlSeqRaw || 0) || 0,
+          hname: normalizeSpaces(hnameRaw || ''),
+          hoscode: String(hoscodeRaw || '').trim(),
+          source,
+          p
+        };
+        if (!compactToMeta.has(p.compact)) compactToMeta.set(p.compact, rec);
+        if (p.phonetic && !phoneticToMeta.has(p.phonetic)) phoneticToMeta.set(p.phonetic, rec);
+        preparedLookup.push(rec);
+      };
+
+      if (needNameLookup) {
+        try {
+          const qD70 = await db.query("SELECT cid, fullname, sml_seq, hname FROM personnel_data70 WHERE UPPER(TRIM(cid)) NOT LIKE 'VAC%';");
+          for (const r of (qD70.rows || [])) registerCandidate(r.cid, r.fullname, r.sml_seq, r.hname, '', 'data70');
+        } catch (_) {}
+        try {
+          const qTb = await db.query("SELECT idno, nname FROM tbmain WHERE TRIM(IFNULL(idno, '')) <> '' AND TRIM(IFNULL(nname, '')) <> '';");
+          for (const r of (qTb.rows || [])) registerCandidate(r.idno, r.nname, 0, '', '', 'tbmain');
+        } catch (_) {}
+        try {
+          const qPs = await db.query("SELECT idno, nname, hosp1, hoscode FROM person WHERE TRIM(IFNULL(idno, '')) <> '' AND TRIM(IFNULL(nname, '')) <> '';");
+          for (const r of (qPs.rows || [])) registerCandidate(r.idno, r.nname, 0, r.hosp1, r.hoscode, 'person');
+        } catch (_) {}
       }
 
-      const stripNameKey = (s) => normalizeSpaces(s || '').replace(/^(?:ว่าที่\s*(?:ร้อยตรีหญิง|ร้อยตรี|ร\.?ต\.?หญิง|ร\.?ต\.?)\s*|นางสาว|น\.ส\.|นาง|นาย|ดร\.|ทพ\.|ทพญ\.|ภก\.|ภญ\.|นพ\.|พญ\.)\s*/i, '').replace(/\s+/g, '');
+      const findServerCidMatch = (rawFullname, curSeq) => {
+        const p = cleanRpstServerNameParts(rawFullname);
+        if (!p.compact) return null;
+        if (compactToMeta.has(p.compact)) return compactToMeta.get(p.compact);
+        if (p.phonetic && phoneticToMeta.has(p.phonetic)) return phoneticToMeta.get(p.phonetic);
+
+        let best = null;
+        let bestScore = 999;
+        for (const item of preparedLookup) {
+          const sameSeq = curSeq > 0 && item.sml_seq > 0 && item.sml_seq === curSeq;
+          const distFull = rpstServerLevenshtein(p.phonetic, item.p.phonetic);
+          if (distFull <= 2 || (sameSeq && distFull <= 3)) {
+            const sc = distFull + (sameSeq ? 0 : 0.5);
+            if (sc < bestScore) { bestScore = sc; best = item; }
+            continue;
+          }
+          if (p.last && item.p.last && (p.last === item.p.last || rpstServerLevenshtein(p.last, item.p.last) <= 1)) {
+            const distFirst = rpstServerLevenshtein(p.first, item.p.first);
+            if (distFirst <= 2) {
+              const sc = distFirst + (sameSeq ? 0 : 1.0);
+              if (sc < bestScore) { bestScore = sc; best = item; }
+            }
+          } else if (p.first && item.p.first && p.first === item.p.first && p.last && item.p.last) {
+            const distLast = rpstServerLevenshtein(p.last, item.p.last);
+            if (distLast <= 2) {
+              const sc = distLast + (sameSeq ? 0 : 1.0);
+              if (sc < bestScore) { bestScore = sc; best = item; }
+            }
+          }
+        }
+        return best;
+      };
+
       const valTuples = [];
       let matchedCidCount = 0;
+      let matchedViaExtraTables = 0;
+      const unmatchedList = [];
+      const cleanupLegacyNmNames = [];
 
       for (let i = 0; i < rowsIn.length; i++) {
         const r = rowsIn[i] || {};
@@ -21168,24 +21282,20 @@ export async function onRequest(context) {
         let cid = cleanCid13(r.cid || '');
         let smlSeq = Number(r.sml_seq || 0) || 0;
         let hospname = normalizeSpaces(r.hospname || '');
+        let resolvedHoscode = String(r.hoscode || '').trim();
         if (cid.length !== 13 && fullname) {
-          const hit = nameToMeta.get(stripNameKey(fullname));
+          const hit = findServerCidMatch(fullname, smlSeq);
           if (hit) {
-            cid = cleanCid13(hit.cid || '');
-            if (!smlSeq) smlSeq = Number(hit.sml_seq || 0) || 0;
-            if (!hospname) hospname = normalizeSpaces(hit.hname || '');
+            cid = hit.cid;
+            if (hit.source === 'tbmain' || hit.source === 'person') matchedViaExtraTables++;
+            if (!smlSeq && hit.sml_seq) smlSeq = hit.sml_seq;
+            if (!hospname && hit.hname) hospname = hit.hname;
+            if (!resolvedHoscode && hit.hoscode) resolvedHoscode = hit.hoscode;
           }
         }
-        if (cid.length === 13) {
-          matchedCidCount++;
-        } else {
-          // fallback unique key กรณีไม่พบใน personnel_data70 เพื่อให้ยอดฎีกาครบ 100%
-          const safeKey = stripNameKey(fullname).slice(0, 18) || `ROW${i + 1}`;
-          cid = `NM_${safeKey}_${Number(r.row_order || i + 1)}`.slice(0, 32);
-        }
-        const hInfo = resolveLegacyHospitalInfo({ hname: hospname, hoscode: r.hoscode || '' });
-        const hoscode = String(r.hoscode || hInfo.hoscode || '').trim();
         const rowOrder = Number(r.row_order || i + 1) || (i + 1);
+        const hInfo = resolveLegacyHospitalInfo({ hname: hospname, hoscode: resolvedHoscode });
+        const hoscode = String(resolvedHoscode || hInfo.hoscode || '').trim();
 
         const numMap = {};
         let calcInc = 0;
@@ -21210,8 +21320,38 @@ export async function onRequest(context) {
         numMap.net_pay = Math.round(netPay * 100) / 100;
         const remark = normalizeSpaces(r.remark || '');
 
+        if (cid.length === 13) {
+          matchedCidCount++;
+          if (fullname) cleanupLegacyNmNames.push(fullname);
+        } else {
+          // fallback unique key กรณีไม่พบในทั้ง 3 ตาราง เพื่อให้ยอดฎีกาครบ 100%
+          const safeKey = cleanRpstServerNameParts(fullname).compact.slice(0, 18) || `ROW${i + 1}`;
+          cid = `NM_${safeKey}_${rowOrder}`.slice(0, 32);
+          unmatchedList.push({
+            row_order: rowOrder,
+            fullname,
+            hospname,
+            sml_seq: smlSeq,
+            net_pay: numMap.net_pay,
+            fallback_cid: cid
+          });
+        }
+
         const numVals = RPST_PAYROLL_ALL_NUM_COLS.map((c) => sqlNum(numMap[c]));
         valTuples.push(`(${payYear}, ${payMonth}, ${sqlEsc(cid)}, ${sqlEsc(fullname)}, ${smlSeq}, ${sqlEsc(hoscode)}, ${sqlEsc(hospname)}, ${rowOrder}, ${numVals.join(', ')}, ${sqlEsc(remark)})`);
+      }
+
+      // ลบแถวรหัสชั่วคราว NM_... เดิมของคนกลุ่มที่จับคู่เลข 13 หลักได้แล้ว เพื่อไม่ให้ซ้ำซ้อน
+      if (cleanupLegacyNmNames.length > 0) {
+        try {
+          const inList = cleanupLegacyNmNames.map((nm) => sqlEsc(nm)).join(',');
+          await db.query(`
+            DELETE FROM monthly_payroll_rpst
+            WHERE pay_year = ${payYear} AND pay_month = ${payMonth}
+              AND cid LIKE 'NM_%'
+              AND TRIM(fullname) COLLATE utf8_general_ci IN (${inList});
+          `);
+        } catch (_) {}
       }
 
       const updCols = ['fullname', 'sml_seq', 'hoscode', 'hospname', 'row_order', ...RPST_PAYROLL_ALL_NUM_COLS, 'remark']
@@ -21230,7 +21370,9 @@ export async function onRequest(context) {
         pay_year: payYear,
         pay_month: payMonth,
         saved_count: valTuples.length,
-        matched_cid_count: matchedCidCount
+        matched_cid_count: matchedCidCount,
+        matched_via_extra_tables: matchedViaExtraTables,
+        unmatched_list: unmatchedList
       }), { headers: corsHeaders });
     }
 
