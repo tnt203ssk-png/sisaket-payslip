@@ -2608,7 +2608,17 @@ function isPaoDivisionUnit(hname, smlSeq) {
 function normalizeWorkGroupNullable(rawGroup) {
   const s = normalizeSpaces(rawGroup || '');
   if (!s) return '';
-  if (s.includes('กอง/สำนัก') || s.includes('สถานศึกษา อบจ') || s.includes('ฝ่ายอำนวยการ')) return s;
+  if (
+    s.startsWith('ฝ่าย') ||
+    s.startsWith('ส่วน') ||
+    s.startsWith('กลุ่มงาน') ||
+    s.startsWith('โรงเรียน') ||
+    s.startsWith('หน่วยตรวจสอบ') ||
+    s.includes('กอง/สำนัก') ||
+    s.includes('สถานศึกษา อบจ')
+  ) {
+    return s;
+  }
   return normalizeFrameworkWorkGroup(s);
 }
 

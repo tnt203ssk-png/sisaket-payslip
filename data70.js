@@ -481,25 +481,115 @@ const DATA70_WORK_GROUPS = [
   "สายงานสอน / สถานศึกษา อบจ."
 ];
 
-// 5.1B Master Data: สำนัก/กอง/หน่วยงาน/สถานศึกษา สังกัด อบจ.ศรีสะเกษ (นอกเหนือจาก รพ.สต. 145 แห่ง) (#119)
-const PAO_SISAKET_DIVISIONS = [
-  "สำนักปลัดองค์การบริหารส่วนจังหวัด",
-  "สำนักการศึกษา ศาสนาและวัฒนธรรม",
-  "สำนักช่าง",
-  "กองยุทธศาสตร์และงบประมาณ",
-  "กองคลัง",
-  "กองการเจ้าหน้าที่",
-  "กองพัสดุและทรัพย์สิน",
-  "กองสาธารณสุข",
-  "กองสวัสดิการสังคม",
-  "กองการท่องเที่ยวและกีฬา",
-  "กองกิจการสภาองค์การบริหารส่วนจังหวัด",
-  "กองป้องกันและบรรเทาสาธารณภัย",
-  "กองทรัพยากรธรรมชาติและสิ่งแวดล้อม",
-  "หน่วยตรวจสอบภายใน",
-  "สถานศึกษา / โรงเรียนในสังกัด อบจ.ศรีสะเกษ",
-  "หน่วยงานอื่นในสังกัด อบจ.ศรีสะเกษ"
+// 5.1B Master Data: โครงสร้างส่วนราชการ อบจ.ศรีสะเกษ ครบทั้ง 9 ส่วนราชการหลัก + ฝ่าย/ส่วน/กลุ่มงาน (ตามผังโครงสร้างทางการ) (#119, #120)
+const PAO_SISAKET_ORG_STRUCTURE = [
+  {
+    division: 'สำนักปลัดองค์การบริหารส่วนจังหวัด',
+    units: [
+      'ฝ่ายอำนวยการ',
+      'ฝ่ายสวัสดิการสังคม',
+      'ฝ่ายนิติการ',
+      'ฝ่ายป้องกันและบรรเทาสาธารณภัย',
+      'ฝ่ายส่งเสริมการท่องเที่ยว'
+    ]
+  },
+  {
+    division: 'สำนักงานเลขานุการองค์การบริหารส่วนจังหวัด',
+    units: [
+      'ฝ่ายกิจการสภา',
+      'ฝ่ายการประชุม',
+      'ฝ่ายกิจการคณะผู้บริหาร'
+    ]
+  },
+  {
+    division: 'สำนักคลัง',
+    units: [
+      'ส่วนบริหารงานคลัง / ฝ่ายการเงิน',
+      'ส่วนบริหารงานคลัง / ฝ่ายบัญชี',
+      'ส่วนบริหารงานคลัง / ฝ่ายพัฒนารายได้',
+      'ส่วนบริหารงานพัสดุ / ฝ่ายการพัสดุ',
+      'ส่วนบริหารงานพัสดุ / ฝ่ายทะเบียนทรัพย์สิน',
+      'ฝ่ายบริหารงานทั่วไป'
+    ]
+  },
+  {
+    division: 'สำนักช่าง',
+    units: [
+      'ส่วนพัฒนาโครงสร้างพื้นฐาน / ฝ่ายก่อสร้างและซ่อมบำรุง',
+      'ส่วนพัฒนาโครงสร้างพื้นฐาน / ฝ่ายเครื่องจักรกล',
+      'ส่วนวิศวกรรมการก่อสร้าง / ฝ่ายสำรวจ',
+      'ส่วนวิศวกรรมการก่อสร้าง / ฝ่ายออกแบบ',
+      'ฝ่ายบริหารงานทั่วไป'
+    ]
+  },
+  {
+    division: 'กองสาธารณสุข',
+    units: [
+      'ฝ่ายส่งเสริมสุขภาพ',
+      'ฝ่ายป้องกันและควบคุมโรค',
+      'ฝ่ายบริหารงานทั่วไป',
+      'ฝ่ายบริหารงานสาธารณสุข',
+      'กลุ่มงานบริการแพทย์ฉุกเฉิน'
+    ]
+  },
+  {
+    division: 'กองยุทธศาสตร์และงบประมาณ',
+    units: [
+      'ฝ่ายนโยบายและแผนงาน',
+      'ฝ่ายงบประมาณ',
+      'ฝ่ายตรวจติดตามและประเมินผล',
+      'ฝ่ายประชาสัมพันธ์'
+    ]
+  },
+  {
+    division: 'กองการศึกษา ศาสนาและวัฒนธรรม',
+    units: [
+      'ฝ่ายบริหารการศึกษา',
+      'ฝ่ายส่งเสริมการศึกษา ศาสนาและวัฒนธรรม',
+      'กลุ่มงานนิเทศการศึกษา',
+      'โรงเรียนในสังกัด'
+    ]
+  },
+  {
+    division: 'กองการเจ้าหน้าที่',
+    units: [
+      'ฝ่ายสรรหาและบรรจุแต่งตั้ง',
+      'ฝ่ายส่งเสริมการพัฒนาบุคลากร',
+      'ฝ่ายวินัยและส่งเสริมคุณธรรม'
+    ]
+  },
+  {
+    division: 'หน่วยตรวจสอบภายใน',
+    units: [
+      'หน่วยตรวจสอบภายใน'
+    ]
+  }
 ];
+
+const PAO_SISAKET_DIVISIONS = (() => {
+  const list = [];
+  for (const grp of PAO_SISAKET_ORG_STRUCTURE) {
+    list.push(grp.division);
+    for (const u of grp.units) {
+      if (u && u !== grp.division) {
+        list.push(`${grp.division} — ${u}`);
+      }
+    }
+  }
+  return list;
+})();
+
+function parsePaoDivisionAndUnit(rawHname) {
+  const h = String(rawHname || '').trim();
+  if (!h) return null;
+  for (const grp of PAO_SISAKET_ORG_STRUCTURE) {
+    if (h === grp.division) return { division: grp.division, unit: '', units: grp.units };
+    if (h.startsWith(`${grp.division} — `)) {
+      return { division: grp.division, unit: h.slice(grp.division.length + 3).trim(), units: grp.units };
+    }
+  }
+  return null;
+}
 
 function isPaoDivisionHname(rawHname) {
   const h = String(rawHname || '').trim();
@@ -1077,8 +1167,8 @@ function updateDynamicHospitalCountLabels() {
   const n = DATA70_HOSPITALS.length;
   const setText = (id, text) => { const el = document.getElementById(id); if (el) el.textContent = text; };
   setText('admD70FilterHospLabel', `🏥 กรองตาม รพ.สต. (${n} แห่ง):`);
-  setText('d70HospFieldLabel', `ชื่อ รพ.สต. (${n} แห่ง):`);
-  setText('d70SmlSeqFieldLabel', `ลำดับ sml (1-${n}):`);
+  setText('d70HospFieldLabel', `สังกัดหน่วยงาน (ส่วนราชการ อบจ. 9 สำนัก/กอง หรือ รพ.สต. ${n} แห่ง):`);
+  setText('d70SmlSeqFieldLabel', `ลำดับ sml (รพ.สต. 1-${n} / อบจ.=0):`);
   setText('btnOpenManpowerModal', `🏛️ กรอบอัตรากำลัง (${n} รพ.สต.)`);
   setText('mcHospCountBadge', `${n} แห่ง`);
 }
@@ -1151,27 +1241,67 @@ function syncDynamicHospitalsFromRows(rows) {
   return changed;
 }
 
+function syncD70WorkGroupDropdownForOrg(hnameVal, preferredWorkGroup) {
+  const wgEl = document.getElementById('d70_work_group');
+  if (!wgEl) return;
+  const curVal = preferredWorkGroup !== undefined ? preferredWorkGroup : wgEl.value;
+  const paoInfo = parsePaoDivisionAndUnit(hnameVal);
+  if (paoInfo) {
+    const opts = Array.from(new Set([...paoInfo.units, 'ฝ่าย/กลุ่มงานตามโครงสร้างกอง/สำนัก อบจ.']));
+    populateSelectOptions(wgEl, opts, '-- เลือกฝ่าย / กลุ่มงานในสำนัก/กอง --');
+    const targetWg = paoInfo.unit || (opts.includes(curVal) ? curVal : (opts[0] || ''));
+    if (targetWg) {
+      if (!opts.includes(targetWg)) {
+        const o = document.createElement('option');
+        o.value = targetWg;
+        o.textContent = targetWg;
+        wgEl.appendChild(o);
+      }
+      wgEl.value = targetWg;
+    }
+  } else {
+    populateSelectOptions(wgEl, DATA70_WORK_GROUPS, '-- เลือกกลุ่มงาน (4 กลุ่มงานมาตรฐาน รพ.สต.) --');
+    if (curVal) {
+      if (!Array.from(wgEl.options).some((o) => o.value === curVal)) {
+        const o = document.createElement('option');
+        o.value = curVal;
+        o.textContent = curVal;
+        wgEl.appendChild(o);
+      }
+      wgEl.value = curVal;
+    }
+  }
+}
+
 function renderHospitalSelectOptions(filterKeyword, selectedHname) {
   const sel = document.getElementById('d70_hname');
   if (!sel) return;
   const curVal = selectedHname !== undefined ? selectedHname : sel.value;
   const kw = String(filterKeyword || '').trim().toLowerCase();
 
-  let html = `<option value="">-- เลือกสังกัด (สำนัก/กอง อบจ. หรือ รพ.สต. ${DATA70_HOSPITALS.length} แห่ง) --</option>`;
+  let html = `<option value="">-- เลือกสังกัด (ส่วนราชการ อบจ. 9 สำนัก/กอง หรือ รพ.สต. ${DATA70_HOSPITALS.length} แห่ง) --</option>`;
 
-  // กลุ่มที่ 1: สำนัก / กอง / สถานศึกษา สังกัด อบจ.ศรีสะเกษ (#119)
-  let paoOpts = '';
-  for (const divName of PAO_SISAKET_DIVISIONS) {
-    const label = `🏛️ ${divName}`;
-    if (!kw || label.toLowerCase().includes(kw) || divName === curVal) {
-      paoOpts += `<option value="${divName}">${label}</option>`;
+  // กลุ่มที่ 1: ส่วนราชการ อบจ.ศรีสะเกษ (9 สำนัก/กอง/หน่วย แยกตามผังโครงสร้างทางการ พร้อมฝ่าย/ส่วน/กลุ่มงาน) (#120)
+  for (const grp of PAO_SISAKET_ORG_STRUCTURE) {
+    let grpOpts = '';
+    const mainLabel = `🏛️ ${grp.division} (ภาพรวม)`;
+    if (!kw || mainLabel.toLowerCase().includes(kw) || grp.division === curVal) {
+      grpOpts += `<option value="${grp.division}">${mainLabel}</option>`;
+    }
+    for (const u of grp.units) {
+      if (!u || u === grp.division) continue;
+      const fullVal = `${grp.division} — ${u}`;
+      const subLabel = `   ↳ ${grp.division} — ${u}`;
+      if (!kw || fullVal.toLowerCase().includes(kw) || fullVal === curVal) {
+        grpOpts += `<option value="${fullVal}">${subLabel}</option>`;
+      }
+    }
+    if (grpOpts) {
+      html += `<optgroup label="🏛️ ${grp.division}">${grpOpts}</optgroup>`;
     }
   }
-  if (paoOpts) {
-    html += `<optgroup label="🏛️ สำนัก / กอง / สถานศึกษา สังกัด อบจ.ศรีสะเกษ (${PAO_SISAKET_DIVISIONS.length} หน่วยงาน)">${paoOpts}</optgroup>`;
-  }
 
-  // กลุ่มที่ 2: รพ.สต. 145 แห่ง
+  // กลุ่มที่ 2: สอน. และ รพ.สต. 145 แห่ง
   let rpstOpts = '';
   for (const h of DATA70_HOSPITALS) {
     const label = `[ลำดับ ${h.sml_seq}] ${h.hname} (ขนาด ${h.sml_size})`;
@@ -1180,7 +1310,7 @@ function renderHospitalSelectOptions(filterKeyword, selectedHname) {
     }
   }
   if (rpstOpts) {
-    html += `<optgroup label="🏥 โรงพยาบาลส่งเสริมสุขภาพตำบล (รพ.สต. ${DATA70_HOSPITALS.length} แห่ง)">${rpstOpts}</optgroup>`;
+    html += `<optgroup label="🏥 สถานีอนามัยเฉลิมพระเกียรติฯ และ รพ.สต. (${DATA70_HOSPITALS.length} แห่ง)">${rpstOpts}</optgroup>`;
   }
 
   // กรณีค่าเดิมไม่อยู่ในรายการ ให้เพิ่มตัวเลือกไว้ด้วย
@@ -1208,16 +1338,14 @@ function onD70HospitalChange() {
   const found = DATA70_HOSPITALS.find(h => h.hname === val);
   const smlSeqEl = document.getElementById('d70_sml_seq');
   const smlSizeEl = document.getElementById('d70_sml_size');
-  const wgEl = document.getElementById('d70_work_group');
   if (found) {
     if (smlSeqEl) smlSeqEl.value = found.sml_seq;
     if (smlSizeEl) smlSizeEl.value = found.sml_size;
+    syncD70WorkGroupDropdownForOrg(val);
   } else if (isPaoDivisionHname(val)) {
     if (smlSeqEl) smlSeqEl.value = 0;
     if (smlSizeEl) smlSizeEl.value = 'อบจ.';
-    if (wgEl && !wgEl.value) {
-      wgEl.value = val.includes('สถานศึกษา') ? 'สายงานสอน / สถานศึกษา อบจ.' : 'ฝ่าย/กลุ่มงานตามโครงสร้างกอง/สำนัก อบจ.';
-    }
+    syncD70WorkGroupDropdownForOrg(val);
   }
   const assumeEl = document.getElementById('d70_assume_vacant_cid');
   if (assumeEl) assumeEl.value = '';
