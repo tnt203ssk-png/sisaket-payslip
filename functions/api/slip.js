@@ -11146,6 +11146,206 @@ async function syncTbmainPaoDivisionsToData70(db, forceRun = false) {
   return { inserted, skipped_rpst: skippedRpst, skipped_duplicate: skippedDuplicate, cached: false };
 }
 
+    // Admin Action: นำเข้าจำหน่ายบุคลากรพ้นจากตำแหน่งแบบกลุ่ม (เกษียณอายุ / ย้ายไปต่างจังหวัด / ลาออก / เสียชีวิต — คงเลขตำแหน่งเป็นอัตราว่าง) (#126)
+    if (action === 'bulk_separate_personnel') {
+      await ensureAdminUsersTable(db);
+      await ensureData70Table(db);
+      await ensurePersonnelOrdersTable(db);
+      await ensureAdminAuditLogTable(db);
+      const auth = await requireAdminAuth(db, body, url, corsHeaders);
+      if (!auth.ok) {
+        db.close();
+        return auth.response;
+      }
+
+      const ALLOWED_SEP = new Set(['เกษียณอายุ', 'ย้ายไปต่างจังหวัด', 'ลาออก', 'เสียชีวิต']);
+      const normalizeSepStatus = (raw) => {
+        const s = normalizeSpaces(raw || '');
+        if (!s) return '';
+        if (s.includes('เกษียณ')) return 'เกษียณอายุ';
+        if (s.includes('ย้าย')) return 'ย้ายไปต่างจังหวัด';
+        if (s.includes('ลาออก')) return 'ลาออก';
+        if (s.includes('เสียชีวิต') || s.includes('ตาย') || s.includes('ถึงแก่กรรม')) return 'เสียชีวิต';
+        return ALLOWED_SEP.has(s) ? s : '';
+      };
+
+      const dryRun = body.dry_run !== false;
+      const defaultStatus = normalizeSepStatus(body.default_status || 'เกษียณอายุ') || 'เกษียณอายุ';
+      const defaultDate = formatThaiDateISO(body.default_date || '') || '';
+      const defaultOrderNo = normalizeSpaces(body.default_order_no || '');
+      const items = Array.isArray(body.rows) ? body.rows : [];
+      if (items.length === 0) {
+        db.close();
+        return new Response(JSON.stringify({ success: false, message: 'ไม่มีรายการสำหรับจำหน่าย' }), { status: 400, headers: corsHeaders });
+      }
+
+      // โหลดดัชนี personnel_data70 ทั้งหมดเพื่อจับคู่ด้วย CID -> เลขตำแหน่ง -> ชื่อ-สกุล
+      const normName = (s) => normalizeSpaces(s || '')
+        .replace(/^(?:ว่าที่\s*(?:ร้อยตรีหญิง|ร้อยตรี|ร\.?ต\.?หญิง|ร\.?ต\.?)\s*|นางสาว|นาวสาว|น\.?ส\.?|นาง|นาย|ดร\.?|ทพ\.?|ทพญ\.?|ภก\.?|ภญ\.?|นพ\.?|พญ\.?)\s*/i, '')
+        .replace(/\s+/g, '')
+        .trim();
+
+      const qAll = await db.query(`
+        SELECT cid, fullname, sml_seq, hname, work_group, current_position, current_level, position_no, salary, employment_status
+        FROM personnel_data70
+        WHERE UPPER(TRIM(cid)) NOT LIKE 'VAC%';
+      `);
+      const byCid = new Map();
+      const byPosNo = new Map();
+      const byName = new Map();
+      for (const r of (qAll.rows || [])) {
+        const c13 = cleanCid13(r.cid || '');
+        if (c13.length === 13) byCid.set(c13, r);
+        const pno = formatPositionNumber(r.position_no || '');
+        if (pno) byPosNo.set(pno, r);
+        const nm = normName(r.fullname || '');
+        if (nm && !byName.has(nm)) byName.set(nm, r);
+      }
+
+      const matchedList = [];
+      const notFoundList = [];
+      const seenCids = new Set();
+      let updatedCount = 0;
+
+      for (let i = 0; i < items.length; i++) {
+        const it = items[i] || {};
+        const rawCid = cleanCid13(it.cid || '');
+        const rawPosNo = formatPositionNumber(it.position_no || '');
+        const rawName = normalizeSpaces(it.fullname || '');
+        const nmKey = normName(rawName);
+
+        let hit = null;
+        let matchedBy = '';
+        if (rawCid.length === 13 && byCid.has(rawCid)) {
+          hit = byCid.get(rawCid);
+          matchedBy = 'เลข 13 หลัก';
+        } else if (rawPosNo && byPosNo.has(rawPosNo)) {
+          hit = byPosNo.get(rawPosNo);
+          matchedBy = 'เลขตำแหน่ง';
+        } else if (nmKey && byName.has(nmKey)) {
+          hit = byName.get(nmKey);
+          matchedBy = 'ชื่อ-สกุล';
+        }
+
+        if (!hit) {
+          notFoundList.push({
+            row_no: i + 1,
+            cid: rawCid,
+            fullname: rawName,
+            position_no: rawPosNo,
+            reason: 'ไม่พบในตาราง personnel_data70'
+          });
+          continue;
+        }
+
+        const hitCid = cleanCid13(hit.cid || '');
+        if (seenCids.has(hitCid)) continue;
+        seenCids.add(hitCid);
+
+        const newStatus = normalizeSepStatus(it.status || '') || defaultStatus;
+        const effDate = formatThaiDateISO(it.effective_date || '') || defaultDate;
+        const orderNo = normalizeSpaces(it.order_no || '') || defaultOrderNo;
+        const remark = normalizeSpaces(it.remark || '') || `จำหน่ายพ้นจากตำแหน่ง (${newStatus}) คงเลขตำแหน่งเป็นอัตราว่าง${orderNo ? ` ตามคำสั่งที่ ${orderNo}` : ''}`;
+
+        if (!dryRun) {
+          // 1) อัปเดตสถานะพ้นจากตำแหน่งใน personnel_data70 (คง position_no เป็นอัตราว่าง)
+          await db.query(`
+            UPDATE personnel_data70
+            SET employment_status = ${sqlEsc(newStatus)},
+                employment_status_date = ${sqlEsc(effDate)},
+                employment_status_note = ${sqlEsc(remark)}
+            WHERE REPLACE(TRIM(cid), '-', '') COLLATE utf8_general_ci = ${sqlEsc(hitCid)} COLLATE utf8_general_ci;
+          `);
+
+          // 2) ปลดคนครองออกจาก manpower_framework (คงเลขตำแหน่งเป็นช่องอัตราว่าง)
+          try {
+            await db.query(`
+              UPDATE manpower_framework
+              SET assigned_cid = '',
+                  note = ${sqlEsc(`ว่างจาก ${hit.fullname || hitCid} (${newStatus}${effDate ? ` มีผล ${effDate}` : ''})`)}
+              WHERE REPLACE(TRIM(assigned_cid), '-', '') COLLATE utf8_general_ci = ${sqlEsc(hitCid)} COLLATE utf8_general_ci;
+            `);
+          } catch (_) {}
+
+          // 3) บันทึกประวัติลง personnel_orders
+          try {
+            const hInfo = resolveLegacyHospitalInfo({ hname: hit.hname || '' });
+            await upsertPersonnelOrderRecord(db, {
+              cid: hitCid,
+              fullname: normalizeSpaces(hit.fullname || ''),
+              order_type: newStatus,
+              order_no: orderNo || `SEP-${effDate || new Date().toISOString().slice(0, 10)}`,
+              order_date: effDate || '',
+              effective_date: effDate || '',
+              old_hospname: normalizeSpaces(hit.hname || ''),
+              old_hoscode: hInfo.hoscode || '',
+              old_workgroup: normalizeSpaces(hit.work_group || ''),
+              old_position: normalizeSpaces(hit.current_position || ''),
+              old_level: normalizeSpaces(hit.current_level || ''),
+              old_position_no: formatPositionNumber(hit.position_no || ''),
+              new_hospname: `จำหน่าย (${newStatus})`,
+              new_hoscode: '',
+              new_workgroup: '',
+              new_position: '',
+              new_level: '',
+              new_position_no: formatPositionNumber(hit.position_no || ''),
+              salary: Number(hit.salary || 0) || 0,
+              remark
+            });
+          } catch (_) {}
+
+          updatedCount++;
+        }
+
+        matchedList.push({
+          cid: hitCid,
+          fullname: normalizeSpaces(hit.fullname || ''),
+          hname: normalizeSpaces(hit.hname || ''),
+          sml_seq: Number(hit.sml_seq || 0) || 0,
+          current_position: normalizeSpaces(hit.current_position || ''),
+          current_level: normalizeSpaces(hit.current_level || ''),
+          position_no: formatPositionNumber(hit.position_no || ''),
+          old_status: normalizeSpaces(hit.employment_status || '') || 'ปฏิบัติงานปกติ',
+          new_status: newStatus,
+          effective_date: effDate,
+          order_no: orderNo,
+          remark,
+          matched_by: matchedBy
+        });
+      }
+
+      if (!dryRun && updatedCount > 0) {
+        _data70CountsCache.d70Count = null;
+        _data70CountsCache.d70Ts = 0;
+        const actorDisplayName = auth.status?.fullname || await resolvePersonNameByCid(db, auth.adminCid, auth.adminCid);
+        await writeAuditLog(db, {
+          actorCid: auth.adminCid,
+          actorName: actorDisplayName,
+          actorRole: auth.status?.role || 'admin',
+          actionType: 'UPDATE_DATA70',
+          targetCid: 'BATCH_SEPARATION',
+          targetName: `จำหน่ายบุคลากรพ้นจากตำแหน่ง ${updatedCount} คน`,
+          changedFields: `นำเข้าจำหน่ายบุคลากรพ้นจากตำแหน่ง (คงเลขตำแหน่งเป็นอัตราว่าง) สำเร็จ ${updatedCount} คน | ไม่พบ ${notFoundList.length} รายการ | สถานะเริ่มต้น: ${defaultStatus}`,
+          ipAddress: clientIp
+        });
+      }
+
+      db.close();
+      return new Response(JSON.stringify({
+        success: true,
+        dry_run: dryRun,
+        total_input: items.length,
+        matched_count: matchedList.length,
+        updated_count: dryRun ? matchedList.length : updatedCount,
+        not_found_count: notFoundList.length,
+        matched_list: matchedList,
+        not_found_list: notFoundList,
+        message: dryRun
+          ? `ตรวจสอบจับคู่สำเร็จ: พบ ${matchedList.length} คน (ไม่พบ ${notFoundList.length} รายการ)`
+          : `จำหน่ายบุคลากรพ้นจากตำแหน่ง (คงเลขตำแหน่งเป็นอัตราว่าง) สำเร็จครบ ${updatedCount} คน!`
+      }), { headers: corsHeaders });
+    }
+
     // Admin Action: ซิงค์บุคลากรทุกสำนัก/กอง อบจ. จาก tbmain + tboffice เข้า personnel_data70 ทันที (เฉพาะ Admin/Super Admin) (#122)
     if (action === 'sync_tbmain_pao_to_data70') {
       await ensureAdminUsersTable(db);

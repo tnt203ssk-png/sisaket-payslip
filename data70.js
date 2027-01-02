@@ -28170,3 +28170,281 @@ async function openAddPersonInActivePaoDivision(optDivisionName) {
   }
 }
 window.openAddPersonInActivePaoDivision = openAddPersonInActivePaoDivision;
+
+// ============================================================================
+// ส่วนที่ 26: นำเข้าจำหน่ายบุคลากรพ้นจากตำแหน่งแบบกลุ่ม (รพ.สต. & 9 สำนัก/กอง อบจ.)
+// เงื่อนไข 4 สถานะ: เกษียณอายุ / ย้ายไปต่างจังหวัด / ลาออก / เสียชีวิต (คงเลขตำแหน่งเป็นอัตราว่าง) (#126)
+// ============================================================================
+let _bulkSepParsedRows = [];
+let _bulkSepDryRunResult = null;
+
+function openBulkSeparationModal() {
+  if (!hasData70AdminPermission()) {
+    alert('⛔ เฉพาะผู้ดูแลระบบ (Admin / Super Admin) เท่านั้น');
+    return;
+  }
+  _bulkSepParsedRows = [];
+  _bulkSepDryRunResult = null;
+  const modal = document.getElementById('bulkSeparationModal');
+  if (modal) modal.style.display = 'block';
+  const fileEl = document.getElementById('bulkSepFileInput');
+  if (fileEl) fileEl.value = '';
+  const pasteEl = document.getElementById('bulkSepQuickPaste');
+  if (pasteEl) pasteEl.value = '';
+  const stEl = document.getElementById('bulkSepStatusBox');
+  if (stEl) { stEl.style.display = 'none'; stEl.innerHTML = ''; }
+  const wrapEl = document.getElementById('bulkSepPreviewWrap');
+  if (wrapEl) wrapEl.innerHTML = '';
+  const btnCommit = document.getElementById('btnBulkSepCommit');
+  if (btnCommit) { btnCommit.disabled = true; btnCommit.style.opacity = '0.55'; }
+}
+window.openBulkSeparationModal = openBulkSeparationModal;
+
+function closeBulkSeparationModal() {
+  const modal = document.getElementById('bulkSeparationModal');
+  if (modal) modal.style.display = 'none';
+}
+window.closeBulkSeparationModal = closeBulkSeparationModal;
+
+function downloadBulkSeparationTemplateExcel() {
+  if (typeof XLSX === 'undefined') { alert('ไม่พบไลบรารี SheetJS (XLSX)'); return; }
+  const aoa = [
+    ['เลข 13 หลัก (CID)', 'ชื่อ-สกุล', 'เลขตำแหน่ง', 'สถานะ/เงื่อนไข (เกษียณอายุ/ย้ายไปต่างจังหวัด/ลาออก/เสียชีวิต)', 'วันที่มีผล (พ.ศ. YYYY-MM-DD)', 'เลขที่คำสั่ง', 'หมายเหตุ'],
+    ['1339900203998', 'นางสาวตัวอย่าง ใจดี', '', 'ลาออก', '2569-10-01', '1001/2569', 'จำหน่ายรายชื่อค้างระบบ (คงเลขตำแหน่งเป็นอัตราว่าง)'],
+    ['', 'นายตัวอย่าง เกษียณสุข', '55-1-06-3601-001(ถ)', 'เกษียณอายุ', '2569-10-01', '1002/2569', 'เกษียณอายุราชการ 1 ต.ค. 2569']
+  ];
+  const ws = XLSX.utils.aoa_to_sheet(aoa);
+  ws['!cols'] = [{ wch: 18 }, { wch: 28 }, { wch: 22 }, { wch: 24 }, { wch: 18 }, { wch: 16 }, { wch: 36 }];
+  const wb = XLSX.utils.book_new();
+  XLSX.utils.book_append_sheet(wb, ws, 'นำเข้าจำหน่ายบุคลากร');
+  XLSX.writeFile(wb, 'Template_Import_Bulk_Separation_PAO_RPST.xlsx');
+}
+window.downloadBulkSeparationTemplateExcel = downloadBulkSeparationTemplateExcel;
+
+async function handleBulkSeparationFileSelect(event) {
+  const input = event?.target;
+  const file = input?.files?.[0];
+  if (!file) return;
+  if (String(file.name || '').toLowerCase().endsWith('.pdf')) {
+    alert('⛔ ระบบไม่รองรับไฟล์ .pdf กรุณาใช้ไฟล์ Excel (.xlsx / .xls) หรือ .csv เท่านั้น');
+    input.value = '';
+    return;
+  }
+  if (typeof XLSX === 'undefined') { alert('ไม่พบไลบรารี SheetJS (XLSX)'); return; }
+  try {
+    const buf = await file.arrayBuffer();
+    const wb = XLSX.read(buf, { type: 'array', raw: false });
+    const ws = wb.Sheets[wb.SheetNames[0]];
+    const aoa = XLSX.utils.sheet_to_json(ws, { header: 1, defval: '' });
+    if (!aoa || aoa.length === 0) return;
+
+    // หาแถวหัวตารางและตำแหน่งคอลัมน์อัตโนมัติ
+    let headerIdx = -1;
+    const colIdx = { cid: 0, fullname: 1, position_no: 2, status: 3, effective_date: 4, order_no: 5, remark: 6 };
+    for (let r = 0; r < Math.min(8, aoa.length); r++) {
+      const cells = (aoa[r] || []).map((v) => String(v || '').replace(/\s+/g, ' ').trim());
+      const joined = cells.join(' | ');
+      if (/13\s*หลัก|cid|ชื่อ.?สกุล|รายชื่อ|เลขตำแหน่ง/i.test(joined)) {
+        headerIdx = r;
+        colIdx.cid = -1; colIdx.fullname = -1; colIdx.position_no = -1;
+        colIdx.status = -1; colIdx.effective_date = -1; colIdx.order_no = -1; colIdx.remark = -1;
+        cells.forEach((h, i) => {
+          if (/13\s*หลัก|เลขบัตร|cid|idno/i.test(h)) colIdx.cid = i;
+          else if (/ชื่อ.?สกุล|รายชื่อ|fullname/i.test(h)) colIdx.fullname = i;
+          else if (/เลข.*ตำแหน่ง|position_no/i.test(h)) colIdx.position_no = i;
+          else if (/สถานะ|เงื่อนไข|สาเหตุ|status|จำหน่าย/i.test(h)) colIdx.status = i;
+          else if (/วัน.*มีผล|วันที่|effective/i.test(h)) colIdx.effective_date = i;
+          else if (/คำสั่ง|order/i.test(h)) colIdx.order_no = i;
+          else if (/หมายเหตุ|remark/i.test(h)) colIdx.remark = i;
+        });
+        break;
+      }
+    }
+
+    const parsed = [];
+    const startR = headerIdx >= 0 ? headerIdx + 1 : 0;
+    for (let r = startR; r < aoa.length; r++) {
+      const row = aoa[r] || [];
+      const cid = colIdx.cid >= 0 ? String(row[colIdx.cid] || '').replace(/\D/g, '').trim() : '';
+      const fullname = colIdx.fullname >= 0 ? String(row[colIdx.fullname] || '').replace(/\s+/g, ' ').trim() : '';
+      const position_no = colIdx.position_no >= 0 ? String(row[colIdx.position_no] || '').trim() : '';
+      if (!cid && !fullname && !position_no) continue;
+      parsed.push({
+        cid,
+        fullname,
+        position_no,
+        status: colIdx.status >= 0 ? String(row[colIdx.status] || '').trim() : '',
+        effective_date: colIdx.effective_date >= 0 ? String(row[colIdx.effective_date] || '').trim() : '',
+        order_no: colIdx.order_no >= 0 ? String(row[colIdx.order_no] || '').trim() : '',
+        remark: colIdx.remark >= 0 ? String(row[colIdx.remark] || '').trim() : ''
+      });
+    }
+    _bulkSepParsedRows = parsed;
+    const stEl = document.getElementById('bulkSepStatusBox');
+    if (stEl) {
+      stEl.style.display = 'block';
+      stEl.style.background = '#eff6ff';
+      stEl.style.border = '1px solid #93c5fd';
+      stEl.style.color = '#1e40af';
+      stEl.innerHTML = `📁 อ่านไฟล์ <b>${escapeHtml(file.name)}</b> สำเร็จ <b>${parsed.length}</b> รายการ — กรุณากดปุ่ม <b>"🔍 1. ตรวจสอบจับคู่ก่อนจำหน่าย (Dry-Run)"</b>`;
+    }
+  } catch (err) {
+    alert('อ่านไฟล์ไม่สำเร็จ: ' + err.message);
+  }
+}
+window.handleBulkSeparationFileSelect = handleBulkSeparationFileSelect;
+
+function collectBulkSeparationInputRows() {
+  const pasteVal = String(document.getElementById('bulkSepQuickPaste')?.value || '').trim();
+  const pasteRows = [];
+  if (pasteVal) {
+    const lines = pasteVal.split(/\r?\n/).map((l) => l.trim()).filter(Boolean);
+    for (const line of lines) {
+      const digits = line.replace(/\D/g, '');
+      if (digits.length === 13 && /^\d[\d\-\s]+$/.test(line)) {
+        pasteRows.push({ cid: digits, fullname: '', position_no: '', status: '', effective_date: '', order_no: '', remark: '' });
+      } else {
+        // รองรับกรณีวาง "13หลัก ชื่อ-สกุล" ในบรรทัดเดียวกัน
+        const mCid = line.match(/\b(\d{13})\b/);
+        const cid = mCid ? mCid[1] : '';
+        const fullname = mCid ? line.replace(mCid[1], '').replace(/[,\t|]+/g, ' ').trim() : line;
+        pasteRows.push({ cid, fullname, position_no: '', status: '', effective_date: '', order_no: '', remark: '' });
+      }
+    }
+  }
+  return [..._bulkSepParsedRows, ...pasteRows];
+}
+
+async function runBulkSeparationDryRun() {
+  const rows = collectBulkSeparationInputRows();
+  if (rows.length === 0) {
+    alert('กรุณาอัปโหลดไฟล์ Excel/CSV หรือวางรายชื่อ/เลข 13 หลักในช่องวางแบบรวดเร็วอย่างน้อย 1 รายการ');
+    return;
+  }
+  const btn = document.getElementById('btnBulkSepDryRun');
+  const origTxt = btn ? btn.textContent : '';
+  if (btn) { btn.disabled = true; btn.textContent = '⏳ กำลังตรวจสอบจับคู่...'; }
+  try {
+    const actorCid = getActiveActorCid();
+    const res = await apiPost({
+      action: 'bulk_separate_personnel',
+      requester_cid: actorCid,
+      admin_cid: actorCid,
+      dry_run: true,
+      default_status: document.getElementById('bulkSepDefaultStatus')?.value || 'เกษียณอายุ',
+      default_date: document.getElementById('bulkSepDefaultDate')?.value?.trim() || '',
+      default_order_no: document.getElementById('bulkSepDefaultOrderNo')?.value?.trim() || '',
+      rows
+    });
+    if (!res || !res.success) {
+      alert((res && res.message) || 'ตรวจสอบจับคู่ไม่สำเร็จ');
+      return;
+    }
+    _bulkSepDryRunResult = { rows, res };
+    const matched = res.matched_list || [];
+    const notFound = res.not_found_list || [];
+
+    const stEl = document.getElementById('bulkSepStatusBox');
+    if (stEl) {
+      stEl.style.display = 'block';
+      stEl.style.background = matched.length > 0 ? '#f0fdf4' : '#fffbeb';
+      stEl.style.border = matched.length > 0 ? '1px solid #86efac' : '1px solid #fcd34d';
+      stEl.style.color = matched.length > 0 ? '#166534' : '#92400e';
+      stEl.innerHTML = `🔍 <b>ผลการตรวจสอบ (Dry-Run):</b> นำเข้า ${res.total_input} รายการ | จับคู่พบในระบบ <b>${matched.length} คน</b> | ไม่พบ <b>${notFound.length} รายการ</b>`;
+    }
+
+    const wrapEl = document.getElementById('bulkSepPreviewWrap');
+    if (wrapEl) {
+      let html = '';
+      if (matched.length > 0) {
+        html += `
+          <div style="font-weight:bold; color:#166534; font-size:12.5px; margin-bottom:4px;">✅ รายชื่อที่จะถูกจำหน่ายพ้นจากตำแหน่ง (คงเลขตำแหน่งเป็นอัตราว่าง) — ${matched.length} คน:</div>
+          <table width="100%" cellspacing="0" cellpadding="5" style="border-collapse:collapse; font-size:12px; margin-bottom:12px;">
+            <thead>
+              <tr style="background:#1e293b; color:#fff;">
+                <th style="border:1px solid #cbd5e1; width:36px;">ที่</th>
+                <th style="border:1px solid #cbd5e1; text-align:left;">เลข 13 หลัก / ชื่อ-สกุล</th>
+                <th style="border:1px solid #cbd5e1; text-align:left;">สังกัด (รพ.สต. / สำนัก-กอง)</th>
+                <th style="border:1px solid #cbd5e1; text-align:left;">ตำแหน่ง / เลขตำแหน่งที่จะคงว่าง</th>
+                <th style="border:1px solid #cbd5e1;">เงื่อนไขจำหน่าย</th>
+                <th style="border:1px solid #cbd5e1;">วันที่มีผล</th>
+                <th style="border:1px solid #cbd5e1;">จับคู่ด้วย</th>
+              </tr>
+            </thead>
+            <tbody>
+              ${matched.map((m, i) => `
+                <tr style="background:${i % 2 === 0 ? '#fff' : '#f8fafc'};">
+                  <td align="center" style="border:1px solid #cbd5e1;">${i + 1}</td>
+                  <td style="border:1px solid #cbd5e1;"><b>${escapeHtml(m.fullname)}</b><div style="font-size:11px; color:#64748b; font-family:Consolas,monospace;">${escapeHtml(m.cid)}</div></td>
+                  <td style="border:1px solid #cbd5e1;">${escapeHtml(m.hname || '-')}</td>
+                  <td style="border:1px solid #cbd5e1;">${escapeHtml(m.current_position || '-')} ${escapeHtml(m.current_level || '')}<div style="font-size:11px; color:#0f766e; font-weight:bold;">${escapeHtml(m.position_no || '(ยังไม่มีเลขตำแหน่ง)')}</div></td>
+                  <td align="center" style="border:1px solid #cbd5e1;"><span style="background:#ffe4e6; color:#9f1239; padding:2px 8px; border-radius:999px; font-weight:bold;">${escapeHtml(m.new_status)}</span></td>
+                  <td align="center" style="border:1px solid #cbd5e1;">${escapeHtml(m.effective_date || '-')}</td>
+                  <td align="center" style="border:1px solid #cbd5e1; font-size:11px; color:#475569;">${escapeHtml(m.matched_by)}</td>
+                </tr>
+              `).join('')}
+            </tbody>
+          </table>
+        `;
+      }
+      if (notFound.length > 0) {
+        html += `
+          <div style="font-weight:bold; color:#92400e; font-size:12.5px; margin-bottom:4px;">⚠️ รายชื่อที่ไม่พบในฐานข้อมูล personnel_data70 (${notFound.length} รายการ):</div>
+          <div style="background:#fffbeb; border:1px solid #fcd34d; border-radius:6px; padding:8px; font-size:12px;">
+            ${notFound.map((n) => `<div>• แถว ${n.row_no}: ${escapeHtml(n.cid || '')} ${escapeHtml(n.fullname || '')} ${escapeHtml(n.position_no || '')} — ${escapeHtml(n.reason)}</div>`).join('')}
+          </div>
+        `;
+      }
+      wrapEl.innerHTML = html;
+    }
+
+    const btnCommit = document.getElementById('btnBulkSepCommit');
+    if (btnCommit) {
+      btnCommit.disabled = matched.length === 0;
+      btnCommit.style.opacity = matched.length > 0 ? '1' : '0.55';
+    }
+  } catch (err) {
+    alert('เกิดข้อผิดพลาด: ' + err.message);
+  } finally {
+    if (btn) { btn.disabled = false; btn.textContent = origTxt; }
+  }
+}
+window.runBulkSeparationDryRun = runBulkSeparationDryRun;
+
+async function commitBulkSeparationBatch() {
+  if (!_bulkSepDryRunResult || !Array.isArray(_bulkSepDryRunResult.rows) || _bulkSepDryRunResult.rows.length === 0) {
+    alert('กรุณากดตรวจสอบจับคู่ (Dry-Run) ก่อนยืนยันจำหน่าย');
+    return;
+  }
+  const cnt = (_bulkSepDryRunResult.res?.matched_list || []).length;
+  if (!confirm(`ยืนยันจำหน่ายบุคลากรพ้นจากตำแหน่งจำนวน ${cnt} คน (คงเลขตำแหน่งเป็นอัตราว่าง + บันทึกประวัติคำสั่ง) หรือไม่?`)) return;
+
+  const btn = document.getElementById('btnBulkSepCommit');
+  const origTxt = btn ? btn.textContent : '';
+  if (btn) { btn.disabled = true; btn.textContent = '⏳ กำลังบันทึกการจำหน่าย...'; }
+  try {
+    const actorCid = getActiveActorCid();
+    const res = await apiPost({
+      action: 'bulk_separate_personnel',
+      requester_cid: actorCid,
+      admin_cid: actorCid,
+      dry_run: false,
+      default_status: document.getElementById('bulkSepDefaultStatus')?.value || 'เกษียณอายุ',
+      default_date: document.getElementById('bulkSepDefaultDate')?.value?.trim() || '',
+      default_order_no: document.getElementById('bulkSepDefaultOrderNo')?.value?.trim() || '',
+      rows: _bulkSepDryRunResult.rows
+    });
+    if (!res || !res.success) {
+      alert((res && res.message) || 'จำหน่ายไม่สำเร็จ');
+      return;
+    }
+    alert('✅ ' + res.message);
+    closeBulkSeparationModal();
+    if (typeof loadAdminData70List === 'function') await loadAdminData70List();
+  } catch (err) {
+    alert('เกิดข้อผิดพลาด: ' + err.message);
+  } finally {
+    if (btn) { btn.disabled = false; btn.textContent = origTxt; }
+  }
+}
+window.commitBulkSeparationBatch = commitBulkSeparationBatch;

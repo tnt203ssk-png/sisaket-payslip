@@ -2054,6 +2054,9 @@
             <button type="button" onclick="openBulkTransferOrderModal()" style="background:#0f766e; color:#fff; border:none; padding:5px 11px; border-radius:5px; font-weight:bold; font-size:12px; cursor:pointer; white-space:nowrap;" title="นำเข้าบัญชีแนบท้ายคำสั่งย้ายตำแหน่ง (Two-Pass Transfer เชื่อมโยงครบ 4 ตาราง: personnel_data70, manpower_framework, tbmain/person, personnel_orders)">
               🚚 นำเข้าคำสั่งย้ายตำแหน่ง (เชื่อมโยงทุกตาราง)
             </button>
+            <button type="button" onclick="openBulkSeparationModal()" style="background:#be123c; color:#fff; border:none; padding:5px 11px; border-radius:5px; font-weight:bold; font-size:12px; cursor:pointer; white-space:nowrap;" title="นำเข้าไฟล์ Excel/CSV หรือวางรายชื่อบุคลากร รพ.สต./สำนัก-กอง อบจ. ที่มีชื่อค้างในระบบเพื่อจำหน่ายพ้นจากตำแหน่ง (เกษียณอายุ / ย้ายไปต่างจังหวัด / ลาออก / เสียชีวิต — คงเลขตำแหน่งเป็นอัตราว่าง)">
+              📤 นำเข้าจำหน่ายบุคลากรพ้นสภาพ (เกษียณ/ย้าย/ลาออก/เสียชีวิต)
+            </button>
             <button type="button" onclick="openPersonnelOrdersRegistryModal()" style="background:#1e40af; color:#fff; border:none; padding:5px 11px; border-radius:5px; font-weight:bold; font-size:12px; cursor:pointer; white-space:nowrap;" title="เปิดดู ค้นหา และส่งออก Excel ทะเบียนประวัติคำสั่งย้าย/เลื่อนระดับทั้งหมด (personnel_orders)">
               📚 ทะเบียนประวัติคำสั่งย้าย/เลื่อนระดับทั้งหมด
             </button>
@@ -5168,9 +5171,70 @@
     </div>
   </div>
 
+  <!-- MODAL (#126): นำเข้าจำหน่ายบุคลากรพ้นจากตำแหน่งแบบกลุ่ม (เกษียณอายุ / ย้ายไปต่างจังหวัด / ลาออก / เสียชีวิต — คงเลขตำแหน่งเป็นอัตราว่าง) -->
+  <div id="bulkSeparationModal" style="display:none; position:fixed; inset:0; background:rgba(15,23,42,0.72); z-index:10125; overflow-y:auto; padding:16px;">
+    <div style="max-width:1120px; margin:0 auto; background:#fff; border-radius:12px; box-shadow:0 20px 50px rgba(0,0,0,0.35); overflow:hidden;">
+      <div style="background:linear-gradient(135deg,#9f1239,#be123c,#e11d48); color:#fff; padding:14px 18px; display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:10px;">
+        <div>
+          <div style="font-size:17px; font-weight:bold;">📤 นำเข้าจำหน่ายบุคลากรพ้นจากตำแหน่ง (รพ.สต. และ 9 สำนัก/กอง อบจ.)</div>
+          <div style="font-size:12px; opacity:0.95; margin-top:2px;">รองรับ 4 เงื่อนไข: <b>เกษียณอายุ</b> | <b>ย้ายไปต่างจังหวัด</b> | <b>ลาออก</b> | <b>เสียชีวิต</b> — คงเลขตำแหน่งเป็นอัตราว่าง + ซิงก์ผังโครงสร้างและประวัติคำสั่งอัตโนมัติ</div>
+        </div>
+        <button type="button" onclick="closeBulkSeparationModal()" style="background:rgba(255,255,255,0.2); color:#fff; border:1px solid rgba(255,255,255,0.45); padding:6px 12px; border-radius:6px; font-weight:bold; cursor:pointer;">✕ ปิด</button>
+      </div>
+      <div style="padding:16px;">
+        <!-- ตั้งค่าเงื่อนไขเริ่มต้น -->
+        <div style="display:grid; grid-template-columns:repeat(auto-fit, minmax(220px, 1fr)); gap:10px; background:#fff1f2; border:1px solid #fecdd3; border-radius:8px; padding:12px; margin-bottom:12px;">
+          <div>
+            <label for="bulkSepDefaultStatus" style="font-size:12px; font-weight:bold; color:#881337; display:block; margin-bottom:3px;">เงื่อนไขการจำหน่าย (ค่าเริ่มต้นกรณีในไฟล์ไม่ระบุ):</label>
+            <select id="bulkSepDefaultStatus" style="width:100%; padding:7px; font-size:13px; font-weight:bold; border:1px solid #fb7185; border-radius:5px; background:#fff;">
+              <option value="เกษียณอายุ">🎖️ เกษียณอายุ (คงเลขตำแหน่งเป็นอัตราว่าง)</option>
+              <option value="ย้ายไปต่างจังหวัด">🚗 ย้ายไปต่างจังหวัด (คงเลขตำแหน่งเป็นอัตราว่าง)</option>
+              <option value="ลาออก">🚪 ลาออก (คงเลขตำแหน่งเป็นอัตราว่าง)</option>
+              <option value="เสียชีวิต">🕊️ เสียชีวิต (คงเลขตำแหน่งเป็นอัตราว่าง)</option>
+            </select>
+          </div>
+          <div>
+            <label for="bulkSepDefaultDate" style="font-size:12px; font-weight:bold; color:#881337; display:block; margin-bottom:3px;">วันที่มีผล (พ.ศ. YYYY-MM-DD):</label>
+            <input type="text" id="bulkSepDefaultDate" value="2569-10-01" placeholder="เช่น 2569-10-01" style="width:100%; box-sizing:border-box; padding:7px; font-size:13px; border:1px solid #fb7185; border-radius:5px;">
+          </div>
+          <div>
+            <label for="bulkSepDefaultOrderNo" style="font-size:12px; font-weight:bold; color:#881337; display:block; margin-bottom:3px;">เลขที่คำสั่ง (ถ้ามี):</label>
+            <input type="text" id="bulkSepDefaultOrderNo" placeholder="เช่น 1234/2569 หรือ รายชื่อค้างระบบ" style="width:100%; box-sizing:border-box; padding:7px; font-size:13px; border:1px solid #fb7185; border-radius:5px;">
+          </div>
+        </div>
+
+        <!-- วิธีที่ 1: อัปโหลดไฟล์ Excel / CSV หรือ โหลดต้นแบบ -->
+        <div style="display:grid; grid-template-columns:1fr 1fr; gap:12px; margin-bottom:12px;">
+          <div style="background:#f8fafc; border:1px solid #cbd5e1; border-radius:8px; padding:12px;">
+            <div style="font-size:13px; font-weight:bold; color:#0f172a; margin-bottom:6px;">📁 วิธีที่ 1: นำเข้าจากไฟล์ Excel (.xlsx / .xls) หรือ .csv</div>
+            <div style="font-size:11.5px; color:#475569; margin-bottom:8px;">คอลัมน์ที่รองรับ: <code>เลข 13 หลัก (CID)</code>, <code>ชื่อ-สกุล</code>, <code>เลขตำแหน่ง</code>, <code>สถานะ/เงื่อนไข</code> (เกษียณอายุ/ย้ายไปต่างจังหวัด/ลาออก/เสียชีวิต), <code>วันที่มีผล</code>, <code>เลขที่คำสั่ง</code>, <code>หมายเหตุ</code></div>
+            <div style="display:flex; flex-wrap:wrap; gap:8px; align-items:center;">
+              <button type="button" onclick="downloadBulkSeparationTemplateExcel()" style="background:#0284c7; color:#fff; border:none; padding:6px 11px; border-radius:5px; font-weight:bold; font-size:12px; cursor:pointer;">📥 โหลดไฟล์ต้นแบบ (.xlsx)</button>
+              <input type="file" id="bulkSepFileInput" accept=".xlsx,.xls,.csv" onchange="handleBulkSeparationFileSelect(event)" style="font-size:12px; background:#fff; border:1px solid #94a3b8; padding:4px 6px; border-radius:4px;">
+            </div>
+          </div>
+
+          <div style="background:#f8fafc; border:1px solid #cbd5e1; border-radius:8px; padding:12px;">
+            <div style="font-size:13px; font-weight:bold; color:#0f172a; margin-bottom:6px;">📋 วิธีที่ 2: วางรายชื่อหรือเลข 13 หลักแบบรวดเร็ว (บรรทัดละ 1 คน)</div>
+            <textarea id="bulkSepQuickPaste" rows="3" placeholder="วางเลข 13 หลัก หรือ ชื่อ-สกุล บรรทัดละ 1 คน เช่น&#10;1339900203998&#10;นางสาวอติพร เดชกล้า&#10;1101500475197" style="width:100%; box-sizing:border-box; padding:6px 8px; font-size:12px; border:1px solid #94a3b8; border-radius:5px;"></textarea>
+          </div>
+        </div>
+
+        <!-- ปุ่มตรวจสอบ Dry-Run และ ยืนยันจำหน่าย -->
+        <div style="display:flex; flex-wrap:wrap; gap:8px; align-items:center; margin-bottom:12px;">
+          <button type="button" id="btnBulkSepDryRun" onclick="runBulkSeparationDryRun()" style="background:#2563eb; color:#fff; border:none; padding:8px 16px; border-radius:6px; font-weight:bold; font-size:13px; cursor:pointer;">🔍 1. ตรวจสอบจับคู่ก่อนจำหน่าย (Dry-Run)</button>
+          <button type="button" id="btnBulkSepCommit" onclick="commitBulkSeparationBatch()" disabled style="background:#be123c; color:#fff; border:none; padding:8px 18px; border-radius:6px; font-weight:bold; font-size:13px; cursor:pointer; opacity:0.55;">✅ 2. ยืนยันจำหน่ายบุคลากรทั้งหมด (คงเลขตำแหน่งเป็นอัตราว่าง)</button>
+        </div>
+
+        <div id="bulkSepStatusBox" style="display:none; padding:10px 12px; border-radius:6px; font-size:12.5px; margin-bottom:10px;"></div>
+        <div id="bulkSepPreviewWrap" style="max-height:46vh; overflow:auto;"></div>
+      </div>
+    </div>
+  </div>
+
   <script src="app.js?v=20270102d"></script>
   <script src="chospital_sisaket.js?v=20270101g"></script>
   <script src="manpower_plan2570.js?v=20261225b"></script>
-  <script src="data70.js?v=20270102e"></script>
+  <script src="data70.js?v=20270102f"></script>
 </BODY>
 </HTML>

@@ -2125,3 +2125,16 @@
   - `.antigravityrules`: เสริมกฎข้อ 51 บังคับกฎเหล็กห้ามซ้ำ 3 ชั้นทุกกรณี (ทั้ง รพ.สต. และ 9 สำนัก/กอง อบจ.)
 - **ผลการตรวจสอบ (Verification):**
   - ผ่าน V8 Syntax Check (`slip.js`) และ Push ขึ้น `origin/main` เรียบร้อยแล้ว
+
+
+---
+
+## #126 — สร้างระบบ "นำเข้าจำหน่ายบุคลากรพ้นจากตำแหน่งแบบกลุ่ม (รพ.สต. และ 9 สำนัก/กอง อบจ.)" รองรับ 4 เงื่อนไข (เกษียณอายุ / ย้ายไปต่างจังหวัด / ลาออก / เสียชีวิต — คงเลขตำแหน่งเป็นอัตราว่าง)
+- **วันที่/เวลา:** 2027-01-02 13:39 (+07:00)
+- **ไฟล์ที่แก้ไข:**
+  - `functions/api/slip.js`: เพิ่ม Admin Endpoint `bulk_separate_personnel` (Dry-Run + Commit) จับคู่ด้วย `cid` → `position_no` → `fullname`, อัปเดต `personnel_data70.employment_status` (คง `position_no` เป็นอัตราว่าง), ปลดคนครองใน `manpower_framework`, บันทึกประวัติลง `personnel_orders` และ `admin_audit_log`
+  - `index.html`: เพิ่มปุ่ม **"📤 นำเข้าจำหน่ายบุคลากรพ้นสภาพ (เกษียณ/ย้าย/ลาออก/เสียชีวิต)"**, Modal `#bulkSeparationModal` (รองรับทั้งอัปโหลด Excel/CSV + โหลดต้นแบบ + วางรายชื่อ/เลข 13 หลักแบบรวดเร็ว) และอัปเดต Cache Busting เป็น `data70.js?v=20270102f`
+  - `data70.js`: เพิ่ม `openBulkSeparationModal`, `downloadBulkSeparationTemplateExcel`, `handleBulkSeparationFileSelect` (บล็อก `.pdf`), `runBulkSeparationDryRun`, `commitBulkSeparationBatch`
+  - `.antigravityrules`: เพิ่มกฎข้อ 52 **Bulk Personnel Separation Import Rule**
+- **ผลการตรวจสอบ (Verification):**
+  - ผ่าน V8 Syntax Check ครบ 5 ไฟล์ (`V8_ALL_5_OK=True`) และ Push ขึ้น `origin/main` เรียบร้อยแล้ว
