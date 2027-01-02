@@ -4850,17 +4850,36 @@
       </div>
 
       <div style="display:flex; flex-wrap:wrap; gap:8px; align-items:center; margin-bottom:10px; background:#f0f9ff; padding:10px; border-radius:6px; border:1px solid #bae6fd;">
-        <select id="rpstEdMonth" onchange="loadRpstPayrollEditorList()" style="padding:6px 8px; border:1px solid #0284c7; border-radius:5px; font-size:13px; background:#fff;">
+        <select id="rpstEdMonth" onchange="onRpstEdPeriodChange()" style="padding:6px 8px; border:1px solid #0284c7; border-radius:5px; font-size:13px; background:#fff; font-weight:bold;">
           <option value="1">มกราคม</option><option value="2">กุมภาพันธ์</option><option value="3">มีนาคม</option>
           <option value="4">เมษายน</option><option value="5">พฤษภาคม</option><option value="6">มิถุนายน</option>
           <option value="7">กรกฎาคม</option><option value="8">สิงหาคม</option><option value="9">กันยายน</option>
           <option value="10">ตุลาคม</option><option value="11">พฤศจิกายน</option><option value="12" selected>ธันวาคม</option>
         </select>
-        <input type="number" id="rpstEdYear" value="2569" onchange="loadRpstPayrollEditorList()" style="width:82px; padding:6px 8px; border:1px solid #0284c7; border-radius:5px; font-size:13px;">
-        <input type="text" id="rpstEdSearch" onkeydown="if(event.key==='Enter'){ event.preventDefault(); loadRpstPayrollEditorList(); }" placeholder="ค้นหา ชื่อ-สกุล / รพ.สต. / CID..." style="flex:1; min-width:180px; padding:6px 10px; border:1px solid #0284c7; border-radius:5px; font-size:13px;">
+        <select id="rpstEdYear" onchange="onRpstEdPeriodChange()" style="padding:6px 8px; border:1px solid #0284c7; border-radius:5px; font-size:13px; background:#fff; font-weight:bold;">
+          <option value="2565">2565 (ต.ค.–ธ.ค.)</option>
+          <option value="2566">2566</option>
+          <option value="2567">2567</option>
+          <option value="2568">2568</option>
+          <option value="2569" selected>2569</option>
+          <option value="2570">2570</option>
+          <option value="2571">2571</option>
+        </select>
+        <input type="search" id="rpstEdSearch" autocomplete="off" onkeydown="if(event.key==='Enter'){ event.preventDefault(); loadRpstPayrollEditorList(); }" placeholder="ค้นหาในเดือนนี้ (ชื่อ-สกุล / รพ.สต. / CID)..." style="flex:1; min-width:180px; padding:6px 10px; border:1px solid #0284c7; border-radius:5px; font-size:13px;">
         <button type="button" onclick="loadRpstPayrollEditorList()" style="background:#0369a1; color:#fff; border:none; padding:6px 12px; border-radius:5px; font-weight:bold; font-size:12.5px; cursor:pointer;">🔍 โหลดข้อมูล</button>
         <button type="button" onclick="copyRpstPayrollFromPrevMonth()" style="background:#7c3aed; color:#fff; border:none; padding:6px 12px; border-radius:5px; font-weight:bold; font-size:12.5px; cursor:pointer;">📋 คัดลอกยอดฐานจากเดือนก่อนหน้า</button>
         <button type="button" onclick="exportRpstMonthlyPayrollExcel(Number(document.getElementById('rpstEdYear')?.value||2569), Number(document.getElementById('rpstEdMonth')?.value||12))" style="background:#15803d; color:#fff; border:none; padding:6px 12px; border-radius:5px; font-weight:bold; font-size:12.5px; cursor:pointer;">📊 ส่งออก Excel (.xlsx)</button>
+      </div>
+
+      <!-- แถบค้นหาและเพิ่มบุคลากรใหม่จากฐานข้อมูล (data70 / tbmain / person) เพื่อบันทึกเงินเดือน ต.ค. 2565 – ปัจจุบัน -->
+      <div style="background:#eef2ff; border:1.5px solid #818cf8; border-radius:6px; padding:9px 11px; margin-bottom:10px;">
+        <div style="display:flex; flex-wrap:wrap; gap:7px; align-items:center;">
+          <span style="font-size:12.5px; font-weight:bold; color:#3730a3; white-space:nowrap;">➕ ค้นหาคนใหม่เข้าบันทึกเดือนนี้ (ต.ค. 2565 – ปัจจุบัน):</span>
+          <input type="search" id="rpstEdCandidateSearch" autocomplete="off" onkeydown="if(event.key==='Enter'){ event.preventDefault(); searchRpstPayrollCandidates(); }" placeholder="พิมพ์ชื่อ-สกุล / เลข 13 หลัก / หน่วยงาน (ค้นทั้ง data70 + tbmain + person)..." style="flex:1; min-width:230px; padding:6px 10px; border:1px solid #6366f1; border-radius:5px; font-size:12.5px; background:#fff;">
+          <button type="button" onclick="searchRpstPayrollCandidates()" style="background:#4f46e5; color:#fff; border:none; padding:6px 13px; border-radius:5px; font-weight:bold; font-size:12.5px; cursor:pointer;">🔎 ค้นหาบุคลากร</button>
+          <button type="button" onclick="clearRpstPayrollEditorForm()" style="background:#e2e8f0; color:#334155; border:1px solid #cbd5e1; padding:6px 11px; border-radius:5px; font-weight:bold; font-size:12px; cursor:pointer;">🧹 ล้างฟอร์ม</button>
+        </div>
+        <div id="rpstEdCandidateResults" style="display:none; margin-top:8px; max-height:175px; overflow:auto; background:#fff; border:1px solid #c7d2fe; border-radius:5px; padding:6px;"></div>
       </div>
 
       <div style="display:grid; grid-template-columns:280px 1fr; gap:12px;">
@@ -5107,6 +5126,6 @@
   <script src="app.js?v=20270101f"></script>
   <script src="chospital_sisaket.js?v=20270101g"></script>
   <script src="manpower_plan2570.js?v=20261225b"></script>
-  <script src="data70.js?v=20270101f"></script>
+  <script src="data70.js?v=20270102a"></script>
 </BODY>
 </HTML>

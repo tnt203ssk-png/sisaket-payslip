@@ -26610,11 +26610,123 @@ function buildRpstPayrollEditorGrids() {
   }
 }
 
+let rpstEditorCandidates = [];
+
+function onRpstEdPeriodChange() {
+  const yrEl = document.getElementById('rpstEdYear');
+  const moEl = document.getElementById('rpstEdMonth');
+  const yr = Number(yrEl?.value || 2569);
+  const mo = Number(moEl?.value || 12);
+  // บังคับช่วงตั้งแต่ ตุลาคม 2565 เป็นต้นไป
+  if (yr === 2565 && mo < 10 && moEl) {
+    moEl.value = '10';
+  }
+  loadRpstPayrollEditorList();
+}
+window.onRpstEdPeriodChange = onRpstEdPeriodChange;
+
+function clearRpstPayrollEditorForm() {
+  buildRpstPayrollEditorGrids();
+  const setV = (id, v) => { const el = document.getElementById(id); if (el) el.value = v; };
+  setV('rpstEdCid', '');
+  setV('rpstEdFullname', '');
+  setV('rpstEdHospname', '');
+  setV('rpstEdRemark', '');
+  for (const f of RPST_PAYROLL_INCOME_FIELDS) setV(`rpstEd_${f.key}`, 0);
+  for (const f of RPST_PAYROLL_DEDUCT_FIELDS) setV(`rpstEd_${f.key}`, 0);
+  recalcRpstPayrollEditorTotals();
+}
+window.clearRpstPayrollEditorForm = clearRpstPayrollEditorForm;
+
+async function searchRpstPayrollCandidates(presetKeyword) {
+  const inp = document.getElementById('rpstEdCandidateSearch');
+  if (typeof presetKeyword === 'string' && inp) inp.value = presetKeyword;
+  const kw = String(inp?.value || '').trim();
+  const box = document.getElementById('rpstEdCandidateResults');
+  if (!kw) {
+    if (box) { box.style.display = 'none'; box.innerHTML = ''; }
+    return;
+  }
+  const payYear = Number(document.getElementById('rpstEdYear')?.value || 2569);
+  const payMonth = Number(document.getElementById('rpstEdMonth')?.value || 12);
+  if (box) {
+    box.style.display = 'block';
+    box.innerHTML = '<div style="padding:6px; font-size:12px; color:#4f46e5;">⏳ กำลังค้นหาบุคลากรจาก data70, tbmain และ person...</div>';
+  }
+  try {
+    const res = await apiPost({
+      action: 'search_rpst_payroll_candidates',
+      requester_cid: getActiveActorCid(),
+      admin_cid: getActiveActorCid(),
+      keyword: kw,
+      pay_year: payYear,
+      pay_month: payMonth
+    });
+    rpstEditorCandidates = (res && res.success && Array.isArray(res.rows)) ? res.rows : [];
+    if (!box) return;
+    if (rpstEditorCandidates.length === 0) {
+      box.innerHTML = `<div style="padding:6px; font-size:12px; color:#b91c1c;">ไม่พบรายชื่อ "${escapeHtml(kw)}" ในฐานข้อมูลบุคลากร (สามารถกรอกเลข 13 หลักและชื่อ-สกุลลงฟอร์มด้านล่างเพื่อบันทึกได้โดยตรง)</div>`;
+      return;
+    }
+    box.innerHTML = rpstEditorCandidates.map((c, idx) => {
+      const badgeColor = c.source === 'data70' ? '#166534' : (c.source === 'tbmain' ? '#1d4ed8' : '#7c3aed');
+      const badgeBg = c.source === 'data70' ? '#dcfce7' : (c.source === 'tbmain' ? '#dbeafe' : '#ede9fe');
+      const existsBadge = c.exists_in_month
+        ? '<span style="background:#fef3c7; color:#92400e; padding:1px 6px; border-radius:999px; font-size:10.5px; font-weight:bold; margin-left:4px;">มีในเดือนนี้แล้ว</span>'
+        : '<span style="background:#e0f2fe; color:#0369a1; padding:1px 6px; border-radius:999px; font-size:10.5px; font-weight:bold; margin-left:4px;">ยังไม่มีในเดือนนี้</span>';
+      return `
+        <div style="display:flex; justify-content:space-between; align-items:center; gap:8px; padding:5px 7px; border-bottom:1px solid #e2e8f0; font-size:12px;">
+          <div>
+            <b>${escapeHtml(c.fullname || '-')}</b>
+            <span style="font-family:Consolas,monospace; color:#475569; margin-left:4px;">${escapeHtml(c.cid)}</span>
+            <span style="background:${badgeBg}; color:${badgeColor}; padding:1px 6px; border-radius:999px; font-size:10.5px; font-weight:bold; margin-left:4px;">${escapeHtml(c.source)}</span>
+            ${existsBadge}
+            <div style="font-size:11px; color:#64748b;">${escapeHtml(c.hospname || '-')} ${c.position ? `| ${escapeHtml(c.position)}` : ''} ${c.salary > 0 ? `| ฐานเงินเดือน ${Number(c.salary).toLocaleString('th-TH')} บ.` : ''}</div>
+          </div>
+          <button type="button" onclick="pickRpstPayrollCandidate(${idx})" style="background:#4f46e5; color:#fff; border:none; padding:5px 10px; border-radius:5px; font-size:11.5px; font-weight:bold; cursor:pointer; white-space:nowrap;">➕ เลือกเข้ากรอก</button>
+        </div>
+      `;
+    }).join('');
+  } catch (err) {
+    if (box) box.innerHTML = `<div style="padding:6px; font-size:12px; color:#b91c1c;">❌ ${escapeHtml(err.message)}</div>`;
+  }
+}
+window.searchRpstPayrollCandidates = searchRpstPayrollCandidates;
+
+function pickRpstPayrollCandidate(idx) {
+  const c = rpstEditorCandidates[idx];
+  if (!c) return;
+  buildRpstPayrollEditorGrids();
+  // ถ้าคนนี้มีรายการในเดือนที่เลือกอยู่แล้ว ให้โหลดแถวเดิมมาแก้ไขแทน
+  const existingIdx = rpstEditorRows.findIndex((r) => String(r.cid || '').replace(/\D/g, '') === String(c.cid || '').replace(/\D/g, ''));
+  if (existingIdx >= 0) {
+    selectRpstPayrollEditorRow(existingIdx);
+    const box = document.getElementById('rpstEdCandidateResults');
+    if (box) box.style.display = 'none';
+    return;
+  }
+  const setV = (id, v) => { const el = document.getElementById(id); if (el) el.value = v; };
+  setV('rpstEdCid', c.cid || '');
+  setV('rpstEdFullname', c.fullname || '');
+  setV('rpstEdHospname', c.hospname || '');
+  setV('rpstEdRemark', '');
+  for (const f of RPST_PAYROLL_INCOME_FIELDS) setV(`rpstEd_${f.key}`, Number(c[f.key] || 0));
+  for (const f of RPST_PAYROLL_DEDUCT_FIELDS) setV(`rpstEd_${f.key}`, Number(c[f.key] || 0));
+  recalcRpstPayrollEditorTotals();
+  const box = document.getElementById('rpstEdCandidateResults');
+  if (box) box.style.display = 'none';
+  const salEl = document.getElementById('rpstEd_salary');
+  if (salEl) salEl.focus();
+}
+window.pickRpstPayrollCandidate = pickRpstPayrollCandidate;
+
 function openRpstPayrollEditorModal() {
   if (!hasData70AdminPermission()) { alert('⛔ เฉพาะผู้ดูแลระบบเท่านั้น'); return; }
   buildRpstPayrollEditorGrids();
   const m = document.getElementById('rpstPayrollEditorModal');
   if (m) m.style.display = 'flex';
+  const candBox = document.getElementById('rpstEdCandidateResults');
+  if (candBox) { candBox.style.display = 'none'; candBox.innerHTML = ''; }
   loadRpstPayrollEditorList();
 }
 window.openRpstPayrollEditorModal = openRpstPayrollEditorModal;
@@ -26645,7 +26757,11 @@ async function loadRpstPayrollEditorList() {
     if (sumEl) sumEl.textContent = `เดือน ${payMonth}/${payYear}: ${rpstEditorRows.length} รายการ`;
     if (listEl) {
       if (rpstEditorRows.length === 0) {
-        listEl.innerHTML = '<div style="color:#64748b; padding:8px;">ยังไม่มีข้อมูลเดือนนี้ (สามารถนำเข้าไฟล์หรือกดคัดลอกจากเดือนก่อนหน้าได้)</div>';
+        const kwEsc = escapeHtml(kw);
+        const quickSearchBtn = kw
+          ? `<div style="margin-top:8px;"><button type="button" onclick="searchRpstPayrollCandidates(${JSON.stringify(kw).replace(/"/g, '&quot;')})" style="background:#4f46e5; color:#fff; border:none; padding:6px 10px; border-radius:5px; font-size:11.5px; font-weight:bold; cursor:pointer; width:100%;">🔎 ค้นหา "${kwEsc}" จากฐานข้อมูลบุคลากร เพื่อเพิ่มเข้าเดือน ${payMonth}/${payYear}</button></div>`
+          : '';
+        listEl.innerHTML = `<div style="color:#64748b; padding:8px;">ยังไม่มีข้อมูลเดือน ${payMonth}/${payYear} (สามารถค้นหาบุคลากรจากแถบสีม่วงด้านบน, นำเข้าไฟล์ หรือกดคัดลอกจากเดือนก่อนหน้าได้)${quickSearchBtn}</div>`;
         return;
       }
       listEl.innerHTML = rpstEditorRows.map((r, i) => `
@@ -26693,8 +26809,12 @@ async function saveRpstPayrollEditorRow() {
   if (!hasData70AdminPermission()) return;
   const payYear = Number(document.getElementById('rpstEdYear')?.value || 2569);
   const payMonth = Number(document.getElementById('rpstEdMonth')?.value || 12);
-  const cid = document.getElementById('rpstEdCid')?.value?.trim() || '';
-  if (!cid) { alert('กรุณาระบุเลข 13 หลัก (CID) ก่อนบันทึก'); return; }
+  if (payYear < 2565 || (payYear === 2565 && payMonth < 10)) {
+    alert('⛔ ระบบรองรับการบันทึกข้อมูลเงินเดือนตั้งแต่ ตุลาคม 2565 เป็นต้นไปครับ');
+    return;
+  }
+  const cid = String(document.getElementById('rpstEdCid')?.value || '').replace(/\D/g, '').trim();
+  if (cid.length !== 13) { alert('กรุณาระบุเลขประจำตัวประชาชน 13 หลัก (CID) ให้ครบถ้วน หรือค้นหาจากแถบ "➕ ค้นหาคนใหม่เข้าบันทึกเดือนนี้" ด้านบน'); return; }
   const record = {
     pay_year: payYear,
     pay_month: payMonth,

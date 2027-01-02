@@ -21736,6 +21736,149 @@ export async function onRequest(context) {
       return new Response(JSON.stringify({ success: true, count: (qRows.rows || []).length, rows: qRows.rows || [] }), { headers: corsHeaders });
     }
 
+    if (action === 'search_rpst_payroll_candidates') {
+      await ensureAdminUsersTable(db);
+      await ensureData70Table(db);
+      await ensureMonthlyPayrollRpstTable(db);
+      const auth = await requireAdminAuth(db, body, url, corsHeaders);
+      if (!auth.ok) {
+        db.close();
+        return auth.response;
+      }
+      const kw = normalizeSpaces(body.keyword || url.searchParams.get('keyword') || '');
+      const payYear = Math.trunc(Number(body.pay_year || 0));
+      const payMonth = Math.trunc(Number(body.pay_month || 0));
+      if (!kw) {
+        db.close();
+        return new Response(JSON.stringify({ success: true, rows: [] }), { headers: corsHeaders });
+      }
+      const lk = sqlEsc(`%${kw}%`);
+      const byCid = new Map();
+
+      // 1) ค้นหาจาก personnel_data70 (มีฐานเงินเดือน/ส่วนควบ/สังกัด รพ.สต. ครบ)
+      try {
+        const qD70 = await db.query(`
+          SELECT d.cid, d.fullname, d.sml_seq, d.hname, d.current_position, d.current_level,
+                 d.salary, d.allowance, d.position_allowance, d.pts_allowance, d.psr_allowance, d.gpf_amount,
+                 COALESCE(NULLIF(TRIM(p.hoscode), ''), '') AS p_hoscode
+          FROM personnel_data70 d
+          LEFT JOIN person p ON REPLACE(TRIM(d.cid), '-', '') COLLATE utf8_general_ci = REPLACE(TRIM(p.idno), '-', '') COLLATE utf8_general_ci
+          WHERE UPPER(TRIM(d.cid)) NOT LIKE 'VAC%'
+            AND (d.cid LIKE ${lk} OR d.fullname LIKE ${lk} OR d.hname LIKE ${lk})
+          ORDER BY d.fullname ASC
+          LIMIT 30;
+        `);
+        for (const r of (qD70.rows || [])) {
+          const cid = cleanCid13(r.cid || '');
+          if (cid.length !== 13 || byCid.has(cid)) continue;
+          byCid.set(cid, {
+            cid,
+            fullname: normalizeSpaces(r.fullname || ''),
+            sml_seq: Number(r.sml_seq || 0) || 0,
+            hospname: normalizeHospitalShortPrefix(r.hname || ''),
+            hoscode: String(r.p_hoscode || '').trim(),
+            position: buildFullPosition(r.current_position, r.current_level),
+            salary: Number(r.salary || 0) || 0,
+            monthly_allowance: Number(r.allowance || 0) || 0,
+            position_allowance: Number(r.position_allowance || 0) || 0,
+            pts: Number(r.pts_allowance || 0) || 0,
+            psr: Number(r.psr_allowance || 0) || 0,
+            gpf: Number(r.gpf_amount || 0) || 0,
+            source: 'data70'
+          });
+        }
+      } catch (_) {}
+
+      // 2) ค้นหาเสริมจาก tbmain (รวมบุคลากรกองสาธารณสุข / อบจ. / คนที่ยังไม่เข้า data70)
+      try {
+        const qTb = await db.query(`
+          SELECT m.idno, m.nname, m.nposit,
+                 COALESCE(NULLIF(TRIM(p.hosp1), ''), '') AS hosp1,
+                 COALESCE(NULLIF(TRIM(p.tam1), ''), '') AS tam1,
+                 COALESCE(NULLIF(TRIM(p.amp1), ''), '') AS amp1,
+                 COALESCE(NULLIF(TRIM(p.hoscode), ''), '') AS hoscode,
+                 COALESCE(o.noffice, '') AS office_name
+          FROM tbmain m
+          LEFT JOIN person p ON REPLACE(TRIM(m.idno), '-', '') COLLATE utf8_general_ci = REPLACE(TRIM(p.idno), '-', '') COLLATE utf8_general_ci
+          LEFT JOIN tboffice o ON m.noffice = o.coff
+          WHERE m.idno LIKE ${lk} OR m.nname LIKE ${lk} OR p.hosp1 LIKE ${lk}
+          ORDER BY m.nname ASC
+          LIMIT 30;
+        `);
+        for (const r of (qTb.rows || [])) {
+          const cid = cleanCid13(r.idno || '');
+          if (cid.length !== 13 || byCid.has(cid)) continue;
+          const byHc = resolveFullHospNameByHoscode(r.hoscode);
+          const pHosp = [r.hosp1, r.tam1 ? (/^(ต\.|ตำบล)/.test(r.tam1) ? r.tam1 : `ต.${r.tam1}`) : '', r.amp1 ? (/^(อ\.|อำเภอ)/.test(r.amp1) ? r.amp1 : `อ.${r.amp1}`) : ''].filter(Boolean).join(' ');
+          byCid.set(cid, {
+            cid,
+            fullname: normalizeSpaces(r.nname || ''),
+            sml_seq: 0,
+            hospname: (byHc && byHc.fullName) || pHosp || normalizeSpaces(r.office_name || 'องค์การบริหารส่วนจังหวัดศรีสะเกษ'),
+            hoscode: String(r.hoscode || '').trim(),
+            position: normalizeSpaces(r.nposit || ''),
+            salary: 0,
+            monthly_allowance: 0,
+            position_allowance: 0,
+            pts: 0,
+            psr: 0,
+            gpf: 0,
+            source: 'tbmain'
+          });
+        }
+      } catch (_) {}
+
+      // 3) ค้นหาเสริมจาก person
+      try {
+        const qPs = await db.query(`
+          SELECT idno, nname, nposit, hosp1, tam1, amp1, hoscode
+          FROM person
+          WHERE idno LIKE ${lk} OR nname LIKE ${lk} OR hosp1 LIKE ${lk}
+          ORDER BY nname ASC
+          LIMIT 25;
+        `);
+        for (const r of (qPs.rows || [])) {
+          const cid = cleanCid13(r.idno || '');
+          if (cid.length !== 13 || byCid.has(cid)) continue;
+          const byHc = resolveFullHospNameByHoscode(r.hoscode);
+          const pHosp = [r.hosp1, r.tam1 ? (/^(ต\.|ตำบล)/.test(r.tam1) ? r.tam1 : `ต.${r.tam1}`) : '', r.amp1 ? (/^(อ\.|อำเภอ)/.test(r.amp1) ? r.amp1 : `อ.${r.amp1}`) : ''].filter(Boolean).join(' ');
+          byCid.set(cid, {
+            cid,
+            fullname: normalizeSpaces(r.nname || ''),
+            sml_seq: 0,
+            hospname: (byHc && byHc.fullName) || pHosp || '',
+            hoscode: String(r.hoscode || '').trim(),
+            position: normalizeSpaces(r.nposit || ''),
+            salary: 0,
+            monthly_allowance: 0,
+            position_allowance: 0,
+            pts: 0,
+            psr: 0,
+            gpf: 0,
+            source: 'person'
+          });
+        }
+      } catch (_) {}
+
+      // ตรวจสอบว่าคนกลุ่มนี้มีข้อมูลในเดือนที่เลือกแล้วหรือยัง และดึงงวดล่าสุดจาก monthly_payroll_rpst (ถ้ามี)
+      const list = Array.from(byCid.values()).slice(0, 40);
+      if (list.length > 0 && payYear >= 2565 && payMonth >= 1 && payMonth <= 12) {
+        try {
+          const cidsSql = list.map((x) => sqlEsc(x.cid)).join(',');
+          const qInMonth = await db.query(`
+            SELECT cid FROM monthly_payroll_rpst
+            WHERE pay_year = ${payYear} AND pay_month = ${payMonth}
+              AND cid IN (${cidsSql});
+          `);
+          const inSet = new Set((qInMonth.rows || []).map((x) => cleanCid13(x.cid || '')));
+          for (const item of list) item.exists_in_month = inSet.has(item.cid);
+        } catch (_) {}
+      }
+
+      db.close();
+      return new Response(JSON.stringify({ success: true, count: list.length, rows: list }), { headers: corsHeaders });
+    }
+
     if (action === 'save_monthly_payroll_rpst_row') {
       await ensureAdminUsersTable(db);
       await ensureMonthlyPayrollRpstTable(db);
@@ -21745,18 +21888,39 @@ export async function onRequest(context) {
         return auth.response;
       }
       const r = body.record || body;
-      const payYear = Number(r.pay_year || 0);
-      const payMonth = Number(r.pay_month || 0);
-      const cid = String(r.cid || '').trim();
-      if (payYear < 2500 || payMonth < 1 || payMonth > 12 || !cid) {
+      const payYear = Math.trunc(Number(r.pay_year || 0));
+      const payMonth = Math.trunc(Number(r.pay_month || 0));
+      const cid = cleanCid13(r.cid || '') || String(r.cid || '').trim();
+      if (payYear < 2565 || (payYear === 2565 && payMonth < 10) || payMonth < 1 || payMonth > 12 || !cid) {
         db.close();
-        return new Response(JSON.stringify({ success: false, message: 'กรุณาระบุปี พ.ศ., เดือน และเลขประจำตัวประชาชนให้ครบถ้วน' }), { status: 400, headers: corsHeaders });
+        return new Response(JSON.stringify({ success: false, message: 'กรุณาระบุเดือน/ปี พ.ศ. (ตั้งแต่ ต.ค. 2565 เป็นต้นไป) และเลขประจำตัวประชาชน 13 หลักให้ครบถ้วน' }), { status: 400, headers: corsHeaders });
       }
-      const fullname = normalizeSpaces(r.fullname || '');
-      const smlSeq = Number(r.sml_seq || 0) || 0;
-      const hospname = normalizeSpaces(r.hospname || '');
-      const hInfo = resolveLegacyHospitalInfo({ hname: hospname, hoscode: r.hoscode || '' });
-      const hoscode = String(r.hoscode || hInfo.hoscode || '').trim();
+      let fullname = normalizeSpaces(r.fullname || '');
+      let smlSeq = Number(r.sml_seq || 0) || 0;
+      let hospname = normalizeSpaces(r.hospname || '');
+      let resolvedHoscode = String(r.hoscode || '').trim();
+
+      // หากมีเลข 13 หลักและยังไม่ได้ระบุ sml_seq/hoscode ให้ดึงจาก personnel_data70/person (กฎข้อ 48)
+      if (cid.length === 13) {
+        try {
+          const qD = await db.query(`
+            SELECT d.fullname, d.sml_seq, d.hname, COALESCE(NULLIF(TRIM(p.hoscode), ''), '') AS p_hoscode
+            FROM personnel_data70 d
+            LEFT JOIN person p ON REPLACE(TRIM(d.cid), '-', '') COLLATE utf8_general_ci = REPLACE(TRIM(p.idno), '-', '') COLLATE utf8_general_ci
+            WHERE REPLACE(TRIM(d.cid), '-', '') COLLATE utf8_general_ci = ${sqlEsc(cid)} COLLATE utf8_general_ci
+            LIMIT 1;
+          `);
+          const dr = qD.rows?.[0];
+          if (dr) {
+            if (!fullname && dr.fullname) fullname = normalizeSpaces(dr.fullname);
+            if (!smlSeq && Number(dr.sml_seq || 0) > 0) smlSeq = Number(dr.sml_seq);
+            if (!hospname && dr.hname) hospname = normalizeHospitalShortPrefix(dr.hname);
+            if (!resolvedHoscode && /^\d{5}$/.test(String(dr.p_hoscode || '').trim())) resolvedHoscode = String(dr.p_hoscode).trim();
+          }
+        } catch (_) {}
+      }
+      const hInfo = resolveLegacyHospitalInfo({ hname: hospname, hoscode: resolvedHoscode });
+      const hoscode = String((/^\d{5}$/.test(resolvedHoscode) ? resolvedHoscode : '') || hInfo.hoscode || '').trim();
       const rowOrder = Number(r.row_order || 0) || 0;
       const numMap = {};
       let sumInc = 0;

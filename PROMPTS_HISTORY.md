@@ -2051,3 +2051,15 @@
   - `index.html`: อัปเดต Cache Busting เป็น `chospital_sisaket.js?v=20270101g`
 - **ผลการตรวจสอบ (Verification):**
   - ทดสอบ `resolveHoscodeFromChospital` ครบทั้ง 5 แห่ง (`03440`, `03493`, `03315`, `03341`, `03494`) และผ่าน V8 Syntax Check แล้ว Push ขึ้น `origin/main` เรียบร้อยแล้ว
+
+
+---
+
+## #118 — อัปเกรดหน้า "กรอก/แก้ไขฎีกาเงินเดือนรายเดือน (38 คอลัมน์)" ให้ค้นหาและเพิ่มบุคลากรใหม่จาก `data70` / `tbmain` / `person` และรองรับบันทึกย้อนหลังตั้งแต่ ต.ค. 2565 – ปัจจุบัน
+- **วันที่/เวลา:** 2027-01-02 11:37 (+07:00)
+- **ไฟล์ที่แก้ไข:**
+  - `functions/api/slip.js`: เพิ่ม Endpoint `search_rpst_payroll_candidates` ค้นหาบุคลากรครบ 3 ตาราง (`personnel_data70` → `tbmain` → `person`) พร้อมคืนฐานเงินเดือน/ส่วนควบและสถานะว่ามีในเดือนที่เลือกแล้วหรือยัง, และอัปเกรด `save_monthly_payroll_rpst_row` รองรับตั้งแต่ ต.ค. 2565 เป็นต้นไปพร้อมเติม `sml_seq` / `hoscode` อัตโนมัติตามเลข 13 หลัก
+  - `index.html`: เปลี่ยนตัวเลือกปี `#rpstEdYear` เป็น Dropdown `2565 (ต.ค.–ธ.ค.)` – `2571`, เพิ่มแถบค้นหาคนใหม่ `#rpstEdCandidateSearch` + `#rpstEdCandidateResults` + ปุ่มล้างฟอร์ม และอัปเดต Cache Busting เป็น `data70.js?v=20270102a`
+  - `data70.js`: เพิ่ม `onRpstEdPeriodChange`, `clearRpstPayrollEditorForm`, `searchRpstPayrollCandidates`, `pickRpstPayrollCandidate` (ดึง CID + ชื่อ-สกุล + สังกัด + ยอดฐานเข้าฟอร์มอัตโนมัติ) และปุ่มลัดค้นหาจากฐานข้อมูลเมื่อค้นในเดือนนั้นแล้วได้ 0 รายการ
+- **ผลการตรวจสอบ (Verification):**
+  - ผ่าน V8 Syntax Check ครบ 5 ไฟล์ (`V8_ALL_5_OK=True`) และ Push ขึ้น `origin/main` เรียบร้อยแล้ว
