@@ -2465,6 +2465,83 @@ async function archiveAndRemoveTempPersonnel(db, opts) {
   return { ok: true, cid, fullname, termination_type: termType, termination_date: termDate, hospname: hname };
 }
 
+// บันทึกประวัติข้าราชการ/บุคลากรที่จำหน่ายพ้นสภาพ (เกษียณอายุ/ย้ายไปต่างจังหวัด/ลาออก/เสียชีวิต) ไปเก็บไว้อีกตาราง (personnel_terminated_archive) (#140)
+async function archiveCivilServantToTerminatedTable(db, opts) {
+  await ensurePersonnelTerminatedArchiveTable(db);
+  const r = opts.fullRow || {};
+  const cid = cleanCid13(opts.cid || r.cid || '');
+  if (cid.length !== 13) return { ok: false };
+
+  const fullname = normalizeSpaces(opts.fullname || r.fullname || '');
+  const ptypeStr = String(opts.personnelType || r.personnel_type || 'ข้าราชการองค์การบริหารส่วนจังหวัด').trim();
+  const personTypeInt = ptypeStr.includes('พ.ก.ส') ? 3 : (ptypeStr.includes('ลูกจ้างชั่วคราว') ? 4 : (ptypeStr.includes('พนักงานจ้าง') ? 2 : 1));
+  const smlSeq = Number(r.sml_seq || 0) || 0;
+  const hname = normalizeSpaces(r.hname || '');
+  const hInfo = resolveLegacyHospitalInfo({ hname });
+  const smlSize = String(r.sml_size || r.facility_size || '').trim();
+  const workgroup = normalizeSpaces(r.work_group || '');
+  const posName = normalizeSpaces(r.current_position || '');
+  const posLevel = normalizeSpaces(r.current_level || '');
+  const posNo = formatPositionNumber(opts.positionNo || r.position_no || '');
+  const salary = Number(r.salary || 0) || 0;
+  const termType = normalizeSpaces(opts.terminationType || r.employment_status || 'เกษียณอายุ');
+  const nowTh = new Date(Date.now() + 7 * 3600 * 1000);
+  const defaultTodayBe = `${nowTh.getUTCFullYear() + 543}-${String(nowTh.getUTCMonth() + 1).padStart(2, '0')}-${String(nowTh.getUTCDate()).padStart(2, '0')}`;
+  const termDate = formatThaiDateISO(opts.terminationDate || r.employment_status_date || '') || defaultTodayBe;
+  const termRemark = normalizeSpaces(opts.terminationRemark || r.employment_status_note || '').slice(0, 500);
+  const rawJson = JSON.stringify({
+    ...r,
+    cid,
+    fullname,
+    personnel_type: ptypeStr,
+    position_no: posNo,
+    termination_type: termType,
+    termination_date: termDate,
+    termination_remark: termRemark
+  });
+
+  const qDup = await db.query(`
+    SELECT id FROM personnel_terminated_archive
+    WHERE cid = ${sqlEsc(cid)} AND termination_type = ${sqlEsc(termType)} AND termination_date = ${sqlEsc(termDate)}
+    LIMIT 1;
+  `);
+  if (qDup.rows && qDup.rows.length > 0) {
+    await db.query(`
+      UPDATE personnel_terminated_archive SET
+        fullname = ${sqlEsc(fullname)},
+        person_type = ${personTypeInt},
+        sml_seq = ${smlSeq},
+        hoscode = ${sqlEsc(hInfo.hoscode || '')},
+        hospname = ${sqlEsc(hname)},
+        sml_size = ${sqlEsc(smlSize)},
+        workgroup = ${sqlEsc(workgroup)},
+        pos_name = ${sqlEsc(posName)},
+        pos_level = ${sqlEsc(posLevel)},
+        position_no = ${sqlEsc(posNo)},
+        salary = ${sqlNum(salary)},
+        termination_remark = ${sqlEsc(termRemark)},
+        raw_json = ${sqlEsc(rawJson)}
+      WHERE id = ${Number(qDup.rows[0].id)};
+    `);
+  } else {
+    await db.query(`
+      INSERT INTO personnel_terminated_archive (
+        cid, fullname, person_type, sml_seq, hoscode, hospname, sml_size,
+        workgroup, pos_name, pos_level, position_no, salary,
+        contract_type, pay_type, contract_start, contract_end,
+        termination_type, termination_date, termination_remark, raw_json
+      ) VALUES (
+        ${sqlEsc(cid)}, ${sqlEsc(fullname)}, ${personTypeInt}, ${smlSeq},
+        ${sqlEsc(hInfo.hoscode || '')}, ${sqlEsc(hname)}, ${sqlEsc(smlSize)},
+        ${sqlEsc(workgroup)}, ${sqlEsc(posName)}, ${sqlEsc(posLevel)}, ${sqlEsc(posNo)}, ${sqlNum(salary)},
+        '', '', '', '',
+        ${sqlEsc(termType)}, ${sqlEsc(termDate)}, ${sqlEsc(termRemark)}, ${sqlEsc(rawJson)}
+      );
+    `);
+  }
+  return { ok: true, cid, fullname, termination_type: termType, termination_date: termDate, position_no: posNo };
+}
+
 // ตารางเก็บชื่อ รพ.สต. / ตำบล / อำเภอ ที่แก้ไขถาวร (Persistent Facility Name Override #099)
 async function ensureFacilityOverridesTable(db) {
   if (_ensuredTablesCache.facilityOverrides) return;
@@ -10781,12 +10858,39 @@ export async function onRequest(context) {
           clearFrameworkIfUnparked: true
         });
       }
+      // เก็บข้อมูลส่วนบุคคลของผู้พ้นสภาพ (เกษียณอายุ/ย้ายไปต่างจังหวัด/ลาออก/เสียชีวิต) ลงอีกตาราง (personnel_terminated_archive) เสมอ (#140)
+      if (empStatus && !isTempMaintenanceType(personnelType)) {
+        try {
+          await archiveCivilServantToTerminatedTable(db, {
+            fullRow: prevData70Row || rec,
+            cid,
+            fullname: normFullname || prevData70Row?.fullname || '',
+            personnelType,
+            positionNo: keepPositionNo || prevData70Row?.position_no || '',
+            terminationType: empStatus,
+            terminationDate: empStatusDate,
+            terminationRemark: empStatusNote
+          });
+        } catch (archCivErr) {
+          console.error('Archive civil servant to terminated table failed:', archCivErr);
+        }
+      }
       if (empStatus && permRestoredOnDepart && permRestoredOnDepart.restored.length > 0) {
         if (prevData70Row) {
           await db.query(`DELETE FROM personnel_data70 WHERE cid = ${sqlEsc(cid)};`);
         }
         convertedToVacantCid = permRestoredOnDepart.restored[0].vacantCid || 'RESTORED_CIVIL_VACANT';
         lifecycleEventNote = `♻️ ${permRestoredOnDepart.summaryText}`;
+      } else if (empStatus && releaseSelfPosToActive) {
+        // เลขตำแหน่งมีผู้ปฏิบัติงานปัจจุบันครองอยู่แล้ว -> ย้ายข้อมูลผู้พ้นสภาพเข้า personnel_terminated_archive แล้วถอดแถวผู้พ้นสภาพออกจาก personnel_data70 โดยไม่สร้างอัตราว่างซ้ำ
+        if (prevData70Row) {
+          await db.query(`DELETE FROM personnel_data70 WHERE REPLACE(TRIM(cid), '-', '') COLLATE utf8_general_ci = ${sqlEsc(cid)} COLLATE utf8_general_ci;`);
+        }
+        try {
+          await db.query(`UPDATE manpower_framework SET assigned_cid = '', assigned_fullname = '' WHERE REPLACE(TRIM(assigned_cid), '-', '') COLLATE utf8_general_ci = ${sqlEsc(cid)} COLLATE utf8_general_ci;`);
+        } catch (_) {}
+        convertedToVacantCid = 'ARCHIVED_RELEASED_TO_ACTIVE';
+        lifecycleEventNote = `🗄️ ย้ายข้อมูล "${normFullname || cid}" (${empStatus}) ไปเก็บในตารางทะเบียนประวัติผู้พ้นสภาพ และปลดเลขตำแหน่งให้ผู้ครองตำแหน่งปัจจุบัน (${releaseSelfPosToActive.fullname || ''}) เรียบร้อยแล้ว`;
       } else if (empStatus && !isEmptyPositionNoValue(keepPositionNo) && !isTempMaintenanceType(personnelType)) {
         const vacCid = await generateUniqueVacantCid(db);
         const vacNoteText = `อัตราว่าง (เดิม: ${normFullname || cid} | ${empStatus} วันที่ ${empStatusDate}${empStatusNote ? ' | ' + empStatusNote : ''})`.slice(0, 255);
@@ -11602,6 +11706,145 @@ async function syncTbmainPaoDivisionsToData70(db, forceRun = false) {
   return { inserted, skipped_rpst: skippedRpst, skipped_duplicate: skippedDuplicate, cached: false };
 }
 
+    // Admin Action (#140): ย้ายเลขตำแหน่งที่มี (ถ) ไปกำหนดใน รพ.สต. ได้ทั้งอัตราว่างและอัตราครอง
+    if (action === 'move_transferred_position_to_rpst') {
+      await ensureAdminUsersTable(db);
+      await ensureData70Table(db);
+      await ensureManpowerFrameworkTable(db);
+      await ensurePersonnelOrdersTable(db);
+      await ensureAdminAuditLogTable(db);
+      const auth = await requireAdminAuth(db, body, url, corsHeaders);
+      if (!auth.ok) {
+        db.close();
+        return auth.response;
+      }
+
+      const rowCid = String(body.cid || '').trim();
+      const targetSmlSeq = Number(body.target_sml_seq || 0);
+      const targetHname = normalizeSpaces(body.target_hname || '');
+      const targetSmlSize = String(body.target_sml_size || '').trim().toUpperCase();
+      const targetWorkGroup = normalizeWorkGroupNullable(body.target_work_group || '');
+      const moveNote = normalizeSpaces(body.note || '');
+
+      if (!rowCid || targetSmlSeq < 1 || !targetHname) {
+        db.close();
+        return new Response(JSON.stringify({ success: false, message: 'กรุณาระบุข้อมูลตำแหน่งและ รพ.สต. ปลายทางให้ครบถ้วน' }), { status: 400, headers: corsHeaders });
+      }
+
+      const qRow = await db.query(`SELECT * FROM personnel_data70 WHERE TRIM(cid) COLLATE utf8_general_ci = ${sqlEsc(rowCid)} COLLATE utf8_general_ci LIMIT 1;`);
+      if (!qRow.rows || qRow.rows.length === 0) {
+        db.close();
+        return new Response(JSON.stringify({ success: false, message: 'ไม่พบข้อมูลตำแหน่งนี้ในฐานข้อมูล personnel_data70' }), { status: 404, headers: corsHeaders });
+      }
+      const cur = qRow.rows[0];
+      const posNo = formatPositionNumber(cur.position_no || '');
+      if (!/\(-?ถ\)/.test(posNo)) {
+        db.close();
+        return new Response(JSON.stringify({ success: false, message: `เลขตำแหน่ง "${posNo || '-'}" ไม่ใช่เลขถ่ายโอน (ถ)` }), { status: 400, headers: corsHeaders });
+      }
+
+      const isVac = /^VAC/i.test(rowCid) || /^อัตราว่าง/.test(String(cur.fullname || '').trim());
+      const hInfo = resolveLegacyHospitalInfo({ hname: targetHname });
+      const oldHname = normalizeSpaces(cur.hname || '');
+      const nextWg = targetWorkGroup || normalizeWorkGroupNullable(cur.work_group || '');
+      const nowTh = new Date(Date.now() + 7 * 3600 * 1000);
+      const todayBe = `${nowTh.getUTCFullYear() + 543}-${String(nowTh.getUTCMonth() + 1).padStart(2, '0')}-${String(nowTh.getUTCDate()).padStart(2, '0')}`;
+      const histAdd = `[${todayBe}] ย้ายเลข (ถ) ${posNo} (${isVac ? 'อัตราว่าง' : 'อัตราครอง'}) จาก ${oldHname || 'อบจ.'} → ${targetHname}${moveNote ? ` (${moveNote})` : ''}`;
+      const nextHist = cur.position_history ? `${String(cur.position_history).trim()} | ${histAdd}` : histAdd;
+
+      await db.query(`
+        UPDATE personnel_data70
+        SET sml_seq = ${targetSmlSeq},
+            hname = ${sqlEsc(targetHname)},
+            sml_size = ${sqlEsc(targetSmlSize)},
+            facility_size = ${sqlEsc(targetSmlSize)},
+            work_group = ${sqlEsc(nextWg)},
+            position_history = ${sqlEsc(nextHist)}
+        WHERE TRIM(cid) COLLATE utf8_general_ci = ${sqlEsc(rowCid)} COLLATE utf8_general_ci;
+      `);
+
+      // ซิงค์ manpower_framework (ย้ายช่องหรือปลดช่องเก่าแล้วผูกเข้า รพ.สต. ปลายทาง)
+      try {
+        if (!isVac) {
+          const clean13 = cleanCid13(rowCid);
+          await db.query(`
+            UPDATE manpower_framework
+            SET assigned_cid = '', assigned_fullname = ''
+            WHERE REPLACE(TRIM(assigned_cid), '-', '') COLLATE utf8_general_ci = ${sqlEsc(clean13)} COLLATE utf8_general_ci;
+          `);
+          const parts = splitHnameParts(targetHname);
+          await db.query(`
+            UPDATE tbmain
+            SET hosp1 = ${sqlEsc(parts.hosp1 || targetHname)},
+                tam1 = ${sqlEsc(parts.tam1 || hInfo.tam1 || '')},
+                amp1 = ${sqlEsc(parts.amp1 || hInfo.amp1 || '')}
+            WHERE REPLACE(TRIM(idno), '-', '') COLLATE utf8_general_ci = ${sqlEsc(clean13)} COLLATE utf8_general_ci;
+          `);
+          await db.query(`
+            UPDATE person
+            SET hosp1 = ${sqlEsc(parts.hosp1 || targetHname)},
+                hoscode = ${sqlEsc(hInfo.hoscode || '')},
+                tam1 = ${sqlEsc(parts.tam1 || hInfo.tam1 || '')},
+                amp1 = ${sqlEsc(parts.amp1 || hInfo.amp1 || '')}
+            WHERE REPLACE(TRIM(idno), '-', '') COLLATE utf8_general_ci = ${sqlEsc(clean13)} COLLATE utf8_general_ci;
+          `);
+          await upsertPersonnelOrderRecord(db, {
+            cid: clean13,
+            fullname: cur.fullname || '',
+            order_type: 'ย้ายเลข (ถ) ไป รพ.สต.',
+            order_no: `ย้าย(ถ)/${todayBe.slice(0, 4)}`,
+            order_date: todayBe,
+            effective_date: todayBe,
+            old_hospname: oldHname,
+            old_hoscode: '',
+            old_workgroup: cur.work_group || '',
+            old_position: cur.current_position || '',
+            old_level: cur.current_level || '',
+            old_position_no: posNo,
+            new_hospname: targetHname,
+            new_hoscode: hInfo.hoscode || '',
+            new_workgroup: nextWg,
+            new_position: cur.current_position || '',
+            new_level: cur.current_level || '',
+            new_position_no: posNo,
+            salary: Number(cur.salary || 0),
+            remark: moveNote || histAdd
+          });
+        } else {
+          await db.query(`
+            UPDATE manpower_framework
+            SET sml_seq = ${targetSmlSeq}, hname = ${sqlEsc(targetHname)}, work_group = ${sqlEsc(nextWg)}
+            WHERE TRIM(new_position_no) COLLATE utf8_general_ci = ${sqlEsc(posNo)} COLLATE utf8_general_ci;
+          `);
+        }
+      } catch (syncMoveErr) {
+        console.error('Move (ถ) sync warning:', syncMoveErr);
+      }
+
+      try {
+        await writeAuditLog(db, {
+          actorCid: auth.actorCid,
+          actorName: auth.status?.fullname || '',
+          actorRole: auth.status?.role || 'admin',
+          actionType: 'MOVE_TRANSFERRED_POS_TO_RPST',
+          targetCid: rowCid,
+          targetName: isVac ? `อัตราว่าง ${posNo}` : (cur.fullname || rowCid),
+          changedFields: histAdd,
+          ipAddress: clientIp
+        });
+      } catch (_) {}
+
+      db.close();
+      return new Response(JSON.stringify({
+        success: true,
+        is_vacant: isVac,
+        position_no: posNo,
+        target_hname: targetHname,
+        target_hoscode: hInfo.hoscode || '',
+        message: `✅ ย้ายเลขตำแหน่ง ${posNo} (${isVac ? 'อัตราว่าง' : `อัตราครอง: ${cur.fullname}`}) ไปกำหนดที่ "${targetHname}" เรียบร้อยแล้ว!`
+      }), { headers: corsHeaders });
+    }
+
     // Admin Action: นำเข้าจำหน่ายบุคลากรพ้นจากตำแหน่งแบบกลุ่ม (เกษียณอายุ / ย้ายไปต่างจังหวัด / ลาออก / เสียชีวิต — คงเลขตำแหน่งเป็นอัตราว่าง) (#126)
     if (action === 'bulk_separate_personnel') {
       await ensureAdminUsersTable(db);
@@ -11704,16 +11947,55 @@ async function syncTbmainPaoDivisionsToData70(db, forceRun = false) {
         const remark = normalizeSpaces(it.remark || '') || `จำหน่ายพ้นจากตำแหน่ง (${newStatus}) คงเลขตำแหน่งเป็นอัตราว่าง${orderNo ? ` ตามคำสั่งที่ ${orderNo}` : ''}`;
 
         if (!dryRun) {
-          // 1) อัปเดตสถานะพ้นจากตำแหน่งใน personnel_data70 (คง position_no เป็นอัตราว่าง)
-          await db.query(`
-            UPDATE personnel_data70
-            SET employment_status = ${sqlEsc(newStatus)},
-                employment_status_date = ${sqlEsc(effDate)},
-                employment_status_note = ${sqlEsc(remark)}
-            WHERE REPLACE(TRIM(cid), '-', '') COLLATE utf8_general_ci = ${sqlEsc(hitCid)} COLLATE utf8_general_ci;
-          `);
+          // 1) ดึงข้อมูลเต็มแล้วเก็บลงตารางทะเบียนประวัติผู้พ้นสภาพ (personnel_terminated_archive) (#140)
+          const qFullHit = await db.query(`SELECT * FROM personnel_data70 WHERE REPLACE(TRIM(cid), '-', '') COLLATE utf8_general_ci = ${sqlEsc(hitCid)} COLLATE utf8_general_ci LIMIT 1;`);
+          const fullRow = (qFullHit.rows && qFullHit.rows[0]) ? qFullHit.rows[0] : hit;
+          const keepPosNo = formatPositionNumber(fullRow.position_no || hit.position_no || '');
+          await archiveCivilServantToTerminatedTable(db, {
+            fullRow,
+            cid: hitCid,
+            fullname: fullRow.fullname || hit.fullname || '',
+            personnelType: fullRow.personnel_type || '',
+            positionNo: keepPosNo,
+            terminationType: newStatus,
+            terminationDate: effDate,
+            terminationRemark: remark
+          });
 
-          // 2) ปลดคนครองออกจาก manpower_framework (คงเลขตำแหน่งเป็นช่องอัตราว่าง)
+          // 2) ลบแถวตัวบุคคลออกจากตารางแสดงข้อมูลปัจจุบัน (personnel_data70) และคงเลขตำแหน่งเป็นอัตราว่าง (VAC_...) หากไม่มีผู้ปฏิบัติงานอื่นถือครองอยู่
+          await db.query(`DELETE FROM personnel_data70 WHERE REPLACE(TRIM(cid), '-', '') COLLATE utf8_general_ci = ${sqlEsc(hitCid)} COLLATE utf8_general_ci;`);
+          if (keepPosNo && keepPosNo !== '-' && keepPosNo !== 'รอเลขตำแหน่ง') {
+            const qOtherPos = await db.query(`SELECT cid FROM personnel_data70 WHERE TRIM(position_no) = ${sqlEsc(keepPosNo)} LIMIT 1;`);
+            if (!qOtherPos.rows || qOtherPos.rows.length === 0) {
+              const vacCid = await generateUniqueVacantCid(db);
+              const vacNote = `อัตราว่าง (เดิม: ${fullRow.fullname || hitCid} | ${newStatus}${effDate ? ` วันที่ ${effDate}` : ''})`.slice(0, 255);
+              const effSize = String(fullRow.facility_size || fullRow.sml_size || '').trim();
+              await db.query(`
+                INSERT INTO personnel_data70 (
+                  seq_no, sml_seq, hname, sml_size, facility_size, cid, bank_account, fullname,
+                  current_position, current_level, work_group, position_no, position_history,
+                  salary, allowance, position_allowance, pts_allowance, psr_allowance, house_rent, child_tuition,
+                  gpf_member, gpf_amount, ch11_allowance, total_income, coop_member,
+                  employment_status, employment_status_date, employment_status_note, personnel_type
+                ) VALUES (
+                  ${Number(fullRow.seq_no || 0)}, ${Number(fullRow.sml_seq || 0)},
+                  ${sqlEsc(String(fullRow.hname || '').trim())}, ${sqlEsc(effSize)}, ${sqlEsc(effSize)},
+                  ${sqlEsc(vacCid)}, '', 'อัตราว่าง',
+                  ${sqlEsc(String(fullRow.current_position || '').trim())},
+                  ${sqlEsc(String(fullRow.current_level || '').trim())},
+                  ${sqlEsc(normalizeWorkGroupNullable(fullRow.work_group || ''))},
+                  ${sqlEsc(keepPosNo)},
+                  ${sqlEsc(remark)},
+                  0, 0, 0, 0, 0, 0, 0,
+                  'ไม่เป็น', 0, 0, 0, 'ไม่ได้เป็นสมาชิกสหกรณ์',
+                  ${sqlEsc(newStatus)}, ${sqlEsc(effDate)}, ${sqlEsc(vacNote)},
+                  ${sqlEsc(String(fullRow.personnel_type || 'ข้าราชการองค์การบริหารส่วนจังหวัด').trim())}
+                );
+              `);
+            }
+          }
+
+          // 3) ปลดคนครองออกจาก manpower_framework (คงเลขตำแหน่งเป็นช่องอัตราว่าง)
           try {
             await db.query(`
               UPDATE manpower_framework

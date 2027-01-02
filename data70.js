@@ -5184,6 +5184,96 @@ async function openData70Modal(targetCid, isNewFromAdmin, forceAdminEditMode, de
     alert('❌ ไม่สามารถเปิดหน้าต่างบันทึกข้อมูลส่วนบุคคลได้:\n' + (outerErr && outerErr.message ? outerErr.message : String(outerErr)));
   }
 }
+// ============================================================================
+// #140: ย้ายเลขตำแหน่งที่มี (ถ) ไปกำหนดใน รพ.สต. ได้ทั้งอัตราว่างและอัตราครอง
+// ============================================================================
+function filterMoveTransferredPosHospSelect() {
+  const q = String(document.getElementById('mtpHospSearch')?.value || '').trim().toLowerCase();
+  const sel = document.getElementById('mtpTargetHospSelect');
+  if (!sel) return;
+  const list = (typeof DATA70_HOSPITALS !== 'undefined' ? DATA70_HOSPITALS : [])
+    .filter((h) => !q || `${h.sml_seq} ${h.hname} ${h.amp || ''} ${h.tam || ''}`.toLowerCase().includes(q));
+  sel.innerHTML = list.map((h) => `<option value="${h.sml_seq}" data-hname="${escapeHtmlAttr(h.hname)}" data-size="${escapeHtmlAttr(h.sml_size || '')}">[ลำดับ ${h.sml_seq}] ${escapeHtml(h.hname)} (ขนาด ${escapeHtml(h.sml_size || '-')})</option>`).join('')
+    || '<option value="">-- ไม่พบ รพ.สต. ที่ค้นหา --</option>';
+}
+window.filterMoveTransferredPosHospSelect = filterMoveTransferredPosHospSelect;
+
+function openMoveTransferredPosModal(rowCid, posNo, fullname, curHname, curWg, isVacant) {
+  if (!hasData70AdminPermission()) { alert('⛔ เฉพาะผู้ดูแลระบบเท่านั้น'); return; }
+  const modal = document.getElementById('moveTransferredPosModal');
+  if (!modal) return;
+  const cidEl = document.getElementById('mtpRowCid');
+  const sumEl = document.getElementById('mtpSummaryBox');
+  const searchEl = document.getElementById('mtpHospSearch');
+  const wgEl = document.getElementById('mtpTargetWorkGroup');
+  const noteEl = document.getElementById('mtpNoteInput');
+  if (cidEl) cidEl.value = rowCid || '';
+  if (searchEl) searchEl.value = '';
+  if (noteEl) noteEl.value = '';
+  if (sumEl) {
+    sumEl.innerHTML = `
+      <div><b>สถานะตำแหน่ง:</b> <span style="background:${isVacant ? '#fee2e2; color:#b91c1c' : '#dcfce7; color:#166534'}; padding:1px 7px; border-radius:4px; font-weight:bold;">${isVacant ? '⭕ อัตราว่าง' : '✅ อัตราครอง'}</span></div>
+      <div style="margin-top:4px;"><b>ชื่อ-สกุล / ตำแหน่ง:</b> ${escapeHtml(fullname || 'อัตราว่าง')}</div>
+      <div style="margin-top:2px;"><b>เลขตำแหน่ง (ถ):</b> <code style="font-weight:bold; color:#0f766e;">${escapeHtml(posNo || '-')}</code></div>
+      <div style="margin-top:2px;"><b>สังกัดปัจจุบัน:</b> ${escapeHtml(curHname || '-')}</div>
+    `;
+  }
+  filterMoveTransferredPosHospSelect();
+  if (wgEl && curWg && Array.from(wgEl.options).some((o) => o.value === curWg)) {
+    wgEl.value = curWg;
+  }
+  modal.style.display = 'flex';
+}
+window.openMoveTransferredPosModal = openMoveTransferredPosModal;
+
+function closeMoveTransferredPosModal() {
+  const modal = document.getElementById('moveTransferredPosModal');
+  if (modal) modal.style.display = 'none';
+}
+window.closeMoveTransferredPosModal = closeMoveTransferredPosModal;
+
+async function submitMoveTransferredPosToRpst() {
+  const rowCid = document.getElementById('mtpRowCid')?.value?.trim() || '';
+  const sel = document.getElementById('mtpTargetHospSelect');
+  const opt = sel && sel.selectedIndex >= 0 ? sel.options[sel.selectedIndex] : null;
+  const targetSmlSeq = Number(sel?.value || 0);
+  const targetHname = opt ? (opt.getAttribute('data-hname') || '') : '';
+  const targetSmlSize = opt ? (opt.getAttribute('data-size') || '') : '';
+  const targetWg = document.getElementById('mtpTargetWorkGroup')?.value || '';
+  const note = document.getElementById('mtpNoteInput')?.value?.trim() || '';
+
+  if (!rowCid || targetSmlSeq < 1 || !targetHname) {
+    alert('กรุณาเลือก รพ.สต. ปลายทาง');
+    return;
+  }
+  if (!confirm(`ยืนยันย้ายเลขตำแหน่ง (ถ) นี้ไปกำหนดที่ "${targetHname}" (กลุ่มงาน: ${targetWg}) หรือไม่?`)) return;
+
+  const btn = document.getElementById('btnSubmitMoveTransferredPos');
+  if (btn) { btn.disabled = true; btn.textContent = '⏳ กำลังย้ายตำแหน่ง...'; }
+  try {
+    const res = await apiPost({
+      action: 'move_transferred_position_to_rpst',
+      requester_cid: getActiveActorCid(),
+      admin_cid: getActiveActorCid(),
+      cid: rowCid,
+      target_sml_seq: targetSmlSeq,
+      target_hname: targetHname,
+      target_sml_size: targetSmlSize,
+      target_work_group: targetWg,
+      note
+    });
+    if (!res || !res.success) throw new Error((res && res.message) || 'ย้ายตำแหน่งไม่สำเร็จ');
+    alert(res.message || '✅ ย้ายเลขตำแหน่ง (ถ) ไป รพ.สต. เรียบร้อยแล้ว');
+    closeMoveTransferredPosModal();
+    if (typeof loadAdminData70List === 'function') await loadAdminData70List();
+  } catch (err) {
+    alert('❌ ' + (err && err.message ? err.message : String(err)));
+  } finally {
+    if (btn) { btn.disabled = false; btn.textContent = '✅ ยืนยันย้ายเลข (ถ) ไป รพ.สต.'; }
+  }
+}
+window.submitMoveTransferredPosToRpst = submitMoveTransferredPosToRpst;
+
 window.openData70Modal = openData70Modal;
 
 function resetData70FormFields(cid) {
@@ -6139,10 +6229,14 @@ async function loadAdminData70List() {
       const deleteBtnHtml = isSuperAdmin
         ? `<button type="button" onclick="deleteAdminData70Row('${escAttr(cleanRowCid)}', '${escAttr(r.fullname || r.position_no)}')" title="ลบข้อมูลบุคลากร (เฉพาะ Super Admin)" style="background:#fee2e2; color:#b91c1c; border:1px solid #fca5a5; padding:4px 7px; border-radius:4px; font-size:12px; cursor:pointer; font-weight:bold; margin-left:3px;">🗑️</button>`
         : '';
-      const actionBtnHtml = isVacantRow
-        ? `<button type="button" onclick="openEditVacantSlotModal('${escAttr(rawRowCid)}')" style="background:#2563eb; color:#fff; border:none; padding:4px 8px; border-radius:4px; font-size:11.5px; cursor:pointer; font-weight:bold; margin-right:3px;" title="แก้ไขข้อมูลอัตราว่าง (เลขที่ตำแหน่ง / ตำแหน่ง / ระดับ / กลุ่มงาน / หมายเหตุ)">✏️ แก้ไข</button><button type="button" onclick="openAssumeVacantForNewPerson('${escAttr(rawRowCid)}', '${escAttr(r.position_no)}', '${escAttr(r.hname)}', ${Number(r.sml_seq || 0)}, '${escAttr(r.sml_size)}', '${escAttr(r.current_position)}', '${escAttr(r.current_level)}', '${escAttr(r.work_group)}')" style="background:#16a34a; color:#fff; border:none; padding:4px 8px; border-radius:4px; font-size:11.5px; cursor:pointer; font-weight:bold;" title="สวมผู้มาใหม่ใน รพ.สต. เดียวกันลงเลขตำแหน่งว่างนี้">👤 สวมคนใหม่</button>${deleteBtnHtml}`
-        : `<button type="button" onclick="openData70Modal('${escAttr(cleanRowCid)}', false, true)" style="background:#2563eb; color:#fff; border:none; padding:4px 8px; border-radius:4px; font-size:12px; cursor:pointer; font-weight:bold;">✏️ แก้ไข</button>${deleteBtnHtml}`;
       const formattedPos = formatPositionNumber(r.position_no || '');
+      const isTransferredPosNo = /\(-?ถ\)/.test(formattedPos);
+      const moveTransBtnHtml = isTransferredPosNo
+        ? `<button type="button" onclick="openMoveTransferredPosModal('${escAttr(rawRowCid)}', '${escAttr(formattedPos)}', '${escAttr(r.fullname || 'อัตราว่าง')}', '${escAttr(r.hname || '')}', '${escAttr(r.work_group || '')}', ${isVacantRow ? 'true' : 'false'})" title="ย้ายเลขตำแหน่ง (ถ) นี้ไปกำหนดใน รพ.สต. (รองรับทั้งอัตราว่างและอัตราครอง)" style="background:#0f766e; color:#fff; border:none; padding:4px 7px; border-radius:4px; font-size:11.5px; cursor:pointer; font-weight:bold; margin-left:3px;">🏥 ย้าย (ถ)</button>`
+        : '';
+      const actionBtnHtml = isVacantRow
+        ? `<button type="button" onclick="openEditVacantSlotModal('${escAttr(rawRowCid)}')" style="background:#2563eb; color:#fff; border:none; padding:4px 8px; border-radius:4px; font-size:11.5px; cursor:pointer; font-weight:bold; margin-right:3px;" title="แก้ไขข้อมูลอัตราว่าง (เลขที่ตำแหน่ง / ตำแหน่ง / ระดับ / กลุ่มงาน / หมายเหตุ)">✏️ แก้ไข</button><button type="button" onclick="openAssumeVacantForNewPerson('${escAttr(rawRowCid)}', '${escAttr(r.position_no)}', '${escAttr(r.hname)}', ${Number(r.sml_seq || 0)}, '${escAttr(r.sml_size)}', '${escAttr(r.current_position)}', '${escAttr(r.current_level)}', '${escAttr(r.work_group)}')" style="background:#16a34a; color:#fff; border:none; padding:4px 8px; border-radius:4px; font-size:11.5px; cursor:pointer; font-weight:bold;" title="สวมผู้มาใหม่ใน รพ.สต. เดียวกันลงเลขตำแหน่งว่างนี้">👤 สวมคนใหม่</button>${moveTransBtnHtml}${deleteBtnHtml}`
+        : `<button type="button" onclick="openData70Modal('${escAttr(cleanRowCid)}', false, true)" style="background:#2563eb; color:#fff; border:none; padding:4px 8px; border-radius:4px; font-size:12px; cursor:pointer; font-weight:bold;">✏️ แก้ไข</button>${moveTransBtnHtml}${deleteBtnHtml}`;
       const autoTempSt = !isVacantRow && !isTempRow ? parseAutoTempPosStatus(r.position_history) : { isPendingAdminReview: false, legacyMophPosNo: '' };
       const autoTempBadgeHtml = autoTempSt.isPendingAdminReview
         ? `<div style="margin-top:3px;"><span style="display:inline-block; background:#fef3c7; color:#b45309; border:1px solid #f59e0b; padding:1px 6px; border-radius:4px; font-size:10.5px; font-weight:bold; cursor:help;" title="ถ่ายโอนมาใหม่ — เลขตำแหน่งเดิม สธ.: ${escapeHtml(autoTempSt.legacyMophPosNo || '-')} (รอแอดมินตรวจสอบ/แก้ไขเป็นเลขคำสั่งจริง)">⚠️ ออกเลขอัตโนมัติ (รอแอดมินแก้ไข)</span></div>`
