@@ -2175,3 +2175,9 @@
   2. อัปเกรด `parseThaiOrderPdf` ใน `data70.js` เป็นระบบ Hybrid 2 ขั้น: ขั้นที่ 1 ตรวจ Text Layer ด้วย PDF.js (~0.5 วินาที) → ขั้นที่ 2 หากเป็น PDF ภาพสแกน เรนเดอร์ `<canvas>` ที่ `scale = 1.5` บีบอัดเป็น `image/jpeg` (quality `0.82`) ส่ง Cloud Vision ทีละหน้า พร้อม Progress Bar (`"🤖 กำลังอ่านหน้า X/Y ด้วยระบบ AI Vision..."`) และปุ่มยกเลิก ทั้งในหน้าต่างคำสั่งเลื่อนระดับและคำสั่งย้ายตำแหน่ง
   3. เพิ่มช่องกรอก API Key ชั่วคราว (`sessionStorage`) และ Progress Bar ใน `index.html`, อัปเดต Cache Busting `data70.js?v=20270102j`
   4. อัปเดตกฎข้อ 53 (`Hybrid PDF Text & Cloud Vision OCR Import Rule`) ใน `.antigravityrules`
+
+### #131 — รองรับ Gemini API Key ทั้งรูปแบบ `AIza...` และ `AQ....` (Vertex AI Express / Google AI) ใน `slip.js` & `index.html` — 2027-01-02
+- **คำสั่ง:** ตรวจสอบและรองรับ Gemini API Key ทั้งที่ขึ้นต้นด้วย `AIza` และ `AQ.` โดยไม่ติด Validation บล็อก และแนะนำ/ดำเนินการตั้งค่า `GEMINI_API_KEY` บน Cloudflare Pages
+- **สิ่งที่ดำเนินการ:**
+  - อัปเดต `action=ocr_scanned_pdf_page` ใน `functions/api/slip.js` ให้รองรับทั้ง `AQ....` (ยิง Vertex AI Express Endpoint `aiplatform.googleapis.com` ก่อนแล้ว Fallback ไป `generativelanguage.googleapis.com`) และ `AIza...` (ยิง `generativelanguage.googleapis.com` ก่อนแล้ว Fallback ไป `aiplatform.googleapis.com`) โดยใช้โครงสร้าง `contents: [{ role: 'user', parts: [..., { inlineData: { mimeType, data } }] }]` ที่เข้ากันได้ทั้ง 2 Endpoint
+  - ตรวจสอบ `data70.js` (`syncOrderVisionApiKey`, `getOrderVisionApiKey`) ยืนยันว่าไม่มี Validation บล็อกรหัส `AQ.` หรือ `AIza` และอัปเดต placeholder ใน `index.html` (`data70.js?v=20270102k`)

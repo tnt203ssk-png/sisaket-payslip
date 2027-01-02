@@ -7056,6 +7056,7 @@ export async function onRequest(context) {
     let provider = '';
     let apiKey = '';
     if (tempKey) {
+      // รองรับ Gemini API Key ทั้งรูปแบบ AIza... และ AQ.... (Vertex AI Express / Google AI) และ OpenAI Key (sk-...)
       provider = /^sk-/i.test(tempKey) ? 'openai' : 'gemini';
       apiKey = tempKey;
     } else if (envGeminiKey) {
@@ -7068,7 +7069,7 @@ export async function onRequest(context) {
       return new Response(JSON.stringify({
         success: false,
         needs_api_key: true,
-        message: '⚠️ ยังไม่ได้ตั้งค่า GEMINI_API_KEY หรือ OPENAI_API_KEY ใน Cloudflare Worker (.env) — กรุณากรอก API Key ชั่วคราวในช่อง "🔑 ตั้งค่า Cloud Vision OCR API Key" ด้านบน หรือเพิ่ม GEMINI_API_KEY ใน Cloudflare Pages > Settings > Environment variables'
+        message: '⚠️ ยังไม่ได้ตั้งค่า GEMINI_API_KEY หรือ OPENAI_API_KEY ใน Cloudflare Worker (.env) — กรุณากรอก API Key ชั่วคราว (รองรับ AIza..., AQ.... หรือ sk-...) ในช่องด้านบน หรือเพิ่ม GEMINI_API_KEY ใน Cloudflare Pages > Settings > Environment variables'
       }), { status: 200, headers: corsHeaders });
     }
 
@@ -7142,32 +7143,45 @@ export async function onRequest(context) {
       let rawModelText = '';
       if (provider === 'gemini') {
         const geminiModels = ['gemini-2.5-flash', 'gemini-2.0-flash'];
+        const isAqKey = /^AQ\./i.test(apiKey);
+        const endpointBuilders = isAqKey
+          ? [
+              (m) => `https://aiplatform.googleapis.com/v1/publishers/google/models/${m}:generateContent?key=${encodeURIComponent(apiKey)}`,
+              (m) => `https://generativelanguage.googleapis.com/v1beta/models/${m}:generateContent?key=${encodeURIComponent(apiKey)}`
+            ]
+          : [
+              (m) => `https://generativelanguage.googleapis.com/v1beta/models/${m}:generateContent?key=${encodeURIComponent(apiKey)}`,
+              (m) => `https://aiplatform.googleapis.com/v1/publishers/google/models/${m}:generateContent?key=${encodeURIComponent(apiKey)}`
+            ];
         let lastErrText = '';
-        for (const modelName of geminiModels) {
-          const endpoint = `https://generativelanguage.googleapis.com/v1beta/models/${modelName}:generateContent?key=${encodeURIComponent(apiKey)}`;
-          const gRes = await fetch(endpoint, {
-            method: 'POST',
-            headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify({
-              contents: [{
-                parts: [
-                  { text: visionPrompt },
-                  { inline_data: { mime_type: 'image/jpeg', data: base64Data } }
-                ]
-              }],
-              generationConfig: {
-                temperature: 0.1,
-                responseMimeType: 'application/json'
-              }
-            })
-          });
-          if (gRes.ok) {
-            const gJson = await gRes.json();
-            rawModelText = String(gJson?.candidates?.[0]?.content?.parts?.[0]?.text || '').trim();
-            if (rawModelText) break;
-          } else {
-            lastErrText = `Gemini ${modelName} HTTP ${gRes.status}: ${(await gRes.text()).slice(0, 220)}`;
-            if (gRes.status === 400 || gRes.status === 401 || gRes.status === 403) break;
+        outerGeminiLoop:
+        for (const buildEndpoint of endpointBuilders) {
+          for (const modelName of geminiModels) {
+            const endpoint = buildEndpoint(modelName);
+            const gRes = await fetch(endpoint, {
+              method: 'POST',
+              headers: { 'Content-Type': 'application/json' },
+              body: JSON.stringify({
+                contents: [{
+                  role: 'user',
+                  parts: [
+                    { text: visionPrompt },
+                    { inlineData: { mimeType: 'image/jpeg', data: base64Data } }
+                  ]
+                }],
+                generationConfig: {
+                  temperature: 0.1,
+                  responseMimeType: 'application/json'
+                }
+              })
+            });
+            if (gRes.ok) {
+              const gJson = await gRes.json();
+              rawModelText = String(gJson?.candidates?.[0]?.content?.parts?.[0]?.text || '').trim();
+              if (rawModelText) break outerGeminiLoop;
+            } else {
+              lastErrText = `Gemini ${modelName} HTTP ${gRes.status}: ${(await gRes.text()).slice(0, 220)}`;
+            }
           }
         }
         if (!rawModelText) {
