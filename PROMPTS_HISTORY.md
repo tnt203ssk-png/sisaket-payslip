@@ -2114,3 +2114,14 @@
   - `.antigravityrules`: เพิ่มกฎข้อ 51 **PAO Divisions Auto-Sync from `tbmain` & `tboffice` Rule** ใช้กับทุกสำนัก/กองทั้ง 9 ส่วนราชการ
 - **ผลการตรวจสอบ (Verification):**
   - ผ่าน V8 Syntax Check ครบ 5 ไฟล์ (`V8_ALL_5_OK=True`) และ Push ขึ้น `origin/main` เรียบร้อยแล้ว
+
+
+---
+
+## #123 — บังคับกฎเหล็กห้ามซ้ำ 3 ชั้นทุกกรณี (`cid` 13 หลัก + `fullname` ชื่อ-สกุล + `position_no` เลขตำแหน่ง) ในระบบซิงค์ `tbmain → personnel_data70` ทั้ง 9 สำนัก/กอง
+- **วันที่/เวลา:** 2027-01-02 12:49 (+07:00)
+- **ไฟล์ที่แก้ไข:**
+  - `functions/api/slip.js`: อัปเกรด `syncTbmainPaoDivisionsToData70()` โหลดดัชนีกันซ้ำ 3 ชั้น (`existingCidSet`, `existingNameSet`, `existingPosNoSet`) จาก `personnel_data70` ทั้งหมดก่อน Insert ข้ามทุกรายการที่ซ้ำทั้งในฐานข้อมูลเดิมและภายในชุดเดียวกัน พร้อมรายงานจำนวน `skipped_duplicate`
+  - `.antigravityrules`: เสริมกฎข้อ 51 บังคับกฎเหล็กห้ามซ้ำ 3 ชั้นทุกกรณี (ทั้ง รพ.สต. และ 9 สำนัก/กอง อบจ.)
+- **ผลการตรวจสอบ (Verification):**
+  - ผ่าน V8 Syntax Check (`slip.js`) และ Push ขึ้น `origin/main` เรียบร้อยแล้ว

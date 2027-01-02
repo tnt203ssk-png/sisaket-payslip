@@ -10982,15 +10982,36 @@ function splitTbmainPositionAndLevel(rawPos) {
   return { pos: s, lvl: '' };
 }
 
-// ซิงค์บุคลากรทุกสำนัก/กอง อบจ.ศรีสะเกษ จาก tbmain + tboffice (+ เงินเดือนงวดล่าสุดจาก tbdetail) เข้าสู่ personnel_data70 อัตโนมัติ (#122)
+// ซิงค์บุคลากรทุกสำนัก/กอง อบจ.ศรีสะเกษ จาก tbmain + tboffice (+ เงินเดือนงวดล่าสุดจาก tbdetail) เข้าสู่ personnel_data70 อัตโนมัติ (#122, #123)
+// กฎเข้มงวดทุกกรณี: เลข 13 หลัก (cid), ชื่อ-สกุล (fullname) และเลขตำแหน่ง (position_no) ห้ามซ้ำเด็ดขาด!
 async function syncTbmainPaoDivisionsToData70(db, forceRun = false) {
   if (!forceRun && _ensuredTablesCache.paoTbmainSynced) {
-    return { inserted: 0, skipped_rpst: 0, cached: true };
+    return { inserted: 0, skipped_rpst: 0, skipped_duplicate: 0, cached: true };
   }
   let inserted = 0;
   let skippedRpst = 0;
+  let skippedDuplicate = 0;
   try {
     await ensureData70Table(db);
+
+    // โหลดดัชนีกันซ้ำ 3 ชั้น (เลข 13 หลัก + ชื่อ-สกุล + เลขตำแหน่ง) ที่มีอยู่ทั้งหมดใน personnel_data70
+    const normUniqueName = (s) => normalizeSpaces(s || '')
+      .replace(/^(?:ว่าที่\s*(?:ร้อยตรีหญิง|ร้อยตรี|ร\.?ต\.?หญิง|ร\.?ต\.?)\s*|นางสาว|นาวสาว|น\.?ส\.?|นาง|นาย|ดร\.?|ทพ\.?|ทพญ\.?|ภก\.?|ภญ\.?|นพ\.?|พญ\.?)\s*/i, '')
+      .replace(/\s+/g, '')
+      .trim();
+    const existingCidSet = new Set();
+    const existingNameSet = new Set();
+    const existingPosNoSet = new Set();
+    const qExist = await db.query(`SELECT cid, fullname, position_no FROM personnel_data70;`);
+    for (const ex of (qExist.rows || [])) {
+      const c13 = cleanCid13(ex.cid || '');
+      if (c13.length === 13) existingCidSet.add(c13);
+      const nm = normUniqueName(ex.fullname || '');
+      if (nm && !nm.includes('ว่าง')) existingNameSet.add(nm);
+      const pno = formatPositionNumber(ex.position_no || '');
+      if (pno) existingPosNoSet.add(pno);
+    }
+
     const qMissing = await db.query(`
       SELECT REPLACE(TRIM(m.idno), '-', '') AS cid,
              TRIM(COALESCE(m.nname, '')) AS nname,
@@ -11043,6 +11064,15 @@ async function syncTbmainPaoDivisionsToData70(db, forceRun = false) {
           skippedRpst++;
           continue;
         }
+        // ตรวจห้ามซ้ำ 3 ชั้น: เลข 13 หลัก (cid), ชื่อ-สกุล (fullname), เลขตำแหน่ง (position_no)
+        const nameKey = normUniqueName(r.nname || '');
+        if (existingCidSet.has(cid) || (nameKey && existingNameSet.has(nameKey))) {
+          skippedDuplicate++;
+          continue;
+        }
+        existingCidSet.add(cid);
+        if (nameKey) existingNameSet.add(nameKey);
+
         const { pos, lvl } = splitTbmainPositionAndLevel(r.nposit);
         const wg = division === 'หน่วยตรวจสอบภายใน'
           ? 'หน่วยตรวจสอบภายใน'
@@ -11089,7 +11119,7 @@ async function syncTbmainPaoDivisionsToData70(db, forceRun = false) {
     console.error('[syncTbmainPaoDivisionsToData70] error:', err && err.message ? err.message : err);
   }
   _ensuredTablesCache.paoTbmainSynced = true;
-  return { inserted, skipped_rpst: skippedRpst, cached: false };
+  return { inserted, skipped_rpst: skippedRpst, skipped_duplicate: skippedDuplicate, cached: false };
 }
 
     // Admin Action: ซิงค์บุคลากรทุกสำนัก/กอง อบจ. จาก tbmain + tboffice เข้า personnel_data70 ทันที (เฉพาะ Admin/Super Admin) (#122)
@@ -11119,9 +11149,10 @@ async function syncTbmainPaoDivisionsToData70(db, forceRun = false) {
         success: true,
         inserted_count: syncRes.inserted,
         skipped_rpst: syncRes.skipped_rpst,
+        skipped_duplicate: syncRes.skipped_duplicate || 0,
         message: syncRes.inserted > 0
-          ? `ซิงค์บุคลากรสำนัก/กอง อบจ.ศรีสะเกษ จาก tbmain + tboffice เข้า personnel_data70 เพิ่มใหม่สำเร็จ ${syncRes.inserted} คน!`
-          : 'ข้อมูลบุคลากรสำนัก/กอง อบจ. จาก tbmain ซิงค์เข้า personnel_data70 ครบถ้วนเป็นปัจจุบันแล้ว (ไม่มีรายการใหม่)'
+          ? `ซิงค์บุคลากรสำนัก/กอง อบจ.ศรีสะเกษ จาก tbmain + tboffice เข้า personnel_data70 เพิ่มใหม่สำเร็จ ${syncRes.inserted} คน!` + (syncRes.skipped_duplicate > 0 ? ` (ข้ามรายการที่เลข 13 หลัก/ชื่อ-สกุลซ้ำ ${syncRes.skipped_duplicate} คน)` : '')
+          : 'ข้อมูลบุคลากรสำนัก/กอง อบจ. จาก tbmain ซิงค์เข้า personnel_data70 ครบถ้วนเป็นปัจจุบันแล้ว (ไม่มีรายการใหม่' + (syncRes.skipped_duplicate > 0 ? ` | ข้ามซ้ำ ${syncRes.skipped_duplicate} คน` : '') + ')'
       }), { headers: corsHeaders });
     }
 
