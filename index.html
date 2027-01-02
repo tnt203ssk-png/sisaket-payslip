@@ -429,7 +429,7 @@
         <td colspan="3"><img src="images/banner2.png?v=2" class="banner-img" border="0" alt="ระบบแจ้งเงินเดือนออนไลน์ องค์การบริหารส่วนจังหวัดศรีสะเกษ"></td>
       </tr>
       <tr>
-        <td colspan="3" class="sub-system-banner">🏥 ระบบข้อมูลบุคลากร รพ.สต.อบจ.ศรีสะเกษ</td>
+        <td colspan="3" class="sub-system-banner">🏛️ ระบบข้อมูลบุคลากร องค์การบริหารส่วนจังหวัดศรีสะเกษ (สำนัก/กอง และ รพ.สต.)</td>
       </tr>
       <tr class="login-layout-row">
         <!-- Left Column: วัตถุประสงค์ -->
@@ -564,7 +564,7 @@
         <td colspan="3"><img src="images/banner2.png?v=2" class="banner-img" border="0" alt="ระบบแจ้งเงินเดือนออนไลน์ องค์การบริหารส่วนจังหวัดศรีสะเกษ"></td>
       </tr>
       <tr>
-        <td colspan="3" class="sub-system-banner">🏥 ระบบข้อมูลบุคลากร รพ.สต.อบจ.ศรีสะเกษ</td>
+        <td colspan="3" class="sub-system-banner">🏛️ ระบบข้อมูลบุคลากร องค์การบริหารส่วนจังหวัดศรีสะเกษ (สำนัก/กอง และ รพ.สต.)</td>
       </tr>
       <tr>
         <td style="padding: 10px 18px 25px 18px;">
@@ -945,7 +945,7 @@
         <td colspan="3"><img src="images/banner2.png?v=2" class="banner-img" border="0" alt="ระบบแจ้งเงินเดือนออนไลน์ องค์การบริหารส่วนจังหวัดศรีสะเกษ"></td>
       </tr>
       <tr>
-        <td colspan="3" class="sub-system-banner">🏥 ระบบข้อมูลบุคลากร รพ.สต.อบจ.ศรีสะเกษ</td>
+        <td colspan="3" class="sub-system-banner">🏛️ ระบบข้อมูลบุคลากร องค์การบริหารส่วนจังหวัดศรีสะเกษ (สำนัก/กอง และ รพ.สต.)</td>
       </tr>
       <tr>
         <td style="padding: 15px;">
@@ -1368,19 +1368,19 @@
             <div style="font-weight:bold; color:#1e3a8a; font-size:13.5px; margin-bottom:8px;">🏥 ข้อมูลสังกัด รพ.สต. (เลือก รพ.สต. แล้วระบบจะเติม ลำดับsml และขนาด S/M/L อัตโนมัติ)</div>
             <div style="display:grid; grid-template-columns:repeat(auto-fit, minmax(220px, 1fr)); gap:8px;">
               <div>
-                <label style="font-size:12px; font-weight:bold; display:block; margin-bottom:3px;">🔍 ค้นหาชื่อ รพ.สต. / ตำบล / อำเภอ:</label>
-                <input type="text" id="d70SearchHosp" oninput="filterD70Hospitals(this.value)" placeholder="พิมพ์ค้นหา เช่น หนองคู, เมือง, กันทรลักษ์..." style="width:100%; padding:7px; font-size:13px; border:1px solid #93c5fd; border-radius:4px; box-sizing:border-box;">
+                <label style="font-size:12px; font-weight:bold; display:block; margin-bottom:3px;">🔍 ค้นหาสังกัด (สำนัก/กอง อบจ. หรือ รพ.สต. / ตำบล / อำเภอ):</label>
+                <input type="text" id="d70SearchHosp" oninput="filterD70Hospitals(this.value)" placeholder="พิมพ์ค้นหา เช่น กองสาธารณสุข, สำนักปลัด, กองคลัง, หรือชื่อ รพ.สต...." style="width:100%; padding:7px; font-size:13px; border:1px solid #93c5fd; border-radius:4px; box-sizing:border-box;">
               </div>
               <div style="grid-column: span 2;">
-                <label id="d70HospFieldLabel" style="font-size:12px; font-weight:bold; display:block; margin-bottom:3px;">ชื่อ รพ.สต. (145 แห่ง):</label>
+                <label id="d70HospFieldLabel" style="font-size:12px; font-weight:bold; display:block; margin-bottom:3px;">สังกัดหน่วยงาน (สำนัก/กอง อบจ.ศรีสะเกษ หรือ รพ.สต. 145 แห่ง):</label>
                 <select id="d70_hname" onchange="onD70HospitalChange()" style="width:100%; padding:7px; font-size:13px; border:1px solid #2563eb; border-radius:4px; box-sizing:border-box; font-weight:bold; color:#1e3a8a;">
-                  <option value="">-- เลือก รพ.สต. --</option>
+                  <option value="">-- เลือกสังกัด (สำนัก/กอง อบจ. หรือ รพ.สต.) --</option>
                 </select>
               </div>
             </div>
             <div style="display:grid; grid-template-columns:repeat(auto-fit, minmax(160px, 1fr)); gap:8px; margin-top:8px;">
               <div>
-                <label id="d70SmlSeqFieldLabel" style="font-size:12px; font-weight:bold; display:block; margin-bottom:3px;">ลำดับ sml (1-145):</label>
+                <label id="d70SmlSeqFieldLabel" style="font-size:12px; font-weight:bold; display:block; margin-bottom:3px;">ลำดับ sml (รพ.สต. 1-145 / สำนัก-กอง อบจ. = 0):</label>
                 <input type="number" id="d70_sml_seq" readonly style="width:100%; padding:6px; font-size:13px; background:#e2e8f0; border:1px solid #cbd5e1; border-radius:4px; box-sizing:border-box; font-weight:bold;">
               </div>
               <div>
@@ -5126,6 +5126,6 @@
   <script src="app.js?v=20270101f"></script>
   <script src="chospital_sisaket.js?v=20270101g"></script>
   <script src="manpower_plan2570.js?v=20261225b"></script>
-  <script src="data70.js?v=20270102a"></script>
+  <script src="data70.js?v=20270102b"></script>
 </BODY>
 </HTML>

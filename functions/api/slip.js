@@ -2596,9 +2596,19 @@ function normalizeFrameworkWorkGroup(rawGroup) {
   return s;
 }
 
+function isPaoDivisionUnit(hname, smlSeq) {
+  const seq = Number(smlSeq || 0) || 0;
+  const h = normalizeSpaces(hname || '');
+  if (seq > 0) return false;
+  if (!h) return false;
+  if (/^(?:รพ\.?สต\.?|โรงพยาบาลส่งเสริมสุขภาพตำบล|สถานีอนามัย|สอน\.)/.test(h)) return false;
+  return true;
+}
+
 function normalizeWorkGroupNullable(rawGroup) {
   const s = normalizeSpaces(rawGroup || '');
   if (!s) return '';
+  if (s.includes('กอง/สำนัก') || s.includes('สถานศึกษา อบจ') || s.includes('ฝ่ายอำนวยการ')) return s;
   return normalizeFrameworkWorkGroup(s);
 }
 
@@ -7965,9 +7975,11 @@ export async function onRequest(context) {
         SELECT m.idno, m.nname, m.nobank, m.nposit,
                COALESCE(m.mbphone, '') AS mbphone, COALESCE(m.email, '') AS email,
                COALESCE(p.mbphone, '') AS person_mbphone,
-               COALESCE(p.hosp1, '') AS hosp1, COALESCE(p.tam1, '') AS tam1, COALESCE(p.amp1, '') AS amp1
+               COALESCE(p.hosp1, '') AS hosp1, COALESCE(p.tam1, '') AS tam1, COALESCE(p.amp1, '') AS amp1,
+               COALESCE(o.noffice, '') AS office_name
         FROM tbmain m
         LEFT JOIN person p ON TRIM(m.idno) COLLATE utf8_general_ci = TRIM(p.idno) COLLATE utf8_general_ci
+        LEFT JOIN tboffice o ON m.noffice = o.coff
         WHERE REPLACE(TRIM(m.idno), '-', '') = ${sqlEsc(cid)}
         LIMIT 1;
       `);
@@ -9807,16 +9819,26 @@ export async function onRequest(context) {
       const preHname = normalizeSpaces(rec.hname || '');
       const preRule = getPositionPrefixRule(rec.current_position, prePersonnelType);
 
-      // กฎตรวจสอบบังคับก่อนบันทึก (#073 / #076): บล็อกตำแหน่งกลุ่มงาน ผอ.รพ.สต. ที่ไม่ใช่ 4 ตำแหน่งมาตรฐาน, บล็อกตำแหน่งที่ไม่ตรงกลุ่มงาน S/M/L และควบคุมตำแหน่งนอกกรอบ/ลูกจ้างประจำ (เฉพาะ M/L + โควตาไม่เกิน 12/14 + ลงแทนเฉพาะช่องเจ้าพนักงาน)
-      const preSmlSize = String(rec.facility_size || rec.sml_size || (prevData70Row ? (prevData70Row.facility_size || prevData70Row.sml_size) : '') || '').trim().toUpperCase();
-      const posWgCheck = validatePersonWorkgroupAndPosition2570({
-        position: rec.current_position || '',
-        work_group: rec.work_group || '',
-        sml_size: preSmlSize,
-        personnel_type: prePersonnelType,
-        position_no: normPositionNo || '',
-        is_vacant: false
-      });
+      // กฎตรวจสอบบังคับก่อนบันทึก (#073 / #076): ใช้เฉพาะบุคลากร รพ.สต. (ข้ามเมื่อเป็นบุคลากรสำนัก/กอง/สถานศึกษา อบจ.ศรีสะเกษ sml_seq = 0) (#119)
+      const isPaoDivisionSave = isPaoDivisionUnit(preHname, preSmlSeq);
+      const preSmlSize = isPaoDivisionSave
+        ? 'อบจ.'
+        : String(rec.facility_size || rec.sml_size || (prevData70Row ? (prevData70Row.facility_size || prevData70Row.sml_size) : '') || '').trim().toUpperCase();
+      if (isPaoDivisionSave) {
+        rec.sml_seq = 0;
+        rec.sml_size = 'อบจ.';
+        rec.facility_size = 'อบจ.';
+      }
+      const posWgCheck = isPaoDivisionSave
+        ? { ok: true, is_out_of_framework: false }
+        : validatePersonWorkgroupAndPosition2570({
+            position: rec.current_position || '',
+            work_group: rec.work_group || '',
+            sml_size: preSmlSize,
+            personnel_type: prePersonnelType,
+            position_no: normPositionNo || '',
+            is_vacant: false
+          });
       if (!posWgCheck.ok) {
         db.close();
         return new Response(JSON.stringify({

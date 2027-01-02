@@ -2063,3 +2063,16 @@
   - `data70.js`: เพิ่ม `onRpstEdPeriodChange`, `clearRpstPayrollEditorForm`, `searchRpstPayrollCandidates`, `pickRpstPayrollCandidate` (ดึง CID + ชื่อ-สกุล + สังกัด + ยอดฐานเข้าฟอร์มอัตโนมัติ) และปุ่มลัดค้นหาจากฐานข้อมูลเมื่อค้นในเดือนนั้นแล้วได้ 0 รายการ
 - **ผลการตรวจสอบ (Verification):**
   - ผ่าน V8 Syntax Check ครบ 5 ไฟล์ (`V8_ALL_5_OK=True`) และ Push ขึ้น `origin/main` เรียบร้อยแล้ว
+
+
+---
+
+## #119 — ออกแบบและเปิดให้บุคลากร อบจ.ศรีสะเกษ (สำนัก/กอง และสถานศึกษาทุกแห่งในสังกัด อบจ.) บันทึกและแก้ไขข้อมูลส่วนบุคคลใน `data70` ได้เหมือน รพ.สต.
+- **วันที่/เวลา:** 2027-01-02 12:02 (+07:00)
+- **ไฟล์ที่แก้ไข:**
+  - `data70.js`: เพิ่มรายการ `PAO_SISAKET_DIVISIONS` (16 สำนัก/กอง/สถานศึกษา สังกัด อบจ.ศรีสะเกษ), เพิ่มกลุ่มงาน `ฝ่าย/กลุ่มงานตามโครงสร้างกอง/สำนัก อบจ.` และ `สายงานสอน / สถานศึกษา อบจ.`, แยก `<optgroup>` ใน `#d70_hname` (สำนัก/กอง อบจ. + รพ.สต. 145 แห่ง), ตั้ง `sml_seq = 0`, `sml_size = 'อบจ.'`, auto-prefill จาก `tboffice`/`hosp1`, และข้ามการตรวจกลุ่มงาน S/M/L ของ รพ.สต. ใน `validateD70WorkgroupPositionRealtime()`
+  - `functions/api/slip.js`: เพิ่ม `isPaoDivisionUnit()`, อัปเกรด `normalizeWorkGroupNullable()` รองรับกลุ่มงานสำนัก/กอง อบจ., อัปเกรด `get_data70` ดึง `tboffice.noffice`, และอัปเกรด `save_data70` ข้ามการตรวจกรอบคลินิก S/M/L ของ รพ.สต. สำหรับบุคลากรสำนัก/กอง อบจ. (`sml_seq = 0`, `sml_size = 'อบจ.'`)
+  - `index.html`: ปรับข้อความป้ายกำกับสังกัด/แบนเนอร์ให้ครอบคลุมทั้งสำนัก/กอง อบจ. และ รพ.สต. พร้อมอัปเดต Cache Busting เป็น `data70.js?v=20270102b`
+  - `.antigravityrules`: เพิ่มกฎข้อ 49 **PAO Divisions & Schools Personal Data Self-Service Rule**
+- **ผลการตรวจสอบ (Verification):**
+  - ผ่าน V8 Syntax Check ครบ 5 ไฟล์ (`V8_ALL_5_OK=True`) และ Push ขึ้น `origin/main` เรียบร้อยแล้ว

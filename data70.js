@@ -471,13 +471,43 @@ const DATA70_COOPS = [
   "ไม่ได้เป็นสมาชิกสหกรณ์"
 ];
 
-// 5.1 Master Data: รายการกลุ่มงาน (4 กลุ่มงานมาตรฐานตามโครงสร้าง รพ.สต. ถ่ายโอน)
+// 5.1 Master Data: รายการกลุ่มงาน (4 กลุ่มงานมาตรฐาน รพ.สต. + กลุ่มงานสำนัก/กอง/สถานศึกษา อบจ.ศรีสะเกษ) (#119)
 const DATA70_WORK_GROUPS = [
   "ผอ.รพ.สต.",
   "กลุ่มบริหารสาธารณสุข",
   "กลุ่มส่งเสริมป้องกันควบคุมโรค",
-  "กลุ่มเวชปฏิบัติครอบครัว"
+  "กลุ่มเวชปฏิบัติครอบครัว",
+  "ฝ่าย/กลุ่มงานตามโครงสร้างกอง/สำนัก อบจ.",
+  "สายงานสอน / สถานศึกษา อบจ."
 ];
+
+// 5.1B Master Data: สำนัก/กอง/หน่วยงาน/สถานศึกษา สังกัด อบจ.ศรีสะเกษ (นอกเหนือจาก รพ.สต. 145 แห่ง) (#119)
+const PAO_SISAKET_DIVISIONS = [
+  "สำนักปลัดองค์การบริหารส่วนจังหวัด",
+  "สำนักการศึกษา ศาสนาและวัฒนธรรม",
+  "สำนักช่าง",
+  "กองยุทธศาสตร์และงบประมาณ",
+  "กองคลัง",
+  "กองการเจ้าหน้าที่",
+  "กองพัสดุและทรัพย์สิน",
+  "กองสาธารณสุข",
+  "กองสวัสดิการสังคม",
+  "กองการท่องเที่ยวและกีฬา",
+  "กองกิจการสภาองค์การบริหารส่วนจังหวัด",
+  "กองป้องกันและบรรเทาสาธารณภัย",
+  "กองทรัพยากรธรรมชาติและสิ่งแวดล้อม",
+  "หน่วยตรวจสอบภายใน",
+  "สถานศึกษา / โรงเรียนในสังกัด อบจ.ศรีสะเกษ",
+  "หน่วยงานอื่นในสังกัด อบจ.ศรีสะเกษ"
+];
+
+function isPaoDivisionHname(rawHname) {
+  const h = String(rawHname || '').trim();
+  if (!h) return false;
+  if (PAO_SISAKET_DIVISIONS.includes(h)) return true;
+  if (/^(?:รพ\.?สต\.?|โรงพยาบาลส่งเสริมสุขภาพตำบล|สถานีอนามัย|สอน\.)/.test(h)) return false;
+  return /^(?:สำนัก|กอง|หน่วยตรวจสอบ|สถานศึกษา|โรงเรียน|หน่วยงานอื่น|องค์การบริหารส่วนจังหวัด|อบจ\.)/.test(h);
+}
 
 // 5.2 Master Data: เกณฑ์คำนวณค่าเล่าเรียนบุตร คนที่ 1-3 (3 ประเภทสถานศึกษา x 7 ระดับชั้น = 21 เงื่อนไข)
 const DATA70_CHILD_SCHOOL_TYPES = [
@@ -1127,15 +1157,34 @@ function renderHospitalSelectOptions(filterKeyword, selectedHname) {
   const curVal = selectedHname !== undefined ? selectedHname : sel.value;
   const kw = String(filterKeyword || '').trim().toLowerCase();
 
-  let html = `<option value="">-- เลือก รพ.สต. (ทั้งหมด ${DATA70_HOSPITALS.length} แห่ง) --</option>`;
+  let html = `<option value="">-- เลือกสังกัด (สำนัก/กอง อบจ. หรือ รพ.สต. ${DATA70_HOSPITALS.length} แห่ง) --</option>`;
+
+  // กลุ่มที่ 1: สำนัก / กอง / สถานศึกษา สังกัด อบจ.ศรีสะเกษ (#119)
+  let paoOpts = '';
+  for (const divName of PAO_SISAKET_DIVISIONS) {
+    const label = `🏛️ ${divName}`;
+    if (!kw || label.toLowerCase().includes(kw) || divName === curVal) {
+      paoOpts += `<option value="${divName}">${label}</option>`;
+    }
+  }
+  if (paoOpts) {
+    html += `<optgroup label="🏛️ สำนัก / กอง / สถานศึกษา สังกัด อบจ.ศรีสะเกษ (${PAO_SISAKET_DIVISIONS.length} หน่วยงาน)">${paoOpts}</optgroup>`;
+  }
+
+  // กลุ่มที่ 2: รพ.สต. 145 แห่ง
+  let rpstOpts = '';
   for (const h of DATA70_HOSPITALS) {
     const label = `[ลำดับ ${h.sml_seq}] ${h.hname} (ขนาด ${h.sml_size})`;
     if (!kw || label.toLowerCase().includes(kw) || h.hname === curVal) {
-      html += `<option value="${h.hname}">${label}</option>`;
+      rpstOpts += `<option value="${h.hname}">${label}</option>`;
     }
   }
+  if (rpstOpts) {
+    html += `<optgroup label="🏥 โรงพยาบาลส่งเสริมสุขภาพตำบล (รพ.สต. ${DATA70_HOSPITALS.length} แห่ง)">${rpstOpts}</optgroup>`;
+  }
+
   // กรณีค่าเดิมไม่อยู่ในรายการ ให้เพิ่มตัวเลือกไว้ด้วย
-  if (curVal && !DATA70_HOSPITALS.some(h => h.hname === curVal)) {
+  if (curVal && !DATA70_HOSPITALS.some(h => h.hname === curVal) && !PAO_SISAKET_DIVISIONS.includes(curVal)) {
     html += `<option value="${curVal}">${curVal}</option>`;
   }
   sel.innerHTML = html;
@@ -1159,9 +1208,16 @@ function onD70HospitalChange() {
   const found = DATA70_HOSPITALS.find(h => h.hname === val);
   const smlSeqEl = document.getElementById('d70_sml_seq');
   const smlSizeEl = document.getElementById('d70_sml_size');
+  const wgEl = document.getElementById('d70_work_group');
   if (found) {
     if (smlSeqEl) smlSeqEl.value = found.sml_seq;
     if (smlSizeEl) smlSizeEl.value = found.sml_size;
+  } else if (isPaoDivisionHname(val)) {
+    if (smlSeqEl) smlSeqEl.value = 0;
+    if (smlSizeEl) smlSizeEl.value = 'อบจ.';
+    if (wgEl && !wgEl.value) {
+      wgEl.value = val.includes('สถานศึกษา') ? 'สายงานสอน / สถานศึกษา อบจ.' : 'ฝ่าย/กลุ่มงานตามโครงสร้างกอง/สำนัก อบจ.';
+    }
   }
   const assumeEl = document.getElementById('d70_assume_vacant_cid');
   if (assumeEl) assumeEl.value = '';
@@ -4911,20 +4967,27 @@ async function openData70Modal(targetCid, isNewFromAdmin, forceAdminEditMode, de
       const fbSlip = (res && res.fallback_slip) || {};
       const splitPos = splitPositionAndLevel(fbMem.nposit || '');
       const matchedHosp = findMatchingHospital(fbMem.hosp1, fbMem.tam1, fbMem.amp1);
+      // กรณีเป็นบุคลากรสำนัก/กอง/สถานศึกษา สังกัด อบจ.ศรีสะเกษ (ไม่ได้สังกัด รพ.สต.) ให้เติมสังกัดจาก tboffice/hosp1 อัตโนมัติ (#119)
+      let paoFallbackHname = '';
+      if (!matchedHosp) {
+        const rawOff = String(fbMem.hosp1 || fbMem.office_name || '').trim();
+        const exactPao = PAO_SISAKET_DIVISIONS.find((d) => rawOff && (d === rawOff || d.includes(rawOff) || rawOff.includes(d)));
+        paoFallbackHname = exactPao || (isPaoDivisionHname(rawOff) ? rawOff : '');
+      }
 
       const autoRec = {
         seq_no: 0,
         sml_seq: matchedHosp ? matchedHosp.sml_seq : 0,
-        hname: matchedHosp ? matchedHosp.hname : '',
-        sml_size: matchedHosp ? matchedHosp.sml_size : '',
+        hname: matchedHosp ? matchedHosp.hname : paoFallbackHname,
+        sml_size: matchedHosp ? matchedHosp.sml_size : (paoFallbackHname ? 'อบจ.' : ''),
         cid: cid,
         bank_account: fbMem.nobank || '',
         fullname: fbMem.nname || '',
         birth_date: '',
-        transfer_date: '2565-10-02',
+        transfer_date: matchedHosp ? '2565-10-02' : '',
         current_position: splitPos.pos || '',
         current_level: splitPos.lvl || '',
-        work_group: '',
+        work_group: paoFallbackHname ? (paoFallbackHname.includes('สถานศึกษา') ? 'สายงานสอน / สถานศึกษา อบจ.' : 'ฝ่าย/กลุ่มงานตามโครงสร้างกอง/สำนัก อบจ.') : '',
         position_no: '',
         edu_degree: 'ปริญญาตรี',
         edu_major: '',
@@ -12198,6 +12261,14 @@ function validateD70WorkgroupPositionRealtime() {
 
   const pType = typeof getSelectedD70PersonnelType === 'function' ? getSelectedD70PersonnelType() : 'ข้าราชการ';
   const curSeq = seqEl ? Number(seqEl.value || 0) : 0;
+  const hnameVal = String(document.getElementById('d70_hname')?.value || '').trim();
+  const sizeVal = sizeEl ? String(sizeEl.value || '').trim() : '';
+  // ข้ามการตรวจกรอบกลุ่มงาน รพ.สต. (S/M/L) สำหรับบุคลากรสำนัก/กอง/สถานศึกษา สังกัด อบจ.ศรีสะเกษ (#119)
+  if ((curSeq === 0 && isPaoDivisionHname(hnameVal)) || sizeVal === 'อบจ.') {
+    if (errEl) { errEl.style.display = 'none'; errEl.innerHTML = ''; }
+    if (btn) { btn.disabled = false; btn.style.opacity = '1'; btn.style.cursor = 'pointer'; }
+    return { ok: true };
+  }
   const hospStaff = (curSeq > 0 && Array.isArray(adminData70List) && adminData70List.length > 0)
     ? adminData70List.filter((r) => Number(r.sml_seq || 0) === curSeq)
     : [];
