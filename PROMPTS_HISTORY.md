@@ -2088,3 +2088,17 @@
   - `index.html`: ปรับหัวข้อกรอบข้อมูลสังกัดและอัปเดต Cache Busting เป็น `data70.js?v=20270102c`
 - **ผลการตรวจสอบ (Verification):**
   - ผ่าน V8 Syntax Check ครบ 5 ไฟล์ (`V8_ALL_5_OK=True`) และ Push ขึ้น `origin/main` เรียบร้อยแล้ว
+
+
+---
+
+## #121 — สร้างศูนย์จัดการข้อมูลบุคลากรรายสำนัก/กอง อบจ.ศรีสะเกษ (9 ส่วนราชการ) เต็มรูปแบบทุกเมนูเหมือน รพ.สต. (เฉพาะ Admin / Super Admin)
+- **วันที่/เวลา:** 2027-01-02 12:27 (+07:00)
+- **ไฟล์ที่แก้ไข:**
+  - `functions/api/slip.js`: เพิ่ม Endpoint `get_pao_divisions_summary` (เฉพาะ `requireAdminAuth`) สรุปจำนวนบุคลากรและฐานเงินเดือนแยกตามสำนัก/กองและฝ่าย และอัปเกรด `list_data70` รองรับตัวกรอง `PAO_ALL` และ `PAO_DIV:<ชื่อส่วนราชการ>`
+  - `index.html`: เพิ่มปุ่ม Admin-Only `#btnOpenPaoDivisionPortalMain` บนหน้าแรก, ปุ่ม `#btnOpenPaoDivisionPortalFromAdmin` ในหน้าจัดการฐานข้อมูลบุคลากร, แถบสถานะ `#paoDivisionScopeBanner`, Modal ศูนย์ 9 ส่วนราชการ `#paoDivisionPortalModal` และอัปเดต Cache Busting เป็น `app.js?v=20270102d`, `data70.js?v=20270102d`
+  - `app.js`: ควบคุมการแสดง `#btnOpenPaoDivisionPortalMain` เฉพาะ `isAdmin` (`admin`/`super_admin`) และซ่อนเมื่อออกจากระบบ
+  - `data70.js`: อัปเกรด `refreshAdminHospitalFilterDropdown()` เพิ่มกลุ่ม 9 ส่วนราชการ + ฝ่าย/ส่วน และเพิ่มโมดูล `openPaoDivisionPortalModal`, `renderPaoDivisionPortalCards`, `enterPaoDivisionWorkspace`, `applyPaoDivisionScopeToAdminModal`, `exitPaoDivisionWorkspace`, `openAddPersonInActivePaoDivision`
+  - `.antigravityrules`: เพิ่มกฎข้อ 50 **PAO 9-Division Admin Management Portal Rule**
+- **ผลการตรวจสอบ (Verification):**
+  - ผ่าน V8 Syntax Check ครบ 5 ไฟล์ (`V8_ALL_5_OK=True`) และ Push ขึ้น `origin/main` เรียบร้อยแล้ว

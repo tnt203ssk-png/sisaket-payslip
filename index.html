@@ -597,6 +597,9 @@
                   <button type="button" id="btnOpenAdminData70Main" onclick="openAdminData70Modal()" style="display:none; background:#f0fdf4; color:#15803d; border:1px solid #86efac; padding:8px 14px; border-radius:6px; font-size:13.5px; font-weight:bold; cursor:pointer; margin-left:4px;">
                     🗂️ จัดการฐานข้อมูลบุคลากร (data70)
                   </button>
+                  <button type="button" id="btnOpenPaoDivisionPortalMain" onclick="openPaoDivisionPortalModal()" style="display:none; background:linear-gradient(135deg,#1e3a8a,#4338ca); color:#ffffff; border:1px solid #1e40af; padding:8px 14px; border-radius:6px; font-size:13.5px; font-weight:bold; cursor:pointer; margin-left:4px; margin-top:4px; box-shadow:0 2px 6px rgba(30,58,138,0.3);">
+                    🏛️ จัดการบุคลากรรายสำนัก/กอง อบจ. (9 ส่วนราชการ)
+                  </button>
                   <button type="button" id="btnOpenMasterCascadeMain" onclick="openMasterCascadeEditModal()" style="display:none; background:linear-gradient(135deg,#b45309,#d97706); color:#ffffff; border:1px solid #92400e; padding:8px 14px; border-radius:6px; font-size:13.5px; font-weight:bold; cursor:pointer; margin-left:4px; box-shadow:0 2px 6px rgba(180,83,9,0.28);">
                     🛠️ แก้ไข รพ.สต./ตำบล/อำเภอ/บุคคล/13หลัก/บัญชี (ซิงก์ทุกตาราง)
                   </button>
@@ -1908,6 +1911,9 @@
           <button type="button" id="btnOpenBackupModal" onclick="openBackupModal()" style="background:#0369a1; color:#fff; border:none; padding:6px 12px; border-radius:5px; font-weight:bold; font-size:12.5px; cursor:pointer;">
             💾 สำรองข้อมูล (Backup)
           </button>
+          <button type="button" id="btnOpenPaoDivisionPortalFromAdmin" onclick="openPaoDivisionPortalModal()" style="background:#3730a3; color:#fff; border:none; padding:6px 12px; border-radius:5px; font-weight:bold; font-size:12.5px; cursor:pointer;" title="เฉพาะ Admin/Super Admin: เข้าสู่ศูนย์จัดการบุคลากรแยกตามสำนัก/กอง อบจ.ศรีสะเกษ (9 ส่วนราชการ) พร้อมเมนูครบทุกฟังก์ชัน">
+            🏛️ จัดการรายสำนัก/กอง อบจ. (9 ส่วนราชการ)
+          </button>
           <button type="button" id="btnOpenManpowerModal" onclick="openManpowerFrameworkModal()" style="background:#1e3a8a; color:#fff; border:none; padding:6px 12px; border-radius:5px; font-weight:bold; font-size:12.5px; cursor:pointer;">
             🏛️ กรอบอัตรากำลัง (145 รพ.สต.)
           </button>
@@ -2000,6 +2006,21 @@
             📄 ส่งออกไฟล์ CSV (.csv)
           </button>
           <button type="button" onclick="closeAdminData70Modal()" style="border:none; background:#f1f5f9; padding:6px 12px; border-radius:4px; cursor:pointer; font-weight:bold;">✕</button>
+        </div>
+      </div>
+
+      <!-- แถบสถานะโหมดจัดการรายสำนัก/กอง อบจ.ศรีสะเกษ (แสดงเมื่อเข้าผ่านศูนย์ 9 ส่วนราชการ) (#121) -->
+      <div id="paoDivisionScopeBanner" style="display:none; background:linear-gradient(135deg,#1e3a8a,#312e81,#4338ca); color:#fff; border-radius:8px; padding:10px 14px; margin-bottom:10px; box-shadow:0 4px 12px rgba(30,58,138,0.22);">
+        <div style="display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:8px;">
+          <div>
+            <div style="font-size:15px; font-weight:bold;">🏛️ โหมดจัดการบุคลากรส่วนราชการ: <span id="paoDivisionScopeTitle">-</span></div>
+            <div id="paoDivisionScopeSubtitle" style="font-size:12px; opacity:0.92; margin-top:2px;">จัดการข้อมูลบุคลากรภายในสำนัก/กองนี้ครบทุกเมนู (เพิ่ม/แก้ไข, นำเข้า/ส่งออก Excel, คำสั่งย้าย/เลื่อนระดับ, ฎีกา 38 คอลัมน์, ตกเบิก 755VK)</div>
+          </div>
+          <div style="display:flex; gap:6px; flex-wrap:wrap;">
+            <button type="button" onclick="openAddPersonInActivePaoDivision()" style="background:#10b981; color:#fff; border:none; padding:6px 12px; border-radius:5px; font-weight:bold; font-size:12px; cursor:pointer;">➕ เพิ่มบุคลากรในส่วนราชการนี้</button>
+            <button type="button" onclick="openPaoDivisionPortalModal()" style="background:#fbbf24; color:#1e293b; border:none; padding:6px 12px; border-radius:5px; font-weight:bold; font-size:12px; cursor:pointer;">🔄 เปลี่ยนสำนัก/กอง (9 ส่วนราชการ)</button>
+            <button type="button" onclick="exitPaoDivisionWorkspace()" style="background:rgba(255,255,255,0.2); color:#fff; border:1px solid rgba(255,255,255,0.45); padding:6px 12px; border-radius:5px; font-weight:bold; font-size:12px; cursor:pointer;">🏥 กลับโหมดภาพรวมทั้งหมด</button>
+          </div>
         </div>
       </div>
 
@@ -5123,9 +5144,31 @@
     </div>
   </div>
 
-  <script src="app.js?v=20270101f"></script>
+  <!-- MODAL (#121): ศูนย์จัดการบุคลากรรายสำนัก/กอง อบจ.ศรีสะเกษ (9 ส่วนราชการ — เฉพาะ Admin/Super Admin) -->
+  <div id="paoDivisionPortalModal" style="display:none; position:fixed; inset:0; background:rgba(15,23,42,0.72); z-index:10078; overflow-y:auto; padding:16px;">
+    <div style="max-width:1280px; margin:0 auto; background:#ffffff; border-radius:12px; box-shadow:0 20px 50px rgba(0,0,0,0.35); overflow:hidden;">
+      <div style="background:linear-gradient(135deg,#1e3a8a,#312e81,#4338ca); color:#fff; padding:15px 20px; display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:10px;">
+        <div>
+          <div style="font-size:18px; font-weight:bold;">🏛️ ศูนย์จัดการข้อมูลบุคลากรรายส่วนราชการ — องค์การบริหารส่วนจังหวัดศรีสะเกษ (9 สำนัก/กอง)</div>
+          <div style="font-size:12.5px; opacity:0.94; margin-top:2px;">เลือกสำนัก/กอง เพื่อเข้าสู่หน้าจัดการบุคลากรครบทุกเมนูแบบเดียวกับ รพ.สต. (เฉพาะ Admin / Super Admin)</div>
+        </div>
+        <div style="display:flex; gap:8px; align-items:center;">
+          <button type="button" onclick="enterPaoDivisionWorkspace('PAO_ALL')" style="background:#0ea5e9; color:#fff; border:none; padding:7px 13px; border-radius:6px; font-weight:bold; font-size:12.5px; cursor:pointer;">📋 ดูบุคลากร อบจ. รวมทุกสำนัก/กอง</button>
+          <button type="button" onclick="closePaoDivisionPortalModal()" style="background:rgba(255,255,255,0.2); color:#fff; border:1px solid rgba(255,255,255,0.4); padding:6px 12px; border-radius:6px; font-weight:bold; cursor:pointer;">✕ ปิด</button>
+        </div>
+      </div>
+      <div style="padding:16px 18px; background:#f8fafc;">
+        <div id="paoDivisionPortalSummaryBar" style="background:#eff6ff; border:1px solid #bfdbfe; border-radius:8px; padding:10px 14px; margin-bottom:14px; font-size:13px; color:#1e3a8a; font-weight:bold;">
+          ⏳ กำลังโหลดสรุปข้อมูลบุคลากรทั้ง 9 ส่วนราชการ...
+        </div>
+        <div id="paoDivisionPortalGrid" style="display:grid; grid-template-columns:repeat(auto-fill, minmax(360px, 1fr)); gap:12px;"></div>
+      </div>
+    </div>
+  </div>
+
+  <script src="app.js?v=20270102d"></script>
   <script src="chospital_sisaket.js?v=20270101g"></script>
   <script src="manpower_plan2570.js?v=20261225b"></script>
-  <script src="data70.js?v=20270102c"></script>
+  <script src="data70.js?v=20270102d"></script>
 </BODY>
 </HTML>

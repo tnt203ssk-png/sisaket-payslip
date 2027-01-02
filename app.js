@@ -516,6 +516,10 @@ function populateMemberHeader() {
   if (btnMainAdminD70) {
     btnMainAdminD70.style.display = isAdmin ? 'inline-block' : 'none';
   }
+  const btnMainPaoDiv = document.getElementById('btnOpenPaoDivisionPortalMain');
+  if (btnMainPaoDiv) {
+    btnMainPaoDiv.style.display = isAdmin ? 'inline-block' : 'none';
+  }
   const btnMainMasterCascade = document.getElementById('btnOpenMasterCascadeMain');
   if (btnMainMasterCascade) {
     btnMainMasterCascade.style.display = isAdmin ? 'inline-block' : 'none';
@@ -1406,6 +1410,8 @@ function handleLogout() {
   }
   const btnMainAdminD70 = document.getElementById('btnOpenAdminData70Main');
   if (btnMainAdminD70) btnMainAdminD70.style.display = 'none';
+  const btnMainPaoDiv = document.getElementById('btnOpenPaoDivisionPortalMain');
+  if (btnMainPaoDiv) btnMainPaoDiv.style.display = 'none';
   const btnMainMasterCascade = document.getElementById('btnOpenMasterCascadeMain');
   if (btnMainMasterCascade) btnMainMasterCascade.style.display = 'none';
   const btnDirectorMain = document.getElementById('btnOpenDirectorPortalMain');
@@ -1414,7 +1420,7 @@ function handleLogout() {
   if (btnV42Main) btnV42Main.style.display = 'none';
   const btnOpenRoles = document.getElementById('btnOpenAdminRolesModal');
   if (btnOpenRoles) btnOpenRoles.style.display = 'none';
-  ['data70Modal', 'adminData70Modal', 'adminRolesModal', 'adminAuditLogModal', 'adminBackupModal', 'preActionBackupModal', 'manpowerFrameworkModal', 'personnelReportModal', 'updateContactsModal', 'emailConfigModal', 'masterCascadeEditModal', 'directorPortalModal', 'batchPositionNoModal', 'normalizePosNoModal', 'duplicatePosAuditModal', 'v42SimulatorModal'].forEach((id) => {
+  ['data70Modal', 'adminData70Modal', 'paoDivisionPortalModal', 'adminRolesModal', 'adminAuditLogModal', 'adminBackupModal', 'preActionBackupModal', 'manpowerFrameworkModal', 'personnelReportModal', 'updateContactsModal', 'emailConfigModal', 'masterCascadeEditModal', 'directorPortalModal', 'batchPositionNoModal', 'normalizePosNoModal', 'duplicatePosAuditModal', 'v42SimulatorModal'].forEach((id) => {
     const el = document.getElementById(id);
     if (el) el.style.display = 'none';
   });

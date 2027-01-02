@@ -10931,6 +10931,36 @@ export async function onRequest(context) {
     // - รองรับ Light Table Columns (mode='light'/'list' หรือ light=1) ดึงเฉพาะ 21 คอลัมน์แสดงผลหลัก ลดขนาดและ CPU > 85%
     // - รองรับแบ่งชุดดึงข้อมูล (limit/offset) และ client_sort=1 ลด CPU Time บน Cloudflare Worker ป้องกัน HTTP 503 ถาวร
     // - ห้ามรัน CREATE/ALTER/UPDATE/INSERT/DELETE, Auto-Heal หรือ Double Unindexed LEFT JOIN ในจังหวะอ่านข้อมูล
+    // Admin Action: สรุปจำนวนบุคลากรและงบประมาณแยกตามสำนัก/กอง อบจ.ศรีสะเกษ (9 ส่วนราชการ) เฉพาะ Admin/Super Admin (#121)
+    if (action === 'get_pao_divisions_summary') {
+      await ensureAdminUsersTable(db);
+      await ensureData70Table(db);
+      const auth = await requireAdminAuth(db, body, url, corsHeaders);
+      if (!auth.ok) {
+        db.close();
+        return auth.response;
+      }
+      const qSum = await db.query(`
+        SELECT TRIM(COALESCE(hname, '')) AS hname,
+               TRIM(COALESCE(work_group, '')) AS work_group,
+               COUNT(*) AS cnt,
+               SUM(COALESCE(salary, 0)) AS sum_salary,
+               SUM(COALESCE(total_income, 0)) AS sum_income
+        FROM personnel_data70
+        WHERE sml_seq = 0
+          AND UPPER(TRIM(cid)) NOT LIKE 'VAC%'
+          AND TRIM(COALESCE(hname, '')) <> ''
+          AND TRIM(COALESCE(fullname, '')) NOT IN ('', '-', 'ว่าง', 'อัตราว่าง', 'ตำแหน่งว่าง')
+          AND TRIM(COALESCE(employment_status, '')) NOT IN ('เสียชีวิต', 'ย้ายไปต่างจังหวัด', 'ย้ายไปหน่วยงานอื่น', 'เกษียณอายุ', 'ลาออก', 'ไม่ต่อสัญญา', 'เลิกจ้าง', 'หมดสัญญา')
+        GROUP BY TRIM(COALESCE(hname, '')), TRIM(COALESCE(work_group, ''));
+      `);
+      db.close();
+      return new Response(JSON.stringify({
+        success: true,
+        rows: qSum.rows || []
+      }), { headers: corsHeaders });
+    }
+
     if (action === 'list_data70') {
       const auth = await requireAdminAuth(db, body, url, corsHeaders);
       if (!auth.ok) {
@@ -10955,6 +10985,13 @@ export async function onRequest(context) {
       const conds = [];
       if (filterSmlSeq > 0) {
         conds.push(`d.sml_seq = ${filterSmlSeq}`);
+      } else if (hname === 'PAO_ALL') {
+        conds.push(`d.sml_seq = 0 AND TRIM(COALESCE(d.hname, '')) <> '' AND TRIM(d.hname) NOT LIKE 'รพ.สต.%' AND TRIM(d.hname) NOT LIKE 'สถานีอนามัย%'`);
+      } else if (hname.startsWith('PAO_DIV:')) {
+        const divName = normalizeSpaces(hname.slice(8));
+        if (divName) {
+          conds.push(`d.sml_seq = 0 AND (TRIM(d.hname) COLLATE utf8_general_ci = ${sqlEsc(divName)} COLLATE utf8_general_ci OR TRIM(d.hname) COLLATE utf8_general_ci LIKE ${sqlEsc(`${divName} — %`)} COLLATE utf8_general_ci)`);
+        }
       } else if (hname) {
         conds.push(`TRIM(REPLACE(REPLACE(d.hname, '   ', ' '), '  ', ' ')) = ${sqlEsc(normalizeSpaces(hname))}`);
       }

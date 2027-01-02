@@ -1155,10 +1155,23 @@ function refreshAdminHospitalFilterDropdown() {
   if (!admHospFilter) return;
   const prevVal = admHospFilter.value || '';
   const totalCount = DATA70_HOSPITALS.length;
-  let html = `<option value="">-- ทุก รพ.สต. (ทั้งหมด ${totalCount} แห่ง) --</option>`;
+  let html = `<option value="">-- ทุกหน่วยงาน (อบจ. 9 สำนัก/กอง + รพ.สต. ${totalCount} แห่ง) --</option>`;
+  html += `<optgroup label="🏛️ ส่วนราชการ อบจ.ศรีสะเกษ (9 สำนัก/กอง)">`;
+  html += `<option value="PAO_ALL" data-sml-seq="0">🏛️ รวมทุกสำนัก/กอง อบจ.ศรีสะเกษ (ไม่ใช่ รพ.สต.)</option>`;
+  for (const grp of PAO_SISAKET_ORG_STRUCTURE) {
+    html += `<option value="PAO_DIV:${escapeHtml(grp.division)}" data-sml-seq="0">🏛️ ${escapeHtml(grp.division)} (รวมทุกฝ่าย)</option>`;
+    for (const u of grp.units) {
+      if (!u || u === grp.division) continue;
+      const fullVal = `${grp.division} — ${u}`;
+      html += `<option value="${escapeHtml(fullVal)}" data-sml-seq="0">&nbsp;&nbsp;↳ ${escapeHtml(grp.division)} — ${escapeHtml(u)}</option>`;
+    }
+  }
+  html += `</optgroup>`;
+  html += `<optgroup label="🏥 รพ.สต. (${totalCount} แห่ง)">`;
   for (const h of DATA70_HOSPITALS) {
     html += `<option value="${escapeHtml(h.hname)}" data-sml-seq="${h.sml_seq}">[${h.sml_seq}] ${escapeHtml(h.hname)} (${h.sml_size})</option>`;
   }
+  html += `</optgroup>`;
   admHospFilter.innerHTML = html;
   if (prevVal) admHospFilter.value = prevVal;
 }
@@ -27938,3 +27951,187 @@ function exportRetroAllowanceStandaloneExcel() {
   );
 }
 window.exportRetroAllowanceStandaloneExcel = exportRetroAllowanceStandaloneExcel;
+
+// ============================================================================
+// ส่วนที่ 25: ศูนย์จัดการข้อมูลบุคลากรรายสำนัก/กอง อบจ.ศรีสะเกษ (9 ส่วนราชการ)
+// สิทธิ์เฉพาะ Admin / Super Admin เท่านั้น — เข้าจัดการครบทุกเมนูเหมือน รพ.สต. (#121)
+// ============================================================================
+let activePaoDivisionScope = '';
+
+async function openPaoDivisionPortalModal() {
+  if (!hasData70AdminPermission()) {
+    alert('⛔ ไม่มีสิทธิ์เข้าถึงเมนูนี้ เฉพาะผู้ดูแลระบบ (Admin / Super Admin) เท่านั้น');
+    return;
+  }
+  const modal = document.getElementById('paoDivisionPortalModal');
+  if (!modal) return;
+  modal.style.display = 'block';
+  const sumBar = document.getElementById('paoDivisionPortalSummaryBar');
+  const grid = document.getElementById('paoDivisionPortalGrid');
+  if (sumBar) sumBar.textContent = '⏳ กำลังโหลดสรุปข้อมูลบุคลากรทั้ง 9 ส่วนราชการ อบจ.ศรีสะเกษ...';
+  if (grid) grid.innerHTML = '';
+
+  try {
+    const actorCid = getActiveActorCid();
+    const res = await apiPost({
+      action: 'get_pao_divisions_summary',
+      requester_cid: actorCid,
+      admin_cid: actorCid
+    });
+    const rows = (res && res.success && Array.isArray(res.rows)) ? res.rows : [];
+    renderPaoDivisionPortalCards(rows);
+  } catch (err) {
+    if (sumBar) sumBar.textContent = '⚠️ โหลดข้อมูลสรุปไม่สำเร็จ: ' + err.message;
+    renderPaoDivisionPortalCards([]);
+  }
+}
+window.openPaoDivisionPortalModal = openPaoDivisionPortalModal;
+
+function closePaoDivisionPortalModal() {
+  const modal = document.getElementById('paoDivisionPortalModal');
+  if (modal) modal.style.display = 'none';
+}
+window.closePaoDivisionPortalModal = closePaoDivisionPortalModal;
+
+function renderPaoDivisionPortalCards(summaryRows) {
+  const sumBar = document.getElementById('paoDivisionPortalSummaryBar');
+  const grid = document.getElementById('paoDivisionPortalGrid');
+  if (!grid) return;
+
+  // จัดกลุ่มสถิติตาม 9 ส่วนราชการหลัก
+  const statsByDiv = new Map();
+  let grandCount = 0;
+  let grandSalary = 0;
+  for (const grp of PAO_SISAKET_ORG_STRUCTURE) {
+    statsByDiv.set(grp.division, { count: 0, salary: 0, byUnit: new Map() });
+  }
+  for (const r of (summaryRows || [])) {
+    const hn = String(r.hname || '').trim();
+    const wg = String(r.work_group || '').trim();
+    const cnt = Number(r.cnt || 0) || 0;
+    const sal = Number(r.sum_salary || 0) || 0;
+    const matched = PAO_SISAKET_ORG_STRUCTURE.find((g) => hn === g.division || hn.startsWith(`${g.division} — `));
+    if (matched) {
+      const st = statsByDiv.get(matched.division);
+      st.count += cnt;
+      st.salary += sal;
+      const unitKey = hn.startsWith(`${matched.division} — `) ? hn.slice(matched.division.length + 3).trim() : (wg || 'ภาพรวม');
+      st.byUnit.set(unitKey, (st.byUnit.get(unitKey) || 0) + cnt);
+      grandCount += cnt;
+      grandSalary += sal;
+    }
+  }
+
+  if (sumBar) {
+    sumBar.innerHTML = `🏛️ ส่วนราชการ อบจ.ศรีสะเกษ ทั้งหมด <b>${PAO_SISAKET_ORG_STRUCTURE.length} สำนัก/กอง/หน่วย</b> | บุคลากรที่บันทึกในฐานข้อมูลแล้ว: <b>${grandCount.toLocaleString('th-TH')} คน</b> | รวมฐานเงินเดือน/เดือน: <b>${grandSalary.toLocaleString('th-TH', { minimumFractionDigits: 2, maximumFractionDigits: 2 })} บาท</b>`;
+  }
+
+  const cardIcons = ['🏛️', '📜', '💰', '🏗️', '🩺', '📊', '🎓', '👥', '🔎'];
+  grid.innerHTML = PAO_SISAKET_ORG_STRUCTURE.map((grp, idx) => {
+    const st = statsByDiv.get(grp.division) || { count: 0, salary: 0, byUnit: new Map() };
+    const icon = cardIcons[idx] || '🏛️';
+    const unitPills = grp.units.map((u) => {
+      const uCnt = st.byUnit.get(u) || 0;
+      return `<span style="display:inline-block; background:${uCnt > 0 ? '#dbeafe' : '#f1f5f9'}; color:${uCnt > 0 ? '#1e40af' : '#475569'}; border:1px solid ${uCnt > 0 ? '#93c5fd' : '#e2e8f0'}; padding:2px 7px; border-radius:999px; font-size:11px; margin:2px 2px 0 0;">${escapeHtml(u)}${uCnt > 0 ? ` <b>(${uCnt})</b>` : ''}</span>`;
+    }).join('');
+    const divArg = JSON.stringify(grp.division).replace(/"/g, '&quot;');
+    return `
+      <div style="background:#ffffff; border:1.5px solid #cbd5e1; border-radius:10px; padding:14px; box-shadow:0 2px 8px rgba(15,23,42,0.06); display:flex; flex-direction:column; justify-content:space-between; gap:10px;">
+        <div>
+          <div style="display:flex; justify-content:space-between; align-items:flex-start; gap:8px;">
+            <div style="font-size:14.5px; font-weight:bold; color:#1e3a8a; line-height:1.35;">${icon} ${idx + 1}. ${escapeHtml(grp.division)}</div>
+            <span style="background:${st.count > 0 ? '#dcfce7' : '#f1f5f9'}; color:${st.count > 0 ? '#166534' : '#64748b'}; border:1px solid ${st.count > 0 ? '#86efac' : '#cbd5e1'}; padding:2px 9px; border-radius:999px; font-size:12px; font-weight:bold; white-space:nowrap;">${st.count.toLocaleString('th-TH')} คน</span>
+          </div>
+          <div style="font-size:11.5px; color:#64748b; margin-top:4px;">ฐานเงินเดือนรวม: <b style="color:#0f766e;">${st.salary.toLocaleString('th-TH', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}</b> บาท/เดือน</div>
+          <div style="margin-top:8px;">${unitPills}</div>
+        </div>
+        <div style="display:flex; gap:6px; border-top:1px solid #e2e8f0; padding-top:10px;">
+          <button type="button" onclick="enterPaoDivisionWorkspace(${divArg})" style="flex:1; background:linear-gradient(135deg,#1e40af,#2563eb); color:#fff; border:none; padding:7px 10px; border-radius:6px; font-weight:bold; font-size:12.5px; cursor:pointer;">📂 เข้าจัดการบุคลากร (ครบทุกเมนู)</button>
+          <button type="button" onclick="openAddPersonInActivePaoDivision(${divArg})" style="background:#10b981; color:#fff; border:none; padding:7px 10px; border-radius:6px; font-weight:bold; font-size:12px; cursor:pointer;" title="เพิ่มบุคลากรใหม่เข้าส่วนราชการนี้ทันที">➕ เพิ่มคน</button>
+        </div>
+      </div>
+    `;
+  }).join('');
+}
+
+async function enterPaoDivisionWorkspace(divisionName) {
+  if (!hasData70AdminPermission()) {
+    alert('⛔ ไม่มีสิทธิ์เข้าถึงเมนูนี้ เฉพาะ Admin / Super Admin เท่านั้น');
+    return;
+  }
+  activePaoDivisionScope = String(divisionName || '').trim();
+  closePaoDivisionPortalModal();
+
+  // เปิดหน้าต่างจัดการฐานข้อมูลบุคลากรเต็มรูปแบบ (#adminData70Modal) ที่มีครบทุกเมนูเหมือน รพ.สต.
+  await openAdminData70Modal('');
+  applyPaoDivisionScopeToAdminModal();
+  await loadAdminData70List();
+}
+window.enterPaoDivisionWorkspace = enterPaoDivisionWorkspace;
+
+function applyPaoDivisionScopeToAdminModal() {
+  const banner = document.getElementById('paoDivisionScopeBanner');
+  const titleEl = document.getElementById('paoDivisionScopeTitle');
+  const hospFilter = document.getElementById('admD70FilterHosp');
+  const wgFilter = document.getElementById('admD70FilterWorkGroup');
+
+  if (!activePaoDivisionScope) {
+    if (banner) banner.style.display = 'none';
+    return;
+  }
+
+  if (banner) banner.style.display = 'block';
+  if (titleEl) {
+    titleEl.textContent = activePaoDivisionScope === 'PAO_ALL'
+      ? 'รวมทุกสำนัก/กอง อบจ.ศรีสะเกษ (9 ส่วนราชการ)'
+      : activePaoDivisionScope;
+  }
+  if (hospFilter) {
+    const targetVal = activePaoDivisionScope === 'PAO_ALL' ? 'PAO_ALL' : `PAO_DIV:${activePaoDivisionScope}`;
+    hospFilter.value = targetVal;
+  }
+  if (wgFilter) {
+    const grp = PAO_SISAKET_ORG_STRUCTURE.find((g) => g.division === activePaoDivisionScope);
+    if (grp) {
+      let opts = '<option value="">-- ทุกฝ่าย/กลุ่มงานในส่วนราชการนี้ --</option>';
+      for (const u of grp.units) {
+        opts += `<option value="${escapeHtml(u)}">${escapeHtml(u)}</option>`;
+      }
+      wgFilter.innerHTML = opts;
+    }
+  }
+}
+
+async function exitPaoDivisionWorkspace() {
+  activePaoDivisionScope = '';
+  const banner = document.getElementById('paoDivisionScopeBanner');
+  if (banner) banner.style.display = 'none';
+  const hospFilter = document.getElementById('admD70FilterHosp');
+  if (hospFilter) hospFilter.value = '';
+  const wgFilter = document.getElementById('admD70FilterWorkGroup');
+  if (wgFilter) {
+    wgFilter.innerHTML = '<option value="">-- ทุกกลุ่มงาน --</option>' +
+      DATA70_WORK_GROUPS.map((w) => `<option value="${escapeHtml(w)}">${escapeHtml(w)}</option>`).join('');
+  }
+  await loadAdminData70List();
+}
+window.exitPaoDivisionWorkspace = exitPaoDivisionWorkspace;
+
+async function openAddPersonInActivePaoDivision(optDivisionName) {
+  if (!hasData70AdminPermission()) {
+    alert('⛔ เฉพาะ Admin / Super Admin เท่านั้น');
+    return;
+  }
+  const divName = String(optDivisionName || activePaoDivisionScope || '').trim();
+  closePaoDivisionPortalModal();
+  await openData70Modal('', true, true);
+  if (divName && divName !== 'PAO_ALL') {
+    const sel = document.getElementById('d70_hname');
+    if (sel) {
+      renderHospitalSelectOptions('', divName);
+      sel.value = divName;
+      onD70HospitalChange();
+    }
+  }
+}
+window.openAddPersonInActivePaoDivision = openAddPersonInActivePaoDivision;
