@@ -2158,3 +2158,12 @@
   - เพิ่มตัวแยกข้อมูลคำสั่งเลื่อนระดับภาษาไทย (`extractPromoOrderMetadataFromText`, `parsePromotionOrderPdfText`, `parseThaiLongDateToIsoPromo`, `thaiDigitsToArabicPromo`) รองรับแปลงเลขไทย→อารบิก, ดึงเลขที่คำสั่ง/วันที่/ตำแหน่ง/ระดับ/ชื่อ-สกุล/รพ.สต./เลขที่ตำแหน่ง/เงินเดือน/วันที่มีผล
   - เพิ่มตารางตรวจทานแก้ไขได้ทันทีทุกช่อง (`renderBulkPromoEditablePreview`), กล่องแก้ไขข้อความดิบเพื่อวิเคราะห์ซ้ำ (`reparseBulkPromoPdfRawText`), ปุ่มเพิ่ม/ลบแถว, และปุ่ม **`📊 ส่งออกเป็น Excel (.xlsx)`** (`exportBulkPromoParsedToExcel`)
   - เพิ่มกฎข้อ 53 ใน `.antigravityrules` และอัปเดต Cache Busting `data70.js?v=20270102h`
+
+### #129 — อัปเกรดตัวอ่านไฟล์คำสั่ง `.pdf` ฝั่งเบราว์เซอร์ด้วย PDF.js ทั้งคำสั่งเลื่อนระดับและคำสั่งย้ายตำแหน่ง (`parseThaiOrderPdf`) — 2027-01-02
+- **คำสั่ง:** อัปเกรดระบบนำเข้าคำสั่งเลื่อนระดับและคำสั่งย้ายตำแหน่ง (`data70.js` & `index.html`) ให้รองรับการอัปโหลดและอ่านข้อมูลจากไฟล์ `.pdf` ได้โดยตรง (Client-Side PDF Table Parser) ครบทั้ง 5 ข้อ
+- **สิ่งที่ดำเนินการ:**
+  1. เพิ่ม `<script src="https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.min.js"></script>` และตั้งค่า `pdfjsLib.GlobalWorkerOptions.workerSrc` ใน `index.html` พร้อมปลดล็อก `accept=".csv,.xlsx,.xls,.pdf"` และลบข้อความห้ามอัปโหลด `.pdf` ทั้งในหน้าต่างคำสั่งเลื่อนระดับ (`#bulkPromotionOrderModal`) และคำสั่งย้ายตำแหน่ง (`#bulkTransferOrderModal`)
+  2. สร้าง `parseThaiOrderPdf(file)` (และ `parseTransferOrderPdfText`) ใน `data70.js` ใช้ `pdfjsLib.getDocument` อ่านข้อความทุกหน้าพร้อมพิกัด `(x, y)` จัดกลุ่มบรรทัดที่ `|Δy| ≤ 5 px` เรียงซ้าย→ขวาตาม `x`, ดึงหัวคำสั่ง (`เลขที่คำสั่ง`, `วันที่ลงนาม` เป็น `YYYY-MM-DD` พ.ศ.) จากหน้าแรกอัตโนมัติ และแยกรายชื่อบัญชีแนบท้ายครบทุกคอลัมน์
+  3. เพิ่มระบบป้องกันไฟล์ PDF ภาพสแกน (`compactLen < 30` ตัวอักษร → แจ้งเตือน `"⚠️ ไฟล์ PDF นี้เป็นภาพสแกน (ไม่มีข้อความในไฟล์) กรุณาแปลงเป็น Excel/CSV หรือใช้ไฟล์ PDF ต้นฉบับจากระบบสารบรรณ"` และไม่ส่งข้อมูลว่างไปเซิร์ฟเวอร์)
+  4. เพิ่มตารางตรวจทานพร้อม Checkbox เลือก/ยกเลิกแถวและแก้ไขค่าได้ทุกช่องทั้งสองหน้าต่าง และแบ่งส่งข้อมูลที่เลือกไปยัง Backend ทีละไม่เกิน 25 รายการ (`chunkSize = 25`) ทั้งใน `runBulkPromotionOrderBatch` และ `runBulkTransferOrderBatch` เพื่อป้องกัน `HTTP 503`
+  5. อัปเดตกฎข้อ 40 และข้อ 53 (`Client-Side PDF Order Table Parser Rule (PDF.js)`) ใน `.antigravityrules` และอัปเดต Cache Busting `data70.js?v=20270102i`

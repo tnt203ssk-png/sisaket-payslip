@@ -16,6 +16,12 @@
   <script type="text/javascript" charset="utf8" src="https://code.jquery.com/jquery-3.5.1.js"></script>
   <script type="text/javascript" charset="utf8" src="https://cdn.datatables.net/1.12.0/js/jquery.dataTables.js"></script>
   <script type="text/javascript" src="https://cdn.sheetjs.com/xlsx-0.20.2/package/dist/xlsx.full.min.js"></script>
+  <script type="text/javascript" src="https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.min.js"></script>
+  <script type="text/javascript">
+    if (typeof window !== 'undefined' && window.pdfjsLib && window.pdfjsLib.GlobalWorkerOptions) {
+      window.pdfjsLib.GlobalWorkerOptions.workerSrc = 'https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.worker.min.js';
+    }
+  </script>
   <script type="text/javascript" src="https://cdnjs.cloudflare.com/ajax/libs/jszip/3.10.1/jszip.min.js" defer></script>
 
   <style>
@@ -4657,12 +4663,12 @@
         </div>
         <div>
           <label for="bulkPromoFileInput" style="display:block; font-size:12.5px; font-weight:bold; color:#78350f; margin-bottom:4px;">📂 เลือกไฟล์บัญชีแนบท้ายคำสั่งเลื่อนระดับ (รองรับ Excel .xlsx, .xls, .csv และไฟล์ PDF .pdf):</label>
-          <input type="file" id="bulkPromoFileInput" accept=".xlsx,.xls,.csv,.pdf" onchange="handleBulkPromotionOrderFile(event)" style="width:100%; background:#fff; border:1px solid #d97706; padding:6px; border-radius:5px; font-size:12.5px; box-sizing:border-box;">
+          <input type="file" id="bulkPromoFileInput" accept=".csv,.xlsx,.xls,.pdf" onchange="handleBulkPromotionOrderFile(event)" style="width:100%; background:#fff; border:1px solid #d97706; padding:6px; border-radius:5px; font-size:12.5px; box-sizing:border-box;">
           <div style="margin-top:5px; font-size:11.5px; color:#92400e;">
             💡 <b>Excel/CSV:</b> รองรับหัวตาราง <code>ชื่อ-สกุล</code>, <code>รพ.สต./สังกัด</code>, <code>เลขที่ตำแหน่งเดิม</code>, <code>เลขที่ตำแหน่งใหม่</code>, <code>ตำแหน่ง</code>, <code>ระดับใหม่</code>, <code>เงินเดือน</code>, <code>วันที่มีผล</code>
           </div>
           <div style="margin-top:4px; font-size:11.5px; color:#0f766e; font-weight:bold;">
-            📄 <b>รองรับไฟล์ PDF (.pdf) บนเบราว์เซอร์ (Zero HTTP 503):</b> อ่านข้อความด้วย <b>PDF.js</b> + ระบบ <b>OCR ภาษาไทย (Tesseract.js)</b> อัตโนมัติสำหรับไฟล์ภาพสแกน พร้อมแก้ไขตารางตรวจทานและส่งออกเป็น Excel (<code>.xlsx</code>) ได้ทันที
+            📄 <b>รองรับไฟล์ PDF (.pdf) โดยตรงบนเบราว์เซอร์ (PDF.js):</b> สกัดข้อความตามพิกัด (x, y) ทุกหน้า แปลงเป็นตารางรายชื่อที่แก้ไข/เลือกแถวได้ก่อน Dry-Run (ป้องกันภาพสแกนและ HTTP 503)
           </div>
         </div>
       </div>
@@ -4749,13 +4755,22 @@
           </a>
         </div>
         <div>
-          <label for="bulkTransferFileInput" style="display:block; font-size:12.5px; font-weight:bold; color:#115e59; margin-bottom:4px;">📂 เลือกไฟล์บัญชีแนบท้ายคำสั่งย้าย (เฉพาะ Excel .xlsx, .xls หรือ .csv เท่านั้น):</label>
-          <input type="file" id="bulkTransferFileInput" accept=".xlsx,.xls,.csv" onchange="handleBulkTransferOrderFile(event)" style="width:100%; background:#fff; border:1px solid #0d9488; padding:6px; border-radius:5px; font-size:12.5px; box-sizing:border-box;">
-          <div style="margin-top:4px; font-size:11.5px; color:#b91c1c; font-weight:bold;">
-            🚫 ห้ามอัปโหลดไฟล์ <code>.pdf</code> ในหน้าต่างนี้ (ระบบจะบล็อกทันทีเพื่อป้องกันตัวอักษรต่างดาวและ HTTP 503 — กรุณาใช้ไฟล์ <code>.xlsx / .xls / .csv</code> เท่านั้น)
+          <label for="bulkTransferFileInput" style="display:block; font-size:12.5px; font-weight:bold; color:#115e59; margin-bottom:4px;">📂 เลือกไฟล์บัญชีแนบท้ายคำสั่งย้าย (รองรับ Excel .xlsx, .xls, .csv และไฟล์ PDF .pdf):</label>
+          <input type="file" id="bulkTransferFileInput" accept=".csv,.xlsx,.xls,.pdf" onchange="handleBulkTransferOrderFile(event)" style="width:100%; background:#fff; border:1px solid #0d9488; padding:6px; border-radius:5px; font-size:12.5px; box-sizing:border-box;">
+          <div style="margin-top:4px; font-size:11.5px; color:#0f766e; font-weight:bold;">
+            📄 <b>รองรับไฟล์ PDF (.pdf) โดยตรงบนเบราว์เซอร์ (PDF.js):</b> สกัดข้อความตามพิกัด (x, y) แปลงเป็นตารางรายชื่อคำสั่งย้ายที่แก้ไข/เลือกแถวได้ก่อน Dry-Run และแบ่งส่งทีละไม่เกิน 25 รายการ (Zero HTTP 503)
           </div>
         </div>
       </div>
+
+      <details id="bulkTransferPdfRawWrap" style="display:none; margin-bottom:10px; background:#f8fafc; border:1px solid #cbd5e1; border-radius:6px; padding:8px 10px;">
+        <summary style="cursor:pointer; font-size:12.5px; font-weight:bold; color:#115e59;">📝 ดู/แก้ไขข้อความดิบที่อ่านได้จาก PDF คำสั่งย้าย (แก้ไขแล้วกดวิเคราะห์ใหม่ได้)</summary>
+        <textarea id="bulkTransferPdfRawText" rows="6" style="width:100%; box-sizing:border-box; margin-top:8px; padding:8px; font-family:Consolas, Tahoma, monospace; font-size:12px; border:1px solid #94a3b8; border-radius:5px;"></textarea>
+        <div style="margin-top:6px; display:flex; gap:8px; flex-wrap:wrap;">
+          <button type="button" onclick="reparseBulkTransferPdfRawText()" style="background:#0284c7; color:#fff; border:none; padding:5px 12px; border-radius:5px; font-size:12px; font-weight:bold; cursor:pointer;">🔄 วิเคราะห์รายชื่อคำสั่งย้ายใหม่</button>
+          <button type="button" onclick="exportBulkTransferParsedToExcel()" style="background:#15803d; color:#fff; border:none; padding:5px 12px; border-radius:5px; font-size:12px; font-weight:bold; cursor:pointer;">📊 ส่งออกผลอ่าน PDF เป็น Excel (.xlsx)</button>
+        </div>
+      </details>
 
       <div id="bulkTransferStatus" style="display:none; margin-bottom:10px; padding:10px 12px; border-radius:6px; font-size:13px; background:#eff6ff; border:1px solid #93c5fd; color:#1e3a8a;"></div>
 
@@ -5260,6 +5275,6 @@
   <script src="app.js?v=20270102d"></script>
   <script src="chospital_sisaket.js?v=20270101g"></script>
   <script src="manpower_plan2570.js?v=20261225b"></script>
-  <script src="data70.js?v=20270102h"></script>
+  <script src="data70.js?v=20270102i"></script>
 </BODY>
 </HTML>
