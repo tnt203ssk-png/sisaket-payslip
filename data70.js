@@ -25589,7 +25589,7 @@ async function renderPdfPageToJpeg(page, scale, rotateDeg) {
   await page.render({ canvasContext: srcCtx, viewport: vp }).promise;
 
   if (rot === 0) {
-    return { dataUrl: srcCanvas.toDataURL('image/jpeg', 0.90), width: srcCanvas.width, height: srcCanvas.height };
+    return { dataUrl: srcCanvas.toDataURL('image/jpeg', 0.88), width: srcCanvas.width, height: srcCanvas.height };
   }
   const outCanvas = document.createElement('canvas');
   if (Math.abs(rot) === 90) {
@@ -25600,7 +25600,7 @@ async function renderPdfPageToJpeg(page, scale, rotateDeg) {
     outCanvas.height = srcCanvas.height;
   }
   const outCtx = outCanvas.getContext('2d');
-  if (!outCtx) return { dataUrl: srcCanvas.toDataURL('image/jpeg', 0.90), width: srcCanvas.width, height: srcCanvas.height };
+  if (!outCtx) return { dataUrl: srcCanvas.toDataURL('image/jpeg', 0.88), width: srcCanvas.width, height: srcCanvas.height };
   outCtx.save();
   if (rot === -90) {
     outCtx.translate(0, outCanvas.height);
@@ -25614,7 +25614,185 @@ async function renderPdfPageToJpeg(page, scale, rotateDeg) {
   }
   outCtx.drawImage(srcCanvas, 0, 0);
   outCtx.restore();
-  return { dataUrl: outCanvas.toDataURL('image/jpeg', 0.90), width: outCanvas.width, height: outCanvas.height };
+  return { dataUrl: outCanvas.toDataURL('image/jpeg', 0.88), width: outCanvas.width, height: outCanvas.height };
+}
+
+// Smart Fuzzy Name & Position Auto-Correction เทียบกับฐานข้อมูลจริง personnel_data70 (#136)
+function stripThaiTitleForOrderMatch(raw) {
+  return normalizeFullnameSpaces(thaiDigitsToArabicPromo(raw || ''))
+    .replace(/^ว่าที่\s*(?:ร้อยตรีหญิง|ร้อยตรี|ร\.?ต\.?หญิง|ร\.?ต\.?)\s*/i, '')
+    .replace(/^(?:นางสาว|น\.ส\.|นาง|นาย|ดร\.|ทพ\.|ทพญ\.|ภก\.|ภญ\.|นพ\.|พญ\.)\s*/i, '')
+    .trim();
+}
+
+function thaiSoundexForOrderMatch(str) {
+  return String(str || '')
+    .replace(/[\u0E48-\u0E4C\u0E31\u0E34-\u0E3A\u0E47\s]/g, '') // ตัดวรรณยุกต์/สระบนล่าง/การันต์
+    .replace(/[ฐฎฏตทธด]/g, 'ด')
+    .replace(/[ขคฆ]/g, 'ค')
+    .replace(/[สศษซ]/g, 'ส')
+    .replace(/[พภผฝ]/g, 'พ')
+    .replace(/[ลฬร]/g, 'ร')
+    .replace(/[ณน]/g, 'น')
+    .replace(/[ญย]/g, 'ย')
+    .replace(/[จฉชฌ]/g, 'ช')
+    .replace(/[ถก]/g, 'ก')
+    .replace(/[หฮ]/g, 'ห');
+}
+
+function levenshteinSimForOrder(a, b) {
+  const s1 = String(a || '');
+  const s2 = String(b || '');
+  if (!s1 && !s2) return 1;
+  if (!s1 || !s2) return 0;
+  if (s1 === s2) return 1;
+  const m = s1.length;
+  const n = s2.length;
+  const dp = Array.from({ length: m + 1 }, () => new Array(n + 1).fill(0));
+  for (let i = 0; i <= m; i++) dp[i][0] = i;
+  for (let j = 0; j <= n; j++) dp[0][j] = j;
+  for (let i = 1; i <= m; i++) {
+    for (let j = 1; j <= n; j++) {
+      const cost = s1[i - 1] === s2[j - 1] ? 0 : 1;
+      dp[i][j] = Math.min(dp[i - 1][j] + 1, dp[i][j - 1] + 1, dp[i - 1][j - 1] + cost);
+    }
+  }
+  return 1 - (dp[m][n] / Math.max(m, n));
+}
+
+function extractCoreHospStemOrder(rawHosp) {
+  return thaiDigitsToArabicPromo(rawHosp || '')
+    .replace(/โรงพยาบาลส่งเสริมสุขภาพตำบล|รพ\.สต\.|สถานีอนามัยเฉลิมพระเกียรติฯ?|สถานีอนามัย|กองสาธารณสุข|อบจ\.ศรีสะเกษ/g, '')
+    .replace(/(?:ตำบล|ต\.|อำเภอ|อ\.)[^\s]*/g, '')
+    .replace(/^บ้าน\s*/, '')
+    .replace(/\s+/g, '')
+    .trim();
+}
+
+function autoCorrectOrderItemsWithMasterData70(items, mode) {
+  if (!Array.isArray(items) || items.length === 0) return items;
+  const pool = (typeof adminData70List !== 'undefined' && Array.isArray(adminData70List)) ? adminData70List : [];
+  const civilMaster = pool.filter((r) => {
+    if (!r || !r.cid) return false;
+    const c13 = String(r.cid).replace(/[^0-9]/g, '');
+    if (c13.length !== 13) return false;
+    const fn = String(r.fullname || '').trim();
+    if (!fn || /อัตราว่าง/.test(fn)) return false;
+    const pt = String(r.personnel_type || '');
+    if (/ลูกจ้าง|พ\.ก\.ส\.|พนักงานกระทรวง|พนักงานจ้าง/.test(pt)) return false;
+    return true;
+  });
+  if (civilMaster.length === 0) return items;
+
+  const preparedMaster = civilMaster.map((r) => {
+    const cleanFull = stripThaiTitleForOrderMatch(r.fullname);
+    const parts = cleanFull.split(/\s+/).filter(Boolean);
+    const first = parts[0] || '';
+    const sur = parts.length >= 2 ? parts.slice(1).join('') : '';
+    return {
+      raw: r,
+      fullname: normalizeFullnameSpaces(r.fullname),
+      hname: normalizeFullnameSpaces(r.hname || ''),
+      hospStem: extractCoreHospStemOrder(r.hname || ''),
+      posNo: normalizePromoPositionNo(r.position_no || ''),
+      posKey: normalizePromoPositionNo(r.position_no || '').replace(/\(ถ\)$/g, ''),
+      posTitle: normalizeFullnameSpaces(r.current_position || ''),
+      cleanFull: cleanFull.replace(/\s+/g, ''),
+      sndFull: thaiSoundexForOrderMatch(cleanFull),
+      first,
+      sndFirst: thaiSoundexForOrderMatch(first),
+      sur,
+      sndSur: thaiSoundexForOrderMatch(sur)
+    };
+  });
+
+  const usedCids = new Set();
+
+  return items.map((it) => {
+    if (!it || typeof it !== 'object') return it;
+    const origName = normalizeFullnameSpaces(it.fullname || '');
+    const origPosNo = normalizePromoPositionNo(it.new_position_no || it.old_position_no || '');
+    const origPosKey = origPosNo.replace(/\(ถ\)$/g, '');
+    const origHosp = normalizeFullnameSpaces(mode === 'transfer' ? (it.old_hospname || '') : (it.hname || ''));
+    const origHospStem = extractCoreHospStemOrder(origHosp);
+    const origPosTitle = normalizeFullnameSpaces(it.target_position || it.new_position || it.old_position || '');
+
+    const cleanIn = stripThaiTitleForOrderMatch(origName);
+    const inParts = cleanIn.split(/\s+/).filter(Boolean);
+    const inFirst = inParts[0] || '';
+    const inSur = inParts.length >= 2 ? inParts.slice(1).join('') : '';
+    const inFullCompact = cleanIn.replace(/\s+/g, '');
+    const inSndFull = thaiSoundexForOrderMatch(cleanIn);
+    const inSndFirst = thaiSoundexForOrderMatch(inFirst);
+    const inSndSur = thaiSoundexForOrderMatch(inSur);
+
+    let bestMatch = null;
+    let bestScore = 0;
+
+    for (const m of preparedMaster) {
+      if (usedCids.has(m.raw.cid)) continue;
+      const posExact = Boolean(origPosKey && m.posKey && origPosKey === m.posKey);
+      const fullSim = Math.max(levenshteinSimForOrder(inFullCompact, m.cleanFull), levenshteinSimForOrder(inSndFull, m.sndFull));
+      const firstSim = Math.max(levenshteinSimForOrder(inFirst, m.first), levenshteinSimForOrder(inSndFirst, m.sndFirst));
+      const surSim = (inSur && m.sur) ? Math.max(levenshteinSimForOrder(inSur, m.sur), levenshteinSimForOrder(inSndSur, m.sndSur)) : 0;
+      const hospMatch = Boolean(
+        origHospStem && m.hospStem && (
+          m.hospStem.includes(origHospStem) ||
+          origHospStem.includes(m.hospStem) ||
+          levenshteinSimForOrder(origHospStem, m.hospStem) >= 0.72
+        )
+      );
+      const samePosTitle = Boolean(origPosTitle && m.posTitle && (m.posTitle.includes(origPosTitle) || origPosTitle.includes(m.posTitle)));
+
+      let score = 0;
+      if (inFullCompact && inFullCompact === m.cleanFull) {
+        score = 120 + (posExact ? 20 : 0) + (hospMatch ? 10 : 0);
+      } else if (posExact && (firstSim >= 0.45 || surSim >= 0.45 || fullSim >= 0.45)) {
+        // เลขที่ตำแหน่งตรงเป๊ะ + ชื่อหรือนามสกุลใกล้เคียง
+        score = 110 + (fullSim * 20);
+      } else if (fullSim >= 0.75) {
+        // ชื่อ-สกุลรวมคล้าย >= 75%
+        score = 85 + (fullSim * 20) + (hospMatch ? 12 : 0) + (samePosTitle ? 5 : 0);
+      } else if (hospMatch && (firstSim >= 0.68 || surSim >= 0.68 || fullSim >= 0.60)) {
+        // รพ.สต. ตรงกัน + ชื่อต้นหรือนามสกุลคล้ายกัน (เช่น บรรพต จิตโจ๋ + บ้านทุ่งไชย -> นายบรรพรต จิตโชติ)
+        score = 80 + (firstSim * 10) + (surSim * 10);
+      } else if (inFirst.length >= 4 && inFirst === m.first && (surSim >= 0.40 || samePosTitle)) {
+        // ชื่อต้นตรงเป๊ะ + ตำแหน่ง/นามสกุลใกล้เคียง (เช่น อดิศักดิ์ ทาวัง -> นายอดิศักดิ์ หาจักร)
+        score = 76 + (surSim * 15) + (samePosTitle ? 8 : 0);
+      }
+
+      if (score > bestScore) {
+        bestScore = score;
+        bestMatch = m;
+      }
+    }
+
+    if (!bestMatch || bestScore < 75) return it;
+    usedCids.add(bestMatch.raw.cid);
+
+    const nameChanged = origName !== bestMatch.fullname;
+    const posChanged = Boolean(bestMatch.posNo && origPosNo !== bestMatch.posNo);
+    const hospChanged = Boolean(bestMatch.hname && origHosp !== bestMatch.hname);
+    const changed = nameChanged || posChanged || hospChanged;
+
+    const updated = { ...it };
+    updated.fullname = bestMatch.fullname;
+    if (mode === 'transfer') {
+      if (bestMatch.hname) updated.old_hospname = bestMatch.hname;
+      if (bestMatch.posNo) updated.old_position_no = bestMatch.posNo;
+    } else {
+      if (bestMatch.hname) updated.hname = bestMatch.hname;
+      if (bestMatch.posNo) {
+        updated.old_position_no = bestMatch.posNo;
+        updated.new_position_no = bestMatch.posNo;
+      }
+    }
+    if (changed) {
+      updated._autoCorrected = true;
+      updated._autoCorrectNote = `เดิม OCR: ${origName || '-'} | ${origHosp || '-'} | ${origPosNo || '-'}`;
+    }
+    return updated;
+  });
 }
 
 function matchHospnameWithChospital(rawHosp) {
@@ -25717,8 +25895,12 @@ function matchHospnameWithChospital(rawHosp) {
     const pageOrderDate = parseThaiLongDateToIsoPromo((bestRes.order_date || (bestRes.meta && bestRes.meta.order_date) || ''));
     if (pageOrderNo && !metaOrderNo) metaOrderNo = pageOrderNo;
     if (pageOrderDate && !metaOrderDate) metaOrderDate = pageOrderDate;
+    const pageHeaderLvl = thaiDigitsToArabicPromo((bestRes.header_level || (bestRes.meta && bestRes.meta.new_level) || '')).replace(/^ระดับ\s*/, '').trim();
+    if (pageHeaderLvl) {
+      const lvlRank = { 'ปฏิบัติงาน': 1, 'ปฏิบัติการ': 2, 'ชำนาญงาน': 3, 'ชำนาญการ': 4, 'อาวุโส': 5, 'ชำนาญการพิเศษ': 6, 'เชี่ยวชาญ': 7 };
+      if (!detectedLvl || (lvlRank[pageHeaderLvl] || 0) > (lvlRank[detectedLvl] || 0)) detectedLvl = pageHeaderLvl;
+    }
     if (bestRes.meta && bestRes.meta.position && !detectedPos) detectedPos = thaiDigitsToArabicPromo(bestRes.meta.position).trim();
-    if (bestRes.meta && bestRes.meta.new_level && !detectedLvl) detectedLvl = thaiDigitsToArabicPromo(bestRes.meta.new_level).trim();
 
     const rows = Array.isArray(bestRes.rows) ? bestRes.rows : [];
     const pageRawText = thaiDigitsToArabicPromo(bestRes.raw_text || '').trim();
@@ -25788,7 +25970,20 @@ function matchHospnameWithChospital(rawHosp) {
     }
   }
 
-  const hasFatalError = pageErrors.length > 0 && visionItems.length === 0;
+  // หากหัวเรื่องคำสั่งระบุระดับที่เลื่อนชัดเจน (เช่น ชำนาญการพิเศษ) ให้บังคับใช้กับแถวที่ AI เผลอดึงระดับเดิมฝั่งซ้าย (เช่น ชำนาญการ) (#136)
+  if (mode === 'promotion' && detectedLvl) {
+    const lvlRank = { 'ปฏิบัติงาน': 1, 'ปฏิบัติการ': 2, 'ชำนาญงาน': 3, 'ชำนาญการ': 4, 'อาวุโส': 5, 'ชำนาญการพิเศษ': 6, 'เชี่ยวชาญ': 7 };
+    const hdrRank = lvlRank[detectedLvl] || 0;
+    for (const vi of visionItems) {
+      const curRank = lvlRank[vi.target_level] || 0;
+      if (hdrRank > curRank) vi.target_level = detectedLvl;
+    }
+  }
+
+  // เทียบและแก้คำเพี้ยนอัตโนมัติกับฐานข้อมูลจริง personnel_data70 (Smart Fuzzy Name & Position Matcher)
+  const correctedVisionItems = autoCorrectOrderItemsWithMasterData70(visionItems, mode);
+
+  const hasFatalError = pageErrors.length > 0 && correctedVisionItems.length === 0;
   return {
     isScannedPdf: true,
     usedVisionOcr: true,
@@ -25806,7 +26001,7 @@ function matchHospnameWithChospital(rawHosp) {
       defaultPosition: detectedPos,
       defaultLevel: detectedLvl
     },
-    items: visionItems,
+    items: correctedVisionItems,
     errorMessage: hasFatalError ? `❌ Cloud Vision OCR ผิดพลาด: ${pageErrors.join(' | ')}` : ''
   };
 }
@@ -25864,6 +26059,7 @@ function renderBulkPromoEditablePreview() {
       <td style="border:1px solid #cbd5e1;">
         <input type="text" value="${escapeHtml(it.fullname || '')}" onchange="updateBulkPromoItemField(${i}, 'fullname', this.value)" placeholder="ชื่อ-สกุล" style="width:100%; box-sizing:border-box; padding:3px 5px; font-size:12px; font-weight:bold; border:1px solid #e2e8f0; border-radius:3px;">
         <input type="text" value="${escapeHtml(it.hname || '')}" onchange="updateBulkPromoItemField(${i}, 'hname', this.value)" placeholder="รพ.สต./สังกัด" style="width:100%; box-sizing:border-box; padding:2px 5px; font-size:11px; color:#475569; border:1px solid #f1f5f9; border-radius:3px; margin-top:2px;">
+        ${it._autoCorrected ? `<div title="${escapeHtml(it._autoCorrectNote || '')}" style="margin-top:2px; font-size:10.5px; color:#15803d; font-weight:bold;">✨ [แก้ไขคำเพี้ยนอัตโนมัติจากฐานข้อมูล]</div>` : ''}
       </td>
       <td style="border:1px solid #cbd5e1;">
         <input type="text" value="${escapeHtml(it.new_position_no || it.old_position_no || '')}" onchange="updateBulkPromoItemField(${i}, 'position_no', this.value)" placeholder="55-1-06-3601-xxx(ถ)" style="width:100%; box-sizing:border-box; padding:3px 5px; font-family:Consolas, monospace; font-size:11.5px; border:1px solid #e2e8f0; border-radius:3px;">
@@ -26623,6 +26819,7 @@ function renderBulkTransferEditablePreview() {
       <td style="border:1px solid #cbd5e1;">
         <input type="text" value="${escapeHtml(it.fullname || '')}" onchange="updateBulkTransferItemField(${i}, 'fullname', this.value)" placeholder="ชื่อ-สกุล" style="width:100%; box-sizing:border-box; padding:2px 4px; font-size:12px; font-weight:bold; border:1px solid #e2e8f0; border-radius:3px;">
         <input type="text" value="${escapeHtml(it.new_position || it.old_position || '')}" onchange="updateBulkTransferItemField(${i}, 'new_position', this.value)" placeholder="ตำแหน่ง" style="width:100%; box-sizing:border-box; padding:2px 4px; font-size:11px; border:1px solid #f1f5f9; border-radius:3px; margin-top:2px;">
+        ${it._autoCorrected ? `<div title="${escapeHtml(it._autoCorrectNote || '')}" style="margin-top:2px; font-size:10.5px; color:#15803d; font-weight:bold;">✨ [แก้ไขคำเพี้ยนอัตโนมัติจากฐานข้อมูล]</div>` : ''}
       </td>
       <td style="border:1px solid #cbd5e1;">
         <input type="text" value="${escapeHtml(it.old_hospname || '')}" onchange="updateBulkTransferItemField(${i}, 'old_hospname', this.value)" placeholder="สังกัดเดิม" style="width:100%; box-sizing:border-box; padding:2px 4px; font-size:11.5px; border:1px solid #e2e8f0; border-radius:3px;">

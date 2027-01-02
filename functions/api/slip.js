@@ -7144,14 +7144,14 @@ export async function onRequest(context) {
 {"order_no": "", "order_date": "YYYY-MM-DD", "rows": [{"fullname": "", "old_position_no": "", "new_position_no": "", "position": "", "new_level": "", "old_hospname": "", "hospname": "", "new_workgroup": "", "salary": 0, "effective_date": "YYYY-MM-DD"}], "raw_text": ""}`
       : `คุณคือระบบ OCR ความแม่นยำสูง อ่านคำสั่งเลื่อนระดับข้าราชการ อบจ.ศรีสะเกษ จากภาพเอกสารสแกนภาษาไทย (หน้า ${pageNo}/${totalPages})
 คำสั่งสำคัญมาก:
-1. ตารางคำสั่งเลื่อนระดับมี 2 ฝั่ง: ฝั่งซ้ายคือ "ตำแหน่งเดิม" (มักเป็นระดับ ชำนาญการ) และฝั่งขวาคือ "ตำแหน่งที่แต่งตั้ง/เลื่อนระดับใหม่" (มักเป็นระดับ ชำนาญการพิเศษ หรือสูงกว่า) — ให้ดึง position, new_level, new_position_no, hospname และ salary จาก **ฝั่งขวา (ตำแหน่งที่แต่งตั้งใหม่)** เสมอ ห้ามเอาระดับเดิมฝั่งซ้ายมาใส่ใน new_level
-2. อ่านชื่อ-สกุลภาษาไทยทีละตัวอักษรอย่างละเอียด ห้ามเดาหรือแต่งนามสกุลเอง
-3. บังคับแปลงเลขไทย (๐ ๑ ๒ ๓ ๔ ๕ ๖ ๗ ๘ ๙) เป็นเลขอารบิก (0-9) ทุกฟิลด์ เลขที่ตำแหน่ง รพ.สต. สังกัดกองสาธารณสุข อบจ.ศรีสะเกษ มักขึ้นต้นด้วย 55-1-06- เช่น 55-1-06-3601-209(ถ)
-4. ดึง position และ new_level แยกกันชัดเจน เช่น "นักวิชาการสาธารณสุข ระดับชำนาญการพิเศษ" -> position: "นักวิชาการสาธารณสุข", new_level: "ชำนาญการพิเศษ"
+1. แยกตารางเป็น 2 ฝั่งชัดเจน: ฝั่งซ้ายคือ "ตำแหน่งและส่วนราชการเดิม" (ห้ามดึงระดับ/ตำแหน่งจากฝั่งซ้าย) และ **ฝั่งขวาคือ "ตำแหน่งที่เลื่อนและแต่งตั้ง"** — ให้ดึง position, new_level, hospname, new_position_no และ salary จาก **ฝั่งขวาเท่านั้น**
+2. ตรวจสอบหัวเรื่องคำสั่งด้วย: หากหัวเรื่องหรือชื่อเอกสารระบุระดับที่เลื่อน (เช่น "ระดับชำนาญการพิเศษ" หรือ "ระดับชำนาญการ") ให้ใส่ไว้ใน header_level และยึดระดับนั้นเป็น new_level ของทุกรายการในคำสั่ง
+3. อ่านชื่อ-สกุลภาษาไทยทีละตัวอักษรอย่างละเอียด ห้ามเดาหรือแต่งนามสกุลเอง
+4. บังคับแปลงเลขไทย (๐ ๑ ๒ ๓ ๔ ๕ ๖ ๗ ๘ ๙) เป็นเลขอารบิก (0-9) ทุกฟิลด์ (เลขที่ตำแหน่ง รพ.สต. อบจ.ศรีสะเกษ ขึ้นต้นด้วย 55-1-06- เช่น 55-1-06-3601-209(ถ))
 5. แปลงวันที่ไทยทั้งหมดเป็นรูปแบบ พ.ศ. YYYY-MM-DD (เช่น ๒๔ ตุลาคม ๒๕๖๖ -> 2566-10-24)
-6. ใส่ข้อความที่อ่านได้ทั้งหมดจากหน้านี้ลงในฟิลด์ raw_text ด้วย (ห้ามปล่อยว่าง) และหากหน้านี้เป็นปกคำสั่งไม่มีตารางรายชื่อ ให้ใส่ order_no, order_date, raw_text และ rows: []
+6. ใส่ข้อความที่อ่านได้ทั้งหมดจากหน้านี้ลงในฟิลด์ raw_text ด้วย (ห้ามปล่อยว่าง) และหากหน้านี้เป็นปกคำสั่งไม่มีตารางรายชื่อ ให้ใส่ order_no, order_date, header_level, raw_text และ rows: []
 7. ตอบกลับเป็น JSON Object ตามโครงสร้างนี้เท่านั้น ห้ามมีคำอธิบายนอก JSON:
-{"order_no": "", "order_date": "YYYY-MM-DD", "rows": [{"fullname": "", "old_position_no": "", "new_position_no": "", "position": "", "new_level": "", "hospname": "", "salary": 0, "effective_date": "YYYY-MM-DD"}], "raw_text": ""}`;
+{"order_no": "", "order_date": "YYYY-MM-DD", "header_level": "", "rows": [{"fullname": "", "old_position_no": "", "new_position_no": "", "position": "", "new_level": "", "hospname": "", "salary": 0, "effective_date": "YYYY-MM-DD"}], "raw_text": ""}`;
 
     try {
       let rawModelText = '';
@@ -7301,6 +7301,7 @@ export async function onRequest(context) {
       const jsonBlock = extractJsonBlock(rawModelText);
       let topOrderNo = '';
       let topOrderDate = '';
+      let topHeaderLevel = '';
       let modelRawText = '';
       let parsedArr = [];
 
@@ -7311,7 +7312,12 @@ export async function onRequest(context) {
         } else if (obj && typeof obj === 'object') {
           topOrderNo = thaiDigitsToArabicWorker(obj.order_no || '').replace(/\s+/g, '').trim();
           topOrderDate = normalizeThaiDateBEWorker(obj.order_date || '');
+          topHeaderLevel = thaiDigitsToArabicWorker(obj.header_level || '').replace(/^ระดับ\s*/, '').trim();
           modelRawText = thaiDigitsToArabicWorker(obj.raw_text || '').trim();
+          if (!topHeaderLevel && modelRawText) {
+            const hlMatch = modelRawText.match(/ระดับ\s*(ชำนาญการพิเศษ|เชี่ยวชาญ|อาวุโส|ชำนาญการ|ชำนาญงาน)/);
+            if (hlMatch) topHeaderLevel = hlMatch[1];
+          }
           if (Array.isArray(obj.rows)) parsedArr = obj.rows;
           else if (Array.isArray(obj.items)) parsedArr = obj.items;
           else if (Array.isArray(obj.data)) parsedArr = obj.data;
@@ -7339,7 +7345,7 @@ export async function onRequest(context) {
       let metaOrderNo = topOrderNo;
       let metaOrderDate = topOrderDate;
       let metaPosition = '';
-      let metaLevel = '';
+      let metaLevel = topHeaderLevel || '';
       const normalizedRows = [];
       for (const r of parsedArr) {
         if (!r || typeof r !== 'object') continue;
@@ -7398,7 +7404,8 @@ export async function onRequest(context) {
         total_pages: totalPages,
         order_no: metaOrderNo,
         order_date: metaOrderDate,
-        meta: { order_no: metaOrderNo, order_date: metaOrderDate, position: metaPosition, new_level: metaLevel },
+        header_level: topHeaderLevel || metaLevel,
+        meta: { order_no: metaOrderNo, order_date: metaOrderDate, position: metaPosition, new_level: topHeaderLevel || metaLevel },
         rows: normalizedRows,
         raw_text: rawSummaryLines
       }), { headers: corsHeaders });
