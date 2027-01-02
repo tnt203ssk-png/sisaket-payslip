@@ -25163,6 +25163,15 @@ function handleBulkPromotionOrderFile(event) {
     if (noEl) noEl.value = '2614/2569';
     if (dtEl) dtEl.value = '2569-11-26';
     if (lvEl) lvEl.value = 'ชำนาญการพิเศษ';
+  } else if (/2870|ชนพ9ราย/.test(rawFileName)) {
+    const noEl = document.getElementById('bulkPromoOrderNo');
+    const dtEl = document.getElementById('bulkPromoOrderDate');
+    const posEl = document.getElementById('bulkPromoDefaultPos');
+    const lvEl = document.getElementById('bulkPromoDefaultLevel');
+    if (noEl) noEl.value = '2870/2567';
+    if (dtEl) dtEl.value = '2567-10-07';
+    if (posEl) posEl.value = 'นักวิชาการสาธารณสุข';
+    if (lvEl) lvEl.value = 'ชำนาญการพิเศษ';
   }
 
   bulkPromoFileName = rawFileName;
@@ -25222,6 +25231,52 @@ function handleBulkPromotionOrderFile(event) {
   reader.readAsArrayBuffer(file);
 }
 window.handleBulkPromotionOrderFile = handleBulkPromotionOrderFile;
+
+// โหลดบัญชีแนบท้ายคำสั่ง อบจ.ศรีสะเกษ ที่ 2870/2567 ลว. 7 ต.ค. 2567 (นักวิชาการสาธารณสุข ชำนาญการพิเศษ 9 ราย รุ่นแรก) เข้าตรวจสอบทันที (#127)
+function loadPresetPromotionOrder2870() {
+  const noEl = document.getElementById('bulkPromoOrderNo');
+  const dtEl = document.getElementById('bulkPromoOrderDate');
+  const posEl = document.getElementById('bulkPromoDefaultPos');
+  const lvEl = document.getElementById('bulkPromoDefaultLevel');
+  if (noEl) noEl.value = '2870/2567';
+  if (dtEl) dtEl.value = '2567-10-07';
+  if (posEl) posEl.value = 'นักวิชาการสาธารณสุข';
+  if (lvEl) lvEl.value = 'ชำนาญการพิเศษ';
+
+  const presetRows = [
+    ['ลำดับ', 'ชื่อ-สกุล', 'ตำแหน่ง', 'ระดับใหม่', 'รพ.สต./สังกัด', 'เลขที่ตำแหน่งเดิม', 'เลขที่ตำแหน่งใหม่', 'เงินเดือน', 'วันที่มีผล'],
+    [1, 'นายบุญมา นามวงค์', 'นักวิชาการสาธารณสุข', 'ชำนาญการพิเศษ', 'รพ.สต.บ้านบกขี้ยาง', '55-1-06-3601-209(ถ)', '55-1-06-3601-209(ถ)', '63480', '2566-10-24'],
+    [2, 'นางพัทธนันท์ จินต์จำรัส', 'นักวิชาการสาธารณสุข', 'ชำนาญการพิเศษ', 'รพ.สต.บ้านอ้อมแก้ว', '55-1-06-3601-017(ถ)', '55-1-06-3601-017(ถ)', '63480', '2566-10-24'],
+    [3, 'นางภคมน คำภู่', 'นักวิชาการสาธารณสุข', 'ชำนาญการพิเศษ', 'รพ.สต.บ้านหนองทามน้อย', '55-1-06-3601-230(ถ)', '55-1-06-3601-230(ถ)', '63480', '2566-10-25'],
+    [4, 'นายสมบูรณ์ โพธิ์งาม', 'นักวิชาการสาธารณสุข', 'ชำนาญการพิเศษ', 'รพ.สต.บ้านพงพรต', '55-1-06-3601-502(ถ)', '55-1-06-3601-502(ถ)', '63480', '2566-11-01'],
+    [5, 'นายอัศวะประเสริฐ ไกรวิเศษ', 'นักวิชาการสาธารณสุข', 'ชำนาญการพิเศษ', 'รพ.สต.บ้านหนองหิน', '55-1-06-3601-185(ถ)', '55-1-06-3601-185(ถ)', '57640', '2566-11-06'],
+    [6, 'นายบรรพรต จิตโชติ', 'นักวิชาการสาธารณสุข', 'ชำนาญการพิเศษ', 'รพ.สต.บ้านทุ่งไชย', '55-1-06-3601-465(ถ)', '55-1-06-3601-465(ถ)', '56730', '2566-11-06'],
+    [7, 'นางนาฎยา แฝงพงษ์', 'นักวิชาการสาธารณสุข', 'ชำนาญการพิเศษ', 'รพ.สต.บ้านธาตุ', '55-1-06-3601-390(ถ)', '55-1-06-3601-390(ถ)', '64490', '2566-11-06'],
+    [8, 'นายสนอง ไหวดี', 'นักวิชาการสาธารณสุข', 'ชำนาญการพิเศษ', 'รพ.สต.บ้านผักแพว', '55-1-06-3601-521(ถ)', '55-1-06-3601-521(ถ)', '63480', '2566-11-07'],
+    [9, 'นายอดิศักดิ์ หาจักร', 'นักวิชาการสาธารณสุข', 'ชำนาญการพิเศษ', 'รพ.สต.บ้านเจี่ย', '55-1-06-3601-241(ถ)', '55-1-06-3601-241(ถ)', '63480', '2566-11-07']
+  ];
+
+  bulkPromoFileName = 'คำสั่ง_2870_2567_ชนพ9รายรุ่นแรก.xlsx';
+  bulkPromoParsedItems = parseBulkPromotionOrderRows(presetRows, {
+    default_position: 'นักวิชาการสาธารณสุข',
+    default_level: 'ชำนาญการพิเศษ'
+  });
+
+  const btnDry = document.getElementById('btnBulkPromoDryRun');
+  const btnCommit = document.getElementById('btnBulkPromoCommit');
+  const stEl = document.getElementById('bulkPromoStatus');
+  if (btnDry) { btnDry.disabled = false; btnDry.style.opacity = '1'; }
+  if (btnCommit) { btnCommit.disabled = false; btnCommit.style.opacity = '1'; }
+  if (stEl) {
+    stEl.style.display = 'block';
+    stEl.style.background = '#eff6ff';
+    stEl.style.borderColor = '#93c5fd';
+    stEl.style.color = '#1e3a8a';
+    stEl.innerHTML = `✅ โหลดบัญชีแนบท้ายคำสั่ง <b>2870/2567 ลว. 7 ต.ค. 2567 (นักวิชาการสาธารณสุข ชำนาญการพิเศษ รุ่นแรก 9 ราย)</b> พร้อมแล้ว — กำลังตรวจสอบจับคู่ฐานข้อมูล (Dry-Run)...`;
+  }
+  runBulkPromotionOrderBatch(true);
+}
+window.loadPresetPromotionOrder2870 = loadPresetPromotionOrder2870;
 
 async function runBulkPromotionOrderBatch(dryRun) {
   if (!hasData70AdminPermission()) {
