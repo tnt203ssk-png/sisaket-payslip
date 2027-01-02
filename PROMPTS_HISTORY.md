@@ -2102,3 +2102,15 @@
   - `.antigravityrules`: เพิ่มกฎข้อ 50 **PAO 9-Division Admin Management Portal Rule**
 - **ผลการตรวจสอบ (Verification):**
   - ผ่าน V8 Syntax Check ครบ 5 ไฟล์ (`V8_ALL_5_OK=True`) และ Push ขึ้น `origin/main` เรียบร้อยแล้ว
+
+
+---
+
+## #122 — สร้างระบบซิงค์บุคลากรทุกสำนัก/กอง อบจ.ศรีสะเกษ จาก `tbmain` + `tboffice` + `tbdetail` เข้า `personnel_data70` อัตโนมัติ พร้อมกฎถาวรข้อ 51
+- **วันที่/เวลา:** 2027-01-02 12:44 (+07:00)
+- **ไฟล์ที่แก้ไข:**
+  - `functions/api/slip.js`: เพิ่ม `mapTbmainOfficeToPaoDivision()`, `splitTbmainPositionAndLevel()`, `syncTbmainPaoDivisionsToData70(db, forceRun)` (ผ่าน `_ensuredTablesCache.paoTbmainSynced`) ดึงรายชื่อบุคลากรใน `tbmain` ที่ยังไม่มีใน `personnel_data70` (ข้าม รพ.สต./สอน.) จำแนกเข้า 9 ส่วนราชการหลัก + ดึงฐานเงินเดือน/ส่วนควบงวดล่าสุดจาก `tbdetail` เข้า `personnel_data70` ด้วย `INSERT IGNORE` อัตโนมัติทั้งตอนเปิด `get_pao_divisions_summary` และผ่าน Endpoint `sync_tbmain_pao_to_data70`
+  - `index.html` & `data70.js`: เพิ่มปุ่ม **"🔄 ซิงค์บุคลากรทุกกอง/สำนักจาก tbmain"** (`syncTbmainPaoDivisionsNow()`) ใน `#paoDivisionPortalModal` และอัปเดต Cache Busting เป็น `data70.js?v=20270102e`
+  - `.antigravityrules`: เพิ่มกฎข้อ 51 **PAO Divisions Auto-Sync from `tbmain` & `tboffice` Rule** ใช้กับทุกสำนัก/กองทั้ง 9 ส่วนราชการ
+- **ผลการตรวจสอบ (Verification):**
+  - ผ่าน V8 Syntax Check ครบ 5 ไฟล์ (`V8_ALL_5_OK=True`) และ Push ขึ้น `origin/main` เรียบร้อยแล้ว

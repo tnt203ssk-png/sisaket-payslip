@@ -21,7 +21,8 @@ const _ensuredTablesCache = {
   terminatedArchive: false,
   monthlyPayrollRpst: false,
   retroAllowanceCalc: false,
-  fixKanLueang97: false
+  fixKanLueang97: false,
+  paoTbmainSynced: false
 };
 
 // In-Isolate Counts Cache (5 นาที) สำหรับสถิติรวมหน้า list_data70 ลด Query ซ้ำซ้อน (#065, #082)
@@ -10931,7 +10932,200 @@ export async function onRequest(context) {
     // - รองรับ Light Table Columns (mode='light'/'list' หรือ light=1) ดึงเฉพาะ 21 คอลัมน์แสดงผลหลัก ลดขนาดและ CPU > 85%
     // - รองรับแบ่งชุดดึงข้อมูล (limit/offset) และ client_sort=1 ลด CPU Time บน Cloudflare Worker ป้องกัน HTTP 503 ถาวร
     // - ห้ามรัน CREATE/ALTER/UPDATE/INSERT/DELETE, Auto-Heal หรือ Double Unindexed LEFT JOIN ในจังหวะอ่านข้อมูล
-    // Admin Action: สรุปจำนวนบุคลากรและงบประมาณแยกตามสำนัก/กอง อบจ.ศรีสะเกษ (9 ส่วนราชการ) เฉพาะ Admin/Super Admin (#121)
+// จำแนกชื่อส่วนราชการ อบจ.ศรีสะเกษ (9 สำนัก/กอง/หน่วย) จาก tboffice.noffice, person.hosp1 และตำแหน่ง m.nposit (#122)
+function mapTbmainOfficeToPaoDivision(officeNameRaw, personHosp1Raw, npositRaw) {
+  const off = normalizeSpaces(officeNameRaw || '');
+  const h1 = normalizeSpaces(personHosp1Raw || '');
+  const pos = normalizeSpaces(npositRaw || '');
+
+  // ข้ามบุคลากร รพ.สต. / สอน. (ไม่นำเข้าเป็นบุคลากรสำนัก/กอง อบจ.)
+  if (/^(?:รพ\.?สต\.?|โรงพยาบาลส่งเสริมสุขภาพตำบล|สถานีอนามัย|สอน\.)/.test(h1)) {
+    return null;
+  }
+
+  const combined = `${off} ${h1}`;
+  if (/ตรวจสอบภายใน/.test(combined)) return 'หน่วยตรวจสอบภายใน';
+  if (/เลขานุการ|กิจการสภา|การประชุม|คณะผู้บริหาร/.test(combined)) return 'สำนักงานเลขานุการองค์การบริหารส่วนจังหวัด';
+  if (/สำนักคลัง|กองคลัง|พัสดุ|การเงิน|บัญชี|พัฒนารายได้|ทะเบียนทรัพย์สิน/.test(combined)) return 'สำนักคลัง';
+  if (/สำนักช่าง|กองช่าง|เครื่องจักรกล|วิศวกรรม|ก่อสร้าง|สำรวจและออกแบบ/.test(combined)) return 'สำนักช่าง';
+  if (/สาธารณสุข|แพทย์ฉุกเฉิน/.test(combined)) return 'กองสาธารณสุข';
+  if (/ยุทธศาสตร์|งบประมาณ|นโยบายและแผน|ตรวจติดตาม|ประชาสัมพันธ์/.test(combined)) return 'กองยุทธศาสตร์และงบประมาณ';
+  if (/การศึกษา|ศาสนา|วัฒนธรรม|โรงเรียน|สถานศึกษา|นิเทศ/.test(combined)) return 'กองการศึกษา ศาสนาและวัฒนธรรม';
+  if (/การเจ้าหน้าที่|สรรหา|พัฒนาบุคลากร|วินัยและส่งเสริมคุณธรรม/.test(combined)) return 'กองการเจ้าหน้าที่';
+  if (/สำนักปลัด|ปลัด\s*อบจ|อำนวยการ|สวัสดิการสังคม|นิติการ|ป้องกันและบรรเทา|ท่องเที่ยว/.test(combined)) return 'สำนักปลัดองค์การบริหารส่วนจังหวัด';
+
+  // กรณี tboffice เป็นชื่อรวม "องค์การบริหารส่วนจังหวัดศรีสะเกษ" ให้จำแนกเสริมจากชื่อตำแหน่ง
+  if (/ตรวจสอบภายใน/.test(pos)) return 'หน่วยตรวจสอบภายใน';
+  if (/ครู|อาจารย์|ศึกษานิเทศก์|บริหารการศึกษา|การศึกษา|โรงเรียน/.test(pos)) return 'กองการศึกษา ศาสนาและวัฒนธรรม';
+  if (/วิศวกร|นายช่าง|สถาปนิก|ช่างไฟฟ้า|ช่างโยธา|ช่างเครื่องกล|ช่างสำรวจ|เครื่องจักร/.test(pos)) return 'สำนักช่าง';
+  if (/การเงิน|บัญชี|พัสดุ|จัดเก็บรายได้|คลัง/.test(pos)) return 'สำนักคลัง';
+  if (/สาธารณสุข|พยาบาล|แพทย์|ทันต|เภสัช|กายภาพ|โภชนา|ฉุกเฉิน/.test(pos)) return 'กองสาธารณสุข';
+  if (/ทรัพยากรบุคคล|การเจ้าหน้าที่/.test(pos)) return 'กองการเจ้าหน้าที่';
+  if (/วิเคราะห์นโยบาย|แผนงาน|งบประมาณ|ประชาสัมพันธ์|คอมพิวเตอร์|สารสนเทศ/.test(pos)) return 'กองยุทธศาสตร์และงบประมาณ';
+  if (/นิติกร|ป้องกัน|บรรเทา|สวัสดิการ|สังคมสงเคราะห์|ท่องเที่ยว|พัฒนาชุมชน/.test(pos)) return 'สำนักปลัดองค์การบริหารส่วนจังหวัด';
+
+  return 'สำนักปลัดองค์การบริหารส่วนจังหวัด';
+}
+
+function splitTbmainPositionAndLevel(rawPos) {
+  const s = normalizeSpaces(rawPos || '');
+  if (!s) return { pos: '', lvl: '' };
+  const tokens = ['ชำนาญการพิเศษ', 'เชี่ยวชาญ', 'ทรงคุณวุฒิ', 'ทักษะพิเศษ', 'ชำนาญการ', 'ปฏิบัติการ', 'ชำนาญงาน', 'ปฏิบัติงาน', 'อาวุโส'];
+  for (const tok of tokens) {
+    if (s.includes(tok)) {
+      return {
+        pos: normalizeSpaces(s.replace(tok, '')),
+        lvl: tok
+      };
+    }
+  }
+  return { pos: s, lvl: '' };
+}
+
+// ซิงค์บุคลากรทุกสำนัก/กอง อบจ.ศรีสะเกษ จาก tbmain + tboffice (+ เงินเดือนงวดล่าสุดจาก tbdetail) เข้าสู่ personnel_data70 อัตโนมัติ (#122)
+async function syncTbmainPaoDivisionsToData70(db, forceRun = false) {
+  if (!forceRun && _ensuredTablesCache.paoTbmainSynced) {
+    return { inserted: 0, skipped_rpst: 0, cached: true };
+  }
+  let inserted = 0;
+  let skippedRpst = 0;
+  try {
+    await ensureData70Table(db);
+    const qMissing = await db.query(`
+      SELECT REPLACE(TRIM(m.idno), '-', '') AS cid,
+             TRIM(COALESCE(m.nname, '')) AS nname,
+             TRIM(COALESCE(m.nobank, '')) AS nobank,
+             TRIM(COALESCE(m.nposit, '')) AS nposit,
+             TRIM(COALESCE(m.mbphone, '')) AS mbphone,
+             TRIM(COALESCE(m.email, '')) AS email,
+             COALESCE(m.noffice, 0) AS noffice,
+             TRIM(COALESCE(o.noffice, '')) AS office_name,
+             TRIM(COALESCE(p.hosp1, '')) AS person_hosp1
+      FROM tbmain m
+      LEFT JOIN personnel_data70 d
+        ON REPLACE(TRIM(m.idno), '-', '') COLLATE utf8_general_ci = REPLACE(TRIM(d.cid), '-', '') COLLATE utf8_general_ci
+      LEFT JOIN tboffice o ON m.noffice = o.coff
+      LEFT JOIN person p
+        ON REPLACE(TRIM(m.idno), '-', '') COLLATE utf8_general_ci = REPLACE(TRIM(p.idno), '-', '') COLLATE utf8_general_ci
+      WHERE d.cid IS NULL
+        AND REPLACE(TRIM(m.idno), '-', '') REGEXP '^[0-9]{13}$'
+        AND TRIM(COALESCE(m.nname, '')) <> '';
+    `);
+
+    const missingRows = qMissing.rows || [];
+    if (missingRows.length > 0) {
+      // ดึงยอดเงินเดือนงวดล่าสุดจาก tbdetail สำหรับกลุ่มนี้ในคิวรีเดียว
+      const cidList = missingRows.map((r) => sqlEsc(r.cid)).join(',');
+      const latestSlipMap = new Map();
+      try {
+        const qSlips = await db.query(`
+          SELECT dt.idno, dt.money1, dt.money2, dt.money3, dt.money5, dt.money8, dt.money10, dt.exp6
+          FROM tbdetail dt
+          INNER JOIN (
+            SELECT idno, MAX(CAST(yy AS UNSIGNED) * 100 + CAST(mm AS UNSIGNED)) AS max_ym
+            FROM tbdetail
+            WHERE idno IN (${cidList})
+            GROUP BY idno
+          ) mx ON dt.idno = mx.idno AND (CAST(dt.yy AS UNSIGNED) * 100 + CAST(dt.mm AS UNSIGNED)) = mx.max_ym;
+        `);
+        for (const s of (qSlips.rows || [])) {
+          const k = cleanCid13(s.idno || '');
+          if (k && !latestSlipMap.has(k)) latestSlipMap.set(k, s);
+        }
+      } catch (_) {}
+
+      const tuples = [];
+      for (const r of missingRows) {
+        const cid = cleanCid13(r.cid || '');
+        if (cid.length !== 13) continue;
+        const division = mapTbmainOfficeToPaoDivision(r.office_name, r.person_hosp1, r.nposit);
+        if (!division) {
+          skippedRpst++;
+          continue;
+        }
+        const { pos, lvl } = splitTbmainPositionAndLevel(r.nposit);
+        const wg = division === 'หน่วยตรวจสอบภายใน'
+          ? 'หน่วยตรวจสอบภายใน'
+          : (division === 'กองการศึกษา ศาสนาและวัฒนธรรม' && /ครู|อาจารย์|โรงเรียน/.test(r.nposit) ? 'โรงเรียนในสังกัด' : 'ฝ่าย/กลุ่มงานตามโครงสร้างกอง/สำนัก อบจ.');
+        const sl = latestSlipMap.get(cid) || {};
+        const sal = Number(sl.money1 || 0) || 0;
+        const allow = Number(sl.money2 || 0) || 0;
+        const posAllow = Number(sl.money3 || 0) || 0;
+        const pts = Number(sl.money5 || 0) || 0;
+        const psr = Number(sl.money8 || 0) || 0;
+        const houseRent = Number(sl.money10 || 0) || 0;
+        const gpfAmt = Number(sl.exp6 || 0) || 0;
+        const gpfMem = gpfAmt > 0 ? 'เป็น' : 'ไม่เป็น';
+        const totInc = Math.round((sal + allow + posAllow + pts + psr) * 100) / 100;
+
+        tuples.push(`(
+          0, 0, ${sqlEsc(division)}, 'อบจ.', 'อบจ.', ${sqlEsc(cid)}, ${sqlEsc(r.nobank || '')}, ${sqlEsc(r.nname || '')},
+          ${sqlEsc(pos)}, ${sqlEsc(lvl)}, ${sqlEsc(wg)}, '', 'ข้าราชการ',
+          ${sqlNum(sal)}, ${sqlNum(allow)}, ${sqlNum(posAllow)}, ${sqlNum(pts)}, ${sqlNum(psr)}, ${sqlNum(houseRent)},
+          ${sqlEsc(gpfMem)}, ${sqlNum(gpfAmt)}, ${sqlNum(totInc)}, ${sqlEsc(r.mbphone || '')}, ${sqlEsc(r.email || '')}
+        )`);
+      }
+
+      // แบ่ง Insert ทีละ 80 แถวเพื่อป้องกัน Packet ใหญ่เกิน
+      for (let i = 0; i < tuples.length; i += 80) {
+        const chunk = tuples.slice(i, i + 80);
+        await db.query(`
+          INSERT IGNORE INTO personnel_data70 (
+            seq_no, sml_seq, hname, sml_size, facility_size, cid, bank_account, fullname,
+            current_position, current_level, work_group, position_no, personnel_type,
+            salary, allowance, position_allowance, pts_allowance, psr_allowance, house_rent,
+            gpf_member, gpf_amount, total_income, phone, email
+          ) VALUES ${chunk.join(',')};
+        `);
+        inserted += chunk.length;
+      }
+
+      if (inserted > 0) {
+        _data70CountsCache.d70Count = null;
+        _data70CountsCache.d70Ts = 0;
+      }
+    }
+  } catch (err) {
+    console.error('[syncTbmainPaoDivisionsToData70] error:', err && err.message ? err.message : err);
+  }
+  _ensuredTablesCache.paoTbmainSynced = true;
+  return { inserted, skipped_rpst: skippedRpst, cached: false };
+}
+
+    // Admin Action: ซิงค์บุคลากรทุกสำนัก/กอง อบจ. จาก tbmain + tboffice เข้า personnel_data70 ทันที (เฉพาะ Admin/Super Admin) (#122)
+    if (action === 'sync_tbmain_pao_to_data70') {
+      await ensureAdminUsersTable(db);
+      await ensureData70Table(db);
+      await ensureAdminAuditLogTable(db);
+      const auth = await requireAdminAuth(db, body, url, corsHeaders);
+      if (!auth.ok) {
+        db.close();
+        return auth.response;
+      }
+      const syncRes = await syncTbmainPaoDivisionsToData70(db, true);
+      const actorDisplayName = auth.status?.fullname || await resolvePersonNameByCid(db, auth.adminCid, auth.adminCid);
+      await writeAuditLog(db, {
+        actorCid: auth.adminCid,
+        actorName: actorDisplayName,
+        actorRole: auth.status?.role || 'admin',
+        actionType: 'SYNC_TBMAIN',
+        targetCid: 'PAO_9_DIVISIONS',
+        targetName: 'sync_tbmain_pao_to_data70',
+        changedFields: `ซิงค์บุคลากรสำนัก/กอง อบจ. จาก tbmain + tboffice เข้า personnel_data70 เพิ่มใหม่ ${syncRes.inserted} คน (ข้ามกลุ่ม รพ.สต. ${syncRes.skipped_rpst} คน)`,
+        ipAddress: clientIp
+      });
+      db.close();
+      return new Response(JSON.stringify({
+        success: true,
+        inserted_count: syncRes.inserted,
+        skipped_rpst: syncRes.skipped_rpst,
+        message: syncRes.inserted > 0
+          ? `ซิงค์บุคลากรสำนัก/กอง อบจ.ศรีสะเกษ จาก tbmain + tboffice เข้า personnel_data70 เพิ่มใหม่สำเร็จ ${syncRes.inserted} คน!`
+          : 'ข้อมูลบุคลากรสำนัก/กอง อบจ. จาก tbmain ซิงค์เข้า personnel_data70 ครบถ้วนเป็นปัจจุบันแล้ว (ไม่มีรายการใหม่)'
+      }), { headers: corsHeaders });
+    }
+
+    // Admin Action: สรุปจำนวนบุคลากรและงบประมาณแยกตามสำนัก/กอง อบจ.ศรีสะเกษ (9 ส่วนราชการ) เฉพาะ Admin/Super Admin (#121, #122)
     if (action === 'get_pao_divisions_summary') {
       await ensureAdminUsersTable(db);
       await ensureData70Table(db);
@@ -10940,6 +11134,8 @@ export async function onRequest(context) {
         db.close();
         return auth.response;
       }
+      // ซิงค์บุคลากรสำนัก/กองจาก tbmain + tboffice เข้า personnel_data70 อัตโนมัติก่อนสรุปยอดทุกครั้ง (1 ครั้งต่อ Isolate หรือเมื่อ force_sync=true)
+      const autoSyncRes = await syncTbmainPaoDivisionsToData70(db, Boolean(body.force_sync));
       const qSum = await db.query(`
         SELECT TRIM(COALESCE(hname, '')) AS hname,
                TRIM(COALESCE(work_group, '')) AS work_group,
@@ -10957,6 +11153,7 @@ export async function onRequest(context) {
       db.close();
       return new Response(JSON.stringify({
         success: true,
+        auto_synced_inserted: autoSyncRes.inserted,
         rows: qSum.rows || []
       }), { headers: corsHeaders });
     }

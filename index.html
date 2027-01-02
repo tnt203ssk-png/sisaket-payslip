@@ -5152,7 +5152,8 @@
           <div style="font-size:18px; font-weight:bold;">🏛️ ศูนย์จัดการข้อมูลบุคลากรรายส่วนราชการ — องค์การบริหารส่วนจังหวัดศรีสะเกษ (9 สำนัก/กอง)</div>
           <div style="font-size:12.5px; opacity:0.94; margin-top:2px;">เลือกสำนัก/กอง เพื่อเข้าสู่หน้าจัดการบุคลากรครบทุกเมนูแบบเดียวกับ รพ.สต. (เฉพาะ Admin / Super Admin)</div>
         </div>
-        <div style="display:flex; gap:8px; align-items:center;">
+        <div style="display:flex; gap:8px; align-items:center; flex-wrap:wrap;">
+          <button type="button" id="btnSyncTbmainPaoDivisions" onclick="syncTbmainPaoDivisionsNow()" style="background:#10b981; color:#fff; border:none; padding:7px 13px; border-radius:6px; font-weight:bold; font-size:12.5px; cursor:pointer;" title="ซิงค์รายชื่อบุคลากรทุกสำนัก/กอง อบจ. จากตาราง tbmain + tboffice + เงินเดือนล่าสุดจาก tbdetail เข้า personnel_data70 ทันที">🔄 ซิงค์บุคลากรทุกกอง/สำนักจาก tbmain</button>
           <button type="button" onclick="enterPaoDivisionWorkspace('PAO_ALL')" style="background:#0ea5e9; color:#fff; border:none; padding:7px 13px; border-radius:6px; font-weight:bold; font-size:12.5px; cursor:pointer;">📋 ดูบุคลากร อบจ. รวมทุกสำนัก/กอง</button>
           <button type="button" onclick="closePaoDivisionPortalModal()" style="background:rgba(255,255,255,0.2); color:#fff; border:1px solid rgba(255,255,255,0.4); padding:6px 12px; border-radius:6px; font-weight:bold; cursor:pointer;">✕ ปิด</button>
         </div>
@@ -5169,6 +5170,6 @@
   <script src="app.js?v=20270102d"></script>
   <script src="chospital_sisaket.js?v=20270101g"></script>
   <script src="manpower_plan2570.js?v=20261225b"></script>
-  <script src="data70.js?v=20270102d"></script>
+  <script src="data70.js?v=20270102e"></script>
 </BODY>
 </HTML>

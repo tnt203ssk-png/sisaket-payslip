@@ -27958,6 +27958,41 @@ window.exportRetroAllowanceStandaloneExcel = exportRetroAllowanceStandaloneExcel
 // ============================================================================
 let activePaoDivisionScope = '';
 
+async function syncTbmainPaoDivisionsNow() {
+  if (!hasData70AdminPermission()) {
+    alert('⛔ เฉพาะ Admin / Super Admin เท่านั้น');
+    return;
+  }
+  const btn = document.getElementById('btnSyncTbmainPaoDivisions');
+  const origText = btn ? btn.textContent : '';
+  if (btn) {
+    btn.disabled = true;
+    btn.textContent = '⏳ กำลังซิงค์จาก tbmain...';
+  }
+  try {
+    const actorCid = getActiveActorCid();
+    const res = await apiPost({
+      action: 'sync_tbmain_pao_to_data70',
+      requester_cid: actorCid,
+      admin_cid: actorCid
+    });
+    if (!res || !res.success) {
+      alert((res && res.message) || 'ซิงค์ไม่สำเร็จ');
+      return;
+    }
+    alert('✅ ' + res.message);
+    await openPaoDivisionPortalModal();
+  } catch (err) {
+    alert('เกิดข้อผิดพลาดในการซิงค์: ' + err.message);
+  } finally {
+    if (btn) {
+      btn.disabled = false;
+      btn.textContent = origText;
+    }
+  }
+}
+window.syncTbmainPaoDivisionsNow = syncTbmainPaoDivisionsNow;
+
 async function openPaoDivisionPortalModal() {
   if (!hasData70AdminPermission()) {
     alert('⛔ ไม่มีสิทธิ์เข้าถึงเมนูนี้ เฉพาะผู้ดูแลระบบ (Admin / Super Admin) เท่านั้น');
