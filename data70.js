@@ -5514,7 +5514,12 @@ function populateData70Form(r) {
   const empDateEl = document.getElementById('d70_employment_status_date');
   if (empDateEl) empDateEl.value = formatThaiDateISO(r.employment_status_date || '');
   const empNoteEl = document.getElementById('d70_employment_status_note');
-  if (empNoteEl) empNoteEl.value = String(r.employment_status_note || '').trim();
+  if (empNoteEl) {
+    empNoteEl.value = String(r.employment_status_note || '')
+      .replace(/จำหน่ายรายชื่อ(?:คง)?ค้าง(?:ใน)?ระบบ\s*/g, '')
+      .replace(/รายชื่อ(?:คง)?ค้าง(?:ใน)?ระบบ\s*/g, '')
+      .trim();
+  }
   onD70EmploymentStatusChange(false);
 
   document.getElementById('d70_bank_account').value = r.bank_account || '';
@@ -30155,7 +30160,7 @@ function downloadBulkSeparationTemplateExcel() {
   if (typeof XLSX === 'undefined') { alert('ไม่พบไลบรารี SheetJS (XLSX)'); return; }
   const aoa = [
     ['เลข 13 หลัก (CID)', 'ชื่อ-สกุล', 'เลขตำแหน่ง', 'สถานะ/เงื่อนไข (เกษียณอายุ/ย้ายไปต่างจังหวัด/ลาออก/เสียชีวิต)', 'วันที่มีผล (พ.ศ. YYYY-MM-DD)', 'เลขที่คำสั่ง', 'หมายเหตุ'],
-    ['1339900203998', 'นางสาวตัวอย่าง ใจดี', '', 'ลาออก', '2569-10-01', '1001/2569', 'จำหน่ายรายชื่อค้างระบบ (คงเลขตำแหน่งเป็นอัตราว่าง)'],
+    ['1339900203998', 'นางสาวตัวอย่าง ใจดี', '', 'ลาออก', '2569-10-01', '1001/2569', 'ลาออก (คงเลขตำแหน่งเป็นอัตราว่าง)'],
     ['', 'นายตัวอย่าง เกษียณสุข', '55-1-06-3601-001(ถ)', 'เกษียณอายุ', '2569-10-01', '1002/2569', 'เกษียณอายุราชการ 1 ต.ค. 2569']
   ];
   const ws = XLSX.utils.aoa_to_sheet(aoa);

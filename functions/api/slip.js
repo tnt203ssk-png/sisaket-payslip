@@ -11944,7 +11944,11 @@ async function syncTbmainPaoDivisionsToData70(db, forceRun = false) {
         const newStatus = normalizeSepStatus(it.status || '') || defaultStatus;
         const effDate = formatThaiDateISO(it.effective_date || '') || defaultDate;
         const orderNo = normalizeSpaces(it.order_no || '') || defaultOrderNo;
-        const remark = normalizeSpaces(it.remark || '') || `จำหน่ายพ้นจากตำแหน่ง (${newStatus}) คงเลขตำแหน่งเป็นอัตราว่าง${orderNo ? ` ตามคำสั่งที่ ${orderNo}` : ''}`;
+        const rawRemarkClean = normalizeSpaces(it.remark || '')
+          .replace(/จำหน่ายรายชื่อ(?:คง)?ค้าง(?:ใน)?ระบบ\s*/g, '')
+          .replace(/รายชื่อ(?:คง)?ค้าง(?:ใน)?ระบบ\s*/g, '')
+          .trim();
+        const remark = rawRemarkClean || `${newStatus} (คงเลขตำแหน่งเป็นอัตราว่าง)${orderNo ? ` ตามคำสั่งที่ ${orderNo}` : ''}`;
 
         if (!dryRun) {
           // 1) ดึงข้อมูลเต็มแล้วเก็บลงตารางทะเบียนประวัติผู้พ้นสภาพ (personnel_terminated_archive) (#140)
