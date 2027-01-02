@@ -4668,8 +4668,15 @@
             💡 <b>Excel/CSV:</b> รองรับหัวตาราง <code>ชื่อ-สกุล</code>, <code>รพ.สต./สังกัด</code>, <code>เลขที่ตำแหน่งเดิม</code>, <code>เลขที่ตำแหน่งใหม่</code>, <code>ตำแหน่ง</code>, <code>ระดับใหม่</code>, <code>เงินเดือน</code>, <code>วันที่มีผล</code>
           </div>
           <div style="margin-top:4px; font-size:11.5px; color:#0f766e; font-weight:bold;">
-            📄 <b>รองรับไฟล์ PDF (.pdf) โดยตรงบนเบราว์เซอร์ (PDF.js):</b> สกัดข้อความตามพิกัด (x, y) ทุกหน้า แปลงเป็นตารางรายชื่อที่แก้ไข/เลือกแถวได้ก่อน Dry-Run (ป้องกันภาพสแกนและ HTTP 503)
+            📄 <b>รองรับทั้ง PDF ข้อความ และ PDF ภาพสแกน (Hybrid PDF.js + Cloud Vision OCR):</b> หากมีข้อความอ่านเสร็จใน 0.5 วินาที — หากเป็นภาพสแกนจะเรนเดอร์ JPEG 1.5x ส่ง Cloud Vision AI ทีละหน้า (ไม่ใช้ Tesseract.js ไม่ทำให้เครื่องค้าง)
           </div>
+          <details id="bulkPromoVisionKeyWrap" style="margin-top:6px; background:#f8fafc; border:1px dashed #94a3b8; border-radius:5px; padding:5px 8px;">
+            <summary style="cursor:pointer; font-size:11.5px; font-weight:bold; color:#334155;">🔑 ตั้งค่า Cloud Vision OCR API Key ชั่วคราว (ใช้เฉพาะกรณี Worker ยังไม่ได้ตั้งค่า GEMINI_API_KEY / OPENAI_API_KEY)</summary>
+            <div style="margin-top:6px; display:flex; gap:6px; align-items:center; flex-wrap:wrap;">
+              <input type="password" id="bulkPromoVisionApiKey" placeholder="วาง Gemini API Key (AIza...) หรือ OpenAI Key (sk-...)" oninput="syncOrderVisionApiKey(this.value)" style="flex:1; min-width:240px; padding:5px 8px; border:1px solid #cbd5e1; border-radius:4px; font-size:12px;">
+              <span style="font-size:11px; color:#64748b;">เก็บเฉพาะในเบราว์เซอร์รอบนี้ (ไม่บันทึกลงฐานข้อมูล)</span>
+            </div>
+          </details>
         </div>
       </div>
 
@@ -4758,8 +4765,25 @@
           <label for="bulkTransferFileInput" style="display:block; font-size:12.5px; font-weight:bold; color:#115e59; margin-bottom:4px;">📂 เลือกไฟล์บัญชีแนบท้ายคำสั่งย้าย (รองรับ Excel .xlsx, .xls, .csv และไฟล์ PDF .pdf):</label>
           <input type="file" id="bulkTransferFileInput" accept=".csv,.xlsx,.xls,.pdf" onchange="handleBulkTransferOrderFile(event)" style="width:100%; background:#fff; border:1px solid #0d9488; padding:6px; border-radius:5px; font-size:12.5px; box-sizing:border-box;">
           <div style="margin-top:4px; font-size:11.5px; color:#0f766e; font-weight:bold;">
-            📄 <b>รองรับไฟล์ PDF (.pdf) โดยตรงบนเบราว์เซอร์ (PDF.js):</b> สกัดข้อความตามพิกัด (x, y) แปลงเป็นตารางรายชื่อคำสั่งย้ายที่แก้ไข/เลือกแถวได้ก่อน Dry-Run และแบ่งส่งทีละไม่เกิน 25 รายการ (Zero HTTP 503)
+            📄 <b>รองรับทั้ง PDF ข้อความ และ PDF ภาพสแกน (Hybrid PDF.js + Cloud Vision OCR):</b> สกัดข้อความตามพิกัด (x, y) หรือส่งภาพ JPEG 1.5x ให้ Cloud Vision AI ทีละหน้า พร้อมแก้ไข/เลือกแถวได้ก่อน Dry-Run และแบ่งส่งทีละไม่เกิน 25 รายการ (Zero HTTP 503)
           </div>
+          <details id="bulkTransferVisionKeyWrap" style="margin-top:6px; background:#f8fafc; border:1px dashed #94a3b8; border-radius:5px; padding:5px 8px;">
+            <summary style="cursor:pointer; font-size:11.5px; font-weight:bold; color:#115e59;">🔑 ตั้งค่า Cloud Vision OCR API Key ชั่วคราว (ใช้เฉพาะกรณี Worker ยังไม่ได้ตั้งค่า GEMINI_API_KEY / OPENAI_API_KEY)</summary>
+            <div style="margin-top:6px; display:flex; gap:6px; align-items:center; flex-wrap:wrap;">
+              <input type="password" id="bulkTransferVisionApiKey" placeholder="วาง Gemini API Key (AIza...) หรือ OpenAI Key (sk-...)" oninput="syncOrderVisionApiKey(this.value)" style="flex:1; min-width:240px; padding:5px 8px; border:1px solid #cbd5e1; border-radius:4px; font-size:12px;">
+              <span style="font-size:11px; color:#64748b;">เก็บเฉพาะในเบราว์เซอร์รอบนี้ (ไม่บันทึกลงฐานข้อมูล)</span>
+            </div>
+          </details>
+        </div>
+      </div>
+
+      <div id="bulkTransferPdfProgressWrap" style="display:none; margin-bottom:10px; padding:10px 12px; border-radius:6px; background:#f0f9ff; border:1px solid #38bdf8; color:#0c4a6e; font-size:12.5px;">
+        <div style="display:flex; justify-content:space-between; align-items:center; gap:8px; margin-bottom:6px;">
+          <span id="bulkTransferPdfProgressText" style="font-weight:bold;">⏳ กำลังเตรียมอ่านไฟล์ PDF คำสั่งย้าย...</span>
+          <button type="button" onclick="abortBulkTransferPdfReading()" style="background:#dc2626; color:#fff; border:none; padding:4px 10px; border-radius:4px; font-size:11.5px; font-weight:bold; cursor:pointer;">⏹ ยกเลิก</button>
+        </div>
+        <div style="width:100%; height:8px; background:#e0f2fe; border-radius:99px; overflow:hidden;">
+          <div id="bulkTransferPdfProgressBar" style="width:0%; height:100%; background:#0d9488; transition:width 0.2s;"></div>
         </div>
       </div>
 
@@ -5275,6 +5299,6 @@
   <script src="app.js?v=20270102d"></script>
   <script src="chospital_sisaket.js?v=20270101g"></script>
   <script src="manpower_plan2570.js?v=20261225b"></script>
-  <script src="data70.js?v=20270102i"></script>
+  <script src="data70.js?v=20270102j"></script>
 </BODY>
 </HTML>

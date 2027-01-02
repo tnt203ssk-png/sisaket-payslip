@@ -2167,3 +2167,11 @@
   3. เพิ่มระบบป้องกันไฟล์ PDF ภาพสแกน (`compactLen < 30` ตัวอักษร → แจ้งเตือน `"⚠️ ไฟล์ PDF นี้เป็นภาพสแกน (ไม่มีข้อความในไฟล์) กรุณาแปลงเป็น Excel/CSV หรือใช้ไฟล์ PDF ต้นฉบับจากระบบสารบรรณ"` และไม่ส่งข้อมูลว่างไปเซิร์ฟเวอร์)
   4. เพิ่มตารางตรวจทานพร้อม Checkbox เลือก/ยกเลิกแถวและแก้ไขค่าได้ทุกช่องทั้งสองหน้าต่าง และแบ่งส่งข้อมูลที่เลือกไปยัง Backend ทีละไม่เกิน 25 รายการ (`chunkSize = 25`) ทั้งใน `runBulkPromotionOrderBatch` และ `runBulkTransferOrderBatch` เพื่อป้องกัน `HTTP 503`
   5. อัปเดตกฎข้อ 40 และข้อ 53 (`Client-Side PDF Order Table Parser Rule (PDF.js)`) ใน `.antigravityrules` และอัปเดต Cache Busting `data70.js?v=20270102i`
+
+### #130 — ระบบ Hybrid PDF Text & Cloud Vision OCR ความเร็วสูงสำหรับไฟล์ PDF ภาพสแกน (`ocr_scanned_pdf_page`) — 2027-01-02
+- **คำสั่ง:** สร้างระบบ "อ่านและนำเข้าไฟล์ PDF ภาพสแกน (Scanned PDF Vision OCR)" แบบความเร็วสูง (ไม่ใช้ Tesseract.js ฝั่งเบราว์เซอร์) สำหรับหน้าต่างคำสั่งเลื่อนระดับและคำสั่งย้ายตำแหน่ง ครบทั้ง 4 ข้อ
+- **สิ่งที่ดำเนินการ:**
+  1. สร้าง Endpoint `action=ocr_scanned_pdf_page` ใน `functions/api/slip.js` (ทำงานก่อนเปิดการเชื่อมต่อ MySQL เพื่อความเร็วสูงสุด) รองรับทั้ง **Gemini Vision API (`GEMINI_API_KEY`)**, **OpenAI Vision API (`OPENAI_API_KEY`)** และ API Key ชั่วคราวจากหน้าต่างนำเข้า พร้อม Prompt สกัดตารางคำสั่งราชการไทย (แนวตั้ง/แนวนอน) เป็น JSON Array มาตรฐาน แปลงเลขไทย→อารบิก และวันที่ พ.ศ. `YYYY-MM-DD`
+  2. อัปเกรด `parseThaiOrderPdf` ใน `data70.js` เป็นระบบ Hybrid 2 ขั้น: ขั้นที่ 1 ตรวจ Text Layer ด้วย PDF.js (~0.5 วินาที) → ขั้นที่ 2 หากเป็น PDF ภาพสแกน เรนเดอร์ `<canvas>` ที่ `scale = 1.5` บีบอัดเป็น `image/jpeg` (quality `0.82`) ส่ง Cloud Vision ทีละหน้า พร้อม Progress Bar (`"🤖 กำลังอ่านหน้า X/Y ด้วยระบบ AI Vision..."`) และปุ่มยกเลิก ทั้งในหน้าต่างคำสั่งเลื่อนระดับและคำสั่งย้ายตำแหน่ง
+  3. เพิ่มช่องกรอก API Key ชั่วคราว (`sessionStorage`) และ Progress Bar ใน `index.html`, อัปเดต Cache Busting `data70.js?v=20270102j`
+  4. อัปเดตกฎข้อ 53 (`Hybrid PDF Text & Cloud Vision OCR Import Rule`) ใน `.antigravityrules`
