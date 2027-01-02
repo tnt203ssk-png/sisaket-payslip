@@ -1785,6 +1785,7 @@ async function triggerD70DuplicateCheck(fieldType) {
   try {
     const actorCid = getActiveActorCid();
     const assumeVacantCid = document.getElementById('d70_assume_vacant_cid') ? document.getElementById('d70_assume_vacant_cid').value.trim() : '';
+    const employment_status = document.getElementById('d70_employment_status') ? document.getElementById('d70_employment_status').value.trim() : '';
     const res = await apiPost({
       action: 'check_data70_duplicate',
       requester_cid: actorCid,
@@ -1794,7 +1795,8 @@ async function triggerD70DuplicateCheck(fieldType) {
       check_cid_conflict: d70IsNewRecord,
       fullname,
       position_no,
-      assume_vacant_cid: assumeVacantCid
+      assume_vacant_cid: assumeVacantCid,
+      employment_status
     });
     if (res && res.success) {
       renderD70DuplicateState(res.duplicate_name, res.duplicate_pos_no, res.duplicate_cid);

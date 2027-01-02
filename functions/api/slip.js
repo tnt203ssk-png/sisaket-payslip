@@ -6751,7 +6751,12 @@ function enrichDuplicateRecord(row) {
   };
 }
 
-async function checkData70Duplicates(db, cid, fullname, positionNo, originalCid, checkCidConflict, assumeVacantCid = '') {
+function isSeparatedEmploymentStatus(st) {
+  const s = String(st || '').trim();
+  return /เกษียณ|เสียชีวิต|ตาย|ย้ายไปต่างจังหวัด|ย้ายออก|ลาออก|พ้นสภาพ|ไม่ต่อสัญญา/.test(s);
+}
+
+async function checkData70Duplicates(db, cid, fullname, positionNo, originalCid, checkCidConflict, assumeVacantCid = '', selfEmploymentStatus = '') {
   const cleanCid = String(cid || '').replace(/[^0-9]/g, '').trim();
   const cleanOrigCid = String(originalCid || '').replace(/[^0-9]/g, '').trim();
   const cleanAssumeVacCid = String(assumeVacantCid || '').trim();
@@ -6759,11 +6764,14 @@ async function checkData70Duplicates(db, cid, fullname, positionNo, originalCid,
   const normPosNo = normalizeSpaces(positionNo);
   const isVacantNameInput = !normName || /^(ว่าง|อัตราว่าง|ตำแหน่งว่าง)(\s|$|\(|\[|-)/i.test(normName);
   const posNoParts = extractPositionNoParts(normPosNo);
+  const selfIsSeparated = isSeparatedEmploymentStatus(selfEmploymentStatus);
 
   let duplicateCid = null;
   let duplicateName = null;
   let duplicatePosNo = null;
   let autoHealPlaceholderCid = '';
+  let releaseSelfPosToActive = null;
+  const releaseSeparatedOwners = [];
 
   const selectCols = `
     d.cid, d.fullname, d.hname, d.sml_seq, d.current_position, d.current_level, d.work_group, d.position_no,
@@ -6834,12 +6842,23 @@ async function checkData70Duplicates(db, cid, fullname, positionNo, originalCid,
       if (cleanAssumeVacCid && rowCidTrim === cleanAssumeVacCid) continue;
       const foundPosDup = enrichDuplicateRecord(rawRow);
       if (autoHealPlaceholderCid && cleanCid13(foundPosDup.cid) === autoHealPlaceholderCid) continue;
+      const otherIsSeparated = isSeparatedEmploymentStatus(rawRow.employment_status || foundPosDup.employment_status || '');
+      // กรณี #137: หากผู้ที่กำลังบันทึกอยู่ในสถานะเกษียณ/เสียชีวิต/ย้าย/ลาออก และเลขตำแหน่งมีคนปัจจุบันครองอยู่แล้ว -> ไม่บล็อก แต่ปลดเลขจากผู้พ้นสภาพให้คนปัจจุบันแทน
+      if (selfIsSeparated) {
+        if (!otherIsSeparated && !releaseSelfPosToActive) releaseSelfPosToActive = foundPosDup;
+        continue;
+      }
+      // กรณี #137: หากผู้ที่กำลังบันทึกปฏิบัติงานปกติ แต่เจ้าของเลขเดิมเกษียณ/เสียชีวิต/ย้าย/ลาออกไปแล้ว -> ไม่บล็อก แต่ปลดเลขจากผู้พ้นสภาพเดิมให้คนปัจจุบันใช้แทนทันที
+      if (otherIsSeparated) {
+        releaseSeparatedOwners.push(foundPosDup);
+        continue;
+      }
       duplicatePosNo = foundPosDup;
       break;
     }
   }
 
-  return { duplicateCid, duplicateName, duplicatePosNo, autoHealPlaceholderCid };
+  return { duplicateCid, duplicateName, duplicatePosNo, autoHealPlaceholderCid, releaseSelfPosToActive, releaseSeparatedOwners };
 }
 
 // Helper จัดรูปแบบตำแหน่ง+ระดับ และแยกชื่อ รพ.สต. ตำบล อำเภอ เพื่อซิงก์ลง tbmain, person, tbdetail
@@ -8472,14 +8491,17 @@ export async function onRequest(context) {
       const effectiveCid = actorStatus.isAdmin ? cid : requesterCid;
       const effectiveOrigCid = actorStatus.isAdmin ? originalCid : requesterCid;
       const assumeVacantCid = String(body.assume_vacant_cid || '').trim();
+      const selfEmpStatus = String(body.employment_status || '').trim();
 
-      const { duplicateCid, duplicateName, duplicatePosNo } = await checkData70Duplicates(db, effectiveCid, fullname, positionNo, effectiveOrigCid, actorStatus.isAdmin ? checkCidConflict : false, assumeVacantCid);
+      const { duplicateCid, duplicateName, duplicatePosNo, releaseSelfPosToActive, releaseSeparatedOwners } = await checkData70Duplicates(db, effectiveCid, fullname, positionNo, effectiveOrigCid, actorStatus.isAdmin ? checkCidConflict : false, assumeVacantCid, selfEmpStatus);
       db.close();
       return new Response(JSON.stringify({
         success: true,
         duplicate_cid: duplicateCid,
         duplicate_name: duplicateName,
-        duplicate_pos_no: duplicatePosNo
+        duplicate_pos_no: duplicatePosNo,
+        release_self_pos_to_active: releaseSelfPosToActive || null,
+        release_separated_owners: releaseSeparatedOwners || []
       }), { headers: corsHeaders });
     }
 
@@ -10433,15 +10455,17 @@ export async function onRequest(context) {
         }
       }
 
-      // ตรวจสอบ เลข 13 หลัก, ชื่อ-สกุล และ เลขตำแหน่งปัจจุบัน ห้ามซ้ำกับคนอื่น พร้อมแจ้งข้อมูลติดต่อของคู่กรณี
-      const { duplicateCid, duplicateName, duplicatePosNo, autoHealPlaceholderCid } = await checkData70Duplicates(
+      // ตรวจสอบ เลข 13 หลัก, ชื่อ-สกุล และ เลขตำแหน่งปัจจุบัน ห้ามซ้ำกับคนอื่น พร้อมปลดเลขอัตโนมัติหากอีกฝ่ายเกษียณ/เสียชีวิต/ย้าย/ลาออก (#137)
+      const selfEmpStatusForSave = normalizeSpaces(rec.employment_status || '');
+      const { duplicateCid, duplicateName, duplicatePosNo, autoHealPlaceholderCid, releaseSelfPosToActive, releaseSeparatedOwners } = await checkData70Duplicates(
         db,
         cid,
         normFullname,
         normPositionNo,
         originalCid,
         isNewRecord,
-        assumedVacantRow ? assumedVacantRow.cid : ''
+        assumedVacantRow ? assumedVacantRow.cid : '',
+        selfEmpStatusForSave
       );
       if (duplicateCid || duplicateName || duplicatePosNo) {
         db.close();
@@ -10464,6 +10488,49 @@ export async function onRequest(context) {
           duplicate_pos_no: duplicatePosNo,
           message: errMsgs.join('\n\n')
         }), { headers: corsHeaders });
+      }
+
+      // กรณี #137A: ผู้ที่กำลังบันทึกพ้นสภาพ (เกษียณ/เสียชีวิต/ย้าย/ลาออก) แต่เลขตำแหน่งมีผู้ปฏิบัติงานปัจจุบันถือครองอยู่ -> ปลดเลขจากผู้พ้นสภาพ (เก็บไว้ในประวัติ) ให้คนปัจจุบันครองต่อได้เลย
+      if (releaseSelfPosToActive && normPositionNo) {
+        const releasedPos = normPositionNo;
+        const histNote = `อดีตเลขตำแหน่ง: ${releasedPos} (โอนให้ผู้ครองตำแหน่งปัจจุบัน: ${releaseSelfPosToActive.fullname || releaseSelfPosToActive.cid})`;
+        const curHist = normalizeSpaces(rec.position_history || '');
+        if (!curHist.includes(releasedPos)) {
+          rec.position_history = curHist ? `${curHist} | ${histNote}` : histNote;
+        }
+        normPositionNo = '';
+        lifecycleEventNote = `ปลดเลขตำแหน่ง ${releasedPos} จากผู้พ้นสภาพ (${selfEmpStatusForSave}) ให้ผู้ครองตำแหน่งปัจจุบัน (${releaseSelfPosToActive.fullname || ''}) เรียบร้อยแล้ว`;
+      }
+
+      // กรณี #137B: ผู้ที่กำลังบันทึกปฏิบัติงานปกติ และเลขตำแหน่งเดิมค้างอยู่ที่ผู้พ้นสภาพ (เกษียณ/เสียชีวิต/ย้าย/ลาออก) -> ปลดเลขจากผู้พ้นสภาพเดิมอัตโนมัติ (เก็บไว้ในประวัติ) เพื่อให้คนปัจจุบันใช้แทนทันที
+      if (Array.isArray(releaseSeparatedOwners) && releaseSeparatedOwners.length > 0 && normPositionNo) {
+        const releasedNames = [];
+        for (const sepOwner of releaseSeparatedOwners) {
+          const sepCid = cleanCid13(sepOwner.cid || '');
+          if (sepCid.length !== 13) continue;
+          try {
+            const qSep = await db.query(`SELECT position_history, employment_status FROM personnel_data70 WHERE REPLACE(TRIM(cid), '-', '') = ${sqlEsc(sepCid)} LIMIT 1;`);
+            const sepOldHist = normalizeSpaces((qSep.rows && qSep.rows[0] && qSep.rows[0].position_history) || '');
+            const sepNote = `อดีตเลขตำแหน่ง: ${normPositionNo} (ปลดให้ผู้ครองตำแหน่งปัจจุบัน: ${normFullname})`;
+            const nextSepHist = sepOldHist.includes(normPositionNo) ? sepOldHist : (sepOldHist ? `${sepOldHist} | ${sepNote}` : sepNote);
+            await db.query(`
+              UPDATE personnel_data70
+              SET position_no = '', position_history = ${sqlEsc(nextSepHist)}
+              WHERE REPLACE(TRIM(cid), '-', '') = ${sqlEsc(sepCid)};
+            `);
+            await db.query(`
+              UPDATE manpower_framework
+              SET assigned_cid = '', assigned_fullname = ''
+              WHERE REPLACE(TRIM(assigned_cid), '-', '') COLLATE utf8_general_ci = ${sqlEsc(sepCid)} COLLATE utf8_general_ci;
+            `);
+            releasedNames.push(`${sepOwner.fullname || sepCid} (${sepOwner.employment_status || 'พ้นสภาพ'})`);
+          } catch (relErr) {
+            console.error('Release position_no from separated owner failed:', relErr);
+          }
+        }
+        if (releasedNames.length > 0) {
+          lifecycleEventNote = `ปลดเลขตำแหน่ง ${normPositionNo} จากผู้พ้นสภาพ [${releasedNames.join(', ')}] ให้ผู้ปฏิบัติงานปัจจุบัน (${normFullname}) เรียบร้อยแล้ว`;
+        }
       }
 
       // Auto-Heal: หากพบแถวเดิมชื่อเดียวกันที่ใช้เลขปลอม/ผิด Checksum ให้โอนมาใช้เลข 13 หลักจริงของผู้ใช้อัตโนมัติ
