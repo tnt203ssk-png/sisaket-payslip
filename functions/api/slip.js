@@ -19,6 +19,7 @@ const _ensuredTablesCache = {
   personnelOrders: false,
   facilityOverrides: false,
   terminatedArchive: false,
+  terminatedArchiveBackfilled: false,
   monthlyPayrollRpst: false,
   retroAllowanceCalc: false,
   fixKanLueang97: false,
@@ -22462,10 +22463,127 @@ async function syncTbmainPaoDivisionsToData70(db, forceRun = false) {
     if (action === 'list_terminated_archive') {
       await ensureAdminUsersTable(db);
       await ensurePersonnelTerminatedArchiveTable(db);
+      await ensureData70Table(db);
+      await ensurePersonnelOrdersTable(db);
       const auth = await requireAdminAuth(db, body, url, corsHeaders);
       if (!auth.ok) {
         db.close();
         return auth.response;
+      }
+
+      // Auto-Backfill ข้าราชการที่จำหน่ายออกไปแล้วก่อนหน้านี้ (จาก personnel_data70 + personnel_orders + แถว VAC เดิม) เข้า personnel_terminated_archive (#142)
+      if (!_ensuredTablesCache.terminatedArchiveBackfilled) {
+        try {
+          // 1) จากแถวที่มีเลข 13 หลักใน personnel_data70 แต่มีสถานะพ้นสภาพ
+          const qSepActive = await db.query(`
+            SELECT * FROM personnel_data70
+            WHERE UPPER(TRIM(cid)) NOT LIKE 'VAC%'
+              AND (employment_status LIKE '%เกษียณ%' OR employment_status LIKE '%เสียชีวิต%' OR employment_status LIKE '%ย้ายไปต่างจังหวัด%' OR employment_status LIKE '%ลาออก%')
+            LIMIT 300;
+          `);
+          for (const sr of (qSepActive.rows || [])) {
+            await archiveCivilServantToTerminatedTable(db, {
+              fullRow: sr,
+              cid: sr.cid,
+              fullname: sr.fullname,
+              personnelType: sr.personnel_type,
+              positionNo: sr.position_no,
+              terminationType: sr.employment_status,
+              terminationDate: sr.employment_status_date,
+              terminationRemark: sr.employment_status_note
+            });
+          }
+
+          // 2) จากตาราง personnel_orders ที่เป็นคำสั่งจำหน่ายพ้นสภาพ
+          const qSepOrders = await db.query(`
+            SELECT * FROM personnel_orders
+            WHERE order_type IN ('เกษียณอายุ', 'ย้ายไปต่างจังหวัด', 'ลาออก', 'เสียชีวิต')
+            LIMIT 300;
+          `);
+          for (const po of (qSepOrders.rows || [])) {
+            await archiveCivilServantToTerminatedTable(db, {
+              fullRow: {
+                cid: po.cid,
+                fullname: po.fullname,
+                hname: po.old_hospname || '',
+                work_group: po.old_workgroup || '',
+                current_position: po.old_position || '',
+                current_level: po.old_level || '',
+                position_no: po.old_position_no || '',
+                salary: po.salary || 0,
+                personnel_type: 'ข้าราชการองค์การบริหารส่วนจังหวัด'
+              },
+              cid: po.cid,
+              fullname: po.fullname,
+              personnelType: 'ข้าราชการองค์การบริหารส่วนจังหวัด',
+              positionNo: po.old_position_no || '',
+              terminationType: po.order_type,
+              terminationDate: po.effective_date || po.order_date || '',
+              terminationRemark: po.remark || `คำสั่งที่ ${po.order_no || '-'}`
+            });
+          }
+
+          // 3) จากแถวอัตราว่าง (VAC_...) ที่มีหมายเหตุบันทึกชื่อเดิมผู้เกษียณ/ย้าย/ลาออก/เสียชีวิตไว้
+          const qVacSep = await db.query(`
+            SELECT * FROM personnel_data70
+            WHERE UPPER(TRIM(cid)) LIKE 'VAC%'
+              AND employment_status_note LIKE '%เดิม:%'
+            LIMIT 300;
+          `);
+          for (const vr of (qVacSep.rows || [])) {
+            const noteStr = String(vr.employment_status_note || '');
+            const mNote = noteStr.match(/เดิม:\s*([^|\)]+?)(?:\s*\|\s*([^\s|\)]+))?(?:\s*วันที่\s*(\d{4}-\d{2}-\d{2}))?/);
+            if (!mNote || !mNote[1]) continue;
+            const origFullname = normalizeSpaces(mNote[1]);
+            if (!origFullname || /^\d{13}$/.test(origFullname)) continue;
+            const tType = normalizeSpaces(mNote[2] || vr.employment_status || 'เกษียณอายุ');
+            const tDate = formatThaiDateISO(mNote[3] || vr.employment_status_date || '') || '';
+
+            // ตรวจว่ามีใน personnel_terminated_archive แล้วหรือยัง (เช็คด้วยชื่อ-สกุล + สาเหตุ)
+            const qExistName = await db.query(`
+              SELECT id FROM personnel_terminated_archive
+              WHERE fullname = ${sqlEsc(origFullname)} AND termination_type = ${sqlEsc(tType)}
+              LIMIT 1;
+            `);
+            if (qExistName.rows && qExistName.rows.length > 0) continue;
+
+            // ค้นหาเลข 13 หลักเดิมจาก tbmain (หากมี)
+            let foundCid = '';
+            try {
+              const nameNoTitle = origFullname.replace(/^(?:นางสาว|น\.ส\.|นาง|นาย)\s*/i, '').trim();
+              const parts = nameNoTitle.split(/\s+/).filter(Boolean);
+              if (parts.length >= 2) {
+                const qTb = await db.query(`
+                  SELECT idno FROM tbmain
+                  WHERE fname LIKE ${sqlEsc(`%${parts[0]}%`)} AND lname LIKE ${sqlEsc(`%${parts[parts.length - 1]}%`)}
+                  LIMIT 1;
+                `);
+                if (qTb.rows && qTb.rows[0]) foundCid = cleanCid13(qTb.rows[0].idno || '');
+              }
+            } catch (_) {}
+
+            const finalCid = foundCid.length === 13 ? foundCid : `HIST_${String(vr.cid || '').slice(0, 12)}`;
+            const pNo = formatPositionNumber(vr.position_no || '');
+            const hInfo = resolveLegacyHospitalInfo({ hname: vr.hname || '' });
+            await db.query(`
+              INSERT INTO personnel_terminated_archive (
+                cid, fullname, person_type, sml_seq, hoscode, hospname, sml_size,
+                workgroup, pos_name, pos_level, position_no, salary,
+                contract_type, pay_type, contract_start, contract_end,
+                termination_type, termination_date, termination_remark, raw_json
+              ) VALUES (
+                ${sqlEsc(finalCid)}, ${sqlEsc(origFullname)}, 1, ${Number(vr.sml_seq || 0)},
+                ${sqlEsc(hInfo.hoscode || '')}, ${sqlEsc(String(vr.hname || '').trim())}, ${sqlEsc(String(vr.sml_size || '').trim())},
+                ${sqlEsc(String(vr.work_group || '').trim())}, ${sqlEsc(String(vr.current_position || '').trim())}, ${sqlEsc(String(vr.current_level || '').trim())},
+                ${sqlEsc(pNo)}, 0, '', '', '', '',
+                ${sqlEsc(tType)}, ${sqlEsc(tDate)}, ${sqlEsc(noteStr.slice(0, 500))}, ${sqlEsc(JSON.stringify({ ...vr, cid: finalCid, fullname: origFullname, termination_type: tType, termination_date: tDate }))}
+              );
+            `);
+          }
+          _ensuredTablesCache.terminatedArchiveBackfilled = true;
+        } catch (bfErr) {
+          console.error('Backfill terminated archive warning:', bfErr);
+        }
       }
       const termType = normalizeSpaces(body.termination_type || url.searchParams.get('termination_type') || '');
       const kw = normalizeSpaces(body.keyword || url.searchParams.get('keyword') || '');

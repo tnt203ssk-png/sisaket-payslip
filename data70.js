@@ -28140,7 +28140,7 @@ async function loadTerminatedArchiveList() {
       badge.textContent = String(cnt);
       badge.style.display = cnt > 0 ? 'inline-block' : 'none';
     }
-    if (sumEl) sumEl.textContent = `🗄️ พบผู้พ้นสภาพกลุ่มลูกจ้าง/พ.ก.ส. ทั้งหมด ${rows.length} รายการ (รวมทั้งหมดในระบบ ${res?.total_count || rows.length} รายการ)`;
+    if (sumEl) sumEl.textContent = `🗄️ พบผู้พ้นสภาพทั้งหมด ${rows.length} รายการ (รวมทั้งหมดในระบบ ${res?.total_count || rows.length} รายการ)`;
     if (wrapEl) {
       if (rows.length === 0) {
         wrapEl.innerHTML = '<div style="padding:18px; text-align:center; color:#64748b;">ไม่พบรายชื่อผู้พ้นสภาพตามเงื่อนไขที่ค้นหา</div>';
@@ -28163,8 +28163,8 @@ async function loadTerminatedArchiveList() {
             <tr style="background:${i % 2 === 0 ? '#fff' : '#f8fafc'};">
               <td align="center" style="border:1px solid #cbd5e1;">${i + 1}</td>
               <td style="border:1px solid #cbd5e1;"><b>${escapeHtml(r.fullname || '-')}</b><div style="font-size:11px; color:#64748b; font-family:Consolas, monospace;">${escapeHtml(r.cid || '')}</div></td>
-              <td align="center" style="border:1px solid #cbd5e1;">${Number(r.person_type) === 3 ? '<span style="background:#ccfbf1; color:#115e59; padding:2px 6px; border-radius:4px; font-weight:bold;">พ.ก.ส. (3)</span>' : '<span style="background:#fef3c7; color:#92400e; padding:2px 6px; border-radius:4px; font-weight:bold;">ลูกจ้างฯ (4)</span>'}</td>
-              <td style="border:1px solid #cbd5e1;"><b>${escapeHtml(r.hospname || '-')}</b><div style="font-size:11px; color:#475569;">${escapeHtml(r.pos_name || '-')} ${escapeHtml(r.pos_level || '')} | เงินเดือน ${Number(r.salary || 0).toLocaleString('th-TH')}</div></td>
+              <td align="center" style="border:1px solid #cbd5e1;">${Number(r.person_type) === 1 ? '<span style="background:#dbeafe; color:#1e40af; padding:2px 6px; border-radius:4px; font-weight:bold;">ข้าราชการ (1)</span>' : (Number(r.person_type) === 2 ? '<span style="background:#e0e7ff; color:#3730a3; padding:2px 6px; border-radius:4px; font-weight:bold;">พนักงานจ้าง (2)</span>' : (Number(r.person_type) === 3 ? '<span style="background:#ccfbf1; color:#115e59; padding:2px 6px; border-radius:4px; font-weight:bold;">พ.ก.ส. (3)</span>' : '<span style="background:#fef3c7; color:#92400e; padding:2px 6px; border-radius:4px; font-weight:bold;">ลูกจ้างฯ (4)</span>'))}</td>
+              <td style="border:1px solid #cbd5e1;"><b>${escapeHtml(r.hospname || '-')}</b><div style="font-size:11px; color:#475569;">${escapeHtml(r.pos_name || '-')} ${escapeHtml(r.pos_level || '')}${r.position_no ? ` | <code>${escapeHtml(r.position_no)}</code>` : ''} | เงินเดือน ${Number(r.salary || 0).toLocaleString('th-TH')}</div></td>
               <td align="center" style="border:1px solid #cbd5e1;"><span style="background:#fee2e2; color:#991b1b; padding:2px 7px; border-radius:999px; font-weight:bold;">${escapeHtml(r.termination_type || '-')}</span><div style="font-size:11px; color:#475569; margin-top:2px;">${escapeHtml(r.termination_date || '-')}</div></td>
               <td style="border:1px solid #cbd5e1;">${escapeHtml(r.termination_remark || '-')}</td>
               <td align="center" style="border:1px solid #cbd5e1;"><button type="button" onclick="restoreTerminatedArchiveRow(${Number(r.id || 0)}, '${escapeHtml(String(r.fullname || '').replace(/'/g, ''))}')" style="background:#0f766e; color:#fff; border:none; padding:4px 9px; border-radius:4px; font-size:11.5px; font-weight:bold; cursor:pointer;">↩️ กู้คืนกลับเข้าปฏิบัติงาน</button></td>
