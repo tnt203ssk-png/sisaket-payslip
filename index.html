@@ -1930,7 +1930,7 @@
             </button>
             <div class="pr-dropdown-menu" id="reportDropdownMenu">
               <div style="padding:6px 14px; font-size:11px; color:#9d174d; background:#fdf2f8; font-weight:bold; border-bottom:1px solid #fbcfe8;">
-                📑 เลือกรายงานบุคลากรและอัตรากำลัง รพ.สต. (145 แห่ง)
+                📑 เลือกรายงานบุคลากรและอัตรากำลัง (รพ.สต. 145 แห่ง / 9 สำนัก-กอง อบจ.)
               </div>
               <a href="javascript:void(0)" onclick="selectPersonnelReport('data1')">
                 1. รายงานบุคลากร (แบบฟอร์ม dataแบบ1 - เรียงตามขนาด SML)
@@ -1949,6 +1949,9 @@
               </a>
               <a href="javascript:void(0)" onclick="closePersonnelReportDropdown(); openSmlSurvey21ReportModal('all');" style="border-top:1px solid #fbcfe8; color:#0f766e; font-weight:bold; background:#f0fdfa;">
                 6. 📋 รายงานบัญชีบุคลากรตามขนาด S/M/L (แบบสำรวจ 21 คอลัมน์)
+              </a>
+              <a href="javascript:void(0)" onclick="openPersonnelReportModalForPao('data1')" style="border-top:1px solid #c7d2fe; color:#312e81; font-weight:bold; background:#eef2ff;">
+                7. 🏛️ รายงานบุคลากรและอัตรากำลัง สำนัก/กอง อบจ.ศรีสะเกษ (9 ส่วนราชการ)
               </a>
             </div>
           </div>
@@ -3410,6 +3413,13 @@
 
       <!-- แถบตัวกรอง -->
       <div style="background:#fdf2f8; border:1px solid #fbcfe8; border-radius:8px; padding:10px 12px; margin-bottom:12px; display:grid; grid-template-columns:repeat(auto-fit, minmax(165px, 1fr)); gap:8px;">
+        <div>
+          <label style="font-size:11.5px; font-weight:bold; color:#312e81; display:block; margin-bottom:2px;">🏛️ ขอบเขตหน่วยงาน (รพ.สต. / สำนัก-กอง อบจ.):</label>
+          <select id="prFilterOrgScope" onchange="onPrOrgScopeChange()" style="width:100%; padding:6px 8px; font-size:12.5px; font-weight:bold; border:2px solid #6366f1; border-radius:4px; background:#eef2ff; color:#1e1b4b;">
+            <option value="RPST_ALL" selected>🏥 รพ.สต. ทั้งหมด (145 แห่ง)</option>
+            <option value="PAO_ALL">🏛️ ทุกสำนัก/กอง อบจ.ศรีสะเกษ (9 ส่วนราชการ)</option>
+          </select>
+        </div>
         <div id="prDataSourceWrap">
           <label style="font-size:11.5px; font-weight:bold; color:#831843; display:block; margin-bottom:2px;">📚 แหล่งข้อมูล:</label>
           <select id="prDataSourceSelect" onchange="renderPersonnelReportAll()" style="width:100%; padding:6px 8px; font-size:12.5px; border:1px solid #f472b6; border-radius:4px; background:#fff;">
@@ -5299,6 +5309,6 @@
   <script src="app.js?v=20270102d"></script>
   <script src="chospital_sisaket.js?v=20270101g"></script>
   <script src="manpower_plan2570.js?v=20261225b"></script>
-  <script src="data70.js?v=20270102q"></script>
+  <script src="data70.js?v=20270102r"></script>
 </BODY>
 </HTML>

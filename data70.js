@@ -15004,6 +15004,72 @@ async function refreshPersonnelReportLiveData(showFeedback = false) {
   }
 }
 
+function isPaoOrgScopeValue(val) {
+  const s = String(val || '').trim();
+  return s === 'PAO_ALL' || s.startsWith('PAO_DIV:');
+}
+
+function populatePrOrgScopeSelect(preferredScope) {
+  const sel = document.getElementById('prFilterOrgScope');
+  if (!sel) return;
+  const divs = (typeof PAO_SISAKET_ORG_STRUCTURE !== 'undefined' && Array.isArray(PAO_SISAKET_ORG_STRUCTURE))
+    ? PAO_SISAKET_ORG_STRUCTURE
+    : [];
+  const prevVal = preferredScope !== undefined ? preferredScope : (sel.value || 'RPST_ALL');
+  let optsHtml = '<option value="RPST_ALL">🏥 รพ.สต. ทั้งหมด (145 แห่ง)</option>';
+  optsHtml += '<option value="PAO_ALL">🏛️ ทุกสำนัก/กอง อบจ.ศรีสะเกษ (9 ส่วนราชการ)</option>';
+  if (divs.length > 0) {
+    optsHtml += '<optgroup label="🏛️ แยกรายส่วนราชการ (อบจ.ศรีสะเกษ)">';
+    divs.forEach((d) => {
+      optsHtml += `<option value="PAO_DIV:${escapeHtmlAttr(d.name)}">🏛️ ${escapeHtml(d.name)}</option>`;
+    });
+    optsHtml += '</optgroup>';
+  }
+  sel.innerHTML = optsHtml;
+  const exists = Array.from(sel.options).some((o) => o.value === prevVal);
+  sel.value = exists ? prevVal : 'RPST_ALL';
+}
+
+function onPrOrgScopeChange() {
+  const scope = document.getElementById('prFilterOrgScope')?.value || 'RPST_ALL';
+  const grpSel = document.getElementById('prFilterGroup');
+  if (grpSel) {
+    if (isPaoOrgScopeValue(scope)) {
+      const divs = (typeof PAO_SISAKET_ORG_STRUCTURE !== 'undefined' && Array.isArray(PAO_SISAKET_ORG_STRUCTURE))
+        ? PAO_SISAKET_ORG_STRUCTURE : [];
+      let units = [];
+      if (scope.startsWith('PAO_DIV:')) {
+        const divName = scope.slice('PAO_DIV:'.length);
+        const found = divs.find((d) => d.name === divName);
+        if (found && Array.isArray(found.units)) units = found.units;
+      } else {
+        divs.forEach((d) => { if (Array.isArray(d.units)) units.push(...d.units); });
+        units = Array.from(new Set(units));
+      }
+      grpSel.innerHTML = '<option value="">-- ทุกฝ่าย/กลุ่มงาน --</option>' +
+        units.map((u) => `<option value="${escapeHtmlAttr(u)}">${escapeHtml(u)}</option>`).join('');
+    } else {
+      grpSel.innerHTML = `
+        <option value="">-- ทุกกลุ่มงาน --</option>
+        <option value="ผอ.รพ.สต.">ผอ.รพ.สต.</option>
+        <option value="กลุ่มบริหารสาธารณสุข">กลุ่มบริหารสาธารณสุข</option>
+        <option value="กลุ่มส่งเสริมป้องกันควบคุมโรค">กลุ่มส่งเสริมป้องกันควบคุมโรค</option>
+        <option value="กลุ่มเวชปฏิบัติครอบครัว">กลุ่มเวชปฏิบัติครอบครัว</option>
+      `;
+    }
+  }
+  renderPersonnelReportAll();
+}
+window.onPrOrgScopeChange = onPrOrgScopeChange;
+
+function openPersonnelReportModalForPao(reportType) {
+  const curAdmFilter = document.getElementById('admD70FilterHosp')?.value || '';
+  const targetScope = isPaoOrgScopeValue(curAdmFilter) ? curAdmFilter : 'PAO_ALL';
+  prState._forceOrgScope = targetScope;
+  openPersonnelReportModal(reportType || 'data1');
+}
+window.openPersonnelReportModalForPao = openPersonnelReportModalForPao;
+
 async function openPersonnelReportModal(requestedType) {
   if (!hasData70AdminPermission()) {
     alert('⛔ ไม่มีสิทธิ์เข้าถึงเมนูรายงานบุคลากร เฉพาะผู้ดูแลระบบเท่านั้น');
@@ -15018,6 +15084,15 @@ async function openPersonnelReportModal(requestedType) {
   const modal = document.getElementById('personnelReportModal');
   if (!modal) return;
   modal.style.display = 'flex';
+
+  // ซิงค์ขอบเขตหน่วยงานอัตโนมัติ (หากกำลังอยู่ในโหมดกอง/สำนัก อบจ. ให้เลือกกอง/สำนักนั้นทันที!)
+  const curAdmFilter = document.getElementById('admD70FilterHosp')?.value || '';
+  const preferredScope = prState._forceOrgScope
+    ? prState._forceOrgScope
+    : (isPaoOrgScopeValue(curAdmFilter) ? curAdmFilter : 'RPST_ALL');
+  prState._forceOrgScope = '';
+  populatePrOrgScopeSelect(preferredScope);
+  onPrOrgScopeChange();
 
   // เติมรายชื่ออำเภอในตัวกรอง (ดึงจาก DATA70_HOSPITALS ทั้ง 145+ แห่งแบบ Dynamic)
   const ampSel = document.getElementById('prFilterAmphoe');
@@ -15092,8 +15167,252 @@ function aggregateByKey(slots, keyFn) {
   return Array.from(map.values());
 }
 
+function getFilteredPaoReportRows(orgScope) {
+  const allP = Array.isArray(prState.data1Personnel) ? prState.data1Personnel : [];
+  const groupFilter = document.getElementById('prFilterGroup')?.value || '';
+  const targetDiv = orgScope.startsWith('PAO_DIV:') ? orgScope.slice('PAO_DIV:'.length).trim() : '';
+
+  const paoDivNames = (typeof PAO_SISAKET_ORG_STRUCTURE !== 'undefined' && Array.isArray(PAO_SISAKET_ORG_STRUCTURE))
+    ? PAO_SISAKET_ORG_STRUCTURE.map((d) => d.name)
+    : [];
+
+  const detectDivName = (hname) => {
+    const h = String(hname || '').trim();
+    for (const dn of paoDivNames) {
+      if (h === dn || h.startsWith(dn)) return dn;
+    }
+    return h || 'ไม่ระบุส่วนราชการ';
+  };
+
+  const rows = [];
+  for (const p of allP) {
+    if (!p) continue;
+    const isPaoRow = Number(p.sml_seq || 0) === 0 || String(p.sml_size || '').trim() === 'อบจ.' || paoDivNames.some((dn) => String(p.hname || '').startsWith(dn));
+    if (!isPaoRow) continue;
+    const isVac = /^VAC/i.test(String(p.cid || '').trim()) || /^อัตราว่าง/.test(String(p.fullname || '').trim());
+    if (!isVac && isSeparatedEmploymentStatus(p.employment_status)) continue;
+    const divName = detectDivName(p.hname);
+    if (targetDiv && divName !== targetDiv) continue;
+    const wg = String(p.work_group || '').trim();
+    if (groupFilter && wg !== groupFilter && !String(p.hname || '').includes(groupFilter)) continue;
+
+    rows.push({
+      ...p,
+      div_name: divName,
+      is_vacant: isVac,
+      sml_seq: 0,
+      sml: 'อบจ.',
+      hname: String(p.hname || divName).trim(),
+      fullname: isVac ? (String(p.fullname || 'อัตราว่าง').trim()) : normalizeFullnameSpaces(p.fullname || ''),
+      current_position: String(p.current_position || (isVac ? 'อัตราว่าง' : '')).trim(),
+      current_level: String(p.current_level || '').trim(),
+      work_group: wg || '-',
+      position_no: formatPositionNumber(p.position_no || '')
+    });
+  }
+
+  rows.sort((a, b) => {
+    const dCmp = a.div_name.localeCompare(b.div_name, 'th');
+    if (dCmp !== 0) return dCmp;
+    if (a.is_vacant !== b.is_vacant) return a.is_vacant ? 1 : -1;
+    return a.fullname.localeCompare(b.fullname, 'th');
+  });
+  rows.forEach((r, idx) => { r.seq = idx + 1; });
+
+  const divSet = new Set(rows.map((r) => r.div_name));
+  return { rows, divCount: targetDiv ? 1 : Math.max(divSet.size, paoDivNames.length), targetDiv };
+}
+
+function renderPaoDivisionReportView(rType, orgScope) {
+  const specialWrap = document.getElementById('prSpecialReportContainer');
+  const summaryWrap = document.getElementById('prSummaryTabsWrap');
+  const titleEl = document.getElementById('prModalMainTitle');
+  const exportBtn = document.getElementById('btnPrExportExcel');
+  if (summaryWrap) summaryWrap.style.display = 'none';
+  if (specialWrap) specialWrap.style.display = 'block';
+
+  const { rows, divCount, targetDiv } = getFilteredPaoReportRows(orgScope);
+  const scopeLabel = targetDiv ? targetDiv : 'ทุกสำนัก/กอง อบจ.ศรีสะเกษ (9 ส่วนราชการ)';
+
+  const titles = {
+    data1: `🏛️ 1. รายงานบุคลากร ${scopeLabel} (แบบฟอร์ม dataแบบ1)`,
+    summary_position: `🏛️ 2. รายงานสรุปอัตรากำลัง ${scopeLabel} แยกตามตำแหน่ง`,
+    summary_sml: `🏛️ 3. รายงานสรุปอัตรากำลัง แยกตามส่วนราชการ (9 สำนัก/กอง อบจ.)`,
+    summary_zone: `🏛️ 4. รายงานสรุปอัตรากำลัง ${scopeLabel} แยกตามฝ่าย/กลุ่มงาน`,
+    vacant_only: `🏛️ 5. รายงานเฉพาะตำแหน่งอัตราว่าง — ${scopeLabel}`
+  };
+  if (titleEl) titleEl.textContent = titles[rType] || titles.data1;
+  if (exportBtn) exportBtn.textContent = `📊 ส่งออก Excel ${targetDiv ? targetDiv : 'อบจ. 9 ส่วนราชการ'} (.xlsx)`;
+
+  const totalSlots = rows.length;
+  const totalVacant = rows.filter((r) => r.is_vacant).length;
+  const totalFilled = totalSlots - totalVacant;
+  const fillPct = totalSlots > 0 ? ((totalFilled / totalSlots) * 100) : 0;
+  const vacPct = totalSlots > 0 ? ((totalVacant / totalSlots) * 100) : 0;
+
+  const setTxt = (id, v) => { const el = document.getElementById(id); if (el) el.textContent = v; };
+  setTxt('prKpiHospitals', `${divCount} ส่วนราชการ`);
+  setTxt('prKpiSizes', targetDiv ? `สังกัด: ${targetDiv}` : 'อบจ.ศรีสะเกษ (9 สำนัก/กอง)');
+  setTxt('prKpiFramework', `${totalSlots.toLocaleString('th-TH')} อัตรา`);
+  setTxt('prKpiFilled', `${totalFilled.toLocaleString('th-TH')} อัตรา`);
+  setTxt('prKpiActing', `(บุคลากรปฏิบัติงานจริงในสังกัด)`);
+  setTxt('prKpiVacant', `${totalVacant.toLocaleString('th-TH')} อัตรา`);
+  setTxt('prKpiVacantPct', `คิดเป็น ${vacPct.toFixed(2)}% ของอัตรารวม`);
+  setTxt('prKpiFillRate', `${fillPct.toFixed(2)}%`);
+  const barEl = document.getElementById('prKpiFillBar');
+  if (barEl) barEl.style.width = `${Math.min(100, Math.max(0, fillPct)).toFixed(1)}%`;
+
+  if (!specialWrap) return;
+  if (!prState.data1Loaded) {
+    specialWrap.innerHTML = `<div style="padding:26px; text-align:center; color:#475569;">⏳ กำลังโหลดข้อมูลบุคลากรส่วนราชการ อบจ.ศรีสะเกษ...</div>`;
+    return;
+  }
+
+  if (rType === 'summary_position' || rType === 'summary_sml' || rType === 'summary_zone') {
+    const keyFn = rType === 'summary_position'
+      ? (r) => (r.current_position || 'ไม่ระบุตำแหน่ง')
+      : (rType === 'summary_sml' ? (r) => r.div_name : (r) => (r.work_group || 'ไม่ระบุฝ่าย/กลุ่มงาน'));
+    const colLabel = rType === 'summary_position' ? 'ตำแหน่ง' : (rType === 'summary_sml' ? 'สำนัก / กอง / หน่วย' : 'ฝ่าย / กลุ่มงาน');
+    const aggMap = new Map();
+    for (const r of rows) {
+      const k = keyFn(r);
+      if (!aggMap.has(k)) aggMap.set(k, { key: k, total: 0, filled: 0, vacant: 0, salarySum: 0 });
+      const it = aggMap.get(k);
+      it.total++;
+      if (r.is_vacant) it.vacant++;
+      else { it.filled++; it.salarySum += Number(r.salary || 0); }
+    }
+    const list = Array.from(aggMap.values()).sort((a, b) => b.total - a.total || a.key.localeCompare(b.key, 'th'));
+    specialWrap.innerHTML = `
+      <div style="overflow-x:auto;">
+        <table width="100%" cellspacing="0" cellpadding="6" style="border-collapse:collapse; background:#fff; font-size:12.5px;">
+          <thead>
+            <tr style="background:#312e81; color:#fff;">
+              <th style="border:1px solid #cbd5e1; width:44px;">#</th>
+              <th style="border:1px solid #cbd5e1; text-align:left;">${colLabel}</th>
+              <th style="border:1px solid #cbd5e1; width:90px;">อัตรารวม</th>
+              <th style="border:1px solid #cbd5e1; width:90px;">มีตัวตน</th>
+              <th style="border:1px solid #cbd5e1; width:90px;">อัตราว่าง</th>
+              <th style="border:1px solid #cbd5e1; width:95px;">ครองตำแหน่ง %</th>
+              <th style="border:1px solid #cbd5e1; width:130px;">รวมฐานเงินเดือน</th>
+            </tr>
+          </thead>
+          <tbody>
+            ${list.map((g, i) => {
+              const pct = g.total > 0 ? ((g.filled / g.total) * 100).toFixed(1) : '0.0';
+              return `<tr>
+                <td align="center" style="border:1px solid #cbd5e1;">${i + 1}</td>
+                <td style="border:1px solid #cbd5e1; font-weight:bold; color:#1e1b4b;">${escapeHtml(g.key)}</td>
+                <td align="center" style="border:1px solid #cbd5e1; font-weight:bold;">${g.total.toLocaleString('th-TH')}</td>
+                <td align="center" style="border:1px solid #cbd5e1; color:#15803d; font-weight:bold;">${g.filled.toLocaleString('th-TH')}</td>
+                <td align="center" style="border:1px solid #cbd5e1; color:#b91c1c; font-weight:bold;">${g.vacant.toLocaleString('th-TH')}</td>
+                <td align="center" style="border:1px solid #cbd5e1;">${pct}%</td>
+                <td align="right" style="border:1px solid #cbd5e1;">${g.salarySum.toLocaleString('th-TH', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}</td>
+              </tr>`;
+            }).join('') || '<tr><td colspan="7" align="center" style="padding:18px; color:#64748b;">ไม่พบข้อมูลบุคลากรในส่วนราชการที่เลือก</td></tr>'}
+          </tbody>
+        </table>
+      </div>`;
+    return;
+  }
+
+  const stFilter = rType === 'vacant_only' ? 'vacant' : (prState.data1StatusFilter || '');
+  const q = String(prState.data1Search || '').trim().toLowerCase();
+  const viewRows = rows.filter((r) => {
+    if (stFilter === 'filled' && r.is_vacant) return false;
+    if (stFilter === 'vacant' && !r.is_vacant) return false;
+    if (q) {
+      const hay = `${r.div_name} ${r.hname} ${r.fullname} ${r.current_position} ${r.current_level} ${r.work_group} ${r.cid} ${r.position_no} ${r.phone}`.toLowerCase();
+      if (!hay.includes(q)) return false;
+    }
+    return true;
+  });
+
+  specialWrap.innerHTML = `
+    <div style="display:flex; flex-wrap:wrap; gap:8px; align-items:center; margin-bottom:8px;">
+      <input type="text" value="${escapeHtmlAttr(prState.data1Search || '')}" oninput="prState.data1Search=this.value; renderPersonnelReportAll();" placeholder="🔍 ค้นหาชื่อ-สกุล / ตำแหน่ง / เลขตำแหน่ง / ฝ่าย..." style="flex:1; min-width:220px; padding:6px 10px; border:1px solid #cbd5e1; border-radius:5px; font-size:12.5px;">
+      ${rType !== 'vacant_only' ? `
+      <select onchange="prState.data1StatusFilter=this.value; renderPersonnelReportAll();" style="padding:6px 10px; border:1px solid #cbd5e1; border-radius:5px; font-size:12.5px; background:#fff;">
+        <option value="" ${!stFilter ? 'selected' : ''}>ทั้งหมด (${rows.length} รายการ)</option>
+        <option value="filled" ${stFilter === 'filled' ? 'selected' : ''}>เฉพาะมีตัวตน (${totalFilled} คน)</option>
+        <option value="vacant" ${stFilter === 'vacant' ? 'selected' : ''}>เฉพาะอัตราว่าง (${totalVacant} อัตรา)</option>
+      </select>` : ''}
+      <span style="font-size:12px; color:#475569; font-weight:bold;">แสดง ${viewRows.length.toLocaleString('th-TH')} รายการ</span>
+    </div>
+    <div style="overflow-x:auto; max-height:54vh;">
+      <table width="100%" cellspacing="0" cellpadding="5" style="border-collapse:collapse; background:#fff; font-size:12px;">
+        <thead style="position:sticky; top:0; z-index:2;">
+          <tr style="background:#312e81; color:#fff;">
+            <th style="border:1px solid #cbd5e1; width:38px;">#</th>
+            <th style="border:1px solid #cbd5e1; text-align:left;">ส่วนราชการ / สังกัด</th>
+            <th style="border:1px solid #cbd5e1; text-align:left;">ชื่อ-สกุล</th>
+            <th style="border:1px solid #cbd5e1; text-align:left;">ตำแหน่ง / ระดับ</th>
+            <th style="border:1px solid #cbd5e1; text-align:left;">ฝ่าย / กลุ่มงาน</th>
+            <th style="border:1px solid #cbd5e1;">เลขตำแหน่ง</th>
+            <th style="border:1px solid #cbd5e1; text-align:right;">เงินเดือน</th>
+            <th style="border:1px solid #cbd5e1;">โทรศัพท์</th>
+          </tr>
+        </thead>
+        <tbody>
+          ${viewRows.map((r, i) => `
+            <tr style="${r.is_vacant ? 'background:#fff7ed;' : ''}">
+              <td align="center" style="border:1px solid #cbd5e1;">${i + 1}</td>
+              <td style="border:1px solid #cbd5e1;">${escapeHtml(r.hname)}</td>
+              <td style="border:1px solid #cbd5e1; font-weight:bold; color:${r.is_vacant ? '#b91c1c' : '#0f172a'};">${escapeHtml(r.fullname)}</td>
+              <td style="border:1px solid #cbd5e1;">${escapeHtml(`${r.current_position} ${r.current_level}`.trim())}</td>
+              <td style="border:1px solid #cbd5e1;">${escapeHtml(r.work_group || '-')}</td>
+              <td align="center" style="border:1px solid #cbd5e1; font-family:Consolas, monospace;">${escapeHtml(r.position_no || '-')}</td>
+              <td align="right" style="border:1px solid #cbd5e1;">${Number(r.salary || 0).toLocaleString('th-TH', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}</td>
+              <td align="center" style="border:1px solid #cbd5e1;">${escapeHtml(r.phone || '-')}</td>
+            </tr>
+          `).join('') || '<tr><td colspan="8" align="center" style="padding:18px; color:#64748b;">ไม่พบข้อมูลบุคลากรในส่วนราชการที่เลือก</td></tr>'}
+        </tbody>
+      </table>
+    </div>`;
+}
+
+function exportPaoDivisionReportExcel(rType, orgScope) {
+  if (typeof XLSX === 'undefined') { alert('ไม่พบไลบรารี SheetJS (XLSX)'); return; }
+  const { rows, targetDiv } = getFilteredPaoReportRows(orgScope);
+  const wb = XLSX.utils.book_new();
+  const safeTitle = (targetDiv || 'อบจ_9ส่วนราชการ').replace(/[\/\\:*?"<>|]/g, '_');
+
+  const exportRows = rType === 'vacant_only' ? rows.filter((r) => r.is_vacant) : rows;
+  const aoa = [
+    ['ลำดับ', 'ส่วนราชการ', 'สังกัด/ฝ่าย', 'เลข 13 หลัก', 'ชื่อ-สกุล', 'ตำแหน่งปัจจุบัน', 'ระดับปัจจุบัน', 'ฝ่าย/กลุ่มงาน', 'เลขตำแหน่งปัจจุบัน', 'ประเภทบุคลากร', 'เงินเดือนปัจจุบัน', 'โทรศัพท์', 'อีเมล']
+  ];
+  exportRows.forEach((r, idx) => {
+    aoa.push([
+      idx + 1,
+      r.div_name || '',
+      r.hname || '',
+      r.is_vacant ? '' : formatCidForExcelExport(r.cid || ''),
+      r.fullname || '',
+      r.current_position || '',
+      r.current_level || '',
+      r.work_group || '',
+      r.position_no || '',
+      r.personnel_type || '',
+      Number(r.salary || 0),
+      r.phone || '',
+      r.email || ''
+    ]);
+  });
+  const ws = XLSX.utils.aoa_to_sheet(aoa);
+  ws['!cols'] = [{ wch: 7 }, { wch: 28 }, { wch: 30 }, { wch: 16 }, { wch: 26 }, { wch: 24 }, { wch: 16 }, { wch: 24 }, { wch: 20 }, { wch: 22 }, { wch: 14 }, { wch: 14 }, { wch: 24 }];
+  XLSX.utils.book_append_sheet(wb, ws, 'รายชื่อบุคลากร_อบจ');
+  XLSX.writeFile(wb, `รายงานบุคลากร_${safeTitle}_${rType}.xlsx`);
+}
+
 function renderPersonnelReportAll() {
   const rType = prState.reportType || 'data1';
+  const orgScope = document.getElementById('prFilterOrgScope')?.value || 'RPST_ALL';
+  if (isPaoOrgScopeValue(orgScope)) {
+    const dataSrcWrap = document.getElementById('prDataSourceWrap');
+    if (dataSrcWrap) dataSrcWrap.style.display = 'none';
+    renderPaoDivisionReportView(rType, orgScope);
+    return;
+  }
   const titleEl = document.getElementById('prModalMainTitle');
   const exportBtn = document.getElementById('btnPrExportExcel');
   const specialWrap = document.getElementById('prSpecialReportContainer');
@@ -16437,7 +16756,10 @@ async function exportActivePersonnelReportExcel() {
   try {
     // ดึงข้อมูลล่าสุดจากฐานข้อมูล personnel_data70 เสมอทุกครั้งก่อนส่งออก Excel เพื่อป้องกันข้อมูลเก่าค้าง
     await refreshPersonnelReportLiveData(false);
-    if (rType === 'summary_position') {
+    const orgScope = document.getElementById('prFilterOrgScope')?.value || 'RPST_ALL';
+    if (isPaoOrgScopeValue(orgScope)) {
+      exportPaoDivisionReportExcel(rType, orgScope);
+    } else if (rType === 'summary_position') {
       exportPersonnelReportExcel();
     } else if (rType === 'vacant_only') {
       exportVacantOnlyExcel();
