@@ -25589,7 +25589,7 @@ async function renderPdfPageToJpeg(page, scale, rotateDeg) {
   await page.render({ canvasContext: srcCtx, viewport: vp }).promise;
 
   if (rot === 0) {
-    return { dataUrl: srcCanvas.toDataURL('image/jpeg', 0.82), width: srcCanvas.width, height: srcCanvas.height };
+    return { dataUrl: srcCanvas.toDataURL('image/jpeg', 0.90), width: srcCanvas.width, height: srcCanvas.height };
   }
   const outCanvas = document.createElement('canvas');
   if (Math.abs(rot) === 90) {
@@ -25600,7 +25600,7 @@ async function renderPdfPageToJpeg(page, scale, rotateDeg) {
     outCanvas.height = srcCanvas.height;
   }
   const outCtx = outCanvas.getContext('2d');
-  if (!outCtx) return { dataUrl: srcCanvas.toDataURL('image/jpeg', 0.82), width: srcCanvas.width, height: srcCanvas.height };
+  if (!outCtx) return { dataUrl: srcCanvas.toDataURL('image/jpeg', 0.90), width: srcCanvas.width, height: srcCanvas.height };
   outCtx.save();
   if (rot === -90) {
     outCtx.translate(0, outCanvas.height);
@@ -25614,7 +25614,7 @@ async function renderPdfPageToJpeg(page, scale, rotateDeg) {
   }
   outCtx.drawImage(srcCanvas, 0, 0);
   outCtx.restore();
-  return { dataUrl: outCanvas.toDataURL('image/jpeg', 0.82), width: outCanvas.width, height: outCanvas.height };
+  return { dataUrl: outCanvas.toDataURL('image/jpeg', 0.90), width: outCanvas.width, height: outCanvas.height };
 }
 
 function matchHospnameWithChospital(rawHosp) {
@@ -25674,7 +25674,7 @@ function matchHospnameWithChospital(rawHosp) {
       const angleLabel = angle === -90 ? ' (หมุนตั้งตรง -90°)' : '';
       if (onProgress) onProgress(p, totalPages, `🤖 กำลังอ่านหน้า ${p}/${totalPages}${angleLabel} ด้วยระบบ AI Vision...`, 'vision');
 
-      const rendered = await renderPdfPageToJpeg(page, 1.5, angle);
+      const rendered = await renderPdfPageToJpeg(page, 2.2, angle);
       const res = await callVisionForJpeg(rendered.dataUrl, p);
 
       if (res && res.needs_api_key) {
@@ -26343,7 +26343,9 @@ async function runBulkPromotionOrderBatch(dryRun) {
     }
 
     if (resEl) {
-      let html = '';
+      let html = `<div style="display:flex; justify-content:flex-end; margin-bottom:8px;">
+        <button type="button" onclick="renderBulkPromoEditablePreview()" style="background:#f59e0b; color:#fff; border:none; padding:5px 12px; border-radius:5px; font-size:12px; font-weight:bold; cursor:pointer;">✏️ กลับไปแก้ไขตารางรายชื่อที่อ่านได้</button>
+      </div>`;
       if (aggNotFound.length > 0) {
         html += `<div style="margin-bottom:10px; padding:8px 10px; background:#fef2f2; border:1px solid #fca5a5; border-radius:6px; color:#991b1b;">
           <b>ℹ️ ไม่พบในฐานข้อมูล รพ.สต. (${aggNotFound.length} ราย):</b>
@@ -26911,7 +26913,9 @@ async function runBulkTransferOrderBatch(dryRun) {
       stEl.innerHTML = `${dryRun ? '🔍 ผลตรวจสอบคำสั่งย้าย (Dry-Run)' : '✅ ย้ายตำแหน่งและซิงค์ครบ 4 ตารางสำเร็จ'}: จับคู่สำเร็จ <b>${matched.length}</b> ราย | ไม่พบ <b>${notFound.length}</b> ราย`;
     }
     if (resEl) {
-      let html = '';
+      let html = `<div style="display:flex; justify-content:flex-end; margin-bottom:8px;">
+        <button type="button" onclick="renderBulkTransferEditablePreview()" style="background:#f59e0b; color:#fff; border:none; padding:5px 12px; border-radius:5px; font-size:12px; font-weight:bold; cursor:pointer;">✏️ กลับไปแก้ไขตารางรายชื่อที่อ่านได้</button>
+      </div>`;
       if (notFound.length > 0) {
         html += `<div style="margin-bottom:8px; padding:8px; background:#fef2f2; border:1px solid #fca5a5; border-radius:6px; color:#991b1b;">
           <b>⚠️ ไม่พบในฐานข้อมูล (${notFound.length} ราย):</b>

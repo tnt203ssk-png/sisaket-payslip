@@ -7142,26 +7142,27 @@ export async function onRequest(context) {
 4. ใส่ข้อความที่อ่านได้ทั้งหมดจากหน้านี้ลงในฟิลด์ raw_text ด้วย (ห้ามปล่อยว่าง)
 5. ตอบกลับเป็น JSON Object ตามโครงสร้างนี้เท่านั้น ห้ามมีคำอธิบายนอก JSON:
 {"order_no": "", "order_date": "YYYY-MM-DD", "rows": [{"fullname": "", "old_position_no": "", "new_position_no": "", "position": "", "new_level": "", "old_hospname": "", "hospname": "", "new_workgroup": "", "salary": 0, "effective_date": "YYYY-MM-DD"}], "raw_text": ""}`
-      : `คุณคือระบบ OCR อ่านคำสั่งเลื่อนระดับข้าราชการ อบจ.ศรีสะเกษ จากภาพเอกสารสแกนภาษาไทย (หน้า ${pageNo}/${totalPages})
-คำสั่งสำคัญ:
-1. อ่านข้อความทุกบรรทัดในตารางตามแนวหัวตารางจริง (ที่ | ชื่อ-สกุล | คุณวุฒิ | ตำแหน่ง/สังกัด | เลขที่ตำแหน่ง | เงินเดือน | ตั้งแต่วันที่)
-2. บังคับแปลงเลขไทย (๐ ๑ ๒ ๓ ๔ ๕ ๖ ๗ ๘ ๙) เป็นเลขอารบิก (0-9) ทุกฟิลด์ (เลขที่คำสั่ง, เลขที่ตำแหน่ง เช่น 55-1-06-3601-209(ถ), เงินเดือน และวันที่)
-3. ดึง position และ new_level จากหัวเรื่องเอกสารหรือคอลัมน์ตำแหน่ง เช่น "นักวิชาการสาธารณสุข ระดับชำนาญการพิเศษ" -> position: "นักวิชาการสาธารณสุข", new_level: "ชำนาญการพิเศษ"
-4. แปลงวันที่ไทยทั้งหมดเป็นรูปแบบ พ.ศ. YYYY-MM-DD (เช่น ๒๔ ตุลาคม ๒๕๖๖ -> 2566-10-24)
-5. ใส่ข้อความที่อ่านได้ทั้งหมดจากหน้านี้ลงในฟิลด์ raw_text ด้วย (ห้ามปล่อยว่าง) และหากหน้านี้เป็นปกคำสั่งไม่มีตารางรายชื่อ ให้ใส่ order_no, order_date, raw_text และ rows: []
-6. ตอบกลับเป็น JSON Object ตามโครงสร้างนี้เท่านั้น ห้ามมีคำอธิบายนอก JSON:
+      : `คุณคือระบบ OCR ความแม่นยำสูง อ่านคำสั่งเลื่อนระดับข้าราชการ อบจ.ศรีสะเกษ จากภาพเอกสารสแกนภาษาไทย (หน้า ${pageNo}/${totalPages})
+คำสั่งสำคัญมาก:
+1. ตารางคำสั่งเลื่อนระดับมี 2 ฝั่ง: ฝั่งซ้ายคือ "ตำแหน่งเดิม" (มักเป็นระดับ ชำนาญการ) และฝั่งขวาคือ "ตำแหน่งที่แต่งตั้ง/เลื่อนระดับใหม่" (มักเป็นระดับ ชำนาญการพิเศษ หรือสูงกว่า) — ให้ดึง position, new_level, new_position_no, hospname และ salary จาก **ฝั่งขวา (ตำแหน่งที่แต่งตั้งใหม่)** เสมอ ห้ามเอาระดับเดิมฝั่งซ้ายมาใส่ใน new_level
+2. อ่านชื่อ-สกุลภาษาไทยทีละตัวอักษรอย่างละเอียด ห้ามเดาหรือแต่งนามสกุลเอง
+3. บังคับแปลงเลขไทย (๐ ๑ ๒ ๓ ๔ ๕ ๖ ๗ ๘ ๙) เป็นเลขอารบิก (0-9) ทุกฟิลด์ เลขที่ตำแหน่ง รพ.สต. สังกัดกองสาธารณสุข อบจ.ศรีสะเกษ มักขึ้นต้นด้วย 55-1-06- เช่น 55-1-06-3601-209(ถ)
+4. ดึง position และ new_level แยกกันชัดเจน เช่น "นักวิชาการสาธารณสุข ระดับชำนาญการพิเศษ" -> position: "นักวิชาการสาธารณสุข", new_level: "ชำนาญการพิเศษ"
+5. แปลงวันที่ไทยทั้งหมดเป็นรูปแบบ พ.ศ. YYYY-MM-DD (เช่น ๒๔ ตุลาคม ๒๕๖๖ -> 2566-10-24)
+6. ใส่ข้อความที่อ่านได้ทั้งหมดจากหน้านี้ลงในฟิลด์ raw_text ด้วย (ห้ามปล่อยว่าง) และหากหน้านี้เป็นปกคำสั่งไม่มีตารางรายชื่อ ให้ใส่ order_no, order_date, raw_text และ rows: []
+7. ตอบกลับเป็น JSON Object ตามโครงสร้างนี้เท่านั้น ห้ามมีคำอธิบายนอก JSON:
 {"order_no": "", "order_date": "YYYY-MM-DD", "rows": [{"fullname": "", "old_position_no": "", "new_position_no": "", "position": "", "new_level": "", "hospname": "", "salary": 0, "effective_date": "YYYY-MM-DD"}], "raw_text": ""}`;
 
     try {
       let rawModelText = '';
       let usedModelLabel = provider;
       if (provider === 'gemini') {
-        // เรียก generativelanguage.googleapis.com เป็นอันดับแรกทั้ง Key AQ. และ AIza พร้อมโมเดลรุ่นปัจจุบัน + Auto-Discovery Fallback (#134)
+        // ใช้โมเดลความแม่นยำสูง (3.8-flash / 3.5-flash) ก่อน lite เพื่อป้องกันการเดานามสกุล/เลขไทยเพี้ยน (#135)
         const geminiModels = [
-          'gemini-3.5-flash-lite',
           'gemini-3.8-flash',
           'gemini-3.5-flash',
-          'gemini-2.5-flash'
+          'gemini-2.5-flash',
+          'gemini-3.5-flash-lite'
         ];
         const endpointBuilders = [
           (m) => `https://generativelanguage.googleapis.com/v1beta/models/${m}:generateContent?key=${encodeURIComponent(apiKey)}`,
@@ -13265,12 +13266,16 @@ async function syncTbmainPaoDivisionsToData70(db, forceRun = false) {
         if (ca === cb) return true;
         const sa = extractSurname(nameA);
         const sb = extractSurname(nameB);
-        if (sa && sb && sa === sb) {
+        if (sa && sb) {
           const fa = ca.slice(0, Math.max(1, ca.length - sa.length));
           const fb = cb.slice(0, Math.max(1, cb.length - sb.length));
-          if (calcBigramSim(fa, fb) >= 0.45) return true;
+          const firstSim = calcBigramSim(fa, fb);
+          const surSim = calcBigramSim(sa, sb);
+          if (sa === sb && firstSim >= 0.5) return true;
+          // ป้องกันจับคู่ข้ามคนกรณีชื่อต้นเหมือนกันแต่นามสกุลคนละคน (เช่น สมบูรณ์ โพธิ์งาม vs สมบูรณ์ จันทิพย์)
+          return firstSim >= 0.55 && surSim >= 0.55;
         }
-        return calcBigramSim(ca, cb) >= 0.62;
+        return calcBigramSim(ca, cb) >= 0.72;
       };
 
       // โหมดกู้คืนเฉพาะรายการที่จับคู่ผิดพลาดโดย Super Admin (Rollback safety)
@@ -13353,6 +13358,9 @@ async function syncTbmainPaoDivisionsToData70(db, forceRun = false) {
       for (const r of (qAllActive.rows || [])) {
         const c13 = cleanCid13(r.cid || '');
         if (c13.length !== 13 || isVacantPersonnelRow(r)) continue;
+        // กฎความปลอดภัย (#135): คำสั่งเลื่อนระดับข้าราชการ ห้ามจับคู่ไปลงที่ ลูกจ้างชั่วคราว / พ.ก.ส. / พนักงานจ้าง โดยเด็ดขาด
+        const pTypeStr = String(r.personnel_type || '');
+        if (/ลูกจ้าง|พ\.ก\.ส\.|พนักงานกระทรวง|พนักงานจ้าง/.test(pTypeStr)) continue;
         allActiveList.push(r);
         const pk = normalizePositionNoKey(r.position_no || '');
         if (pk) {
@@ -13859,6 +13867,9 @@ async function syncTbmainPaoDivisionsToData70(db, forceRun = false) {
       for (const r of (qAllActive.rows || [])) {
         const c13 = cleanCid13(r.cid || '');
         if (c13.length !== 13 || isVacantPersonnelRow(r)) continue;
+        // กฎความปลอดภัย (#135): คำสั่งเลื่อนระดับข้าราชการ ห้ามจับคู่ไปลงที่ ลูกจ้างชั่วคราว / พ.ก.ส. / พนักงานจ้าง โดยเด็ดขาด
+        const pTypeStr = String(r.personnel_type || '');
+        if (/ลูกจ้าง|พ\.ก\.ส\.|พนักงานกระทรวง|พนักงานจ้าง/.test(pTypeStr)) continue;
         allActiveList.push(r);
         const pk = normalizePositionNoKey(r.position_no || '');
         if (pk) {

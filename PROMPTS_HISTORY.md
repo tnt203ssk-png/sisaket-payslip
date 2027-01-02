@@ -2203,3 +2203,11 @@
   1. ปรับลำดับ Endpoint ใน `slip.js` ให้เรียก `https://generativelanguage.googleapis.com/v1beta/models/{MODEL}:generateContent?key=...` เป็นอันดับแรกทั้ง Key `AQ.` และ `AIza` (และสำรอง `aiplatform.googleapis.com`) พร้อมลำดับโมเดล `gemini-3.5-flash-lite` → `gemini-3.8-flash` → `gemini-3.5-flash` → `gemini-2.5-flash`
   2. เพิ่ม **Auto-Discovery Fallback**: หากทุกโมเดลข้างต้นไม่ผ่าน จะเรียก `GET https://generativelanguage.googleapis.com/v1beta/models?key=...` คัดเลือกโมเดล Gemini ที่รองรับ `generateContent` ตัวล่าสุดที่มีสิทธิ์ใน Key นั้นมาใช้งานอัตโนมัติ (สูงสุด 3 โมเดล)
   3. ตรวจสอบการทำงานร่วมกับ Auto-Rotate `-90°` (`renderPdfPageToJpeg`) และการแปลงเลขไทย→อารบิกครบทั้ง Backend/Frontend และอัปเดต Cache Busting `data70.js?v=20270102n`
+
+### #135 — แก้ไขความแม่นยำ AI Vision OCR (รุ่น `3.8-flash` / `3.5-flash` + ความละเอียด 2.2x), แยกคอลัมน์ระดับเดิม-ใหม่ และเกราะป้องกันจับคู่ข้ามคน/ลงลูกจ้างชั่วคราว — 2027-01-02
+- **คำสั่ง:** วิเคราะห์แล้วแก้ไขปัญหา (จากภาพผล Dry-Run ที่ `gemini-3.5-flash-lite` อ่านนามสกุล/เลขตำแหน่งเพี้ยน 4 ราย, ดึงระดับเดิม `ชำนาญการ` แทน `ชำนาญการพิเศษ`, และจับคู่ผิดพลาดไปลง `สมบูรณ์ จันทิพย์` ลูกจ้างชั่วคราวเงินบำรุง)
+- **สิ่งที่ดำเนินการ:**
+  1. ปรับลำดับโมเดลใน `functions/api/slip.js` (`ocr_scanned_pdf_page`) ให้ใช้ **`gemini-3.8-flash` → `gemini-3.5-flash` → `gemini-2.5-flash` → `gemini-3.5-flash-lite`** (ใช้โมเดลหลักความแม่นยำสูงก่อนรุ่น lite) และระบุ Prompt ชัดเจนให้ดึง `new_level` / `new_position_no` / `salary` จาก **ฝั่งขวา (ตำแหน่งที่แต่งตั้งใหม่)** เสมอ ไม่ใช่ฝั่งซ้าย (ตำแหน่งเดิม)
+  2. เพิ่มความละเอียดภาพสแกนใน `data70.js` (`renderPdfPageToJpeg`) จาก `scale = 1.5` (quality `0.82`) เป็น **`scale = 2.2` (quality `0.90`)** เพื่อให้อักษรไทยและเลขไทยคมชัด และเพิ่มปุ่ม **`✏️ กลับไปแก้ไขตารางรายชื่อที่อ่านได้`** ในหน้าผล Dry-Run ของทั้งคำสั่งเลื่อนระดับและคำสั่งย้าย
+  3. **เกราะความปลอดภัยใน `bulk_update_promotion_order` (`slip.js`):** ตัด `ลูกจ้างชั่วคราว` / `พ.ก.ส.` / `พนักงานจ้าง` ออกจากรายการจับคู่คำสั่งเลื่อนระดับข้าราชการ 100% และเพิ่มเงื่อนไข `isSimilarThaiPersonName` บังคับความคล้ายคลึงทั้งชื่อต้นและนามสกุล (`>= 0.55` ทั้งคู่) ป้องกันการจับคู่ข้ามบุคคลกรณีชื่อต้นซ้ำแต่นามสกุลต่างกัน
+  4. อัปเดต Cache Busting `data70.js?v=20270102o` ใน `index.html`
