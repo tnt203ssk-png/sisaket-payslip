@@ -15021,7 +15021,9 @@ function populatePrOrgScopeSelect(preferredScope) {
   if (divs.length > 0) {
     optsHtml += '<optgroup label="🏛️ แยกรายส่วนราชการ (อบจ.ศรีสะเกษ)">';
     divs.forEach((d) => {
-      optsHtml += `<option value="PAO_DIV:${escapeHtmlAttr(d.name)}">🏛️ ${escapeHtml(d.name)}</option>`;
+      const divTitle = d.division || d.name || '';
+      if (!divTitle) return;
+      optsHtml += `<option value="PAO_DIV:${escapeHtmlAttr(divTitle)}">🏛️ ${escapeHtml(divTitle)}</option>`;
     });
     optsHtml += '</optgroup>';
   }
@@ -15040,7 +15042,7 @@ function onPrOrgScopeChange() {
       let units = [];
       if (scope.startsWith('PAO_DIV:')) {
         const divName = scope.slice('PAO_DIV:'.length);
-        const found = divs.find((d) => d.name === divName);
+        const found = divs.find((d) => (d.division || d.name) === divName);
         if (found && Array.isArray(found.units)) units = found.units;
       } else {
         divs.forEach((d) => { if (Array.isArray(d.units)) units.push(...d.units); });
@@ -15173,7 +15175,7 @@ function getFilteredPaoReportRows(orgScope) {
   const targetDiv = orgScope.startsWith('PAO_DIV:') ? orgScope.slice('PAO_DIV:'.length).trim() : '';
 
   const paoDivNames = (typeof PAO_SISAKET_ORG_STRUCTURE !== 'undefined' && Array.isArray(PAO_SISAKET_ORG_STRUCTURE))
-    ? PAO_SISAKET_ORG_STRUCTURE.map((d) => d.name)
+    ? PAO_SISAKET_ORG_STRUCTURE.map((d) => d.division || d.name).filter(Boolean)
     : [];
 
   const detectDivName = (hname) => {
@@ -15343,8 +15345,9 @@ function renderPaoDivisionReportView(rType, orgScope) {
       <table width="100%" cellspacing="0" cellpadding="5" style="border-collapse:collapse; background:#fff; font-size:12px;">
         <thead style="position:sticky; top:0; z-index:2;">
           <tr style="background:#312e81; color:#fff;">
-            <th style="border:1px solid #cbd5e1; width:38px;">#</th>
+            <th style="border:1px solid #cbd5e1; width:36px;">#</th>
             <th style="border:1px solid #cbd5e1; text-align:left;">ส่วนราชการ / สังกัด</th>
+            <th style="border:1px solid #cbd5e1; width:128px;">เลข 13 หลัก</th>
             <th style="border:1px solid #cbd5e1; text-align:left;">ชื่อ-สกุล</th>
             <th style="border:1px solid #cbd5e1; text-align:left;">ตำแหน่ง / ระดับ</th>
             <th style="border:1px solid #cbd5e1; text-align:left;">ฝ่าย / กลุ่มงาน</th>
@@ -15358,6 +15361,7 @@ function renderPaoDivisionReportView(rType, orgScope) {
             <tr style="${r.is_vacant ? 'background:#fff7ed;' : ''}">
               <td align="center" style="border:1px solid #cbd5e1;">${i + 1}</td>
               <td style="border:1px solid #cbd5e1;">${escapeHtml(r.hname)}</td>
+              <td align="center" style="border:1px solid #cbd5e1; font-family:Consolas, monospace; white-space:nowrap;">${r.is_vacant ? '<span style="color:#b91c1c;">อัตราว่าง</span>' : escapeHtml(formatCidForExcelExport(r.cid || '') || '-')}</td>
               <td style="border:1px solid #cbd5e1; font-weight:bold; color:${r.is_vacant ? '#b91c1c' : '#0f172a'};">${escapeHtml(r.fullname)}</td>
               <td style="border:1px solid #cbd5e1;">${escapeHtml(`${r.current_position} ${r.current_level}`.trim())}</td>
               <td style="border:1px solid #cbd5e1;">${escapeHtml(r.work_group || '-')}</td>
@@ -15365,7 +15369,7 @@ function renderPaoDivisionReportView(rType, orgScope) {
               <td align="right" style="border:1px solid #cbd5e1;">${Number(r.salary || 0).toLocaleString('th-TH', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}</td>
               <td align="center" style="border:1px solid #cbd5e1;">${escapeHtml(r.phone || '-')}</td>
             </tr>
-          `).join('') || '<tr><td colspan="8" align="center" style="padding:18px; color:#64748b;">ไม่พบข้อมูลบุคลากรในส่วนราชการที่เลือก</td></tr>'}
+          `).join('') || '<tr><td colspan="9" align="center" style="padding:18px; color:#64748b;">ไม่พบข้อมูลบุคลากรในส่วนราชการที่เลือก</td></tr>'}
         </tbody>
       </table>
     </div>`;
@@ -15377,29 +15381,64 @@ function exportPaoDivisionReportExcel(rType, orgScope) {
   const wb = XLSX.utils.book_new();
   const safeTitle = (targetDiv || 'อบจ_9ส่วนราชการ').replace(/[\/\\:*?"<>|]/g, '_');
 
+  // หากเป็นโหมดสรุป ให้เพิ่มชีตสรุปเป็นชีตแรกก่อน แล้วแนบชีตรายชื่อละเอียดที่มี 13 หลัก + เลขตำแหน่งไว้ครบด้วย
+  if (rType === 'summary_position' || rType === 'summary_sml' || rType === 'summary_zone') {
+    const keyFn = rType === 'summary_position'
+      ? (r) => (r.current_position || 'ไม่ระบุตำแหน่ง')
+      : (rType === 'summary_sml' ? (r) => r.div_name : (r) => (r.work_group || 'ไม่ระบุฝ่าย/กลุ่มงาน'));
+    const colLabel = rType === 'summary_position' ? 'ตำแหน่ง' : (rType === 'summary_sml' ? 'สำนัก/กอง/หน่วย' : 'ฝ่าย/กลุ่มงาน');
+    const aggMap = new Map();
+    for (const r of rows) {
+      const k = keyFn(r);
+      if (!aggMap.has(k)) aggMap.set(k, { key: k, total: 0, filled: 0, vacant: 0, salarySum: 0 });
+      const it = aggMap.get(k);
+      it.total++;
+      if (r.is_vacant) it.vacant++;
+      else { it.filled++; it.salarySum += Number(r.salary || 0); }
+    }
+    const list = Array.from(aggMap.values()).sort((a, b) => b.total - a.total || a.key.localeCompare(b.key, 'th'));
+    const sumAoa = [['ลำดับ', colLabel, 'อัตรารวม', 'มีตัวตน', 'อัตราว่าง', 'ครองตำแหน่ง (%)', 'รวมฐานเงินเดือน']];
+    list.forEach((g, idx) => {
+      const pct = g.total > 0 ? Number(((g.filled / g.total) * 100).toFixed(2)) : 0;
+      sumAoa.push([idx + 1, g.key, g.total, g.filled, g.vacant, pct, g.salarySum]);
+    });
+    const wsSum = XLSX.utils.aoa_to_sheet(sumAoa);
+    wsSum['!cols'] = [{ wch: 7 }, { wch: 32 }, { wch: 12 }, { wch: 12 }, { wch: 12 }, { wch: 16 }, { wch: 18 }];
+    XLSX.utils.book_append_sheet(wb, wsSum, 'สรุปอัตรากำลัง_อบจ');
+  }
+
   const exportRows = rType === 'vacant_only' ? rows.filter((r) => r.is_vacant) : rows;
   const aoa = [
-    ['ลำดับ', 'ส่วนราชการ', 'สังกัด/ฝ่าย', 'เลข 13 หลัก', 'ชื่อ-สกุล', 'ตำแหน่งปัจจุบัน', 'ระดับปัจจุบัน', 'ฝ่าย/กลุ่มงาน', 'เลขตำแหน่งปัจจุบัน', 'ประเภทบุคลากร', 'เงินเดือนปัจจุบัน', 'โทรศัพท์', 'อีเมล']
+    ['ลำดับ', 'ส่วนราชการ', 'สังกัด/ฝ่าย', 'เลขประจำตัวประชาชน 13 หลัก', 'เลขที่ตำแหน่งปัจจุบัน', 'ชื่อ-สกุล', 'ตำแหน่งปัจจุบัน', 'ระดับปัจจุบัน', 'ฝ่าย/กลุ่มงาน', 'ประเภทบุคลากร', 'เงินเดือนปัจจุบัน', 'โทรศัพท์', 'อีเมล']
   ];
   exportRows.forEach((r, idx) => {
+    const cidText = r.is_vacant ? '' : String(formatCidForExcelExport(r.cid || '') || '');
+    const posNoText = String(r.position_no || '');
     aoa.push([
       idx + 1,
       r.div_name || '',
       r.hname || '',
-      r.is_vacant ? '' : formatCidForExcelExport(r.cid || ''),
+      cidText,
+      posNoText,
       r.fullname || '',
       r.current_position || '',
       r.current_level || '',
       r.work_group || '',
-      r.position_no || '',
       r.personnel_type || '',
       Number(r.salary || 0),
-      r.phone || '',
+      String(r.phone || ''),
       r.email || ''
     ]);
   });
   const ws = XLSX.utils.aoa_to_sheet(aoa);
-  ws['!cols'] = [{ wch: 7 }, { wch: 28 }, { wch: 30 }, { wch: 16 }, { wch: 26 }, { wch: 24 }, { wch: 16 }, { wch: 24 }, { wch: 20 }, { wch: 22 }, { wch: 14 }, { wch: 14 }, { wch: 24 }];
+  // บังคับคอลัมน์ D (เลข 13 หลัก) และ E (เลขตำแหน่ง) เป็น Text (t='s') เพื่อไม่ให้ Excel แปลงเป็น 1.33E+12 หรือตัดศูนย์หน้า
+  for (let rowIdx = 1; rowIdx <= exportRows.length; rowIdx++) {
+    const cRef = XLSX.utils.encode_cell({ r: rowIdx, c: 3 });
+    const pRef = XLSX.utils.encode_cell({ r: rowIdx, c: 4 });
+    if (ws[cRef]) { ws[cRef].t = 's'; ws[cRef].z = '@'; }
+    if (ws[pRef]) { ws[pRef].t = 's'; ws[pRef].z = '@'; }
+  }
+  ws['!cols'] = [{ wch: 7 }, { wch: 28 }, { wch: 30 }, { wch: 22 }, { wch: 22 }, { wch: 26 }, { wch: 24 }, { wch: 16 }, { wch: 24 }, { wch: 22 }, { wch: 14 }, { wch: 14 }, { wch: 24 }];
   XLSX.utils.book_append_sheet(wb, ws, 'รายชื่อบุคลากร_อบจ');
   XLSX.writeFile(wb, `รายงานบุคลากร_${safeTitle}_${rType}.xlsx`);
 }
