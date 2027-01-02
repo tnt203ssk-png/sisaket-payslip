@@ -2181,3 +2181,10 @@
 - **สิ่งที่ดำเนินการ:**
   - อัปเดต `action=ocr_scanned_pdf_page` ใน `functions/api/slip.js` ให้รองรับทั้ง `AQ....` (ยิง Vertex AI Express Endpoint `aiplatform.googleapis.com` ก่อนแล้ว Fallback ไป `generativelanguage.googleapis.com`) และ `AIza...` (ยิง `generativelanguage.googleapis.com` ก่อนแล้ว Fallback ไป `aiplatform.googleapis.com`) โดยใช้โครงสร้าง `contents: [{ role: 'user', parts: [..., { inlineData: { mimeType, data } }] }]` ที่เข้ากันได้ทั้ง 2 Endpoint
   - ตรวจสอบ `data70.js` (`syncOrderVisionApiKey`, `getOrderVisionApiKey`) ยืนยันว่าไม่มี Validation บล็อกรหัส `AQ.` หรือ `AIza` และอัปเดต placeholder ใน `index.html` (`data70.js?v=20270102k`)
+
+### #132 — ปรับปรุง AI Vision OCR รองรับตารางสแกนตะแคง 90° (Rotated Landscape), แปลงเลขไทยครบทุกฟิลด์ และคืน `{ ok: true, rows, raw_text }` — 2027-01-02
+- **คำสั่ง:** ปรับปรุงระบบอ่านไฟล์ PDF ภาพสแกน (AI Vision Cloud) ใน `data70.js` และ `slip.js` ให้สกัดรายชื่อจากตารางแนวนอนตะแคง 90° และเลขไทย (๐-๙) แสดงในตาราง Preview ทันทีโดยไม่ขึ้น 0 รายการ พร้อมปรับเลขคำสั่งรุ่นแรก 9 รายเป็น `2020/2567`
+- **สิ่งที่ดำเนินการ:**
+  1. อัปเกรด `action=ocr_scanned_pdf_page` ใน `functions/api/slip.js`: เพิ่มคำสั่ง Prompt ระบุชัดให้อ่านเอกสารตะแคง 90° ตามแนวหัวตารางจริง (`ที่ | ชื่อ-สกุล | คุณวุฒิ | ตำแหน่ง/สังกัด | เลขที่ตำแหน่ง | เงินเดือน | ตั้งแต่วันที่`), บังคับแปลงเลขไทย→อารบิกทุกฟิลด์, แยก `position` + `new_level` อัตโนมัติ, เพิ่ม `maxOutputTokens: 8192` + ตัวกู้คืน JSON object หากถูกตัดปลาย, และคืน Response มาตรฐาน `{ ok: true, success: true, rows: [...], raw_text: "..." }`
+  2. อัปเกรด `parseThaiOrderPdf` ใน `data70.js`: นำ `res.rows` เข้าตาราง Preview ทันทีพร้อมแปลงเลขไทย→อารบิกซ้ำทุกฟิลด์โดยไม่ผ่าน Regex ข้อความดิบซ้ำ, อ่านครบทุกหน้า (ไม่จำกัด 4 หน้า), และใส่ `res.raw_text` ลงกล่องข้อความดิบเสมอไม่ให้ว่างเปล่า
+  3. ปรับเลขที่คำสั่งรุ่นแรก 9 รายในปุ่มโหลดด่วนเป็น `2020/2567` (`index.html`, `data70.js`) และอัปเดต Cache Busting เป็น `data70.js?v=20270102l`

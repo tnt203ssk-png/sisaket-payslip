@@ -25616,7 +25616,8 @@ async function parseThaiOrderPdf(file, options) {
       vision_api_key: visionApiKey
     });
 
-    if (!res || !res.success) {
+    const isOk = Boolean(res && (res.ok || res.success));
+    if (!isOk) {
       if (res && res.needs_api_key) {
         return {
           isScannedPdf: true,
@@ -25630,61 +25631,79 @@ async function parseThaiOrderPdf(file, options) {
           errorMessage: res.message || '⚠️ ยังไม่ได้ตั้งค่า GEMINI_API_KEY หรือ OPENAI_API_KEY ใน Cloudflare Worker'
         };
       }
-      visionLogs.push(`--- หน้า ${p} (AI Vision Error) ---\n${(res && res.message) || 'อ่านไม่สำเร็จ'}`);
+      visionLogs.push(`--- หน้า ${p}/${totalPages} (AI Vision Error) ---\n${(res && (res.message || res.raw_text)) || 'อ่านไม่สำเร็จ'}`);
       continue;
     }
 
     usedProvider = res.provider || usedProvider;
-    if (res.meta && res.meta.order_no && !metaOrderNo) metaOrderNo = res.meta.order_no;
-    if (res.meta && res.meta.order_date && !metaOrderDate) metaOrderDate = res.meta.order_date;
+    const pageOrderNo = thaiDigitsToArabicPromo((res.order_no || (res.meta && res.meta.order_no) || '')).replace(/\s+/g, '').trim();
+    const pageOrderDate = parseThaiLongDateToIsoPromo((res.order_date || (res.meta && res.meta.order_date) || ''));
+    if (pageOrderNo && !metaOrderNo) metaOrderNo = pageOrderNo;
+    if (pageOrderDate && !metaOrderDate) metaOrderDate = pageOrderDate;
+    if (res.meta && res.meta.position && !detectedPos) detectedPos = thaiDigitsToArabicPromo(res.meta.position).trim();
+    if (res.meta && res.meta.new_level && !detectedLvl) detectedLvl = thaiDigitsToArabicPromo(res.meta.new_level).trim();
 
     const rows = Array.isArray(res.rows) ? res.rows : [];
-    visionLogs.push(`--- หน้า ${p} (AI Vision: ${rows.length} รายการ) ---\n${JSON.stringify(rows, null, 2)}`);
+    const pageRawText = thaiDigitsToArabicPromo(res.raw_text || '').trim();
+    visionLogs.push(
+      `--- หน้า ${p}/${totalPages} [AI Vision: พบ ${rows.length} รายการ] ---\n` +
+      (pageRawText || (rows.length > 0 ? JSON.stringify(rows, null, 2) : '(หน้านี้ไม่มีตารางรายชื่อ เช่น หน้าปกคำสั่ง)'))
+    );
 
+    // นำเข้าตาราง Preview ทันทีจาก res.rows พร้อมแปลงเลขไทย -> อารบิกซ้ำทุกฟิลด์ (ไม่ผ่าน Regex ข้อความดิบซ้ำ)
     for (const r of rows) {
-      if (r.order_no && !metaOrderNo) metaOrderNo = r.order_no;
-      if (r.order_date && !metaOrderDate) metaOrderDate = r.order_date;
-      if (r.position && !detectedPos) detectedPos = r.position;
-      if (r.new_level && !detectedLvl) detectedLvl = r.new_level;
+      if (!r || typeof r !== 'object') continue;
+      const rOrdNo = thaiDigitsToArabicPromo(r.order_no || '').replace(/\s+/g, '').trim();
+      const rOrdDt = parseThaiLongDateToIsoPromo(r.order_date || '');
+      if (rOrdNo && !metaOrderNo) metaOrderNo = rOrdNo;
+      if (rOrdDt && !metaOrderDate) metaOrderDate = rOrdDt;
 
-      const fullname = normalizeFullnameSpaces(r.fullname || '');
-      const oldPosNo = normalizePromoPositionNo(r.old_position_no || '');
-      const newPosNo = normalizePromoPositionNo(r.new_position_no || oldPosNo);
+      const rPos = normalizeFullnameSpaces(thaiDigitsToArabicPromo(r.position || ''));
+      const rLvl = normalizeFullnameSpaces(thaiDigitsToArabicPromo(r.new_level || ''));
+      if (rPos && !detectedPos) detectedPos = rPos;
+      if (rLvl && !detectedLvl) detectedLvl = rLvl;
+
+      const fullname = normalizeFullnameSpaces(thaiDigitsToArabicPromo(r.fullname || ''));
+      const oldPosNo = normalizePromoPositionNo(thaiDigitsToArabicPromo(r.old_position_no || ''));
+      const newPosNo = normalizePromoPositionNo(thaiDigitsToArabicPromo(r.new_position_no || oldPosNo));
       if (!fullname && !oldPosNo && !newPosNo) continue;
 
       const key = `${fullname}|${oldPosNo}|${newPosNo}`;
       if (seenKeys.has(key)) continue;
       seenKeys.add(key);
 
+      const salClean = Number(thaiDigitsToArabicPromo(String(r.salary || '0')).replace(/[^0-9.]/g, '')) || 0;
+      const effClean = parseThaiLongDateToIsoPromo(thaiDigitsToArabicPromo(r.effective_date || ''));
+
       if (mode === 'transfer') {
         visionItems.push({
           _selected: true,
           fullname,
-          old_position: normalizeFullnameSpaces(r.position || ''),
-          old_level: normalizeFullnameSpaces(r.new_level || ''),
+          old_position: rPos,
+          old_level: rLvl,
           old_position_no: oldPosNo,
-          old_hospname: normalizeFullnameSpaces(r.old_hospname || ''),
+          old_hospname: normalizeFullnameSpaces(thaiDigitsToArabicPromo(r.old_hospname || '')),
           old_workgroup: '',
-          new_position: normalizeFullnameSpaces(r.position || ''),
-          new_level: normalizeFullnameSpaces(r.new_level || ''),
+          new_position: rPos,
+          new_level: rLvl,
           new_position_no: newPosNo,
-          new_hospname: normalizeFullnameSpaces(r.hospname || ''),
-          new_workgroup: normalizeFullnameSpaces(r.new_workgroup || ''),
-          salary: Number(r.salary || 0) || 0,
-          effective_date: r.effective_date || defEff,
+          new_hospname: normalizeFullnameSpaces(thaiDigitsToArabicPromo(r.hospname || '')),
+          new_workgroup: normalizeFullnameSpaces(thaiDigitsToArabicPromo(r.new_workgroup || '')),
+          salary: salClean,
+          effective_date: effClean || defEff,
           remark: ''
         });
       } else {
         visionItems.push({
           _selected: true,
           fullname,
-          hname: normalizeFullnameSpaces(r.hospname || ''),
+          hname: normalizeFullnameSpaces(thaiDigitsToArabicPromo(r.hospname || '')),
           old_position_no: oldPosNo,
           new_position_no: newPosNo,
-          target_position: normalizeFullnameSpaces(r.position || '') || defPos,
-          target_level: normalizeFullnameSpaces(r.new_level || '') || defLvl,
-          new_salary: Number(r.salary || 0) || 0,
-          effective_date: r.effective_date || ''
+          target_position: rPos || defPos,
+          target_level: rLvl || defLvl,
+          new_salary: salClean,
+          effective_date: effClean
         });
       }
     }
@@ -26089,13 +26108,13 @@ function handleBulkPromotionOrderFile(event) {
 }
 window.handleBulkPromotionOrderFile = handleBulkPromotionOrderFile;
 
-// โหลดบัญชีแนบท้ายคำสั่ง อบจ.ศรีสะเกษ ที่ 2870/2567 ลว. 7 ต.ค. 2567 (นักวิชาการสาธารณสุข ชำนาญการพิเศษ 9 ราย รุ่นแรก) เข้าตรวจสอบทันที (#127)
+// โหลดบัญชีแนบท้ายคำสั่ง อบจ.ศรีสะเกษ ที่ 2020/2567 (นักวิชาการสาธารณสุข ชำนาญการพิเศษ 9 ราย รุ่นแรก) เข้าตรวจสอบทันที (#127, #132)
 function loadPresetPromotionOrder2870() {
   const noEl = document.getElementById('bulkPromoOrderNo');
   const dtEl = document.getElementById('bulkPromoOrderDate');
   const posEl = document.getElementById('bulkPromoDefaultPos');
   const lvEl = document.getElementById('bulkPromoDefaultLevel');
-  if (noEl) noEl.value = '2870/2567';
+  if (noEl) noEl.value = '2020/2567';
   if (dtEl) dtEl.value = '2567-10-07';
   if (posEl) posEl.value = 'นักวิชาการสาธารณสุข';
   if (lvEl) lvEl.value = 'ชำนาญการพิเศษ';
@@ -26129,7 +26148,7 @@ function loadPresetPromotionOrder2870() {
     stEl.style.background = '#eff6ff';
     stEl.style.borderColor = '#93c5fd';
     stEl.style.color = '#1e3a8a';
-    stEl.innerHTML = `✅ โหลดบัญชีแนบท้ายคำสั่ง <b>2870/2567 ลว. 7 ต.ค. 2567 (นักวิชาการสาธารณสุข ชำนาญการพิเศษ รุ่นแรก 9 ราย)</b> พร้อมแล้ว — กำลังตรวจสอบจับคู่ฐานข้อมูล (Dry-Run)...`;
+    stEl.innerHTML = `✅ โหลดบัญชีแนบท้ายคำสั่ง <b>2020/2567 (นักวิชาการสาธารณสุข ชำนาญการพิเศษ รุ่นแรก 9 ราย)</b> พร้อมแล้ว — กำลังตรวจสอบจับคู่ฐานข้อมูล (Dry-Run)...`;
   }
   runBulkPromotionOrderBatch(true);
 }
