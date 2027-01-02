@@ -2765,7 +2765,7 @@ function getPositionPrefixRule(positionName, personnelType = '') {
   }
   let pos = normalizeSpaces(positionName || '');
   pos = pos
-    .replace(/\s*\[(เสียชีวิต|ย้ายไปต่างจังหวัด|ย้ายไปหน่วยงานอื่น|เกษียณอายุ)\]\s*/g, '')
+    .replace(/\s*\[(เสียชีวิต|ย้ายไปต่างจังหวัด|ย้ายไปหน่วยงานอื่น|เกษียณอายุ|ลาออก)\]\s*/g, '')
     .replace(/\s*(ปก\.\/ชก\.|ปง\.\/ชง\.|ปฏิบัติการ|ปฎิบัติการ|ชำนาญการพิเศษ|ชำนาญการ|ปฏิบัติงาน|ปฎิบัติงาน|ชำนาญงาน|อาวุโส|เชี่ยวชาญ|ทักษะพิเศษ).*$/i, '')
     .trim();
   if (!pos) return null;
@@ -5653,7 +5653,7 @@ async function findVacantPositionsInHospital(db, smlSeq, hname, positionName, pe
         OR TRIM(COALESCE(fullname, '')) IN ('ว่าง', 'อัตราว่าง', 'ตำแหน่งว่าง')
         OR TRIM(COALESCE(fullname, '')) LIKE 'อัตราว่าง%'
         OR TRIM(COALESCE(fullname, '')) LIKE 'ตำแหน่งว่าง%'
-        OR TRIM(COALESCE(employment_status, '')) IN ('เสียชีวิต', 'ย้ายไปต่างจังหวัด', 'เกษียณอายุ', 'ย้ายไปหน่วยงานอื่น')
+        OR TRIM(COALESCE(employment_status, '')) IN ('เสียชีวิต', 'ย้ายไปต่างจังหวัด', 'เกษียณอายุ', 'ย้ายไปหน่วยงานอื่น', 'ลาออก')
       )
     ORDER BY position_no ASC, seq_no ASC;
   `);
@@ -8200,7 +8200,7 @@ export async function onRequest(context) {
         `TRIM(COALESCE(fullname, '')) NOT IN ('', '-', 'ว่าง', 'อัตราว่าง', 'ตำแหน่งว่าง')`,
         `TRIM(COALESCE(fullname, '')) NOT LIKE 'อัตราว่าง%'`,
         `TRIM(COALESCE(fullname, '')) NOT LIKE 'ตำแหน่งว่าง%'`,
-        `TRIM(COALESCE(employment_status, '')) NOT IN ('เสียชีวิต', 'ย้ายไปต่างจังหวัด', 'ย้ายไปหน่วยงานอื่น', 'เกษียณอายุ')`,
+        `TRIM(COALESCE(employment_status, '')) NOT IN ('เสียชีวิต', 'ย้ายไปต่างจังหวัด', 'ย้ายไปหน่วยงานอื่น', 'เกษียณอายุ', 'ลาออก')`,
         `TRIM(COALESCE(personnel_type, 'ข้าราชการ')) IN ('', 'ข้าราชการ', 'ลูกจ้างประจำ')`,
         `TRIM(COALESCE(position_no, '')) IN ('', '-', 'ไม่มี', 'รอเลขตำแหน่ง', 'รอเลขที่ตำแหน่ง')`
       ];
@@ -8233,7 +8233,7 @@ export async function onRequest(context) {
             OR TRIM(COALESCE(fullname, '')) IN ('', '-', 'ว่าง', 'อัตราว่าง', 'ตำแหน่งว่าง')
             OR TRIM(COALESCE(fullname, '')) LIKE 'อัตราว่าง%'
             OR TRIM(COALESCE(fullname, '')) LIKE 'ตำแหน่งว่าง%'
-            OR TRIM(COALESCE(employment_status, '')) IN ('เสียชีวิต', 'ย้ายไปต่างจังหวัด', 'เกษียณอายุ', 'ย้ายไปหน่วยงานอื่น')
+            OR TRIM(COALESCE(employment_status, '')) IN ('เสียชีวิต', 'ย้ายไปต่างจังหวัด', 'เกษียณอายุ', 'ย้ายไปหน่วยงานอื่น', 'ลาออก')
           )
         ORDER BY position_no ASC;
       `);
@@ -9667,7 +9667,7 @@ export async function onRequest(context) {
           OR personnel_type LIKE '%ลูกจ้างชั่วคราว%'
           OR personnel_type LIKE '%เงินบำรุง%'
         )
-        AND TRIM(COALESCE(employment_status, '')) NOT IN ('เสียชีวิต', 'ย้ายไปต่างจังหวัด', 'ย้ายไปหน่วยงานอื่น', 'เกษียณอายุ')
+        AND TRIM(COALESCE(employment_status, '')) NOT IN ('เสียชีวิต', 'ย้ายไปต่างจังหวัด', 'ย้ายไปหน่วยงานอื่น', 'เกษียณอายุ', 'ลาออก')
         ${tempWhereScope}
         ORDER BY CASE WHEN sml_seq > 0 THEN sml_seq ELSE 999999 END ASC, fullname ASC;
       `);
@@ -10749,7 +10749,7 @@ export async function onRequest(context) {
 
       // ซิงก์ข้อมูลบุคลากร (ชื่อ-สกุล, ตำแหน่ง+ระดับ, ชื่อ รพ.สต., เลขบัญชี, เบอร์โทร, อีเมล) กลับไปยัง tbmain, person, tbdetail โดยเทียบเลข 13 หลัก
       const normP = normPhone(rawPhone);
-      const cleanBasePosForSync = String(rec.current_position || '').replace(/\s*\[(เสียชีวิต|ย้ายไปต่างจังหวัด|ย้ายไปหน่วยงานอื่น|เกษียณอายุ)\]\s*/g, '').trim();
+      const cleanBasePosForSync = String(rec.current_position || '').replace(/\s*\[(เสียชีวิต|ย้ายไปต่างจังหวัด|ย้ายไปหน่วยงานอื่น|เกษียณอายุ|ลาออก)\]\s*/g, '').trim();
       const posForLegacySync = empStatus
         ? (cleanBasePosForSync ? `${cleanBasePosForSync} [${empStatus}]` : `[${empStatus}]`)
         : cleanBasePosForSync;
@@ -11258,7 +11258,7 @@ async function syncTbmainPaoDivisionsToData70(db, forceRun = false) {
       if (personnelTypeFilter === 'TEMP_ALL') {
         conds.push(`TRIM(COALESCE(d.personnel_type, '')) IN ('พนักงานกระทรวงสาธารณสุข(พ.ก.ส)', 'ลูกจ้างชั่วคราวเงินบำรุง(รายวัน/รายคาบ/รายเดือน)')`);
       } else if (personnelTypeFilter === 'VACANT_ONLY') {
-        conds.push(`(UPPER(TRIM(d.cid)) LIKE 'VAC%' OR TRIM(COALESCE(d.fullname, '')) IN ('', 'ว่าง', 'อัตราว่าง', 'ตำแหน่งว่าง') OR TRIM(COALESCE(d.fullname, '')) LIKE 'อัตราว่าง%' OR TRIM(COALESCE(d.employment_status, '')) IN ('เสียชีวิต', 'ย้ายไปต่างจังหวัด', 'เกษียณอายุ', 'ย้ายไปหน่วยงานอื่น'))`);
+        conds.push(`(UPPER(TRIM(d.cid)) LIKE 'VAC%' OR TRIM(COALESCE(d.fullname, '')) IN ('', 'ว่าง', 'อัตราว่าง', 'ตำแหน่งว่าง') OR TRIM(COALESCE(d.fullname, '')) LIKE 'อัตราว่าง%' OR TRIM(COALESCE(d.employment_status, '')) IN ('เสียชีวิต', 'ย้ายไปต่างจังหวัด', 'เกษียณอายุ', 'ย้ายไปหน่วยงานอื่น', 'ลาออก'))`);
       } else if (personnelTypeFilter === 'WAITING_POSNO') {
         conds.push(`(UPPER(TRIM(d.cid)) NOT LIKE 'VAC%' AND TRIM(COALESCE(d.fullname, '')) NOT IN ('', 'ว่าง', 'อัตราว่าง', 'ตำแหน่งว่าง') AND TRIM(COALESCE(d.fullname, '')) NOT LIKE 'อัตราว่าง%' AND (TRIM(COALESCE(d.position_no, '')) IN ('', '-', 'ไม่มี', 'รอเลขตำแหน่ง', 'รอเลขที่ตำแหน่ง')))`);
       } else if (personnelTypeFilter === 'AUTO_TEMP_PENDING') {
@@ -15138,7 +15138,7 @@ async function syncTbmainPaoDivisionsToData70(db, forceRun = false) {
         SELECT cid, fullname, hname, current_position, current_level, position_history
         FROM personnel_data70
         WHERE UPPER(TRIM(cid)) NOT LIKE 'VAC%'
-          AND TRIM(COALESCE(employment_status, '')) NOT IN ('เสียชีวิต', 'ย้ายไปต่างจังหวัด', 'ย้ายไปหน่วยงานอื่น', 'เกษียณอายุ')
+          AND TRIM(COALESCE(employment_status, '')) NOT IN ('เสียชีวิต', 'ย้ายไปต่างจังหวัด', 'ย้ายไปหน่วยงานอื่น', 'เกษียณอายุ', 'ลาออก')
           AND (position_history LIKE '%2614/2569%' OR position_history LIKE '%2540/2569%');
       `);
       for (const r of (qD70.rows || [])) {
