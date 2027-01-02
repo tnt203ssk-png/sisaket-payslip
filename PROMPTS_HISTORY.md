@@ -2196,3 +2196,10 @@
   2. อัปเกรด `action=ocr_scanned_pdf_page` ใน `functions/api/slip.js`: ถอด `responseMimeType` ที่อาจทำให้ Vertex AI Express (`AQ.`) คืนค่าว่าง, สั่งตอบเป็น JSON Object `{"order_no", "order_date", "rows", "raw_text"}`, เพิ่ม `extractJsonBlock(text)`, แปลงเลขไทย→อารบิก + วันที่ พ.ศ. ทันที และส่ง `{ ok: false, error: "..." }` เต็มรูปแบบเมื่อ Gemini API เกิด Error (ห้ามกลืน Error เป็น `rows: []`)
   3. อัปเกรด `parseThaiOrderPdf` และตัวจัดการหน้าต่างใน `data70.js`: แสดงกล่องเตือนสีแดงทันทีเมื่อ `!res.ok`, นำ `res.rows` เข้าตาราง Preview พร้อมจับคู่ `hospname` เข้ากับ `CHOSPITAL_SISAKET` (`resolveHoscodeFromChospital`), และใส่ `res.raw_text` ลงกล่องข้อความดิบเสมอ
   4. อัปเดต Cache Busting `data70.js?v=20270102m` ใน `index.html`
+
+### #134 — อัปเดตชื่อโมเดล Gemini Vision (`gemini-3.5-flash-lite`, `gemini-3.8-flash`, `gemini-3.5-flash`, `gemini-2.5-flash`) + Auto-Discovery Fallback ใน `slip.js` — 2027-01-02
+- **คำสั่ง:** แก้ไขชื่อโมเดล Gemini Vision ใน Backend (`action=ocr_scanned_pdf_page` ใน `slip.js`) เนื่องจาก HTTP 404 บนโมเดลเก่า พร้อมเพิ่ม Auto-Discovery Fallback ครบทั้ง 3 ข้อ
+- **สิ่งที่ดำเนินการ:**
+  1. ปรับลำดับ Endpoint ใน `slip.js` ให้เรียก `https://generativelanguage.googleapis.com/v1beta/models/{MODEL}:generateContent?key=...` เป็นอันดับแรกทั้ง Key `AQ.` และ `AIza` (และสำรอง `aiplatform.googleapis.com`) พร้อมลำดับโมเดล `gemini-3.5-flash-lite` → `gemini-3.8-flash` → `gemini-3.5-flash` → `gemini-2.5-flash`
+  2. เพิ่ม **Auto-Discovery Fallback**: หากทุกโมเดลข้างต้นไม่ผ่าน จะเรียก `GET https://generativelanguage.googleapis.com/v1beta/models?key=...` คัดเลือกโมเดล Gemini ที่รองรับ `generateContent` ตัวล่าสุดที่มีสิทธิ์ใน Key นั้นมาใช้งานอัตโนมัติ (สูงสุด 3 โมเดล)
+  3. ตรวจสอบการทำงานร่วมกับ Auto-Rotate `-90°` (`renderPdfPageToJpeg`) และการแปลงเลขไทย→อารบิกครบทั้ง Backend/Frontend และอัปเดต Cache Busting `data70.js?v=20270102n`

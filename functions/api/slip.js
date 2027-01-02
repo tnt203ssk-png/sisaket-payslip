@@ -7154,52 +7154,104 @@ export async function onRequest(context) {
 
     try {
       let rawModelText = '';
+      let usedModelLabel = provider;
       if (provider === 'gemini') {
-        const geminiModels = ['gemini-2.5-flash', 'gemini-2.0-flash'];
-        const isAqKey = /^AQ\./i.test(apiKey);
-        const endpointBuilders = isAqKey
-          ? [
-              (m) => `https://aiplatform.googleapis.com/v1/publishers/google/models/${m}:generateContent?key=${encodeURIComponent(apiKey)}`,
-              (m) => `https://generativelanguage.googleapis.com/v1beta/models/${m}:generateContent?key=${encodeURIComponent(apiKey)}`
+        // เรียก generativelanguage.googleapis.com เป็นอันดับแรกทั้ง Key AQ. และ AIza พร้อมโมเดลรุ่นปัจจุบัน + Auto-Discovery Fallback (#134)
+        const geminiModels = [
+          'gemini-3.5-flash-lite',
+          'gemini-3.8-flash',
+          'gemini-3.5-flash',
+          'gemini-2.5-flash'
+        ];
+        const endpointBuilders = [
+          (m) => `https://generativelanguage.googleapis.com/v1beta/models/${m}:generateContent?key=${encodeURIComponent(apiKey)}`,
+          (m) => `https://aiplatform.googleapis.com/v1/publishers/google/models/${m}:generateContent?key=${encodeURIComponent(apiKey)}`
+        ];
+        const payloadBody = JSON.stringify({
+          contents: [{
+            role: 'user',
+            parts: [
+              { text: visionPrompt },
+              { inlineData: { mimeType: 'image/jpeg', data: base64Data } }
             ]
-          : [
-              (m) => `https://generativelanguage.googleapis.com/v1beta/models/${m}:generateContent?key=${encodeURIComponent(apiKey)}`,
-              (m) => `https://aiplatform.googleapis.com/v1/publishers/google/models/${m}:generateContent?key=${encodeURIComponent(apiKey)}`
-            ];
+          }],
+          generationConfig: {
+            temperature: 0.1,
+            maxOutputTokens: 8192
+          }
+        });
+
         const errLogs = [];
+        const callGeminiEndpoint = async (endpoint, modelName) => {
+          const gRes = await fetch(endpoint, {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: payloadBody
+          });
+          if (gRes.ok) {
+            const gJson = await gRes.json();
+            const parts = gJson?.candidates?.[0]?.content?.parts || [];
+            const txt = parts.map((pt) => String(pt?.text || '')).join('\n').trim();
+            if (txt) return { ok: true, text: txt };
+            errLogs.push(`${modelName}: HTTP 200 แต่ไม่พบข้อความตอบกลับ (finishReason=${gJson?.candidates?.[0]?.finishReason || 'unknown'})`);
+            return { ok: false };
+          }
+          const errBody = (await gRes.text()).slice(0, 220);
+          errLogs.push(`${modelName} HTTP ${gRes.status}: ${errBody}`);
+          return { ok: false };
+        };
+
         outerGeminiLoop:
         for (const buildEndpoint of endpointBuilders) {
           for (const modelName of geminiModels) {
-            const endpoint = buildEndpoint(modelName);
-            const gRes = await fetch(endpoint, {
-              method: 'POST',
-              headers: { 'Content-Type': 'application/json' },
-              body: JSON.stringify({
-                contents: [{
-                  role: 'user',
-                  parts: [
-                    { text: visionPrompt },
-                    { inlineData: { mimeType: 'image/jpeg', data: base64Data } }
-                  ]
-                }],
-                generationConfig: {
-                  temperature: 0.1,
-                  maxOutputTokens: 8192
-                }
-              })
-            });
-            if (gRes.ok) {
-              const gJson = await gRes.json();
-              const parts = gJson?.candidates?.[0]?.content?.parts || [];
-              rawModelText = parts.map((pt) => String(pt?.text || '')).join('\n').trim();
-              if (rawModelText) break outerGeminiLoop;
-              errLogs.push(`${modelName}: HTTP 200 แต่ไม่พบข้อความตอบกลับ (finishReason=${gJson?.candidates?.[0]?.finishReason || 'unknown'})`);
-            } else {
-              const errBody = (await gRes.text()).slice(0, 260);
-              errLogs.push(`${modelName} HTTP ${gRes.status}: ${errBody}`);
+            const rCall = await callGeminiEndpoint(buildEndpoint(modelName), modelName);
+            if (rCall.ok) {
+              rawModelText = rCall.text;
+              usedModelLabel = `gemini/${modelName}`;
+              break outerGeminiLoop;
             }
           }
         }
+
+        // Auto-Discovery Fallback: หากทุกโมเดลด้านบนไม่ผ่าน ให้ดึงรายชื่อโมเดลที่มีสิทธิ์ generateContent จาก API อัตโนมัติ
+        if (!rawModelText) {
+          try {
+            const listRes = await fetch(`https://generativelanguage.googleapis.com/v1beta/models?key=${encodeURIComponent(apiKey)}`);
+            if (listRes.ok) {
+              const listJson = await listRes.json();
+              const allModels = Array.isArray(listJson?.models) ? listJson.models : [];
+              const candidates = allModels
+                .filter((m) => {
+                  const methods = Array.isArray(m?.supportedGenerationMethods) ? m.supportedGenerationMethods : [];
+                  const n = String(m?.name || '').toLowerCase();
+                  return methods.includes('generateContent') && n.includes('gemini') && !n.includes('embedding') && !n.includes('aqa') && !n.includes('tts') && !n.includes('image-generation');
+                })
+                .map((m) => String(m.name || '').replace(/^models\//, '').trim())
+                .filter((m) => m && !geminiModels.includes(m))
+                .sort((a, b) => {
+                  const score = (x) => (x.includes('flash') ? 100 : 0) + (x.includes('lite') ? 10 : 0) + (x.includes('pro') ? 50 : 0);
+                  return score(b) - score(a) || b.localeCompare(a);
+                })
+                .slice(0, 3);
+              for (const discModel of candidates) {
+                const rDisc = await callGeminiEndpoint(
+                  `https://generativelanguage.googleapis.com/v1beta/models/${discModel}:generateContent?key=${encodeURIComponent(apiKey)}`,
+                  discModel
+                );
+                if (rDisc.ok) {
+                  rawModelText = rDisc.text;
+                  usedModelLabel = `gemini/${discModel}`;
+                  break;
+                }
+              }
+            } else {
+              errLogs.push(`Auto-Discovery HTTP ${listRes.status}: ${(await listRes.text()).slice(0, 180)}`);
+            }
+          } catch (discErr) {
+            errLogs.push(`Auto-Discovery Error: ${discErr?.message || String(discErr)}`);
+          }
+        }
+
         if (!rawModelText) {
           const errDetail = errLogs.join(' | ') || 'ไม่พบผลลัพธ์จาก Gemini API';
           return new Response(JSON.stringify({
@@ -7340,7 +7392,7 @@ export async function onRequest(context) {
       return new Response(JSON.stringify({
         ok: true,
         success: true,
-        provider,
+        provider: usedModelLabel,
         page_no: pageNo,
         total_pages: totalPages,
         order_no: metaOrderNo,
