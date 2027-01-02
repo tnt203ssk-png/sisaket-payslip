@@ -3569,7 +3569,7 @@ async function runDuplicatePositionAudit() {
         const cleanCid = String(r.cid || '').replace(/[^0-9]/g, '').trim();
         const isVac = Boolean(r.is_vacant) || String(r.cid || '').toUpperCase().startsWith('VAC');
         const nameDisplay = isVac
-          ? `<span style="background:#fee2e2; color:#b91c1c; padding:2px 6px; border-radius:4px; font-weight:bold; font-size:11.5px;">⭕ อัตราว่าง</span>${r.employment_status_note ? `<div style="font-size:11px; color:#7c2d12; margin-top:2px;">${escapeHtml(r.employment_status_note)}</div>` : ''}`
+          ? `<span style="background:#fee2e2; color:#b91c1c; padding:2px 6px; border-radius:4px; font-weight:bold; font-size:11.5px;">⭕ อัตราว่าง</span>`
           : `<b>${escapeHtml(r.fullname || '-')}</b>`;
         const editBtn = isVac
           ? `<button type="button" onclick="openEditVacantSlotModal('${escAttr(r.cid)}')" style="background:#2563eb; color:#fff; border:none; padding:4px 8px; border-radius:4px; font-size:11.5px; cursor:pointer; font-weight:bold;">✏️ แก้ไข</button> <button type="button" onclick="openAssumeVacantForNewPerson('${escAttr(r.cid)}', '${escAttr(r.position_no)}', '${escAttr(r.hname)}', ${Number(r.sml_seq || 0)}, '${escAttr(r.sml_size)}', '${escAttr(r.current_position)}', '${escAttr(r.current_level)}', '${escAttr(r.work_group)}')" style="background:#16a34a; color:#fff; border:none; padding:4px 8px; border-radius:4px; font-size:11.5px; cursor:pointer; font-weight:bold;">👤 สวมคนใหม่</button>` +
@@ -6258,7 +6258,7 @@ async function loadAdminData70List() {
         : `<span style="font-family:Consolas, monospace; font-weight:bold; color:#1e3a8a;">${cleanRowCid || r.cid}</span>`;
       const contractBadgeHtml = isTempRow ? renderTempContractStatusBadge(r) : '';
       const nameCellHtml = isVacantRow
-        ? `<b style="color:#dc2626;">อัตราว่าง</b>${statusBadgeHtml}${r.employment_status_note ? `<div style="font-size:11px; color:#7c2d12; margin-top:2px;">${escapeHtml(r.employment_status_note)}</div>` : ''}`
+        ? `<b style="color:#dc2626;">อัตราว่าง</b>${statusBadgeHtml}`
         : `<b>${escapeHtml(r.fullname || '-')}</b>${ptypeBadgeHtml}${statusBadgeHtml}${contractBadgeHtml}`;
       return `
         <tr style="border-bottom:1px solid #e2e8f0; ${rowBgStyle}">
