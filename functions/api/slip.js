@@ -7982,25 +7982,49 @@ export async function onRequest(context) {
       }
 
       const qD70 = await db.query(`SELECT * FROM personnel_data70 WHERE cid = ${sqlEsc(cid)} LIMIT 1;`);
-      const qMain = await db.query(`
-        SELECT m.idno, m.nname, m.nobank, m.nposit,
-               COALESCE(m.mbphone, '') AS mbphone, COALESCE(m.email, '') AS email,
-               COALESCE(p.mbphone, '') AS person_mbphone,
-               COALESCE(p.hosp1, '') AS hosp1, COALESCE(p.tam1, '') AS tam1, COALESCE(p.amp1, '') AS amp1,
-               COALESCE(o.noffice, '') AS office_name
-        FROM tbmain m
-        LEFT JOIN person p ON TRIM(m.idno) COLLATE utf8_general_ci = TRIM(p.idno) COLLATE utf8_general_ci
-        LEFT JOIN tboffice o ON m.noffice = o.coff
-        WHERE REPLACE(TRIM(m.idno), '-', '') = ${sqlEsc(cid)}
-        LIMIT 1;
-      `);
-      const qSlip = await db.query(`
-        SELECT money1, money2, money3, money5, money8, money10, money12, exp6
-        FROM tbdetail
-        WHERE idno = ${sqlEsc(cid)}
-        ORDER BY CAST(yy AS UNSIGNED) DESC, CAST(mm AS UNSIGNED) DESC
-        LIMIT 1;
-      `);
+      let qMain = { rows: [] };
+      try {
+        qMain = await db.query(`
+          SELECT m.idno, m.nname, m.nobank, m.nposit,
+                 COALESCE(m.mbphone, '') AS mbphone, COALESCE(m.email, '') AS email,
+                 COALESCE(p.mbphone, '') AS person_mbphone,
+                 COALESCE(p.hosp1, '') AS hosp1, COALESCE(p.tam1, '') AS tam1, COALESCE(p.amp1, '') AS amp1,
+                 COALESCE(o.noffice, '') AS office_name
+          FROM tbmain m
+          LEFT JOIN person p ON TRIM(m.idno) COLLATE utf8_general_ci = TRIM(p.idno) COLLATE utf8_general_ci
+          LEFT JOIN tboffice o ON CAST(m.noffice AS UNSIGNED) = CAST(o.coff AS UNSIGNED)
+          WHERE REPLACE(TRIM(m.idno), '-', '') = ${sqlEsc(cid)}
+          LIMIT 1;
+        `);
+      } catch (_) {
+        try {
+          qMain = await db.query(`
+            SELECT m.idno, m.nname, m.nobank, m.nposit,
+                   COALESCE(m.mbphone, '') AS mbphone, COALESCE(m.email, '') AS email,
+                   COALESCE(p.mbphone, '') AS person_mbphone,
+                   COALESCE(p.hosp1, '') AS hosp1, COALESCE(p.tam1, '') AS tam1, COALESCE(p.amp1, '') AS amp1,
+                   '' AS office_name
+            FROM tbmain m
+            LEFT JOIN person p ON TRIM(m.idno) COLLATE utf8_general_ci = TRIM(p.idno) COLLATE utf8_general_ci
+            WHERE REPLACE(TRIM(m.idno), '-', '') = ${sqlEsc(cid)}
+            LIMIT 1;
+          `);
+        } catch (_2) {
+          qMain = { rows: [] };
+        }
+      }
+      let qSlip = { rows: [] };
+      try {
+        qSlip = await db.query(`
+          SELECT money1, money2, money3, money5, money8, money10, money12, exp6
+          FROM tbdetail
+          WHERE idno = ${sqlEsc(cid)}
+          ORDER BY CAST(yy AS UNSIGNED) DESC, CAST(mm AS UNSIGNED) DESC
+          LIMIT 1;
+        `);
+      } catch (_) {
+        qSlip = { rows: [] };
+      }
 
       const fallbackMember = qMain.rows.length > 0 ? { ...qMain.rows[0] } : null;
       if (fallbackMember) {
@@ -11025,7 +11049,7 @@ async function syncTbmainPaoDivisionsToData70(db, forceRun = false) {
       FROM tbmain m
       LEFT JOIN personnel_data70 d
         ON REPLACE(TRIM(m.idno), '-', '') COLLATE utf8_general_ci = REPLACE(TRIM(d.cid), '-', '') COLLATE utf8_general_ci
-      LEFT JOIN tboffice o ON m.noffice = o.coff
+      LEFT JOIN tboffice o ON CAST(m.noffice AS UNSIGNED) = CAST(o.coff AS UNSIGNED)
       LEFT JOIN person p
         ON REPLACE(TRIM(m.idno), '-', '') COLLATE utf8_general_ci = REPLACE(TRIM(p.idno), '-', '') COLLATE utf8_general_ci
       WHERE d.cid IS NULL
