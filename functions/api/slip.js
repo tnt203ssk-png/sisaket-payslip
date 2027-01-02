@@ -7118,27 +7118,39 @@ export async function onRequest(context) {
 
     const normalizePosNoWorker = (raw) => thaiDigitsToArabicWorker(raw).replace(/\s+/g, '').replace(/\(ก\)$/g, '(ถ)').trim();
 
+    const extractJsonBlock = (rawText) => {
+      const cleaned = String(rawText || '').replace(/```json\s*/gi, '').replace(/```\s*/g, '').trim();
+      const firstBrace = cleaned.indexOf('{');
+      const lastBrace = cleaned.lastIndexOf('}');
+      if (firstBrace >= 0 && lastBrace > firstBrace) {
+        return cleaned.slice(firstBrace, lastBrace + 1);
+      }
+      const firstBracket = cleaned.indexOf('[');
+      const lastBracket = cleaned.lastIndexOf(']');
+      if (firstBracket >= 0 && lastBracket > firstBracket) {
+        return cleaned.slice(firstBracket, lastBracket + 1);
+      }
+      return cleaned;
+    };
+
     const visionPrompt = mode === 'transfer'
-      ? `คุณคือระบบ OCR สกัดตารางคำสั่งย้ายตำแหน่งข้าราชการ อบจ.ศรีสะเกษ จากภาพเอกสารสแกนภาษาไทย (หน้า ${pageNo}/${totalPages})
-ข้อสำคัญมาก:
-- เอกสารอาจถูกสแกนในลักษณะ **ตะแคงแนวนอน 90 องศา (Rotated Landscape)** ให้คุณหมุนภาพในใจแล้วอ่านตามแนวหัวตารางจริง (เช่น ที่ | ชื่อ-สกุล | คุณวุฒิ | ตำแหน่งเดิม/สังกัดเดิม | เลขที่ตำแหน่งเดิม | ตำแหน่งใหม่/สังกัดใหม่ | เลขที่ตำแหน่งใหม่ | เงินเดือน | ตั้งแต่วันที่)
-- **บังคับแปลงเลขไทย (๐ ๑ ๒ ๓ ๔ ๕ ๖ ๗ ๘ ๙) เป็นเลขอารบิก (0-9) ทุกฟิลด์** ทั้งเลขที่คำสั่ง, เลขที่ตำแหน่ง เช่น 55-1-06-3601-209(ถ), เงินเดือน และวันที่
-- ดึงตำแหน่งและระดับใหม่จากหัวเรื่องเอกสารหรือคอลัมน์ตำแหน่ง เช่น "นักวิชาการสาธารณสุข ระดับชำนาญการพิเศษ" -> position: "นักวิชาการสาธารณสุข", new_level: "ชำนาญการพิเศษ"
-- แปลงวันที่ไทยทั้งหมดเป็นรูปแบบ พ.ศ. YYYY-MM-DD (เช่น 4 มกราคม 2570 -> 2570-01-04)
-- hospname คือสังกัดใหม่ (รพ.สต./สำนัก/กอง), old_hospname คือสังกัดเดิม, salary เป็นตัวเลขจำนวนเต็มไม่มีคอมม่า (ถ้าไม่มีใส่ 0)
-- ห้ามดึงชื่อผู้ลงนามท้ายคำสั่ง (เช่น นายก อบจ.) หากหน้านี้เป็นปกหนังสือนำไม่มีตารางรายชื่อ ให้คืนอาร์เรย์ 1 รายการที่มีเฉพาะ order_no และ order_date (fullname เป็น "") หรือคืน [] หากไม่มีข้อมูล
-ให้ตอบกลับเป็น JSON Array ล้วนเท่านั้น (ห้ามมีคำอธิบายหรือ Markdown):
-[{ "order_no": "", "order_date": "YYYY-MM-DD", "fullname": "", "old_position_no": "", "new_position_no": "", "position": "", "new_level": "", "old_hospname": "", "hospname": "", "new_workgroup": "", "salary": 0, "effective_date": "YYYY-MM-DD" }]`
-      : `คุณคือระบบ OCR สกัดตารางคำสั่งเลื่อนระดับข้าราชการ อบจ.ศรีสะเกษ จากภาพเอกสารสแกนภาษาไทย (หน้า ${pageNo}/${totalPages})
-ข้อสำคัญมาก:
-- เอกสารอาจถูกสแกนในลักษณะ **ตะแคงแนวนอน 90 องศา (Rotated Landscape)** ให้คุณหมุนภาพในใจแล้วอ่านตามแนวหัวตารางจริง (ที่ | ชื่อ-สกุล | คุณวุฒิ | ตำแหน่ง/สังกัด | เลขที่ตำแหน่ง | เงินเดือน | ตั้งแต่วันที่)
-- **บังคับแปลงเลขไทย (๐ ๑ ๒ ๓ ๔ ๕ ๖ ๗ ๘ ๙) เป็นเลขอารบิก (0-9) ทุกฟิลด์** ทั้งเลขที่คำสั่ง, เลขที่ตำแหน่ง เช่น 55-1-06-3601-209(ถ), เงินเดือน และวันที่
-- ดึงตำแหน่งและระดับใหม่จากหัวเรื่องเอกสารหรือคอลัมน์ตำแหน่งที่เลื่อน เช่น "นักวิชาการสาธารณสุข ระดับชำนาญการพิเศษ" -> position: "นักวิชาการสาธารณสุข", new_level: "ชำนาญการพิเศษ"
-- แปลงวันที่ไทยทั้งหมดเป็นรูปแบบ พ.ศ. YYYY-MM-DD (เช่น 24 ตุลาคม 2566 -> 2566-10-24)
-- salary เป็นตัวเลขจำนวนเต็มไม่มีคอมม่า (ถ้าไม่มีใส่ 0)
-- ห้ามดึงชื่อผู้ลงนามท้ายคำสั่ง (เช่น นายก อบจ.) หากหน้านี้เป็นปกหนังสือนำไม่มีตารางรายชื่อ ให้คืนอาร์เรย์ 1 รายการที่มีเฉพาะ order_no และ order_date (fullname เป็น "") หรือคืน [] หากไม่มีข้อมูล
-ให้ตอบกลับเป็น JSON Array ล้วนเท่านั้น (ห้ามมีคำอธิบายหรือ Markdown):
-[{ "order_no": "", "order_date": "YYYY-MM-DD", "fullname": "", "old_position_no": "", "new_position_no": "", "position": "", "new_level": "", "hospname": "", "salary": 0, "effective_date": "YYYY-MM-DD" }]`;
+      ? `คุณคือระบบ OCR อ่านคำสั่งย้ายตำแหน่งข้าราชการ อบจ.ศรีสะเกษ จากภาพเอกสารสแกนภาษาไทย (หน้า ${pageNo}/${totalPages})
+คำสั่งสำคัญ:
+1. อ่านข้อความทุกบรรทัดในตารางตามแนวหัวตารางจริง (ที่ | ชื่อ-สกุล | ตำแหน่งเดิม/สังกัดเดิม | เลขที่ตำแหน่งเดิม | ตำแหน่งใหม่/สังกัดใหม่ | เลขที่ตำแหน่งใหม่ | เงินเดือน | ตั้งแต่วันที่)
+2. บังคับแปลงเลขไทย (๐ ๑ ๒ ๓ ๔ ๕ ๖ ๗ ๘ ๙) เป็นเลขอารบิก (0-9) ทุกฟิลด์ (เลขที่คำสั่ง, เลขที่ตำแหน่ง เช่น 55-1-06-3601-209(ถ), เงินเดือน และวันที่)
+3. แปลงวันที่ไทยทั้งหมดเป็นรูปแบบ พ.ศ. YYYY-MM-DD (เช่น ๒๔ ตุลาคม ๒๕๖๖ -> 2566-10-24)
+4. ใส่ข้อความที่อ่านได้ทั้งหมดจากหน้านี้ลงในฟิลด์ raw_text ด้วย (ห้ามปล่อยว่าง)
+5. ตอบกลับเป็น JSON Object ตามโครงสร้างนี้เท่านั้น ห้ามมีคำอธิบายนอก JSON:
+{"order_no": "", "order_date": "YYYY-MM-DD", "rows": [{"fullname": "", "old_position_no": "", "new_position_no": "", "position": "", "new_level": "", "old_hospname": "", "hospname": "", "new_workgroup": "", "salary": 0, "effective_date": "YYYY-MM-DD"}], "raw_text": ""}`
+      : `คุณคือระบบ OCR อ่านคำสั่งเลื่อนระดับข้าราชการ อบจ.ศรีสะเกษ จากภาพเอกสารสแกนภาษาไทย (หน้า ${pageNo}/${totalPages})
+คำสั่งสำคัญ:
+1. อ่านข้อความทุกบรรทัดในตารางตามแนวหัวตารางจริง (ที่ | ชื่อ-สกุล | คุณวุฒิ | ตำแหน่ง/สังกัด | เลขที่ตำแหน่ง | เงินเดือน | ตั้งแต่วันที่)
+2. บังคับแปลงเลขไทย (๐ ๑ ๒ ๓ ๔ ๕ ๖ ๗ ๘ ๙) เป็นเลขอารบิก (0-9) ทุกฟิลด์ (เลขที่คำสั่ง, เลขที่ตำแหน่ง เช่น 55-1-06-3601-209(ถ), เงินเดือน และวันที่)
+3. ดึง position และ new_level จากหัวเรื่องเอกสารหรือคอลัมน์ตำแหน่ง เช่น "นักวิชาการสาธารณสุข ระดับชำนาญการพิเศษ" -> position: "นักวิชาการสาธารณสุข", new_level: "ชำนาญการพิเศษ"
+4. แปลงวันที่ไทยทั้งหมดเป็นรูปแบบ พ.ศ. YYYY-MM-DD (เช่น ๒๔ ตุลาคม ๒๕๖๖ -> 2566-10-24)
+5. ใส่ข้อความที่อ่านได้ทั้งหมดจากหน้านี้ลงในฟิลด์ raw_text ด้วย (ห้ามปล่อยว่าง) และหากหน้านี้เป็นปกคำสั่งไม่มีตารางรายชื่อ ให้ใส่ order_no, order_date, raw_text และ rows: []
+6. ตอบกลับเป็น JSON Object ตามโครงสร้างนี้เท่านั้น ห้ามมีคำอธิบายนอก JSON:
+{"order_no": "", "order_date": "YYYY-MM-DD", "rows": [{"fullname": "", "old_position_no": "", "new_position_no": "", "position": "", "new_level": "", "hospname": "", "salary": 0, "effective_date": "YYYY-MM-DD"}], "raw_text": ""}`;
 
     try {
       let rawModelText = '';
@@ -7154,7 +7166,7 @@ export async function onRequest(context) {
               (m) => `https://generativelanguage.googleapis.com/v1beta/models/${m}:generateContent?key=${encodeURIComponent(apiKey)}`,
               (m) => `https://aiplatform.googleapis.com/v1/publishers/google/models/${m}:generateContent?key=${encodeURIComponent(apiKey)}`
             ];
-        let lastErrText = '';
+        const errLogs = [];
         outerGeminiLoop:
         for (const buildEndpoint of endpointBuilders) {
           for (const modelName of geminiModels) {
@@ -7172,8 +7184,7 @@ export async function onRequest(context) {
                 }],
                 generationConfig: {
                   temperature: 0.1,
-                  maxOutputTokens: 8192,
-                  responseMimeType: 'application/json'
+                  maxOutputTokens: 8192
                 }
               })
             });
@@ -7182,13 +7193,22 @@ export async function onRequest(context) {
               const parts = gJson?.candidates?.[0]?.content?.parts || [];
               rawModelText = parts.map((pt) => String(pt?.text || '')).join('\n').trim();
               if (rawModelText) break outerGeminiLoop;
+              errLogs.push(`${modelName}: HTTP 200 แต่ไม่พบข้อความตอบกลับ (finishReason=${gJson?.candidates?.[0]?.finishReason || 'unknown'})`);
             } else {
-              lastErrText = `Gemini ${modelName} HTTP ${gRes.status}: ${(await gRes.text()).slice(0, 220)}`;
+              const errBody = (await gRes.text()).slice(0, 260);
+              errLogs.push(`${modelName} HTTP ${gRes.status}: ${errBody}`);
             }
           }
         }
         if (!rawModelText) {
-          return new Response(JSON.stringify({ ok: false, success: false, rows: [], raw_text: lastErrText, message: `เรียก Gemini Vision API ไม่สำเร็จ: ${lastErrText || 'ไม่พบผลลัพธ์'}` }), { status: 200, headers: corsHeaders });
+          const errDetail = errLogs.join(' | ') || 'ไม่พบผลลัพธ์จาก Gemini API';
+          return new Response(JSON.stringify({
+            ok: false,
+            success: false,
+            error: `Gemini Vision API Error (หน้า ${pageNo}): ${errDetail}`,
+            message: `Gemini Vision API Error (หน้า ${pageNo}): ${errDetail}`,
+            raw_text: errDetail
+          }), { status: 200, headers: corsHeaders });
         }
       } else {
         const oRes = await fetch('https://api.openai.com/v1/chat/completions', {
@@ -7211,51 +7231,60 @@ export async function onRequest(context) {
           })
         });
         if (!oRes.ok) {
-          const errTxt = (await oRes.text()).slice(0, 220);
-          return new Response(JSON.stringify({ ok: false, success: false, rows: [], raw_text: errTxt, message: `เรียก OpenAI Vision API ไม่สำเร็จ (HTTP ${oRes.status}): ${errTxt}` }), { status: 200, headers: corsHeaders });
+          const errTxt = (await oRes.text()).slice(0, 260);
+          return new Response(JSON.stringify({
+            ok: false,
+            success: false,
+            error: `OpenAI Vision API Error (HTTP ${oRes.status}): ${errTxt}`,
+            message: `OpenAI Vision API Error (HTTP ${oRes.status}): ${errTxt}`,
+            raw_text: errTxt
+          }), { status: 200, headers: corsHeaders });
         }
         const oJson = await oRes.json();
         rawModelText = String(oJson?.choices?.[0]?.message?.content || '').trim();
       }
 
-      // แปลงผลลัพธ์ JSON Array ที่ได้จาก AI Vision (รองรับกรณีถูกห่อหรือ JSON ตัดปลาย) และ Normalize เลขไทย/วันที่ พ.ศ.
-      let cleanedJsonStr = rawModelText.replace(/^```(?:json)?\s*/i, '').replace(/\s*```$/i, '').trim();
-      const firstBracket = cleanedJsonStr.indexOf('[');
-      const lastBracket = cleanedJsonStr.lastIndexOf(']');
-      if (firstBracket >= 0 && lastBracket > firstBracket) {
-        cleanedJsonStr = cleanedJsonStr.slice(firstBracket, lastBracket + 1);
-      }
-
+      // ถอด JSON Object/Array จากคำตอบของ AI ด้วย extractJsonBlock(text)
+      const jsonBlock = extractJsonBlock(rawModelText);
+      let topOrderNo = '';
+      let topOrderDate = '';
+      let modelRawText = '';
       let parsedArr = [];
+
       try {
-        const obj = JSON.parse(cleanedJsonStr);
-        if (Array.isArray(obj)) parsedArr = obj;
-        else if (obj && Array.isArray(obj.rows)) parsedArr = obj.rows;
-        else if (obj && Array.isArray(obj.items)) parsedArr = obj.items;
-        else if (obj && Array.isArray(obj.data)) parsedArr = obj.data;
-        else if (obj && typeof obj === 'object') parsedArr = [obj];
+        const obj = JSON.parse(jsonBlock);
+        if (Array.isArray(obj)) {
+          parsedArr = obj;
+        } else if (obj && typeof obj === 'object') {
+          topOrderNo = thaiDigitsToArabicWorker(obj.order_no || '').replace(/\s+/g, '').trim();
+          topOrderDate = normalizeThaiDateBEWorker(obj.order_date || '');
+          modelRawText = thaiDigitsToArabicWorker(obj.raw_text || '').trim();
+          if (Array.isArray(obj.rows)) parsedArr = obj.rows;
+          else if (Array.isArray(obj.items)) parsedArr = obj.items;
+          else if (Array.isArray(obj.data)) parsedArr = obj.data;
+          else if (obj.fullname || obj.old_position_no || obj.new_position_no) parsedArr = [obj];
+        }
       } catch (pErr) {
-        // กู้คืน object ที่สมบูรณ์ทีละรายการหาก JSON ถูกตัดปลาย
-        const objMatches = rawModelText.match(/\{[^{}]*\}/g) || [];
+        const objMatches = rawModelText.match(/\{[^{}]*"fullname"[^{}]*\}/g) || rawModelText.match(/\{[^{}]*\}/g) || [];
         for (const mStr of objMatches) {
           try {
             const o = JSON.parse(mStr);
-            if (o && typeof o === 'object') parsedArr.push(o);
+            if (o && typeof o === 'object' && (o.fullname || o.old_position_no || o.new_position_no)) parsedArr.push(o);
           } catch (_) {}
         }
         if (parsedArr.length === 0) {
           return new Response(JSON.stringify({
             ok: false,
             success: false,
-            rows: [],
-            raw_text: thaiDigitsToArabicWorker(rawModelText).slice(0, 4000),
-            message: `ไม่สามารถแปลงผลลัพธ์ JSON จาก AI Vision หน้า ${pageNo}: ${pErr?.message || String(pErr)}`
+            error: `ไม่สามารถแปลง JSON จาก AI Vision หน้า ${pageNo}: ${pErr?.message || String(pErr)}`,
+            message: `ไม่สามารถแปลง JSON จาก AI Vision หน้า ${pageNo}: ${pErr?.message || String(pErr)}`,
+            raw_text: thaiDigitsToArabicWorker(rawModelText).slice(0, 4000)
           }), { status: 200, headers: corsHeaders });
         }
       }
 
-      let metaOrderNo = '';
-      let metaOrderDate = '';
+      let metaOrderNo = topOrderNo;
+      let metaOrderDate = topOrderDate;
       let metaPosition = '';
       let metaLevel = '';
       const normalizedRows = [];
@@ -7271,7 +7300,6 @@ export async function onRequest(context) {
         const new_position_no = normalizePosNoWorker(r.new_position_no || old_position_no);
         let position = thaiDigitsToArabicWorker(r.position || r.target_position || '').replace(/\s+/g, ' ').trim();
         let new_level = thaiDigitsToArabicWorker(r.new_level || r.target_level || r.level || '').replace(/\s+/g, ' ').trim();
-        // แยก "นักวิชาการสาธารณสุข ระดับชำนาญการพิเศษ" อัตโนมัติหากรวมมาในช่อง position
         const lvlInPos = position.match(/(?:ระดับ\s*)?(ชำนาญการพิเศษ|เชี่ยวชาญ|อาวุโส|ชำนาญการ|ชำนาญงาน|ปฏิบัติการ|ปฏิบัติงาน)/);
         if (lvlInPos) {
           if (!new_level) new_level = lvlInPos[1];
@@ -7303,9 +7331,11 @@ export async function onRequest(context) {
         });
       }
 
-      const rawSummaryLines = normalizedRows.length > 0
-        ? normalizedRows.map((x, idx) => `${idx + 1}. ${x.fullname || '-'} | ${x.position} ${x.new_level} | ${x.hospname || '-'} | ${x.new_position_no || x.old_position_no || '-'} | เงินเดือน ${x.salary || 0} | มีผล ${x.effective_date || '-'}`).join('\n')
-        : thaiDigitsToArabicWorker(rawModelText).slice(0, 2000);
+      const rawSummaryLines = modelRawText || (
+        normalizedRows.length > 0
+          ? normalizedRows.map((x, idx) => `${idx + 1}. ${x.fullname || '-'} | ${x.position} ${x.new_level} | ${x.hospname || '-'} | ${x.new_position_no || x.old_position_no || '-'} | เงินเดือน ${x.salary || 0} | มีผล ${x.effective_date || '-'}`).join('\n')
+          : thaiDigitsToArabicWorker(rawModelText).slice(0, 2000)
+      );
 
       return new Response(JSON.stringify({
         ok: true,
@@ -7323,9 +7353,9 @@ export async function onRequest(context) {
       return new Response(JSON.stringify({
         ok: false,
         success: false,
-        rows: [],
-        raw_text: String(err?.message || err),
-        message: `เกิดข้อผิดพลาดระหว่างเรียก Cloud Vision OCR หน้า ${pageNo}: ${err?.message || String(err)}`
+        error: `เกิดข้อผิดพลาดระหว่างเรียก Cloud Vision OCR หน้า ${pageNo}: ${err?.message || String(err)}`,
+        message: `เกิดข้อผิดพลาดระหว่างเรียก Cloud Vision OCR หน้า ${pageNo}: ${err?.message || String(err)}`,
+        raw_text: String(err?.message || err)
       }), { status: 200, headers: corsHeaders });
     }
   }

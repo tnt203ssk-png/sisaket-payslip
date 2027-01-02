@@ -25576,7 +25576,60 @@ async function parseThaiOrderPdf(file, options) {
     };
   }
 
-  // ขั้นที่ 2: PDF ภาพสแกน (ไม่มี Text Layer) -> เรนเดอร์ JPEG scale 1.5 (quality 0.82) ส่ง Cloud Vision OCR ฝั่ง Worker ทีละหน้า (ไม่ใช้ Tesseract.js)
+// เรนเดอร์หน้า PDF เป็น JPEG พร้อมรองรับการหมุนภาพอัตโนมัติ (0, -90, 90 องศา) สำหรับตารางแนวนอนที่สแกนตะแคง (#133)
+async function renderPdfPageToJpeg(page, scale, rotateDeg) {
+  const sc = Number(scale || 1.5);
+  const rot = Number(rotateDeg || 0);
+  const vp = page.getViewport({ scale: sc });
+  const srcCanvas = document.createElement('canvas');
+  srcCanvas.width = Math.round(vp.width);
+  srcCanvas.height = Math.round(vp.height);
+  const srcCtx = srcCanvas.getContext('2d');
+  if (!srcCtx) return { dataUrl: '', width: vp.width, height: vp.height };
+  await page.render({ canvasContext: srcCtx, viewport: vp }).promise;
+
+  if (rot === 0) {
+    return { dataUrl: srcCanvas.toDataURL('image/jpeg', 0.82), width: srcCanvas.width, height: srcCanvas.height };
+  }
+  const outCanvas = document.createElement('canvas');
+  if (Math.abs(rot) === 90) {
+    outCanvas.width = srcCanvas.height;
+    outCanvas.height = srcCanvas.width;
+  } else {
+    outCanvas.width = srcCanvas.width;
+    outCanvas.height = srcCanvas.height;
+  }
+  const outCtx = outCanvas.getContext('2d');
+  if (!outCtx) return { dataUrl: srcCanvas.toDataURL('image/jpeg', 0.82), width: srcCanvas.width, height: srcCanvas.height };
+  outCtx.save();
+  if (rot === -90) {
+    outCtx.translate(0, outCanvas.height);
+    outCtx.rotate(-Math.PI / 2);
+  } else if (rot === 90) {
+    outCtx.translate(outCanvas.width, 0);
+    outCtx.rotate(Math.PI / 2);
+  } else if (Math.abs(rot) === 180) {
+    outCtx.translate(outCanvas.width, outCanvas.height);
+    outCtx.rotate(Math.PI);
+  }
+  outCtx.drawImage(srcCanvas, 0, 0);
+  outCtx.restore();
+  return { dataUrl: outCanvas.toDataURL('image/jpeg', 0.82), width: outCanvas.width, height: outCanvas.height };
+}
+
+function matchHospnameWithChospital(rawHosp) {
+  const clean = normalizeFullnameSpaces(thaiDigitsToArabicPromo(rawHosp || ''));
+  if (!clean) return '';
+  if (typeof resolveHoscodeFromChospital === 'function') {
+    try {
+      const m = resolveHoscodeFromChospital({ hname: clean });
+      if (m && m.matched && m.hosname) return m.hosname;
+    } catch (_) {}
+  }
+  return clean;
+}
+
+  // ขั้นที่ 2: PDF ภาพสแกน (ไม่มี Text Layer) -> เรนเดอร์ JPEG scale 1.5 (Auto-Rotate -90° สำหรับตารางแนวนอนหน้า 2+) ส่ง Cloud Vision OCR ฝั่ง Worker ทีละหน้า
   const visionApiKey = getOrderVisionApiKey();
   const defPos = opts.default_position || 'พยาบาลวิชาชีพ';
   const defLvl = opts.default_level || 'ชำนาญการพิเศษ';
@@ -25584,6 +25637,7 @@ async function parseThaiOrderPdf(file, options) {
   const visionItems = [];
   const seenKeys = new Set();
   const visionLogs = [];
+  const pageErrors = [];
   let metaOrderNo = '';
   let metaOrderDate = '';
   let detectedPos = '';
@@ -25591,21 +25645,8 @@ async function parseThaiOrderPdf(file, options) {
   let usedProvider = '';
   let aborted = false;
 
-  for (let p = 1; p <= totalPages; p++) {
-    if (shouldAbort()) { aborted = true; break; }
-    if (onProgress) onProgress(p, totalPages, `🤖 กำลังอ่านหน้า ${p}/${totalPages} ด้วยระบบ AI Vision...`, 'vision');
-
-    const page = await pdfDoc.getPage(p);
-    const vp = page.getViewport({ scale: 1.5 });
-    const canvas = document.createElement('canvas');
-    canvas.width = vp.width;
-    canvas.height = vp.height;
-    const ctx2d = canvas.getContext('2d');
-    if (!ctx2d) continue;
-    await page.render({ canvasContext: ctx2d, viewport: vp }).promise;
-    const jpegDataUrl = canvas.toDataURL('image/jpeg', 0.82);
-
-    const res = await apiPost({
+  const callVisionForJpeg = async (jpegDataUrl, p) => {
+    return await apiPost({
       action: 'ocr_scanned_pdf_page',
       requester_cid: getActiveActorCid(),
       admin_cid: getActiveActorCid(),
@@ -25615,14 +25656,33 @@ async function parseThaiOrderPdf(file, options) {
       image_base64: jpegDataUrl,
       vision_api_key: visionApiKey
     });
+  };
 
-    const isOk = Boolean(res && (res.ok || res.success));
-    if (!isOk) {
+  for (let p = 1; p <= totalPages; p++) {
+    if (shouldAbort()) { aborted = true; break; }
+    const page = await pdfDoc.getPage(p);
+    const baseVp = page.getViewport({ scale: 1.5 });
+    const isLikelySidewaysTable = (p >= 2 && baseVp.height > baseVp.width);
+    const tryAngles = isLikelySidewaysTable ? [-90, 0] : [0];
+
+    let bestRes = null;
+    let bestAngle = 0;
+
+    for (let aIdx = 0; aIdx < tryAngles.length; aIdx++) {
+      if (shouldAbort()) { aborted = true; break; }
+      const angle = tryAngles[aIdx];
+      const angleLabel = angle === -90 ? ' (หมุนตั้งตรง -90°)' : '';
+      if (onProgress) onProgress(p, totalPages, `🤖 กำลังอ่านหน้า ${p}/${totalPages}${angleLabel} ด้วยระบบ AI Vision...`, 'vision');
+
+      const rendered = await renderPdfPageToJpeg(page, 1.5, angle);
+      const res = await callVisionForJpeg(rendered.dataUrl, p);
+
       if (res && res.needs_api_key) {
         return {
           isScannedPdf: true,
           usedVisionOcr: true,
           needsApiKey: true,
+          hasError: true,
           totalPages,
           text: '',
           firstPageText: '',
@@ -25631,26 +25691,43 @@ async function parseThaiOrderPdf(file, options) {
           errorMessage: res.message || '⚠️ ยังไม่ได้ตั้งค่า GEMINI_API_KEY หรือ OPENAI_API_KEY ใน Cloudflare Worker'
         };
       }
-      visionLogs.push(`--- หน้า ${p}/${totalPages} (AI Vision Error) ---\n${(res && (res.message || res.raw_text)) || 'อ่านไม่สำเร็จ'}`);
+
+      const isOk = Boolean(res && (res.ok || res.success));
+      if (!isOk) {
+        bestRes = res;
+        bestAngle = angle;
+        break;
+      }
+      bestRes = res;
+      bestAngle = angle;
+      if (Array.isArray(res.rows) && res.rows.length > 0) break;
+    }
+
+    if (aborted) break;
+    const isOk = Boolean(bestRes && (bestRes.ok || bestRes.success));
+    if (!isOk) {
+      const errDetail = (bestRes && (bestRes.error || bestRes.message || bestRes.raw_text)) || 'ไม่สามารถติดต่อ Cloud Vision API ได้';
+      pageErrors.push(`หน้า ${p}: ${errDetail}`);
+      visionLogs.push(`--- หน้า ${p}/${totalPages} [❌ ERROR] ---\n${errDetail}`);
       continue;
     }
 
-    usedProvider = res.provider || usedProvider;
-    const pageOrderNo = thaiDigitsToArabicPromo((res.order_no || (res.meta && res.meta.order_no) || '')).replace(/\s+/g, '').trim();
-    const pageOrderDate = parseThaiLongDateToIsoPromo((res.order_date || (res.meta && res.meta.order_date) || ''));
+    usedProvider = bestRes.provider || usedProvider;
+    const pageOrderNo = thaiDigitsToArabicPromo((bestRes.order_no || (bestRes.meta && bestRes.meta.order_no) || '')).replace(/\s+/g, '').trim();
+    const pageOrderDate = parseThaiLongDateToIsoPromo((bestRes.order_date || (bestRes.meta && bestRes.meta.order_date) || ''));
     if (pageOrderNo && !metaOrderNo) metaOrderNo = pageOrderNo;
     if (pageOrderDate && !metaOrderDate) metaOrderDate = pageOrderDate;
-    if (res.meta && res.meta.position && !detectedPos) detectedPos = thaiDigitsToArabicPromo(res.meta.position).trim();
-    if (res.meta && res.meta.new_level && !detectedLvl) detectedLvl = thaiDigitsToArabicPromo(res.meta.new_level).trim();
+    if (bestRes.meta && bestRes.meta.position && !detectedPos) detectedPos = thaiDigitsToArabicPromo(bestRes.meta.position).trim();
+    if (bestRes.meta && bestRes.meta.new_level && !detectedLvl) detectedLvl = thaiDigitsToArabicPromo(bestRes.meta.new_level).trim();
 
-    const rows = Array.isArray(res.rows) ? res.rows : [];
-    const pageRawText = thaiDigitsToArabicPromo(res.raw_text || '').trim();
+    const rows = Array.isArray(bestRes.rows) ? bestRes.rows : [];
+    const pageRawText = thaiDigitsToArabicPromo(bestRes.raw_text || '').trim();
     visionLogs.push(
-      `--- หน้า ${p}/${totalPages} [AI Vision: พบ ${rows.length} รายการ] ---\n` +
+      `--- หน้า ${p}/${totalPages} [AI Vision ${bestAngle !== 0 ? `หมุน ${bestAngle}°` : 'แนวตั้ง'}: พบ ${rows.length} รายการ] ---\n` +
       (pageRawText || (rows.length > 0 ? JSON.stringify(rows, null, 2) : '(หน้านี้ไม่มีตารางรายชื่อ เช่น หน้าปกคำสั่ง)'))
     );
 
-    // นำเข้าตาราง Preview ทันทีจาก res.rows พร้อมแปลงเลขไทย -> อารบิกซ้ำทุกฟิลด์ (ไม่ผ่าน Regex ข้อความดิบซ้ำ)
+    // นำเข้าตาราง Preview ทันทีจาก res.rows พร้อมจับคู่ รพ.สต. กับ CHOSPITAL_SISAKET และแปลงเลขไทย -> อารบิกซ้ำทุกฟิลด์
     for (const r of rows) {
       if (!r || typeof r !== 'object') continue;
       const rOrdNo = thaiDigitsToArabicPromo(r.order_no || '').replace(/\s+/g, '').trim();
@@ -25674,6 +25751,8 @@ async function parseThaiOrderPdf(file, options) {
 
       const salClean = Number(thaiDigitsToArabicPromo(String(r.salary || '0')).replace(/[^0-9.]/g, '')) || 0;
       const effClean = parseThaiLongDateToIsoPromo(thaiDigitsToArabicPromo(r.effective_date || ''));
+      const matchedHosp = matchHospnameWithChospital(r.hospname || '');
+      const matchedOldHosp = matchHospnameWithChospital(r.old_hospname || '');
 
       if (mode === 'transfer') {
         visionItems.push({
@@ -25682,12 +25761,12 @@ async function parseThaiOrderPdf(file, options) {
           old_position: rPos,
           old_level: rLvl,
           old_position_no: oldPosNo,
-          old_hospname: normalizeFullnameSpaces(thaiDigitsToArabicPromo(r.old_hospname || '')),
+          old_hospname: matchedOldHosp,
           old_workgroup: '',
           new_position: rPos,
           new_level: rLvl,
           new_position_no: newPosNo,
-          new_hospname: normalizeFullnameSpaces(thaiDigitsToArabicPromo(r.hospname || '')),
+          new_hospname: matchedHosp,
           new_workgroup: normalizeFullnameSpaces(thaiDigitsToArabicPromo(r.new_workgroup || '')),
           salary: salClean,
           effective_date: effClean || defEff,
@@ -25697,7 +25776,7 @@ async function parseThaiOrderPdf(file, options) {
         visionItems.push({
           _selected: true,
           fullname,
-          hname: normalizeFullnameSpaces(thaiDigitsToArabicPromo(r.hospname || '')),
+          hname: matchedHosp,
           old_position_no: oldPosNo,
           new_position_no: newPosNo,
           target_position: rPos || defPos,
@@ -25709,12 +25788,15 @@ async function parseThaiOrderPdf(file, options) {
     }
   }
 
+  const hasFatalError = pageErrors.length > 0 && visionItems.length === 0;
   return {
     isScannedPdf: true,
     usedVisionOcr: true,
     provider: usedProvider,
     aborted,
     needsApiKey: false,
+    hasError: hasFatalError,
+    partialErrors: pageErrors,
     totalPages,
     text: visionLogs.join('\n\n'),
     firstPageText: '',
@@ -25725,7 +25807,7 @@ async function parseThaiOrderPdf(file, options) {
       defaultLevel: detectedLvl
     },
     items: visionItems,
-    errorMessage: ''
+    errorMessage: hasFatalError ? `❌ Cloud Vision OCR ผิดพลาด: ${pageErrors.join(' | ')}` : ''
   };
 }
 window.parseThaiOrderPdf = parseThaiOrderPdf;
@@ -25975,6 +26057,23 @@ async function handleBulkPromotionPdfFile(file) {
       }
       if (resEl) {
         resEl.innerHTML = `<div style="padding:12px; background:#fffbeb; border:1px solid #fcd34d; border-radius:6px; color:#92400e; font-weight:bold;">${escapeHtml(parsed.errorMessage)}</div>`;
+      }
+      return;
+    }
+
+    if (parsed.hasError) {
+      if (progText) progText.textContent = '❌ เกิดข้อผิดพลาดจาก AI Vision API (ดูรายละเอียดด้านล่าง)';
+      if (rawWrap) rawWrap.style.display = 'block';
+      if (rawTextEl) rawTextEl.value = parsed.text || parsed.errorMessage || '';
+      if (stEl) {
+        stEl.style.display = 'block';
+        stEl.style.background = '#fef2f2';
+        stEl.style.borderColor = '#f87171';
+        stEl.style.color = '#991b1b';
+        stEl.innerHTML = `<b>${escapeHtml(parsed.errorMessage)}</b>`;
+      }
+      if (resEl) {
+        resEl.innerHTML = `<div style="padding:12px; background:#fef2f2; border:1px solid #f87171; border-radius:6px; color:#991b1b; font-weight:bold; white-space:pre-wrap;">${escapeHtml(parsed.errorMessage)}</div>`;
       }
       return;
     }
@@ -26615,6 +26714,23 @@ async function handleBulkTransferPdfFile(file) {
       }
       if (resEl) {
         resEl.innerHTML = `<div style="padding:12px; background:#fffbeb; border:1px solid #fcd34d; border-radius:6px; color:#92400e; font-weight:bold;">${escapeHtml(parsed.errorMessage)}</div>`;
+      }
+      return;
+    }
+
+    if (parsed.hasError) {
+      if (progText) progText.textContent = '❌ เกิดข้อผิดพลาดจาก AI Vision API (ดูรายละเอียดด้านล่าง)';
+      if (rawWrap) rawWrap.style.display = 'block';
+      if (rawTextEl) rawTextEl.value = parsed.text || parsed.errorMessage || '';
+      if (stEl) {
+        stEl.style.display = 'block';
+        stEl.style.background = '#fef2f2';
+        stEl.style.borderColor = '#f87171';
+        stEl.style.color = '#991b1b';
+        stEl.innerHTML = `<b>${escapeHtml(parsed.errorMessage)}</b>`;
+      }
+      if (resEl) {
+        resEl.innerHTML = `<div style="padding:12px; background:#fef2f2; border:1px solid #f87171; border-radius:6px; color:#991b1b; font-weight:bold; white-space:pre-wrap;">${escapeHtml(parsed.errorMessage)}</div>`;
       }
       return;
     }

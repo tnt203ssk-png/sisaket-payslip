@@ -2188,3 +2188,11 @@
   1. อัปเกรด `action=ocr_scanned_pdf_page` ใน `functions/api/slip.js`: เพิ่มคำสั่ง Prompt ระบุชัดให้อ่านเอกสารตะแคง 90° ตามแนวหัวตารางจริง (`ที่ | ชื่อ-สกุล | คุณวุฒิ | ตำแหน่ง/สังกัด | เลขที่ตำแหน่ง | เงินเดือน | ตั้งแต่วันที่`), บังคับแปลงเลขไทย→อารบิกทุกฟิลด์, แยก `position` + `new_level` อัตโนมัติ, เพิ่ม `maxOutputTokens: 8192` + ตัวกู้คืน JSON object หากถูกตัดปลาย, และคืน Response มาตรฐาน `{ ok: true, success: true, rows: [...], raw_text: "..." }`
   2. อัปเกรด `parseThaiOrderPdf` ใน `data70.js`: นำ `res.rows` เข้าตาราง Preview ทันทีพร้อมแปลงเลขไทย→อารบิกซ้ำทุกฟิลด์โดยไม่ผ่าน Regex ข้อความดิบซ้ำ, อ่านครบทุกหน้า (ไม่จำกัด 4 หน้า), และใส่ `res.raw_text` ลงกล่องข้อความดิบเสมอไม่ให้ว่างเปล่า
   3. ปรับเลขที่คำสั่งรุ่นแรก 9 รายในปุ่มโหลดด่วนเป็น `2020/2567` (`index.html`, `data70.js`) และอัปเดต Cache Busting เป็น `data70.js?v=20270102l`
+
+### #133 — แก้ไขปัญหา AI Vision คืน 0 รายการ: Auto-Rotate -90° สำหรับตารางสแกนแนวนอน, `extractJsonBlock`, แจ้ง Error จริงไม่กลืน Error และจับคู่ รพ.สต. กับ `CHOSPITAL_SISAKET` — 2027-01-02
+- **คำสั่ง:** วิเคราะห์และแก้ไขปัญหา "อ่าน PDF สำเร็จ 4 หน้า [AI Vision (cloud)] — พบรายชื่อ 0 รายการ" เมื่ออัปโหลดไฟล์ PDF สแกนที่มีหน้าตารางเอียง 90 องศา ครบทั้ง 4 ข้อ
+- **สิ่งที่ดำเนินการ:**
+  1. เพิ่ม `renderPdfPageToJpeg(page, scale, rotateDeg)` ใน `data70.js` หมุนภาพทวนเข็มนาฬิกา `-90°` (`ctx.rotate(-Math.PI / 2)`) อัตโนมัติสำหรับหน้า 2+ ที่ความสูงมากกว่าความกว้าง (ตารางแนวนอนที่สแกนตะแคง) และลองมุม `0°` ซ้ำหากยังได้ 0 แถว
+  2. อัปเกรด `action=ocr_scanned_pdf_page` ใน `functions/api/slip.js`: ถอด `responseMimeType` ที่อาจทำให้ Vertex AI Express (`AQ.`) คืนค่าว่าง, สั่งตอบเป็น JSON Object `{"order_no", "order_date", "rows", "raw_text"}`, เพิ่ม `extractJsonBlock(text)`, แปลงเลขไทย→อารบิก + วันที่ พ.ศ. ทันที และส่ง `{ ok: false, error: "..." }` เต็มรูปแบบเมื่อ Gemini API เกิด Error (ห้ามกลืน Error เป็น `rows: []`)
+  3. อัปเกรด `parseThaiOrderPdf` และตัวจัดการหน้าต่างใน `data70.js`: แสดงกล่องเตือนสีแดงทันทีเมื่อ `!res.ok`, นำ `res.rows` เข้าตาราง Preview พร้อมจับคู่ `hospname` เข้ากับ `CHOSPITAL_SISAKET` (`resolveHoscodeFromChospital`), และใส่ `res.raw_text` ลงกล่องข้อความดิบเสมอ
+  4. อัปเดต Cache Busting `data70.js?v=20270102m` ใน `index.html`
