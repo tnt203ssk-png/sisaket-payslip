@@ -25104,6 +25104,544 @@ function parseBulkPromotionOrderRows(rows, defaults) {
   return out;
 }
 
+let bulkPromoPdfAbortRequested = false;
+
+function thaiDigitsToArabicPromo(str) {
+  const map = { '๐': '0', '๑': '1', '๒': '2', '๓': '3', '๔': '4', '๕': '5', '๖': '6', '๗': '7', '๘': '8', '๙': '9' };
+  return String(str || '').replace(/[๐-๙]/g, (ch) => map[ch] || ch);
+}
+
+function parseThaiLongDateToIsoPromo(rawStr) {
+  const s = thaiDigitsToArabicPromo(rawStr).replace(/\s+/g, ' ').trim();
+  if (!s) return '';
+  if (/^\d{4}-\d{2}-\d{2}$/.test(s)) {
+    const y = Number(s.slice(0, 4));
+    return y < 2400 ? `${y + 543}${s.slice(4)}` : s;
+  }
+  const slashMatch = s.match(/(\d{1,2})\s*[\/\-]\s*(\d{1,2})\s*[\/\-]\s*(\d{2,4})/);
+  if (slashMatch) {
+    const dd = String(Number(slashMatch[1])).padStart(2, '0');
+    const mm = String(Number(slashMatch[2])).padStart(2, '0');
+    let yy = Number(slashMatch[3]);
+    if (yy < 100) yy += 2500;
+    else if (yy < 2400) yy += 543;
+    return `${yy}-${mm}-${dd}`;
+  }
+  const monthPairs = [
+    ['มกราคม', '01'], ['ม\\.ค\\.?', '01'],
+    ['กุมภาพันธ์', '02'], ['ก\\.พ\\.?', '02'],
+    ['มีนาคม', '03'], ['มี\\.ค\\.?', '03'],
+    ['เมษายน', '04'], ['เม\\.ย\\.?', '04'],
+    ['พฤษภาคม', '05'], ['พ\\.ค\\.?', '05'],
+    ['มิถุนายน', '06'], ['มิ\\.ย\\.?', '06'],
+    ['กรกฎาคม', '07'], ['ก\\.ค\\.?', '07'],
+    ['สิงหาคม', '08'], ['ส\\.ค\\.?', '08'],
+    ['กันยายน', '09'], ['ก\\.ย\\.?', '09'],
+    ['ตุลาคม', '10'], ['ต\\.ค\\.?', '10'],
+    ['พฤศจิกายน', '11'], ['พ\\.ย\\.?', '11'],
+    ['ธันวาคม', '12'], ['ธ\\.ค\\.?', '12']
+  ];
+  for (const [pat, mm] of monthPairs) {
+    const re = new RegExp(`(\\d{1,2})\\s+${pat}\\s*(?:พ\\.ศ\\.\\s*)?(\\d{2,4})`);
+    const m = s.match(re);
+    if (m) {
+      const dd = String(Number(m[1])).padStart(2, '0');
+      let yy = Number(m[2]);
+      if (yy < 100) yy += 2500;
+      else if (yy < 2400) yy += 543;
+      return `${yy}-${mm}-${dd}`;
+    }
+  }
+  return formatThaiDateISO(s) || '';
+}
+
+function extractPromoOrderMetadataFromText(fullText, fileName) {
+  const txt = thaiDigitsToArabicPromo(fullText);
+  const fn = thaiDigitsToArabicPromo(fileName || '');
+  let orderNo = '';
+  const ordMatch = txt.match(/ที่\s*(\d{1,5}\s*\/\s*25\d{2})/);
+  if (ordMatch) orderNo = ordMatch[1].replace(/\s+/g, '');
+  else {
+    const fnOrd = fn.match(/(\d{3,5})[\/_\-](25\d{2})/);
+    if (fnOrd) orderNo = `${fnOrd[1]}/${fnOrd[2]}`;
+  }
+
+  let orderDate = '';
+  const dtMatch = txt.match(/(?:สั่ง\s*ณ\s*วันที่|ลงวันที่)\s*([^\n]{5,40})/);
+  if (dtMatch) orderDate = parseThaiLongDateToIsoPromo(dtMatch[1]);
+
+  const knownPositions = [
+    'พยาบาลวิชาชีพ',
+    'นักวิชาการสาธารณสุข',
+    'เจ้าพนักงานทันตสาธารณสุข',
+    'เจ้าพนักงานสาธารณสุข',
+    'เจ้าพนักงานเภสัชกรรม',
+    'แพทย์แผนไทย',
+    'นักกายภาพบำบัด',
+    'นักเทคนิคการแพทย์',
+    'นักโภชนาการ',
+    'นักจัดการงานทั่วไป',
+    'นักวิเคราะห์นโยบายและแผน',
+    'นักวิชาการเงินและบัญชี',
+    'เจ้าพนักงานธุรการ'
+  ];
+  let defaultPosition = '';
+  for (const pos of knownPositions) {
+    if (txt.includes(pos)) {
+      defaultPosition = pos;
+      break;
+    }
+  }
+  if (!defaultPosition) {
+    if (/พยบ|พยาบาล/.test(fn)) defaultPosition = 'พยาบาลวิชาชีพ';
+    else if (/นว\.|นวก|สาสุข|สาธารณสุข/.test(fn)) defaultPosition = 'นักวิชาการสาธารณสุข';
+    else if (/จพ\./.test(fn)) defaultPosition = 'เจ้าพนักงานสาธารณสุข';
+  }
+
+  let defaultLevel = '';
+  if (txt.includes('ชำนาญการพิเศษ') || /ชนพ/.test(fn)) defaultLevel = 'ชำนาญการพิเศษ';
+  else if (txt.includes('เชี่ยวชาญ')) defaultLevel = 'เชี่ยวชาญ';
+  else if (txt.includes('อาวุโส')) defaultLevel = 'อาวุโส';
+  else if (txt.includes('ชำนาญการ')) defaultLevel = 'ชำนาญการ';
+  else if (txt.includes('ชำนาญงาน')) defaultLevel = 'ชำนาญงาน';
+
+  return { orderNo, orderDate, defaultPosition, defaultLevel };
+}
+
+function normalizePromoPositionNo(rawPos) {
+  return thaiDigitsToArabicPromo(rawPos)
+    .replace(/\s+/g, '')
+    .replace(/\(ก\)$/g, '(ถ)')
+    .replace(/\[ถ\]$/g, '(ถ)')
+    .trim();
+}
+
+function parsePromotionOrderPdfText(fullText, defaults) {
+  const normalized = thaiDigitsToArabicPromo(fullText || '').replace(/\r/g, '\n');
+  const rawLines = normalized
+    .split('\n')
+    .map((ln) => ln.replace(/\s+/g, ' ').trim())
+    .filter(Boolean);
+
+  const defPos = (defaults && defaults.default_position) || 'พยาบาลวิชาชีพ';
+  const defLvl = (defaults && defaults.default_level) || 'ชำนาญการพิเศษ';
+
+  const skipBoilerplateRe = /^(?:หน้า\s*\d+|บัญชีรายละเอียดแนบท้าย|ลำดับที่|ชื่อ\s*-\s*สกุล|ตำแหน่งเดิม|ตำแหน่งที่แต่งตั้ง|หมายเหตุ|ลงชื่อ|สำเนาถูกต้อง|คำสั่งองค์การบริหารส่วนจังหวัด|องค์การบริหารส่วนจังหวัดศรีสะเกษ|อาศัยอำนาจ|ทั้งนี้\s*ตั้งแต่|สั่ง\s*ณ\s*วันที่)/;
+  const excludeNameRe = /(?:นายกองค์การบริหารส่วนจังหวัด|นายก\s*อบจ|รองนายก|ปลัดองค์การบริหารส่วนจังหวัด|หัวหน้าสำนักปลัด|ผู้อำนวยการกอง|วิชิต\s+ไตรสรณกุล|ผู้ว่าราชการจังหวัด)/;
+  const nameAnchorRe = /(?:^|\s|\d[\.\)]\s*)((?:ว่าที่\s*ร้อยตรี|ว่าที่\s*ร\.ต\.|นางสาว|นาย|นาง|น\.ส\.|พ\.จ\.อ\.|จ\.ส\.อ\.|ส\.อ\.)\s*[ก-ฮะ-์]{2,30}\s+[ก-ฮะ-์]{2,35})/;
+  const posNoRe = /\b(\d{2}\s*-\s*\d\s*-\s*\d{2}\s*-\s*\d{4}\s*-\s*\d{3,4}(?:\s*\([ถก]\))?)/g;
+  const hospRe = /((?:รพ\.สต\.|โรงพยาบาลส่งเสริมสุขภาพตำบล|สถานีอนามัยเฉลิมพระเกียรติฯ?|สถานีอนามัย|กองสาธารณสุข|สำนักปลัด|สำนักคลัง|สำนักช่าง|กองยุทธศาสตร์|กองการศึกษา|กองการเจ้าหน้าที่)[ก-ฮะ-์\.\s]{2,45}?)(?=\s+(?:ต\.|ตำบล|อ\.|อำเภอ|เลขที่|ระดับ|ชำนาญ|อาวุโส|ปฏิบัติ|\d{2}-|\d{2,3},)|$)/;
+  const knownPositions = [
+    'พยาบาลวิชาชีพ', 'นักวิชาการสาธารณสุข', 'เจ้าพนักงานทันตสาธารณสุข',
+    'เจ้าพนักงานสาธารณสุข', 'เจ้าพนักงานเภสัชกรรม', 'แพทย์แผนไทย',
+    'นักกายภาพบำบัด', 'นักเทคนิคการแพทย์', 'นักโภชนาการ',
+    'นักจัดการงานทั่วไป', 'นักวิเคราะห์นโยบายและแผน', 'นักวิชาการเงินและบัญชี', 'เจ้าพนักงานธุรการ'
+  ];
+
+  const blocks = [];
+  let currentBlock = null;
+
+  for (const line of rawLines) {
+    if (skipBoilerplateRe.test(line)) continue;
+    if (excludeNameRe.test(line)) {
+      if (currentBlock) { blocks.push(currentBlock); currentBlock = null; }
+      continue;
+    }
+    const nm = line.match(nameAnchorRe);
+    if (nm && nm[1] && !excludeNameRe.test(nm[1])) {
+      if (currentBlock) blocks.push(currentBlock);
+      currentBlock = {
+        fullname: normalizeFullnameSpaces(nm[1].replace(/^น\.ส\.\s*/, 'นางสาว')),
+        lines: [line]
+      };
+    } else if (currentBlock && currentBlock.lines.length < 8) {
+      currentBlock.lines.push(line);
+    }
+  }
+  if (currentBlock) blocks.push(currentBlock);
+
+  const items = [];
+  const seenKey = new Set();
+
+  for (const blk of blocks) {
+    const joined = blk.lines.join(' ');
+    const posMatches = [];
+    let pm;
+    posNoRe.lastIndex = 0;
+    while ((pm = posNoRe.exec(joined)) !== null) {
+      const cleanedPos = normalizePromoPositionNo(pm[1]);
+      if (cleanedPos) posMatches.push(cleanedPos);
+    }
+    const oldPosNo = posMatches[0] || '';
+    const newPosNo = posMatches.length >= 2 ? posMatches[posMatches.length - 1] : oldPosNo;
+
+    let hname = '';
+    const hm = joined.match(hospRe);
+    if (hm && hm[1]) hname = normalizeFullnameSpaces(hm[1].replace(/^โรงพยาบาลส่งเสริมสุขภาพตำบล\s*/, 'รพ.สต.'));
+
+    let targetPosition = defPos;
+    for (const kp of knownPositions) {
+      if (joined.includes(kp)) {
+        targetPosition = kp;
+        break;
+      }
+    }
+
+    const levelMatches = joined.match(/(?:ชำนาญการพิเศษ|เชี่ยวชาญ|อาวุโส|ชำนาญการ|ชำนาญงาน)/g);
+    const targetLevel = levelMatches && levelMatches.length > 0 ? levelMatches[levelMatches.length - 1] : defLvl;
+
+    let newSalary = 0;
+    const salMatches = joined.match(/\b([1-9]\d,\d{3}|[2-9]\d{4})\b/g) || [];
+    for (const sm of salMatches) {
+      const num = Number(sm.replace(/,/g, ''));
+      if (num >= 15000 && num <= 99999 && num > newSalary) newSalary = num;
+    }
+
+    let effectiveDate = '';
+    const dtMatches = joined.match(/\d{1,2}\s+(?:มกราคม|กุมภาพันธ์|มีนาคม|เมษายน|พฤษภาคม|มิถุนายน|กรกฎาคม|สิงหาคม|กันยายน|ตุลาคม|พฤศจิกายน|ธันวาคม|ม\.ค\.?|ก\.พ\.?|มี\.ค\.?|เม\.ย\.?|พ\.ค\.?|มิ\.ย\.?|ก\.ค\.?|ส\.ค\.?|ก\.ย\.?|ต\.ค\.?|พ\.ย\.?|ธ\.ค\.?)\s*(?:พ\.ศ\.\s*)?\d{2,4}|\d{1,2}[\/\-]\d{1,2}[\/\-]\d{2,4}/g) || [];
+    if (dtMatches.length > 0) {
+      effectiveDate = parseThaiLongDateToIsoPromo(dtMatches[dtMatches.length - 1]);
+    }
+
+    // ต้องมีอย่างน้อยเลขตำแหน่ง หรือ เงินเดือน หรือ รพ.สต. หรือ วันที่มีผล เพื่อกรองชื่อที่ไม่ใช่แถวตาราง (เช่น ชื่อในย่อหน้าคำนำ)
+    if (!oldPosNo && !newPosNo && !hname && !newSalary && !effectiveDate && blocks.length > 1) continue;
+
+    const dedupeKey = `${blk.fullname}|${newPosNo || oldPosNo}`;
+    if (seenKey.has(dedupeKey)) continue;
+    seenKey.add(dedupeKey);
+
+    items.push({
+      fullname: blk.fullname,
+      hname,
+      old_position_no: oldPosNo,
+      new_position_no: newPosNo,
+      target_position: targetPosition,
+      target_level: targetLevel,
+      new_salary: newSalary,
+      effective_date: effectiveDate
+    });
+  }
+
+  // Fallback: หาก OCR อ่านคำนำหน้าชื่อไม่ติด แต่พบเลขที่ตำแหน่งในเอกสาร ให้ดึงตามเลขที่ตำแหน่งเพื่อจับคู่ใน Dry-Run
+  if (items.length === 0) {
+    const posSeen = new Set();
+    for (const line of rawLines) {
+      posNoRe.lastIndex = 0;
+      let pm;
+      while ((pm = posNoRe.exec(line)) !== null) {
+        const pno = normalizePromoPositionNo(pm[1]);
+        if (!pno || posSeen.has(pno)) continue;
+        posSeen.add(pno);
+        items.push({
+          fullname: '',
+          hname: '',
+          old_position_no: pno,
+          new_position_no: pno,
+          target_position: defPos,
+          target_level: defLvl,
+          new_salary: 0,
+          effective_date: ''
+        });
+      }
+    }
+  }
+
+  return items;
+}
+
+function renderBulkPromoEditablePreview() {
+  const stEl = document.getElementById('bulkPromoStatus');
+  const resEl = document.getElementById('bulkPromoResultWrap');
+  const btnDry = document.getElementById('btnBulkPromoDryRun');
+  const btnCommit = document.getElementById('btnBulkPromoCommit');
+  const cnt = Array.isArray(bulkPromoParsedItems) ? bulkPromoParsedItems.length : 0;
+
+  if (btnDry) { btnDry.disabled = cnt === 0; btnDry.style.opacity = cnt === 0 ? '0.6' : '1'; }
+  if (btnCommit) { btnCommit.disabled = cnt === 0; btnCommit.style.opacity = cnt === 0 ? '0.6' : '1'; }
+
+  if (stEl) {
+    stEl.style.display = 'block';
+    stEl.style.background = cnt > 0 ? '#eff6ff' : '#fef2f2';
+    stEl.style.borderColor = cnt > 0 ? '#93c5fd' : '#fca5a5';
+    stEl.style.color = cnt > 0 ? '#1e3a8a' : '#991b1b';
+    stEl.innerHTML = cnt > 0
+      ? `✅ อ่านไฟล์ <b>${escapeHtml(bulkPromoFileName || 'เอกสาร')}</b> สำเร็จ: พบรายชื่อพร้อมตรวจสอบ/อัปเดตระดับ <b>${cnt}</b> รายการ (สามารถแก้ไขข้อความในตารางด้านล่างก่อนกด Dry-Run ได้ทันที)`
+      : `⚠️ ยังไม่พบรายชื่อหรือเลขที่ตำแหน่งที่ชัดเจนในไฟล์ <b>${escapeHtml(bulkPromoFileName || 'เอกสาร')}</b> — กรุณาเปิดกล่อง "📝 ดู/แก้ไขข้อความดิบที่อ่านได้จาก PDF" ด้านบน หรือกด "➕ เพิ่มแถว" ด้านล่าง`;
+  }
+
+  if (!resEl) return;
+  const rowsHtml = bulkPromoParsedItems.map((it, i) => `
+    <tr>
+      <td align="center" style="border:1px solid #cbd5e1;">${i + 1}</td>
+      <td style="border:1px solid #cbd5e1;">
+        <input type="text" value="${escapeHtml(it.fullname || '')}" onchange="updateBulkPromoItemField(${i}, 'fullname', this.value)" placeholder="ชื่อ-สกุล" style="width:100%; box-sizing:border-box; padding:3px 5px; font-size:12px; font-weight:bold; border:1px solid #e2e8f0; border-radius:3px;">
+        <input type="text" value="${escapeHtml(it.hname || '')}" onchange="updateBulkPromoItemField(${i}, 'hname', this.value)" placeholder="รพ.สต./สังกัด" style="width:100%; box-sizing:border-box; padding:2px 5px; font-size:11px; color:#475569; border:1px solid #f1f5f9; border-radius:3px; margin-top:2px;">
+      </td>
+      <td style="border:1px solid #cbd5e1;">
+        <input type="text" value="${escapeHtml(it.new_position_no || it.old_position_no || '')}" onchange="updateBulkPromoItemField(${i}, 'position_no', this.value)" placeholder="55-1-06-3601-xxx(ถ)" style="width:100%; box-sizing:border-box; padding:3px 5px; font-family:Consolas, monospace; font-size:11.5px; border:1px solid #e2e8f0; border-radius:3px;">
+      </td>
+      <td style="border:1px solid #cbd5e1;">
+        <input type="text" value="${escapeHtml(it.target_position || '')}" onchange="updateBulkPromoItemField(${i}, 'target_position', this.value)" placeholder="ตำแหน่ง" style="width:100%; box-sizing:border-box; padding:2px 4px; font-size:11.5px; border:1px solid #e2e8f0; border-radius:3px;">
+        <input type="text" value="${escapeHtml(it.target_level || '')}" onchange="updateBulkPromoItemField(${i}, 'target_level', this.value)" placeholder="ระดับใหม่" style="width:100%; box-sizing:border-box; padding:2px 4px; font-size:11.5px; font-weight:bold; color:#92400e; border:1px solid #fde68a; border-radius:3px; margin-top:2px;">
+      </td>
+      <td style="border:1px solid #cbd5e1;">
+        <input type="text" value="${it.new_salary > 0 ? it.new_salary : ''}" onchange="updateBulkPromoItemField(${i}, 'new_salary', this.value)" placeholder="เงินเดือน" style="width:100%; box-sizing:border-box; padding:2px 4px; font-size:11.5px; border:1px solid #e2e8f0; border-radius:3px; text-align:right;">
+        <input type="text" value="${escapeHtml(it.effective_date || '')}" onchange="updateBulkPromoItemField(${i}, 'effective_date', this.value)" placeholder="2568-10-01" style="width:100%; box-sizing:border-box; padding:2px 4px; font-size:11px; border:1px solid #e2e8f0; border-radius:3px; margin-top:2px; text-align:center;">
+      </td>
+      <td align="center" style="border:1px solid #cbd5e1;">
+        <button type="button" onclick="deleteBulkPromoItem(${i})" title="ลบแถวนี้" style="background:#fee2e2; color:#b91c1c; border:1px solid #fca5a5; padding:2px 6px; border-radius:4px; cursor:pointer; font-size:11px;">🗑️</button>
+      </td>
+    </tr>
+  `).join('');
+
+  resEl.innerHTML = `
+    <div style="display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:8px; margin-bottom:6px;">
+      <div style="font-weight:bold; color:#334155;">รายการที่อ่านได้ทั้งหมด (${cnt} ราย) — แก้ไขในช่องได้ทันทีก่อนกด Dry-Run:</div>
+      <div style="display:flex; gap:6px; flex-wrap:wrap;">
+        <button type="button" onclick="addBulkPromoBlankRow()" style="background:#0284c7; color:#fff; border:none; padding:4px 10px; border-radius:4px; font-size:11.5px; font-weight:bold; cursor:pointer;">➕ เพิ่มแถว</button>
+        <button type="button" onclick="exportBulkPromoParsedToExcel()" ${cnt === 0 ? 'disabled' : ''} style="background:#15803d; color:#fff; border:none; padding:4px 10px; border-radius:4px; font-size:11.5px; font-weight:bold; cursor:pointer; ${cnt === 0 ? 'opacity:0.5;' : ''}">📊 ส่งออกเป็น Excel (.xlsx)</button>
+      </div>
+    </div>
+    <table width="100%" cellspacing="0" cellpadding="4" style="border-collapse:collapse; background:#fff; font-size:12px;">
+      <thead>
+        <tr style="background:#fef3c7; color:#78350f;">
+          <th style="border:1px solid #cbd5e1; width:34px;">#</th>
+          <th style="border:1px solid #cbd5e1; text-align:left; min-width:190px;">ชื่อ-สกุล / รพ.สต.</th>
+          <th style="border:1px solid #cbd5e1; width:165px;">เลขตำแหน่ง</th>
+          <th style="border:1px solid #cbd5e1; width:145px;">ตำแหน่ง / ระดับใหม่</th>
+          <th style="border:1px solid #cbd5e1; width:110px;">เงินเดือน / มีผล</th>
+          <th style="border:1px solid #cbd5e1; width:38px;">ลบ</th>
+        </tr>
+      </thead>
+      <tbody>
+        ${rowsHtml || '<tr><td colspan="6" align="center" style="padding:14px; color:#64748b;">ยังไม่มีรายการ — กด "➕ เพิ่มแถว" หรือแก้ไขข้อความดิบด้านบนแล้วกดวิเคราะห์ใหม่</td></tr>'}
+      </tbody>
+    </table>`;
+}
+
+function updateBulkPromoItemField(idx, field, value) {
+  if (!Array.isArray(bulkPromoParsedItems) || !bulkPromoParsedItems[idx]) return;
+  const item = bulkPromoParsedItems[idx];
+  const val = String(value == null ? '' : value).trim();
+  if (field === 'position_no') {
+    const cleanPos = normalizePromoPositionNo(val);
+    item.old_position_no = cleanPos;
+    item.new_position_no = cleanPos;
+  } else if (field === 'new_salary') {
+    item.new_salary = Number(val.replace(/,/g, '')) || 0;
+  } else if (field === 'effective_date') {
+    item.effective_date = parseThaiLongDateToIsoPromo(val) || val;
+  } else {
+    item[field] = normalizeFullnameSpaces(val);
+  }
+}
+window.updateBulkPromoItemField = updateBulkPromoItemField;
+
+function deleteBulkPromoItem(idx) {
+  if (!Array.isArray(bulkPromoParsedItems)) return;
+  bulkPromoParsedItems.splice(idx, 1);
+  renderBulkPromoEditablePreview();
+}
+window.deleteBulkPromoItem = deleteBulkPromoItem;
+
+function addBulkPromoBlankRow() {
+  if (!Array.isArray(bulkPromoParsedItems)) bulkPromoParsedItems = [];
+  const defPos = document.getElementById('bulkPromoDefaultPos')?.value?.trim() || 'พยาบาลวิชาชีพ';
+  const defLvl = document.getElementById('bulkPromoDefaultLevel')?.value || 'ชำนาญการพิเศษ';
+  bulkPromoParsedItems.push({
+    fullname: '',
+    hname: '',
+    old_position_no: '',
+    new_position_no: '',
+    target_position: defPos,
+    target_level: defLvl,
+    new_salary: 0,
+    effective_date: ''
+  });
+  renderBulkPromoEditablePreview();
+}
+window.addBulkPromoBlankRow = addBulkPromoBlankRow;
+
+function reparseBulkPromoPdfRawText() {
+  const rawEl = document.getElementById('bulkPromoPdfRawText');
+  if (!rawEl) return;
+  const rawText = rawEl.value || '';
+  const defPos = document.getElementById('bulkPromoDefaultPos')?.value?.trim() || 'พยาบาลวิชาชีพ';
+  const defLvl = document.getElementById('bulkPromoDefaultLevel')?.value || 'ชำนาญการพิเศษ';
+  bulkPromoParsedItems = parsePromotionOrderPdfText(rawText, { default_position: defPos, default_level: defLvl });
+  renderBulkPromoEditablePreview();
+}
+window.reparseBulkPromoPdfRawText = reparseBulkPromoPdfRawText;
+
+function exportBulkPromoParsedToExcel() {
+  if (typeof XLSX === 'undefined') {
+    alert('ไม่พบไลบรารี SheetJS (XLSX) กรุณารีเฟรชหน้าเว็บ');
+    return;
+  }
+  if (!Array.isArray(bulkPromoParsedItems) || bulkPromoParsedItems.length === 0) {
+    alert('ไม่มีรายการสำหรับส่งออก');
+    return;
+  }
+  const orderNo = (document.getElementById('bulkPromoOrderNo')?.value || 'order').trim().replace(/[\/\\:*?"<>|]/g, '_');
+  const rows = [
+    ['ลำดับ', 'ชื่อ-สกุล', 'ตำแหน่ง', 'ระดับใหม่', 'รพ.สต./สังกัด', 'เลขที่ตำแหน่งเดิม', 'เลขที่ตำแหน่งใหม่', 'เงินเดือน', 'วันที่มีผล']
+  ];
+  bulkPromoParsedItems.forEach((it, idx) => {
+    rows.push([
+      idx + 1,
+      it.fullname || '',
+      it.target_position || '',
+      it.target_level || '',
+      it.hname || '',
+      it.old_position_no || it.new_position_no || '',
+      it.new_position_no || it.old_position_no || '',
+      it.new_salary > 0 ? it.new_salary : '',
+      it.effective_date || ''
+    ]);
+  });
+  const ws = XLSX.utils.aoa_to_sheet(rows);
+  ws['!cols'] = [{ wch: 7 }, { wch: 28 }, { wch: 22 }, { wch: 16 }, { wch: 26 }, { wch: 22 }, { wch: 22 }, { wch: 12 }, { wch: 14 }];
+  const wb = XLSX.utils.book_new();
+  XLSX.utils.book_append_sheet(wb, ws, 'บัญชีแนบท้ายคำสั่ง');
+  XLSX.writeFile(wb, `คำสั่งเลื่อนระดับ_${orderNo}_${bulkPromoParsedItems.length}ราย.xlsx`);
+}
+window.exportBulkPromoParsedToExcel = exportBulkPromoParsedToExcel;
+
+function abortBulkPromoPdfReading() {
+  bulkPromoPdfAbortRequested = true;
+}
+window.abortBulkPromoPdfReading = abortBulkPromoPdfReading;
+
+async function handleBulkPromotionPdfFile(file) {
+  const progWrap = document.getElementById('bulkPromoPdfProgressWrap');
+  const progText = document.getElementById('bulkPromoPdfProgressText');
+  const progBar = document.getElementById('bulkPromoPdfProgressBar');
+  const rawWrap = document.getElementById('bulkPromoPdfRawWrap');
+  const rawTextEl = document.getElementById('bulkPromoPdfRawText');
+  const stEl = document.getElementById('bulkPromoStatus');
+
+  bulkPromoPdfAbortRequested = false;
+  bulkPromoFileName = String(file.name || 'document.pdf').trim();
+  bulkPromoParsedItems = [];
+
+  if (progWrap) progWrap.style.display = 'block';
+  if (progBar) progBar.style.width = '5%';
+  if (progText) progText.textContent = `⏳ กำลังโหลด PDF.js และเปิดไฟล์ ${bulkPromoFileName}...`;
+  if (stEl) {
+    stEl.style.display = 'block';
+    stEl.style.background = '#eff6ff';
+    stEl.style.borderColor = '#93c5fd';
+    stEl.style.color = '#1e3a8a';
+    stEl.innerHTML = `⏳ กำลังอ่านไฟล์ PDF <b>${escapeHtml(bulkPromoFileName)}</b> บนเบราว์เซอร์ (รองรับทั้ง PDF ข้อความ และภาพสแกน OCR ภาษาไทย)...`;
+  }
+
+  try {
+    const pdfjsLib = await ensurePdfJsLoadedFor2570();
+    const arrayBuffer = await file.arrayBuffer();
+    const pdfDoc = await pdfjsLib.getDocument({ data: new Uint8Array(arrayBuffer) }).promise;
+    const totalPages = pdfDoc.numPages || 1;
+    const MAX_OCR_PAGES = 25;
+    let ocrUsedCount = 0;
+    let textLayerPageCount = 0;
+    let tesseractLib = null;
+    const allPageTexts = [];
+
+    for (let p = 1; p <= totalPages; p++) {
+      if (bulkPromoPdfAbortRequested) break;
+      const pctBase = Math.round(((p - 1) / totalPages) * 100);
+      if (progBar) progBar.style.width = `${Math.max(5, pctBase)}%`;
+      if (progText) progText.textContent = `📄 กำลังอ่านหน้า ${p}/${totalPages} (${bulkPromoFileName})...`;
+
+      const page = await pdfDoc.getPage(p);
+      const tc = await page.getTextContent();
+      const linesByY = [];
+      for (const item of (tc.items || [])) {
+        const str = String(item.str || '').trim();
+        if (!str) continue;
+        const y = Array.isArray(item.transform) ? Math.round(item.transform[5]) : 0;
+        const x = Array.isArray(item.transform) ? Number(item.transform[4] || 0) : 0;
+        let bucket = linesByY.find((b) => Math.abs(b.y - y) <= 4);
+        if (!bucket) {
+          bucket = { y, items: [] };
+          linesByY.push(bucket);
+        }
+        bucket.items.push({ x, str });
+      }
+      linesByY.sort((a, b) => b.y - a.y);
+      const pageLines = [];
+      for (const b of linesByY) {
+        b.items.sort((a, c) => a.x - c.x);
+        const lineStr = b.items.map((it) => it.str).join(' ').replace(/\s+/g, ' ').trim();
+        if (lineStr) pageLines.push(lineStr);
+      }
+      const pageText = pageLines.join('\n').trim();
+      const compactLen = pageText.replace(/\s+/g, '').length;
+
+      if (compactLen >= 45) {
+        textLayerPageCount++;
+        allPageTexts.push(`--- หน้า ${p} ---\n${pageText}`);
+      } else if (ocrUsedCount < MAX_OCR_PAGES) {
+        ocrUsedCount++;
+        if (progText) progText.textContent = `📷 หน้า ${p}/${totalPages} เป็นภาพสแกน — กำลังโหลด/รัน OCR ภาษาไทย (หน้าสแกนที่ ${ocrUsedCount}/${Math.min(totalPages, MAX_OCR_PAGES)})...`;
+        if (!tesseractLib) tesseractLib = await ensureTesseractLoadedFor2570();
+        const vp = page.getViewport({ scale: 2.0 });
+        const canvas = document.createElement('canvas');
+        canvas.width = vp.width;
+        canvas.height = vp.height;
+        const ctx2d = canvas.getContext('2d');
+        if (ctx2d) {
+          await page.render({ canvasContext: ctx2d, viewport: vp }).promise;
+          const dataUrl = canvas.toDataURL('image/png');
+          const res = await tesseractLib.recognize(dataUrl, 'tha+eng', {
+            logger: (m) => {
+              if (m && m.status === 'recognizing text' && progText) {
+                const subPct = Math.round((m.progress || 0) * 100);
+                progText.textContent = `📷 หน้า ${p}/${totalPages} — กำลังอ่าน OCR ภาษาไทย ${subPct}%...`;
+              }
+            }
+          });
+          const ocrTxt = String(res && res.data && res.data.text || '').trim();
+          if (ocrTxt) allPageTexts.push(`--- หน้า ${p} (OCR) ---\n${ocrTxt}`);
+        }
+      }
+    }
+
+    if (progBar) progBar.style.width = '100%';
+    if (progText) {
+      progText.textContent = bulkPromoPdfAbortRequested
+        ? `⏹ หยุดอ่าน PDF แล้ว (อ่านไป ${allPageTexts.length}/${totalPages} หน้า)`
+        : `✅ อ่าน PDF เสร็จสิ้น ${totalPages} หน้า (ข้อความ ${textLayerPageCount} หน้า, OCR ภาพสแกน ${ocrUsedCount} หน้า)`;
+    }
+
+    const fullText = allPageTexts.join('\n\n').trim();
+    if (rawWrap) rawWrap.style.display = 'block';
+    if (rawTextEl) rawTextEl.value = fullText;
+
+    const meta = extractPromoOrderMetadataFromText(fullText, bulkPromoFileName);
+    const noEl = document.getElementById('bulkPromoOrderNo');
+    const dtEl = document.getElementById('bulkPromoOrderDate');
+    const posEl = document.getElementById('bulkPromoDefaultPos');
+    const lvEl = document.getElementById('bulkPromoDefaultLevel');
+    if (meta.orderNo && noEl) noEl.value = meta.orderNo;
+    if (meta.orderDate && dtEl) dtEl.value = meta.orderDate;
+    if (meta.defaultPosition && posEl) posEl.value = meta.defaultPosition;
+    if (meta.defaultLevel && lvEl) lvEl.value = meta.defaultLevel;
+
+    const defPos = posEl?.value?.trim() || 'พยาบาลวิชาชีพ';
+    const defLvl = lvEl?.value || 'ชำนาญการพิเศษ';
+    bulkPromoParsedItems = parsePromotionOrderPdfText(fullText, { default_position: defPos, default_level: defLvl });
+    renderBulkPromoEditablePreview();
+  } catch (err) {
+    if (stEl) {
+      stEl.style.display = 'block';
+      stEl.style.background = '#fef2f2';
+      stEl.style.borderColor = '#f87171';
+      stEl.style.color = '#991b1b';
+      stEl.innerHTML = `❌ อ่านไฟล์ PDF ไม่สำเร็จ: ${escapeHtml(err && err.message ? err.message : String(err))}`;
+    }
+  }
+}
+
 function handleBulkPromotionOrderFile(event) {
   const inputEl = event && event.target ? event.target : null;
   const file = inputEl && inputEl.files ? inputEl.files[0] : null;
@@ -25112,23 +25650,22 @@ function handleBulkPromotionOrderFile(event) {
   const rawFileName = String(file.name || '').trim();
   const rawMime = String(file.type || '').toLowerCase();
   const isPdfFile = /\.pdf$/i.test(rawFileName) || rawMime === 'application/pdf';
-  const isAllowedExt = /\.(xlsx|xls|csv)$/i.test(rawFileName);
+  const isExcelCsv = /\.(xlsx|xls|csv)$/i.test(rawFileName);
 
   const stEl = document.getElementById('bulkPromoStatus');
   const resEl = document.getElementById('bulkPromoResultWrap');
   const btnDry = document.getElementById('btnBulkPromoDryRun');
   const btnCommit = document.getElementById('btnBulkPromoCommit');
+  const progWrap = document.getElementById('bulkPromoPdfProgressWrap');
+  const rawWrap = document.getElementById('bulkPromoPdfRawWrap');
 
-  // บล็อกการอัปโหลดไฟล์ .pdf และไฟล์ที่ไม่ใช่ Excel/CSV ทันทีที่เลือกไฟล์ (ป้องกันตัวอักษรต่างดาวและ HTTP 503)
-  if (isPdfFile || !isAllowedExt) {
+  if (!isPdfFile && !isExcelCsv) {
     if (inputEl) inputEl.value = '';
     bulkPromoParsedItems = [];
     bulkPromoFileName = '';
     if (btnDry) { btnDry.disabled = true; btnDry.style.opacity = '0.6'; }
     if (btnCommit) { btnCommit.disabled = true; btnCommit.style.opacity = '0.6'; }
-    const blockMsg = isPdfFile
-      ? `⛔ ไม่อนุญาตให้อัปโหลดไฟล์ .pdf (${rawFileName}) ในหน้าต่างนี้ เพื่อป้องกันปัญหาตัวอักษรต่างดาวและเซิร์ฟเวอร์ HTTP 503 — กรุณาใช้ไฟล์ Excel (.xlsx, .xls) หรือ CSV (.csv) ตามปุ่มไฟล์ตัวอย่างด้านบนแทน`
-      : `⛔ รองรับเฉพาะไฟล์ Excel (.xlsx, .xls) หรือ CSV (.csv) เท่านั้น ไม่รองรับไฟล์ "${rawFileName}"`;
+    const blockMsg = `⛔ รองรับเฉพาะไฟล์ Excel (.xlsx, .xls), CSV (.csv) หรือ PDF (.pdf) เท่านั้น ไม่รองรับไฟล์ "${rawFileName}"`;
     if (stEl) {
       stEl.style.display = 'block';
       stEl.style.background = '#fef2f2';
@@ -25143,12 +25680,21 @@ function handleBulkPromotionOrderFile(event) {
     return;
   }
 
+  // เส้นทางอ่านไฟล์ .pdf บนเบราว์เซอร์ (PDF.js + Tesseract.js OCR อัตโนมัติ, ไม่ส่งไฟล์ PDF เข้าเซิร์ฟเวอร์ — Zero HTTP 503)
+  if (isPdfFile) {
+    handleBulkPromotionPdfFile(file);
+    return;
+  }
+
+  if (progWrap) progWrap.style.display = 'none';
+  if (rawWrap) rawWrap.style.display = 'none';
+
   if (typeof XLSX === 'undefined') {
     alert('ไม่พบไลบรารี SheetJS (XLSX) กรุณารีเฟรชหน้าเว็บแล้วลองใหม่');
     return;
   }
 
-  // เติมเลขที่คำสั่ง/วันที่/ระดับอัตโนมัติหากชื่อไฟล์ตรงกับคำสั่งมาตรฐาน 2540/2569 หรือ 2614/2569
+  // เติมเลขที่คำสั่ง/วันที่/ระดับอัตโนมัติหากชื่อไฟล์ตรงกับคำสั่งมาตรฐาน 2540/2569, 2614/2569 หรือ 2870/2567
   if (/2540/.test(rawFileName)) {
     const noEl = document.getElementById('bulkPromoOrderNo');
     const dtEl = document.getElementById('bulkPromoOrderDate');
@@ -25185,45 +25731,7 @@ function handleBulkPromotionOrderFile(event) {
       const defPos = document.getElementById('bulkPromoDefaultPos')?.value?.trim() || 'พยาบาลวิชาชีพ';
       const defLvl = document.getElementById('bulkPromoDefaultLevel')?.value || 'ชำนาญการพิเศษ';
       bulkPromoParsedItems = parseBulkPromotionOrderRows(rows, { default_position: defPos, default_level: defLvl });
-
-      const cnt = bulkPromoParsedItems.length;
-      if (btnDry) { btnDry.disabled = cnt === 0; btnDry.style.opacity = cnt === 0 ? '0.6' : '1'; }
-      if (btnCommit) { btnCommit.disabled = cnt === 0; btnCommit.style.opacity = cnt === 0 ? '0.6' : '1'; }
-      if (stEl) {
-        stEl.style.display = 'block';
-        stEl.style.background = cnt > 0 ? '#eff6ff' : '#fef2f2';
-        stEl.style.borderColor = cnt > 0 ? '#93c5fd' : '#fca5a5';
-        stEl.style.color = cnt > 0 ? '#1e3a8a' : '#991b1b';
-        stEl.innerHTML = cnt > 0
-          ? `✅ อ่านไฟล์ <b>${escapeHtml(bulkPromoFileName)}</b> สำเร็จ: พบรายชื่อพร้อมตรวจสอบ/อัปเดตระดับ <b>${cnt}</b> รายการ`
-          : `❌ ไม่พบรายชื่อหรือเลขที่ตำแหน่งในไฟล์ <b>${escapeHtml(bulkPromoFileName)}</b>`;
-      }
-      if (resEl && cnt > 0) {
-        resEl.innerHTML = `
-          <div style="font-weight:bold; color:#334155; margin-bottom:6px;">ตัวอย่างรายการที่อ่านได้ (${Math.min(30, cnt)} จาก ${cnt} ราย):</div>
-          <table width="100%" cellspacing="0" cellpadding="4" style="border-collapse:collapse; background:#fff; font-size:12px;">
-            <thead>
-              <tr style="background:#fef3c7; color:#78350f;">
-                <th style="border:1px solid #cbd5e1; width:40px;">#</th>
-                <th style="border:1px solid #cbd5e1; text-align:left;">ชื่อ-สกุล / หน่วยงาน</th>
-                <th style="border:1px solid #cbd5e1;">เลขตำแหน่ง</th>
-                <th style="border:1px solid #cbd5e1;">ระดับใหม่</th>
-                <th style="border:1px solid #cbd5e1;">เงินเดือน / มีผล</th>
-              </tr>
-            </thead>
-            <tbody>
-              ${bulkPromoParsedItems.slice(0, 30).map((it, i) => `
-                <tr>
-                  <td align="center" style="border:1px solid #cbd5e1;">${i + 1}</td>
-                  <td style="border:1px solid #cbd5e1;"><b>${escapeHtml(it.fullname || '-')}</b><div style="font-size:11px; color:#64748b;">${escapeHtml(it.hname || '')}</div></td>
-                  <td align="center" style="border:1px solid #cbd5e1; font-family:Consolas, monospace;">${escapeHtml(it.old_position_no && it.old_position_no !== it.new_position_no ? `${it.old_position_no} → ${it.new_position_no}` : (it.new_position_no || '-'))}</td>
-                  <td align="center" style="border:1px solid #cbd5e1; font-weight:bold; color:#92400e;">${escapeHtml(it.target_level)}</td>
-                  <td align="center" style="border:1px solid #cbd5e1;">${it.new_salary > 0 ? it.new_salary.toLocaleString('th-TH') : '-'} / ${escapeHtml(it.effective_date || '-')}</td>
-                </tr>
-              `).join('')}
-            </tbody>
-          </table>`;
-      }
+      renderBulkPromoEditablePreview();
     } catch (err) {
       alert('❌ อ่านไฟล์ไม่สำเร็จ: ' + (err && err.message ? err.message : String(err)));
     }

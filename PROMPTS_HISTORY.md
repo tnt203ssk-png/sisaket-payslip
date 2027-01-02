@@ -2150,3 +2150,11 @@
   - `data70.js`: เพิ่ม auto-detect ชื่อไฟล์ `/2870|ชนพ9ราย/` และฟังก์ชัน `loadPresetPromotionOrder2870()` เติมเลขคำสั่ง `2870/2567`, วันที่ `2567-10-07`, ตำแหน่ง `นักวิชาการสาธารณสุข`, ระดับ `ชำนาญการพิเศษ` และสั่ง Dry-Run ทันที
 - **ผลการตรวจสอบ (Verification):**
   - ผ่าน V8 Syntax Check (`data70.js`) และ Push ขึ้น `origin/main` เรียบร้อยแล้ว
+
+### #128 — ระบบอ่านไฟล์คำสั่งเลื่อนระดับ `.pdf` บนเบราว์เซอร์ (PDF.js + OCR ภาษาไทยอัตโนมัติ) — 2027-01-02
+- **คำสั่ง:** ต้องการให้สร้างคำสั่งอ่านไฟล์ .pdf เพื่อรองรับอนาคตในการนำเข้า
+- **สิ่งที่ดำเนินการ:**
+  - เปิดรับไฟล์ `.pdf` ในหน้าต่าง `#bulkPromotionOrderModal` (`index.html`, `data70.js`) พร้อมตัวอ่านฝั่งเบราว์เซอร์ 100% (Zero HTTP 503): สกัดข้อความด้วย `PDF.js` และรัน OCR ภาษาไทย (`Tesseract.js tha+eng`) อัตโนมัติสำหรับหน้าภาพสแกน พร้อม Progress Bar และปุ่ม `⏹ หยุดอ่าน`
+  - เพิ่มตัวแยกข้อมูลคำสั่งเลื่อนระดับภาษาไทย (`extractPromoOrderMetadataFromText`, `parsePromotionOrderPdfText`, `parseThaiLongDateToIsoPromo`, `thaiDigitsToArabicPromo`) รองรับแปลงเลขไทย→อารบิก, ดึงเลขที่คำสั่ง/วันที่/ตำแหน่ง/ระดับ/ชื่อ-สกุล/รพ.สต./เลขที่ตำแหน่ง/เงินเดือน/วันที่มีผล
+  - เพิ่มตารางตรวจทานแก้ไขได้ทันทีทุกช่อง (`renderBulkPromoEditablePreview`), กล่องแก้ไขข้อความดิบเพื่อวิเคราะห์ซ้ำ (`reparseBulkPromoPdfRawText`), ปุ่มเพิ่ม/ลบแถว, และปุ่ม **`📊 ส่งออกเป็น Excel (.xlsx)`** (`exportBulkPromoParsedToExcel`)
+  - เพิ่มกฎข้อ 53 ใน `.antigravityrules` และอัปเดต Cache Busting `data70.js?v=20270102h`

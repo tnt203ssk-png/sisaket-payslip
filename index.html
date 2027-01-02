@@ -4656,16 +4656,35 @@
           </button>
         </div>
         <div>
-          <label for="bulkPromoFileInput" style="display:block; font-size:12.5px; font-weight:bold; color:#78350f; margin-bottom:4px;">📂 เลือกไฟล์บัญชีแนบท้ายคำสั่งเลื่อนระดับ (เฉพาะ Excel .xlsx, .xls หรือ .csv เท่านั้น):</label>
-          <input type="file" id="bulkPromoFileInput" accept=".xlsx,.xls,.csv" onchange="handleBulkPromotionOrderFile(event)" style="width:100%; background:#fff; border:1px solid #d97706; padding:6px; border-radius:5px; font-size:12.5px; box-sizing:border-box;">
+          <label for="bulkPromoFileInput" style="display:block; font-size:12.5px; font-weight:bold; color:#78350f; margin-bottom:4px;">📂 เลือกไฟล์บัญชีแนบท้ายคำสั่งเลื่อนระดับ (รองรับ Excel .xlsx, .xls, .csv และไฟล์ PDF .pdf):</label>
+          <input type="file" id="bulkPromoFileInput" accept=".xlsx,.xls,.csv,.pdf" onchange="handleBulkPromotionOrderFile(event)" style="width:100%; background:#fff; border:1px solid #d97706; padding:6px; border-radius:5px; font-size:12.5px; box-sizing:border-box;">
           <div style="margin-top:5px; font-size:11.5px; color:#92400e;">
-            💡 รองรับคอลัมน์หัวตาราง: <code>ชื่อ-สกุล</code>, <code>รพ.สต./สังกัด</code>, <code>เลขที่ตำแหน่งเดิม</code>, <code>เลขที่ตำแหน่งใหม่</code> (หรือ <code>เลขที่ตำแหน่ง</code>), <code>ตำแหน่ง</code>, <code>ระดับใหม่</code>, <code>เงินเดือน</code>, <code>วันที่มีผล</code>
+            💡 <b>Excel/CSV:</b> รองรับหัวตาราง <code>ชื่อ-สกุล</code>, <code>รพ.สต./สังกัด</code>, <code>เลขที่ตำแหน่งเดิม</code>, <code>เลขที่ตำแหน่งใหม่</code>, <code>ตำแหน่ง</code>, <code>ระดับใหม่</code>, <code>เงินเดือน</code>, <code>วันที่มีผล</code>
           </div>
-          <div style="margin-top:4px; font-size:11.5px; color:#b91c1c; font-weight:bold;">
-            🚫 ห้ามอัปโหลดไฟล์ <code>.pdf</code> ในหน้าต่างนี้ (ระบบจะบล็อกทันทีเพื่อป้องกันตัวอักษรต่างดาวและ HTTP 503 — กรุณาใช้ไฟล์ <code>.xlsx</code> / <code>.xls</code> / <code>.csv</code> ตามตัวอย่างด้านบน)
+          <div style="margin-top:4px; font-size:11.5px; color:#0f766e; font-weight:bold;">
+            📄 <b>รองรับไฟล์ PDF (.pdf) บนเบราว์เซอร์ (Zero HTTP 503):</b> อ่านข้อความด้วย <b>PDF.js</b> + ระบบ <b>OCR ภาษาไทย (Tesseract.js)</b> อัตโนมัติสำหรับไฟล์ภาพสแกน พร้อมแก้ไขตารางตรวจทานและส่งออกเป็น Excel (<code>.xlsx</code>) ได้ทันที
           </div>
         </div>
       </div>
+
+      <div id="bulkPromoPdfProgressWrap" style="display:none; margin-bottom:10px; padding:10px 12px; border-radius:6px; background:#f0f9ff; border:1px solid #38bdf8; color:#0c4a6e; font-size:12.5px;">
+        <div style="display:flex; justify-content:space-between; align-items:center; gap:8px; margin-bottom:6px;">
+          <span id="bulkPromoPdfProgressText" style="font-weight:bold;">⏳ กำลังเตรียมอ่านไฟล์ PDF...</span>
+          <button type="button" onclick="abortBulkPromoPdfReading()" style="background:#dc2626; color:#fff; border:none; padding:4px 10px; border-radius:4px; font-size:11.5px; font-weight:bold; cursor:pointer;">⏹ หยุดอ่าน</button>
+        </div>
+        <div style="width:100%; height:8px; background:#e0f2fe; border-radius:99px; overflow:hidden;">
+          <div id="bulkPromoPdfProgressBar" style="width:0%; height:100%; background:#0284c7; transition:width 0.2s;"></div>
+        </div>
+      </div>
+
+      <details id="bulkPromoPdfRawWrap" style="display:none; margin-bottom:10px; background:#f8fafc; border:1px solid #cbd5e1; border-radius:6px; padding:8px 10px;">
+        <summary style="cursor:pointer; font-size:12.5px; font-weight:bold; color:#334155;">📝 ดู/แก้ไขข้อความดิบที่อ่านได้จาก PDF (สามารถแก้คำผิดแล้วกดวิเคราะห์ใหม่ได้)</summary>
+        <textarea id="bulkPromoPdfRawText" rows="6" style="width:100%; box-sizing:border-box; margin-top:8px; padding:8px; font-family:Consolas, Tahoma, monospace; font-size:12px; border:1px solid #94a3b8; border-radius:5px;"></textarea>
+        <div style="margin-top:6px; display:flex; gap:8px; flex-wrap:wrap;">
+          <button type="button" onclick="reparseBulkPromoPdfRawText()" style="background:#0284c7; color:#fff; border:none; padding:5px 12px; border-radius:5px; font-size:12px; font-weight:bold; cursor:pointer;">🔄 วิเคราะห์รายชื่อจากข้อความใหม่</button>
+          <button type="button" onclick="exportBulkPromoParsedToExcel()" style="background:#15803d; color:#fff; border:none; padding:5px 12px; border-radius:5px; font-size:12px; font-weight:bold; cursor:pointer;">📊 ส่งออกผลอ่าน PDF เป็น Excel (.xlsx)</button>
+        </div>
+      </details>
 
       <div id="bulkPromoStatus" style="display:none; margin-bottom:10px; padding:10px 12px; border-radius:6px; font-size:13px; background:#eff6ff; border:1px solid #93c5fd; color:#1e3a8a;"></div>
 
@@ -4682,7 +4701,7 @@
       </div>
 
       <div id="bulkPromoResultWrap" style="max-height:420px; overflow:auto; border:1px solid #cbd5e1; border-radius:6px; padding:10px; background:#f8fafc; font-size:12.5px; color:#334155;">
-        กรุณาเลือกไฟล์ CSV หรือ Excel บัญชีแนบท้ายคำสั่งเลื่อนระดับ เพื่อเริ่มตรวจสอบและอัปเดตข้อมูล
+        กรุณาเลือกไฟล์ Excel (.xlsx/.xls), CSV (.csv) หรือไฟล์ PDF (.pdf) บัญชีแนบท้ายคำสั่งเลื่อนระดับ เพื่อเริ่มตรวจสอบและอัปเดตข้อมูล
       </div>
     </div>
   </div>
@@ -5241,6 +5260,6 @@
   <script src="app.js?v=20270102d"></script>
   <script src="chospital_sisaket.js?v=20270101g"></script>
   <script src="manpower_plan2570.js?v=20261225b"></script>
-  <script src="data70.js?v=20270102g"></script>
+  <script src="data70.js?v=20270102h"></script>
 </BODY>
 </HTML>
